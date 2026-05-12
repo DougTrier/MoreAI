@@ -268,3 +268,102 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
         }
     });
 }
+
+// ── Silent in-app Ollama installer ───────────────────────────────────────────
+
+/// Download the Ollama Windows installer and run it silently.
+/// Emits `ollama:install_progress` events: { stage: string, pct: u8 }
+/// Emits `ollama:status` when the install is confirmed running.
+/// Does nothing on non-Windows targets.
+#[tauri::command]
+pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    return Err("Auto-install is only supported on Windows. Please install Ollama manually from https://ollama.com/download".into());
+
+    #[cfg(target_os = "windows")]
+    {
+        use tokio::io::AsyncWriteExt;
+
+        let emit_progress = |stage: &str, pct: u8| {
+            let _ = app.emit("ollama:install_progress",
+                serde_json::json!({ "stage": stage, "pct": pct }));
+        };
+
+        // ── 1. Download ───────────────────────────────────────────────────────
+        emit_progress("Downloading Ollama installer…", 0);
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(180))
+            .build()
+            .map_err(|e| format!("HTTP client error: {e}"))?;
+
+        let mut response = client
+            .get("https://ollama.com/download/OllamaSetup.exe")
+            .header("User-Agent", "More-AI-by-Trier-OS/1.0")
+            .send()
+            .await
+            .map_err(|e| format!("Download failed: {e}"))?;
+
+        let total = response.content_length().unwrap_or(0);
+        let tmp_path = std::env::temp_dir().join("OllamaSetup_MoreAI.exe");
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| format!("Cannot write installer: {e}"))?;
+
+        let mut downloaded: u64 = 0;
+        let mut last_pct: u8 = 0;
+
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("Download error: {e}"))? {
+            file.write_all(&chunk).await.map_err(|e| format!("Write error: {e}"))?;
+            downloaded += chunk.len() as u64;
+            if total > 0 {
+                let pct = ((downloaded * 85) / total) as u8; // 0-85% = download phase
+                if pct != last_pct {
+                    last_pct = pct;
+                    emit_progress("Downloading Ollama installer…", pct);
+                }
+            }
+        }
+        file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
+        drop(file);
+
+        // ── 2. Run silently ───────────────────────────────────────────────────
+        emit_progress("Installing Ollama…", 87);
+
+        let status = std::process::Command::new(&tmp_path)
+            .args(["/SILENT", "/NORESTART"])
+            .status()
+            .map_err(|e| format!("Installer failed to launch: {e}"))?;
+
+        let _ = std::fs::remove_file(&tmp_path);
+
+        if !status.success() {
+            return Err(format!("Ollama installer exited with code {:?}", status.code()));
+        }
+
+        // ── 3. Confirm running ────────────────────────────────────────────────
+        emit_progress("Starting Ollama…", 95);
+
+        let client2 = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .unwrap_or_default();
+
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let ok = client2.get(&format!("{OLLAMA_BASE}/api/tags"))
+                .send().await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+            if ok {
+                emit_status(&app, true);
+                emit_progress("Ollama ready", 100);
+                return Ok(());
+            }
+        }
+
+        // Installed but not yet running — user can start manually from the UI
+        emit_progress("Installed — click Start Ollama to begin", 100);
+        Ok(())
+    }
+}

@@ -96,7 +96,7 @@ interface CategoryState {
   hfRegistered: boolean | null;  // null = not attempted, true = success, false = failed
 }
 
-function ModelDownloaderPanel() {
+function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => void }) {
   // catalogue is loaded from DB — keyed by category name
   const [catalogue, setCatalogue] = useState<Record<string, CatalogueModel[]>>({});
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -150,6 +150,9 @@ function ModelDownloaderPanel() {
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
   const [installedModels, setInstalledModels] = useState<OllamaLocalModel[]>([]);
   const [states, setStates] = useState<Record<string, CategoryState>>({});
+  const [ollamaInstalling, setOllamaInstalling] = useState(false);
+  const [ollamaInstallStage, setOllamaInstallStage] = useState('');
+  const [ollamaInstallPct, setOllamaInstallPct] = useState(0);
 
   // Maps modelId → category that initiated the pull, so duplicate model IDs across
   // categories always update the correct card (not just the first match).
@@ -268,6 +271,18 @@ function ModelDownloaderPanel() {
     invoke<string>('get_ollama_models_path')
       .then(p => { setModelsPath(p); setPendingPath(p); })
       .catch(() => {});
+
+    // Listen for in-app Ollama install progress
+    const unlistenInstall = listen<{ stage: string; pct: number }>('ollama:install_progress', e => {
+      setOllamaInstallStage(e.payload.stage);
+      setOllamaInstallPct(e.payload.pct);
+      if (e.payload.pct >= 100) {
+        setOllamaInstalling(false);
+        invoke<boolean>('check_ollama_status').then(ok => setOllamaOnline(ok)).catch(() => {});
+      }
+    });
+    return () => { unlistenInstall.then(f => f()); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleApplyPath = async () => {
@@ -475,10 +490,74 @@ function ModelDownloaderPanel() {
       <div className="settings-header">
         <h2>Download Models</h2>
         <p className="settings-description">
-          Pull curated Ollama models directly into your local environment. Ollama must be
-          running at <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>localhost:11434</code>.
+          Pull curated local models directly into your environment — no terminal required.
           Downloaded models are automatically registered and appear in Chat and IDE dropdowns.
         </p>
+      </div>
+
+      {/* ── Get models 3 ways ── */}
+      <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
+        <div className="gov-card-header">
+          <h3>Get Models — 3 Ways</h3>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Option 1: Local Ollama (this page) */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ fontSize: 20 }}>🖥</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
+                Local Models <span style={{ fontSize: 11, color: 'var(--color-accent)', fontWeight: 400, marginLeft: 6 }}>← You are here</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                One-click download of curated open-source models (Llama, Mistral, Phi, Gemma, Qwen, and more). Runs 100% on your machine. No API key, no internet after download, no cost per token.
+              </div>
+            </div>
+          </div>
+          {/* Option 2: Model Registry */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ fontSize: 20 }}>🔗</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
+                AI Model Registry
+                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— manually add any provider</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                Connect to cloud APIs (OpenAI, Anthropic, Gemini, DeepSeek, Groq), your own local server, or an existing Ollama instance. Paste an API key and connect.
+              </div>
+            </div>
+            {onNavigate && (
+              <button
+                className="btn-secondary"
+                style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
+                onClick={() => onNavigate('ai')}
+              >
+                Open Registry →
+              </button>
+            )}
+          </div>
+          {/* Option 3: OpenRouter */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ fontSize: 20 }}>🌐</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
+                OpenRouter Catalog
+                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— 370+ cloud models, one key</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                One OpenRouter API key gives you access to every major model — Claude, GPT-4o, Gemini, Llama, Mistral, and hundreds more. Pay-per-token, no subscriptions. Browse and add from the catalog.
+              </div>
+            </div>
+            {onNavigate && (
+              <button
+                className="btn-secondary"
+                style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
+                onClick={() => onNavigate('openrouter')}
+              >
+                Open Catalog →
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className="ollama-status-note" style={{ marginBottom: ollamaOnline === false ? 8 : 16, maxWidth: 680 }}>
@@ -486,12 +565,12 @@ function ModelDownloaderPanel() {
         {ollamaOnline === null
           ? 'Checking Ollama connection…'
           : ollamaOnline
-            ? 'Ollama is running — ready to pull models.'
-            : 'Ollama not detected. Start Ollama to enable downloads.'
+            ? 'Ollama is running — ready to download models.'
+            : 'Ollama not detected. Install it below to enable local model downloads.'
         }
       </div>
 
-      {/* ── Ollama not running: install / launch card ── */}
+      {/* ── Ollama not running: in-app silent install card ── */}
       {ollamaOnline === false && (
         <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
           <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
@@ -499,23 +578,36 @@ function ModelDownloaderPanel() {
           </div>
           <div style={{ padding: '16px 20px' }}>
             <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
-              Ollama is the local AI runtime that runs models on your machine — free, private, no internet required for inference.
-              Download it once and all local models in More AI will work automatically.
+              Ollama is the local AI runtime that runs models on your machine — free, private, and fully offline after first download.
+              Click <strong>Install Ollama</strong> and it will install automatically inside the app. No browser, no terminal.
             </p>
+            {ollamaInstalling ? (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 6 }}>{ollamaInstallStage}</div>
+                <div style={{ background: 'var(--color-bg-input)', borderRadius: 4, height: 6, overflow: 'hidden' }}>
+                  <div style={{ background: 'var(--color-accent)', height: '100%', width: `${ollamaInstallPct}%`, transition: 'width 0.3s ease' }} />
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 4 }}>{ollamaInstallPct}%</div>
+              </div>
+            ) : null}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
                 className="btn-download"
-                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none' }}
+                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none', opacity: ollamaInstalling ? 0.6 : 1 }}
+                disabled={ollamaInstalling}
                 onClick={async () => {
+                  setOllamaInstalling(true);
+                  setOllamaInstallStage('Starting download…');
+                  setOllamaInstallPct(0);
                   try {
-                    const { openUrl } = await import('@tauri-apps/plugin-opener');
-                    await openUrl('https://ollama.com/download');
-                  } catch {
-                    window.open('https://ollama.com/download', '_blank');
+                    await invoke('download_and_install_ollama');
+                  } catch (e) {
+                    setOllamaInstalling(false);
+                    setOllamaInstallStage(`Error: ${String(e)}`);
                   }
                 }}
               >
-                ⬇ Download Ollama
+                {ollamaInstalling ? 'Installing…' : '⬇ Install Ollama'}
               </button>
               <button
                 className="btn-secondary"
@@ -528,9 +620,7 @@ function ModelDownloaderPanel() {
                         .then(ok => setOllamaOnline(ok))
                         .catch(() => {});
                     }, 2500);
-                  } catch {
-                    invoke('open_url', { url: 'https://ollama.com/download' }).catch(() => {});
-                  }
+                  } catch { /* already installed but not running */ }
                 }}
               >
                 ▶ Launch Ollama
@@ -2503,7 +2593,7 @@ export default function SettingsWorkspace({ initialSection, onNavigate }: { init
 
       <div className="settings-content">
         {activeSection === 'governance'   && <GovernancePack />}
-        {activeSection === 'models'       && <ModelDownloaderPanel />}
+        {activeSection === 'models'       && <ModelDownloaderPanel onNavigate={onNavigate} />}
         {activeSection === 'performance'  && <GpuPanel />}
         {activeSection === 'services'     && <ServicesPanel />}
         {activeSection === 'terminal'     && <TerminalPanel />}
