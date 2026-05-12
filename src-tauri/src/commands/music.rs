@@ -665,3 +665,49 @@ pub async fn generate_styles_music_server(title: String) -> Result<String, Strin
         .map_err(|e| format!("Invalid styles response: {e}"))?;
     Ok(r.styles)
 }
+
+/// Check whether a HuggingFace model's weights are already cached locally.
+/// model_id format: "ACE-Step/ACE-Step-v1-3.5B" → cache dir
+/// "models--ACE-Step--ACE-Step-v1-3.5B" under ~/.cache/huggingface/hub/
+/// Returns true if the snapshot directory exists and contains at least one file.
+#[tauri::command]
+pub async fn check_model_cached(model_id: String) -> Result<bool, String> {
+    // HF cache dir: ~/.cache/huggingface/hub  (Windows: %USERPROFILE%\.cache\...)
+    let hf_dir = dirs::home_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(".cache")
+        .join("huggingface")
+        .join("hub");
+
+    // Convert "org/model-name" → "models--org--model-name"
+    let cache_name = format!("models--{}", model_id.replace('/', "--"));
+    let model_dir = hf_dir.join(&cache_name);
+
+    if !model_dir.exists() {
+        return Ok(false);
+    }
+
+    // Check snapshots subdirectory has at least one file (not just the dir skeleton)
+    let snapshots = model_dir.join("snapshots");
+    if !snapshots.exists() {
+        return Ok(false);
+    }
+
+    // Walk one level into snapshots to find any file
+    let mut entries = tokio::fs::read_dir(&snapshots)
+        .await
+        .map_err(|e| format!("Cache read error: {e}"))?;
+
+    while let Ok(Some(snapshot)) = entries.next_entry().await {
+        if snapshot.path().is_dir() {
+            let mut inner = tokio::fs::read_dir(snapshot.path())
+                .await
+                .map_err(|e| format!("Snapshot read error: {e}"))?;
+            if inner.next_entry().await.map(|e| e.is_some()).unwrap_or(false) {
+                return Ok(true); // Found at least one file in a snapshot
+            }
+        }
+    }
+
+    Ok(false)
+}
