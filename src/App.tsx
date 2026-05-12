@@ -44,7 +44,6 @@ import UnifiedAgentWorkspace from './components/UnifiedAgentWorkspace';
 import ExternalAppsWorkspace from './components/ExternalAppsWorkspace';
 import MultiAppPipelineWorkspace from './components/MultiAppPipelineWorkspace';
 import { FolderWatcherWorkspace } from './components/FolderWatcherWorkspace';
-import OnboardingWorkspace from './components/OnboardingWorkspace';
 import OptimizationNotificationPanel from './components/OptimizationNotificationPanel';
 import { getRoleById, type RoleId } from './lib/roles';
 import { BrainProvider, useBrainAction } from './lib/brainContext';
@@ -155,7 +154,7 @@ function AppInner() {
     try { return (localStorage.getItem('more_ai_role') as RoleId) ?? 'everything'; } catch { return 'everything'; }
   });
 
-  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(true);
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
 
   const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
   const [coachBadgeCount, setCoachBadgeCount] = useState(0);
@@ -271,6 +270,19 @@ function AppInner() {
 
   const [ollamaNumParallel, setOllamaNumParallel] = useState(1);
 
+  // First-run detection — navigate to Settings → Local LLM on first launch
+  useEffect(() => {
+    invoke<boolean>('is_onboarding_completed').then(done => {
+      setOnboardingCompleted(done);
+      if (!done) {
+        setSettingsSection('models');
+        setActiveTab('settings');
+        invoke('set_onboarding_completed').catch(() => {});
+      }
+    }).catch(() => setOnboardingCompleted(true));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleToggleOllama = async () => {
     setOllamaToggling(true);
     try {
@@ -284,9 +296,8 @@ function AppInner() {
     }
   };
 
-  if (onboardingCompleted === false) {
-    return <OnboardingWorkspace onComplete={() => setOnboardingCompleted(true)} />;
-  }
+  // While checking first-run status, render nothing (prevents flash)
+  if (onboardingCompleted === null) return null;
 
   return (
     <div className="app-shell">

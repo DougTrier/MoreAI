@@ -321,6 +321,7 @@ pub fn run() {
             commands::ollama_server::stop_ollama_server,
             commands::ollama_server::get_ollama_server_running,
             commands::ollama_server::restart_ollama_service,
+            commands::ollama_server::download_and_install_ollama,
             commands::port_manager::check_all_ports,
             commands::port_manager::kill_port,
             commands::port_manager::kill_all_servers,
