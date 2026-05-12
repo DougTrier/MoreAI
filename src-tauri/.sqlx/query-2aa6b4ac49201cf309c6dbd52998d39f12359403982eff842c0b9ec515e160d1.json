@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, prompt, steps_json, final_output_path, status, created_at, updated_at FROM content_pipelines ORDER BY updated_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "prompt",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "steps_json",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "final_output_path",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2aa6b4ac49201cf309c6dbd52998d39f12359403982eff842c0b9ec515e160d1"
+}

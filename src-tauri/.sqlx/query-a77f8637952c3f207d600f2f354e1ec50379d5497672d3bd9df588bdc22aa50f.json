@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, session_id, file_path, reservation_type, claimed_at\n         FROM file_reservations WHERE released_at IS NULL ORDER BY claimed_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "file_path",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "reservation_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "claimed_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a77f8637952c3f207d600f2f354e1ec50379d5497672d3bd9df588bdc22aa50f"
+}

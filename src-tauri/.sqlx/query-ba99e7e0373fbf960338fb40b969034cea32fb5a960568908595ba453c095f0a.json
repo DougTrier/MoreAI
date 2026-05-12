@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id, m.display_name, m.provider_type, SUM(e.token_estimate_out) as total_out, SUM(e.latency_ms) as total_ms \n                       FROM execution_metrics e \n                       JOIN models m ON e.model_id = m.id \n                       WHERE e.start_ts > ? AND e.latency_ms IS NOT NULL AND e.latency_ms > 0\n                       GROUP BY m.id, m.display_name, m.provider_type",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "total_out",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "total_ms",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "ba99e7e0373fbf960338fb40b969034cea32fb5a960568908595ba453c095f0a"
+}

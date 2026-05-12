@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM context_bus_messages WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c695291ea1f8667890ea718d41cfc1e77418aafd062c140beaf1ab005cf50289"
+}

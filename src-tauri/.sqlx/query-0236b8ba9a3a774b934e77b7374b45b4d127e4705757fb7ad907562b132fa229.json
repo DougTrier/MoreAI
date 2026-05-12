@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, preferred_models, preferred_task_types, peak_usage_hours,\n                  avg_session_length_mins, quality_threshold, cost_sensitivity,\n                  total_sessions, total_tokens_used, last_updated\n           FROM user_behavior_profile LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_models",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_task_types",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "peak_usage_hours",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "avg_session_length_mins",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "quality_threshold",
+        "ordinal": 5,
+        "type_info": "Float"
+      },
+      {
+        "name": "cost_sensitivity",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "total_sessions",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "total_tokens_used",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_updated",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "0236b8ba9a3a774b934e77b7374b45b4d127e4705757fb7ad907562b132fa229"
+}

@@ -1,0 +1,55 @@
+{
+  "id": "d_id",
+  "display_name": "D-ID",
+  "homepage": "https://www.d-id.com",
+  "pricing_page": "https://www.d-id.com/pricing/",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "basic",
+  "free_tier": "Free trial 14 credits, then $5.99/mo entry plan",
+  "capabilities": ["talking-head", "face-gen"],
+  "quality_strengths": "Smooth lip sync from a still photo. Best photo-to-video animation in the segment.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Create D-ID account",
+      "url": "https://studio.d-id.com/account-settings",
+      "note": "Sign up at d-id.com and complete account verification."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API key",
+      "url": "https://studio.d-id.com/account-settings",
+      "note": "Studio → Account → API. The key takes the form 'username:password' (single string, single colon)."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste D-ID key into More AI",
+      "field_label": "D-ID API Key",
+      "field_placeholder": "username:password",
+      "model_id": "d_id_global"
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + scan models",
+      "deep": true,
+      "note": "Scan hits GET /credits — free, returns remaining clip-seconds when the key is valid."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "d_id_clip",
+      "display_name": "Clips API (Premium+)",
+      "capability": "talking-head",
+      "quality_strengths": "Smooth lip sync from a still photo. Best photo-to-video animation in the segment.",
+      "pricing": { "input": "0.20", "output": null, "unit": "minute" }
+    },
+    {
+      "id": "d_id_talk",
+      "display_name": "Talks API (Standard)",
+      "capability": "talking-head",
+      "quality_strengths": "Lower-cost photo-to-video for short clips and previews.",
+      "pricing": { "input": "0.10", "output": null, "unit": "minute" }
+    }
+  ]
+}

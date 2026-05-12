@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE user_behavior_profile\n           SET preferred_models = ?, preferred_task_types = ?, peak_usage_hours = ?,\n               avg_session_length_mins = ?, quality_threshold = ?,\n               total_sessions = ?, total_tokens_used = ?, last_updated = ?\n           WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "f8a2a52344deded0f17a40fd5128694bc1053f1c3a0c4620771f9a300ff2ca64"
+}

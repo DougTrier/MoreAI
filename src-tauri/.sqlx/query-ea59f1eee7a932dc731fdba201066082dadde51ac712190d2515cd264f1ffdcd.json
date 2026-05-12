@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT total_latency_ms, total_cost_usd FROM pipeline_run_metrics WHERE pipeline_id = ? ORDER BY created_at DESC LIMIT 5",
+  "describe": {
+    "columns": [
+      {
+        "name": "total_latency_ms",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "total_cost_usd",
+        "ordinal": 1,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ea59f1eee7a932dc731fdba201066082dadde51ac712190d2515cd264f1ffdcd"
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO patch_attempts (session_id, plan_json, diff_text, plan_valid, diff_valid, rejection_reason)\n         VALUES (?, ?, ?, ?, ?, ?)\n         RETURNING id, session_id, plan_valid, diff_valid, rejection_reason, attempted_at",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "plan_valid",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "diff_valid",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rejection_reason",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "attempted_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "821e806a4b31bfc45b086b13424fc959e42305e9388646afef6cc16c2e85590e"
+}

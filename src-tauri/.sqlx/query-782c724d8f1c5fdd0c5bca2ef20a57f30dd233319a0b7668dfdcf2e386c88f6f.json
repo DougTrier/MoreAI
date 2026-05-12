@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, name, brand_voice, style_preferences, file_locations_json, preferred_models_json, budget_usd, publishing_channels_json, client_constraints_json, reusable_prompts_json, created_at, updated_at FROM projects ORDER BY updated_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "brand_voice",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "style_preferences",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "file_locations_json",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_models_json",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "budget_usd",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "publishing_channels_json",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "client_constraints_json",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "reusable_prompts_json",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 11,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "782c724d8f1c5fdd0c5bca2ef20a57f30dd233319a0b7668dfdcf2e386c88f6f"
+}

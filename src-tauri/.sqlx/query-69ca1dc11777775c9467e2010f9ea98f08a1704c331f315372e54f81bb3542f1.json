@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pipeline_id, old_pipeline_config_json FROM pipeline_optimization_proposals WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "pipeline_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "old_pipeline_config_json",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "69ca1dc11777775c9467e2010f9ea98f08a1704c331f315372e54f81bb3542f1"
+}

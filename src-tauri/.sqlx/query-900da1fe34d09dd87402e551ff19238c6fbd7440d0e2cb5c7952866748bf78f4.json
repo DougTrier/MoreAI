@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO journal_entries (id, session_id, intent_summary, pipeline_id, models_used_json, outcome_metrics_json, user_annotation, output_sample_refs_json, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "900da1fe34d09dd87402e551ff19238c6fbd7440d0e2cb5c7952866748bf78f4"
+}

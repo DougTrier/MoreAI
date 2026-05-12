@@ -1,0 +1,178 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.asa-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.7);
+  backdrop-filter: blur(4px);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.asa-modal {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+}
+
+.asa-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.asa-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.asa-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  transition: color 0.15s;
+}
+.asa-close:hover { color: var(--color-text-primary); }
+
+.asa-platforms {
+  display: flex;
+  gap: 8px;
+}
+
+.asa-platform-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.asa-platform-btn:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+.asa-platform-btn--active {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.4);
+  color: var(--color-accent-hover);
+}
+
+.asa-platform-icon {
+  font-size: 16px;
+}
+
+.asa-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.asa-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.asa-input {
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 8px 12px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.asa-input:focus { border-color: var(--color-accent); }
+.asa-input--mono { font-family: var(--font-mono); font-size: 12px; }
+
+.asa-hint {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.asa-hint--block {
+  padding: 10px 12px;
+  background: rgba(255,255,255,0.03);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+}
+
+.asa-error {
+  font-size: 12px;
+  color: var(--color-error);
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+}
+
+.asa-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.asa-btn {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 16px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all 0.15s;
+  border: 1px solid transparent;
+}
+
+.asa-btn--cancel {
+  background: transparent;
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+}
+.asa-btn--cancel:hover {
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+
+.asa-btn--save {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+.asa-btn--save:hover:not(:disabled) { background: var(--color-accent-hover); }
+.asa-btn--save:disabled { opacity: 0.5; cursor: not-allowed; }
+

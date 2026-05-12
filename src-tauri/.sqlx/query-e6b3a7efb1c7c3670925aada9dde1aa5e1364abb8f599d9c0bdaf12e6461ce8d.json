@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT success_rate, avg_latency_ms, avg_cost_usd, use_count\n         FROM task_fingerprints WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "success_rate",
+        "ordinal": 0,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_latency_ms",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_cost_usd",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "use_count",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e6b3a7efb1c7c3670925aada9dde1aa5e1364abb8f599d9c0bdaf12e6461ce8d"
+}

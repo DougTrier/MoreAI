@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) FROM pipeline_run_steps prs\n           JOIN pipeline_runs pr ON pr.id = prs.run_id\n           WHERE pr.status != 'failed'",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(*)",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "56756c000c0fc0cbf6004f11f9f23b94df100589e5806614906ac8d5aef0a771"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT value FROM semantic_cache WHERE cache_type = 'synthesis' AND key_hash = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [
+      {
+        "name": "value",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5eb2255c4dd34f501b20f7c46cc71135f840b3bbf41065113038ecb9cee55b3d"
+}

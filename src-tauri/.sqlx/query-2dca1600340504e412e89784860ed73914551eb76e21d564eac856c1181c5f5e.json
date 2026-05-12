@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM session_responses WHERE session_id = ? AND model_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2dca1600340504e412e89784860ed73914551eb76e21d564eac856c1181c5f5e"
+}

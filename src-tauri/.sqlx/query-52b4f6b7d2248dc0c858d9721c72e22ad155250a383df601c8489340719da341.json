@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_scores (id, session_id, content_hash, relevance_score, age_seconds, access_frequency, semantic_uniqueness, tier, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "52b4f6b7d2248dc0c858d9721c72e22ad155250a383df601c8489340719da341"
+}

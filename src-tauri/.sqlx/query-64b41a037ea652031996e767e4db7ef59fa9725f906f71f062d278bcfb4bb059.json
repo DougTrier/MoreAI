@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO kg_edges (id, from_node_id, to_node_id, relation_type, weight, properties, source_session_id, created_at)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "64b41a037ea652031996e767e4db7ef59fa9725f906f71f062d278bcfb4bb059"
+}

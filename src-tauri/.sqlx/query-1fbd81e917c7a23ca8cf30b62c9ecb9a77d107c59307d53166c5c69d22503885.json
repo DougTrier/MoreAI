@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sb.id, sb.run_id, sb.model_id, sb.model_name, sb.status,\n                  COALESCE(sb.latency_ms, 0) as latency_ms,\n                  sb.created_at\n           FROM swarm_branches sb\n           ORDER BY sb.created_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "run_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1fbd81e917c7a23ca8cf30b62c9ecb9a77d107c59307d53166c5c69d22503885"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM session_errors WHERE session_id = ? AND model_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "946754db486e55d0695931b20059d29092b8d31a7d506c53bc33c26ef3901ff1"
+}

@@ -1,0 +1,135 @@
+.sm-root {
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 16px;
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sm-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  letter-spacing: 0.03em;
+}
+
+.sm-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.sm-play-btn {
+  background: rgba(var(--color-accent-rgb), 0.15);
+  border: 1px solid rgba(var(--color-accent-rgb), 0.3);
+  border-radius: 6px;
+  color: var(--color-accent);
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.sm-play-btn:hover {
+  background: rgba(var(--color-accent-rgb), 0.25);
+}
+
+.sm-close-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 14px;
+  cursor: pointer;
+}
+.sm-close-btn:hover { color: var(--color-text-primary); }
+
+.sm-progress-row {
+  margin-bottom: 8px;
+}
+.sm-progress {
+  width: 100%;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.sm-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sm-track {
+  display: flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  padding: 8px 12px;
+  gap: 12px;
+  transition: opacity 0.2s;
+}
+
+.sm-track--muted {
+  opacity: 0.4;
+}
+
+.sm-track-label {
+  width: 60px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-left: 3px solid;
+  padding-left: 8px;
+}
+
+.sm-track-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.sm-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  color: var(--color-text-dim);
+  font-size: 10px;
+  font-weight: 700;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.sm-btn:hover { background: rgba(255, 255, 255, 0.1); }
+.sm-btn--mute.sm-btn--active { background: rgba(239, 68, 68, 0.2); color: #ef4444; border-color: rgba(239, 68, 68, 0.4); }
+.sm-btn--solo.sm-btn--active { background: rgba(234, 179, 8, 0.2); color: #eab308; border-color: rgba(234, 179, 8, 0.4); }
+
+.sm-vol-slider {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  -webkit-appearance: none;
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+.sm-vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+  cursor: pointer;
+}

@@ -1,0 +1,63 @@
+{
+  "id": "playht",
+  "display_name": "PlayHT",
+  "homepage": "https://play.ht",
+  "pricing_page": "https://play.ht/pricing",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_plus_user_id",
+  "free_tier": "Limited free trial; Creator $39/mo (1M chars); enterprise pay-as-you-go ~$0.05/1k chars",
+  "capabilities": ["tts", "voice-clone"],
+  "quality_strengths": "Best multilingual coverage, 100+ voices across 80+ languages. Strongest for non-English narration.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Sign up at PlayHT",
+      "url": "https://play.ht/signup",
+      "note": "Creator plan unlocks API. Free trial covers basic functional testing."
+    },
+    {
+      "kind": "external_link",
+      "title": "Open API Access page",
+      "url": "https://play.ht/studio/api-access",
+      "note": "Copy BOTH the User ID and the Secret Key."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste 'USER_ID:SECRET_KEY' (colon-joined)",
+      "field_label": "PlayHT credentials",
+      "field_placeholder": "USER_ID:SECRET_KEY",
+      "model_id": "playht_global",
+      "note": "PlayHT auth requires both Bearer token and X-USER-ID; we store them combined as USER_ID:SECRET_KEY."
+    },
+    {
+      "kind": "verify",
+      "title": "Verify credentials + list voices",
+      "deep": false,
+      "note": "Calls /voices to enumerate accessible voice catalogue. Free."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "Play3.0-mini",
+      "display_name": "Play 3.0-mini",
+      "capability": "tts",
+      "quality_strengths": "Fast, multilingual, natural prosody. Default for high-volume tasks.",
+      "pricing": { "input": "0.05", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "PlayHT2.0",
+      "display_name": "PlayHT 2.0",
+      "capability": "tts",
+      "quality_strengths": "Highest fidelity English & Spanish for storytelling.",
+      "pricing": { "input": "0.05", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "playht_voice_clone",
+      "display_name": "Voice Clone (instant)",
+      "capability": "voice-clone",
+      "quality_strengths": "30-second reference clip → cloned voice; faster than ElevenLabs onboarding.",
+      "pricing": { "input": "0.05", "output": null, "unit": "1k_chars" }
+    }
+  ]
+}

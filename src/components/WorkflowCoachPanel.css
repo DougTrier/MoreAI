@@ -1,0 +1,190 @@
+.coach-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 380px;
+  background-color: var(--color-bg-secondary);
+  border-left: 1px solid var(--color-border);
+  flex-shrink: 0;
+  box-shadow: -4px 0 15px rgba(0, 0, 0, 0.2);
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+}
+
+.coach-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  background-color: var(--color-bg-primary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.coach-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.coach-icon {
+  font-size: 1.2rem;
+}
+
+.coach-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.coach-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 1.5rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.coach-close:hover {
+  color: var(--color-text-primary);
+}
+
+.coach-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.coach-empty {
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--color-text-dim);
+}
+
+.coach-empty-icon {
+  font-size: 3rem;
+  color: #48bb78;
+  margin-bottom: 16px;
+}
+
+.coach-empty h4 {
+  margin: 0 0 8px 0;
+  color: var(--color-text-primary);
+}
+
+.coach-empty p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.coach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.coach-card {
+  background-color: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  border-left: 3px solid #63b3ed;
+}
+
+.coach-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.coach-type-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background-color: rgba(99, 179, 237, 0.15);
+  color: #63b3ed;
+}
+
+.coach-type-badge.type-batch {
+  background-color: rgba(236, 201, 75, 0.15);
+  color: #ecc94b;
+}
+
+.coach-type-badge.type-parallelize {
+  background-color: rgba(159, 122, 234, 0.15);
+  color: #9f7aea;
+}
+
+.coach-savings {
+  font-size: 0.75rem;
+  color: #48bb78;
+  font-weight: 600;
+  background-color: rgba(72, 187, 120, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.coach-card h4 {
+  margin: 0 0 6px 0;
+  font-size: 1rem;
+  color: var(--color-text-primary);
+}
+
+.coach-desc {
+  margin: 0 0 16px 0;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.coach-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coach-actions button {
+  border: none;
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-coach-try {
+  background-color: var(--color-accent);
+  color: white;
+  flex: 1;
+}
+
+.btn-coach-try:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.btn-coach-snooze {
+  background-color: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+}
+
+.btn-coach-snooze:hover {
+  background-color: var(--color-bg-elevated);
+}
+
+.btn-coach-dismiss {
+  background-color: transparent;
+  color: var(--color-text-dim);
+}
+
+.btn-coach-dismiss:hover {
+  color: #fc8181;
+}

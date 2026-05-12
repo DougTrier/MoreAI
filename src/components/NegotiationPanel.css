@@ -1,0 +1,391 @@
+/* NegotiationPanel.css — Phase 36 Negotiated Autonomy Protocol */
+
+/* ── Modal overlay ── */
+
+.neg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9000;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: neg-fade-in 0.2s ease;
+}
+
+@keyframes neg-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.neg-modal {
+  background: var(--color-bg-surface, #111318);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 16px;
+  width: 560px;
+  max-width: 94vw;
+  max-height: 88vh;
+  overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(245,158,11,0.1);
+  animation: neg-slide-up 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes neg-slide-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+
+.neg-modal-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.15);
+}
+
+.neg-modal-icon {
+  font-size: 28px;
+  flex-shrink: 0;
+  line-height: 1;
+  margin-top: 2px;
+}
+
+.neg-modal-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text-primary, #e8eaf0);
+}
+
+.neg-modal-subtitle {
+  font-size: 12px;
+  color: var(--color-text-dim, #666);
+  margin-top: 2px;
+}
+
+.neg-countdown {
+  margin-left: auto;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary, #888);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.neg-countdown--urgent {
+  color: #ef4444;
+  animation: neg-pulse 1s ease-in-out infinite;
+}
+
+@keyframes neg-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.5; }
+}
+
+/* ── Progress ── */
+
+.neg-progress-section {
+  padding: 16px 22px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+
+.neg-progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin-bottom: 6px;
+}
+
+.neg-progress-bar {
+  height: 6px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.neg-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.neg-progress-hint {
+  font-size: 11px;
+  color: var(--color-text-dim, #555);
+  margin-top: 6px;
+}
+
+/* ── Sections ── */
+
+.neg-section {
+  padding: 14px 22px;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+
+.neg-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-dim, #555);
+  margin-bottom: 6px;
+}
+
+.neg-rationale {
+  font-size: 13px;
+  color: var(--color-text-primary, #e0e0f0);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* ── Cost grid ── */
+
+.neg-cost-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  gap: 8px;
+  padding: 14px 22px;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+
+.neg-cost-card {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 8px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.neg-cost-card--extra {
+  background: rgba(245,158,11,0.07);
+  border-color: rgba(245,158,11,0.25);
+}
+
+.neg-cost-label {
+  font-size: 10px;
+  color: var(--color-text-dim, #555);
+  margin-bottom: 4px;
+}
+
+.neg-cost-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary, #e0e0f0);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Profile upgrade ── */
+
+.neg-profile-upgrade {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  background: rgba(245,158,11,0.05);
+  border-bottom: 1px solid rgba(245,158,11,0.12);
+  font-size: 13px;
+}
+
+.neg-profile-current {
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 6px;
+  padding: 3px 10px;
+  color: var(--color-text-secondary, #aaa);
+}
+
+.neg-profile-arrow { color: #f59e0b; font-size: 16px; }
+
+.neg-profile-proposed {
+  background: rgba(245,158,11,0.12);
+  border: 1px solid rgba(245,158,11,0.3);
+  border-radius: 6px;
+  padding: 3px 10px;
+  color: #f59e0b;
+  font-weight: 600;
+}
+
+.neg-profile-scope {
+  font-size: 11px;
+  color: var(--color-text-dim, #555);
+  font-style: italic;
+}
+
+/* ── Steps list ── */
+
+.neg-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.neg-step {
+  font-size: 12px;
+  color: var(--color-text-primary, #e0e0f0);
+  background: rgba(255,255,255,0.04);
+  border-left: 2px solid rgba(245,158,11,0.4);
+  padding: 5px 10px;
+  border-radius: 0 4px 4px 0;
+}
+
+/* ── Notes ── */
+
+.neg-notes {
+  width: 100%;
+  background: var(--color-bg-input, #0d0f18);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--color-text-primary, #e0e0f0);
+  font-size: 13px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.neg-notes:focus { outline: none; border-color: #f59e0b; }
+
+/* ── Last round warning ── */
+
+.neg-last-round-warning {
+  margin: 0 22px 4px;
+  padding: 8px 12px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 6px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+/* ── Action buttons ── */
+
+.neg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 22px 20px;
+}
+
+.neg-btn {
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: 1px solid;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.neg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.neg-btn--accept {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #22c55e;
+}
+.neg-btn--accept:hover:not(:disabled) { background: rgba(34, 197, 94, 0.22); }
+
+.neg-btn--accept-all {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #fff;
+}
+.neg-btn--accept-all:hover:not(:disabled) { background: #16a34a; }
+
+.neg-btn--renegotiate {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #f59e0b;
+}
+.neg-btn--renegotiate:hover:not(:disabled) { background: rgba(245, 158, 11, 0.22); }
+
+.neg-btn--decline {
+  background: rgba(255,255,255,0.05);
+  border-color: var(--color-border, #2a2a3a);
+  color: var(--color-text-secondary, #888);
+}
+.neg-btn--decline:hover:not(:disabled) { background: rgba(255,255,255,0.09); }
+
+.neg-btn--abort {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #ef4444;
+  margin-left: auto;
+}
+.neg-btn--abort:hover:not(:disabled) { background: rgba(239, 68, 68, 0.2); }
+
+/* ── Settings sub-panel ── */
+
+.neg-prefs-loading { color: var(--color-text-dim); font-size: 13px; padding: 20px 0; }
+
+.neg-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 520px;
+}
+
+.neg-prefs-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary, #e0e0f0);
+  margin: 0 0 2px;
+}
+
+.neg-prefs-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin: 0;
+  line-height: 1.55;
+}
+
+.neg-prefs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.neg-prefs-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+}
+
+.neg-prefs-check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px !important;
+  font-size: 13px !important;
+  grid-column: 1 / -1;
+}
+
+.neg-prefs-grid input[type="number"] {
+  background: var(--color-bg-input, #0d0f18);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--color-text-primary, #e0e0f0);
+  font-size: 13px;
+}
+
+.neg-prefs-save {
+  padding: 8px 20px;
+  border-radius: 6px;
+  border: none;
+  background: #f59e0b;
+  color: #000;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: background 0.15s;
+}
+.neg-prefs-save:hover:not(:disabled) { background: #d97706; }
+.neg-prefs-save:disabled { opacity: 0.45; cursor: not-allowed; }

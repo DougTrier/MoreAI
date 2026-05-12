@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n             COALESCE(em.source_class, 'unknown') as task_type,\n             em.model_id,\n             CAST(AVG(COALESCE(em.latency_ms, 0)) AS REAL) as avg_latency,\n             0.5 as avg_quality,\n             CAST(SUM(CASE WHEN em.status = 'complete' THEN 1.0 ELSE 0.0 END) / COUNT(*) AS REAL) as success_rate,\n             COUNT(*) as sample_count\n           FROM execution_metrics em\n           WHERE em.start_ts > datetime('now', '-30 days')\n           GROUP BY em.source_class, em.model_id\n           HAVING COUNT(*) >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "avg_latency",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_quality",
+        "ordinal": 3,
+        "type_info": "Float"
+      },
+      {
+        "name": "success_rate",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "sample_count",
+        "ordinal": 5,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "acebd93c1cce2e5f79cf0f529dbd068c8c38934951aa71af8e462df6b36c21b2"
+}

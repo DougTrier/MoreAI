@@ -1,0 +1,11 @@
+{
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 8445,
+      "api_key": "key-b",
+      "upstream_url": "https://api.openai.com/v1/chat/completions",
+      "allowed_models": ["gpt-3.5-turbo"],
+      "shareable": false,
+      "cost_tier": "free",
+      "limits": { "requests_per_minute": 100, "max_tokens_per_request": 8192, "daily_tokens_cap": 100000 }
+    }

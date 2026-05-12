@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO agent_contracts (id, agent_id, role_description, input_schema_json, output_schema_json, allowed_tools_json, validation_rules_json, failure_behavior, fallback_agent_id, max_retries, created_at)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n           ON CONFLICT(id) DO UPDATE SET\n               agent_id = excluded.agent_id,\n               role_description = excluded.role_description,\n               input_schema_json = excluded.input_schema_json,\n               output_schema_json = excluded.output_schema_json,\n               allowed_tools_json = excluded.allowed_tools_json,\n               validation_rules_json = excluded.validation_rules_json,\n               failure_behavior = excluded.failure_behavior,\n               fallback_agent_id = excluded.fallback_agent_id,\n               max_retries = excluded.max_retries",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "745b8d0a8990fee198730e7259045094eaa011a5974b29fd667b2590b28e37be"
+}

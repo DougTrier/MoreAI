@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, param_name, current_value, description, auto_tune, last_tuned_at FROM auto_optimization_config ORDER BY param_name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "param_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "current_value",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "auto_tune",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_tuned_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "efee8f6e6717dc75d81011c0edafb3c21a95a016913c93ea42f4432e660e07bc"
+}

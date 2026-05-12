@@ -1,0 +1,22 @@
+[package]
+name = "more-ai-bridge"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+axum-server = { version = "0.8.0", features = ["tls-rustls"] }
+chrono = "0.4.44"
+dirs = "6.0.0"
+hex = "0.4.3"
+rcgen = "0.14.7"
+reqwest = { version = "0.13.3", features = ["stream", "json"] }
+rustls = "0.23.40"
+rustls-pemfile = "2.2.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = "0.11.0"
+tokio = { version = "1.52.1", features = ["full"] }
+tower = "0.5.3"
+tower-http = { version = "0.6.8", features = ["auth"] }
+uuid = { version = "1.23.1", features = ["v4"] }

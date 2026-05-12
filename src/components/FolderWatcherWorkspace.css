@@ -1,0 +1,288 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.folder-watcher-workspace {
+  padding: 2rem;
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.folder-watcher-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 1rem;
+}
+
+.folder-watcher-header h2 {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-text-primary);
+}
+
+.folder-watcher-header button {
+  padding: 0.5rem 1rem;
+  background-color: var(--color-accent);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  font-family: var(--font-sans);
+}
+
+.folder-watcher-header button:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.folder-watcher-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1rem;
+}
+
+.folder-watcher-card {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition: all 0.15s ease;
+}
+
+.folder-watcher-card:hover {
+  background-color: var(--color-bg-elevated);
+  border-color: var(--color-border-active);
+}
+
+.folder-watcher-card.disabled {
+  opacity: 0.6;
+}
+
+.folder-watcher-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.folder-watcher-card-header h3 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 1.1rem;
+  color: var(--color-text-primary);
+}
+
+.folder-watcher-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0.25rem;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+  color: var(--color-text-secondary);
+}
+
+.folder-watcher-toggle:hover {
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+}
+
+.folder-watcher-toggle.on {
+  color: var(--color-success);
+}
+
+.folder-watcher-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.folder-watcher-path-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.folder-watcher-path-label {
+  font-size: 0.75rem;
+  color: var(--color-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.folder-watcher-path-value {
+  background-color: var(--color-bg-input);
+  padding: 0.4rem;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  word-break: break-all;
+}
+
+.folder-watcher-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.folder-watcher-actions button {
+  background: none;
+  border: none;
+  color: var(--color-error);
+  cursor: pointer;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  transition: all 0.15s ease;
+}
+
+.folder-watcher-actions button:hover {
+  background-color: rgba(248, 113, 113, 0.1);
+}
+
+.folder-watcher-modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(10, 11, 15, 0.8);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.folder-watcher-modal-content {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.folder-watcher-modal-content h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+
+.folder-watcher-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.folder-watcher-input-group label {
+  color: var(--color-text-secondary);
+  font-size: 0.9rem;
+  font-family: var(--font-sans);
+}
+
+.folder-watcher-input-group input,
+.folder-watcher-input-group select {
+  background-color: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  padding: 0.6rem;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+}
+
+.folder-watcher-input-group input:focus,
+.folder-watcher-input-group select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.folder-watcher-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.folder-watcher-modal-actions button.cancel {
+  background: none;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.folder-watcher-modal-actions button.cancel:hover {
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+}
+
+.folder-watcher-modal-actions button.submit {
+  background-color: var(--color-accent);
+  border: none;
+  color: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.folder-watcher-modal-actions button.submit:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.folder-watcher-logs {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 200px;
+}
+
+.folder-watcher-logs h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 0.5rem;
+}
+
+.folder-watcher-logs-content {
+  flex: 1;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.folder-watcher-log-item {
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}
+
+.folder-watcher-log-item span.time {
+  color: var(--color-text-dim);
+  margin-right: 0.5rem;
+}
+

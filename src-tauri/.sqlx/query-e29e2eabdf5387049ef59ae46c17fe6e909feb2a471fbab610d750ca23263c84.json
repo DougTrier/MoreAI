@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_responses \n         SET status = 'error', error_message = 'Session terminated unexpectedly' \n         WHERE status = 'streaming'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e29e2eabdf5387049ef59ae46c17fe6e909feb2a471fbab610d750ca23263c84"
+}

@@ -1,0 +1,200 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+/* WorkflowLessonsViewer.css — Workflow Reflection Lessons Panel Styles */
+
+.wlv-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--color-bg-surface);
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.wlv-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+}
+
+.wlv-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.wlv-btn {
+  background: var(--color-accent);
+  border: none;
+  border-radius: 5px;
+  color: #fff;
+  font-size: 12px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.wlv-btn:hover { opacity: 0.85; }
+.wlv-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.wlv-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.wlv-btn-ghost:hover { border-color: var(--color-accent); color: var(--color-accent); }
+
+.wlv-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wlv-empty {
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+.wlv-card {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.wlv-card:hover { border-color: var(--color-border-active); }
+
+.wlv-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  cursor: pointer;
+  gap: 12px;
+}
+
+.wlv-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wlv-date { font-size: 12px; font-weight: 600; color: var(--color-text-primary); }
+.wlv-session { font-size: 11px; color: var(--color-text-dim); font-family: var(--font-mono); }
+
+.wlv-card-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wlv-quality-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100px;
+}
+
+.wlv-quality-bar {
+  height: 4px;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.wlv-quality-label {
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 30px;
+}
+
+.wlv-chevron { font-size: 9px; color: var(--color-text-dim); }
+
+.wlv-card-body {
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wlv-section { display: flex; flex-direction: column; gap: 4px; }
+
+.wlv-section-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.wlv-success { color: var(--color-success); }
+.wlv-error   { color: var(--color-error);   }
+.wlv-warning { color: var(--color-warning);  }
+.wlv-dim     { color: var(--color-text-dim); }
+
+.wlv-tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.wlv-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  border: 1px solid;
+  font-family: var(--font-mono);
+}
+
+.wlv-none { font-size: 11px; color: var(--color-text-dim); }
+
+.wlv-annotation-area {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255,255,255,0.05);
+}
+
+.wlv-existing-note {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.wlv-note-label { font-weight: 600; color: var(--color-text-dim); font-size: 11px; flex-shrink: 0; }
+.wlv-edit-btn {
+  background: transparent;
+  border: none;
+  color: var(--color-accent);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  flex-shrink: 0;
+}
+
+.wlv-annotate-form { display: flex; flex-direction: column; gap: 6px; }
+
+.wlv-textarea {
+  width: 100%;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  padding: 6px 8px;
+  resize: vertical;
+  outline: none;
+  font-family: var(--font-sans);
+  box-sizing: border-box;
+}
+.wlv-textarea:focus { border-color: var(--color-accent); }
+
+.wlv-annotate-btns { display: flex; gap: 6px; }
+.wlv-add-note { font-size: 11px; padding: 2px 8px; }
+

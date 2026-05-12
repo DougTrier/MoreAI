@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                 CAST(COUNT(*) AS REAL) as total,\n                 CAST(SUM(CASE WHEN status = 'error' THEN 1.0 ELSE 0.0 END) AS REAL) as errors\n               FROM execution_metrics\n               WHERE model_id = ? AND start_ts > datetime('now', '-7 days')",
+  "describe": {
+    "columns": [
+      {
+        "name": "total",
+        "ordinal": 0,
+        "type_info": "Float"
+      },
+      {
+        "name": "errors",
+        "ordinal": 1,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "0dbbb3e33f2f828e2623bdf2310fee49561937de2cfdc045e3a7cbd15e4d1f67"
+}

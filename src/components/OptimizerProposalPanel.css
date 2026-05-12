@@ -1,0 +1,123 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.optimizer-panel {
+  border: 1px solid var(--border-color, #333);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-1, #1a1a1a);
+}
+
+.optimizer-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: rgba(92, 124, 250, 0.1);
+  border-bottom: 1px solid #333;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #eee);
+}
+
+.optimizer-icon { font-size: 16px; }
+
+.optimizer-count {
+  margin-left: auto;
+  background: var(--accent, #5c7cfa);
+  color: #fff;
+  border-radius: 10px;
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.optimizer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.proposal-card {
+  padding: 12px 14px;
+  background: var(--surface-2, #222);
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.proposal-param {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a0b4ff;
+  margin-bottom: 4px;
+}
+
+.proposal-change {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.proposal-from { color: #888; text-decoration: line-through; }
+.proposal-arrow { color: #555; }
+.proposal-to { color: #6fcf97; font-weight: 600; }
+
+.proposal-improvement {
+  font-size: 11px;
+  color: #f2994a;
+  margin-bottom: 3px;
+}
+
+.proposal-type {
+  font-size: 10px;
+  color: #555;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.proposal-evidence {
+  font-size: 11px;
+  color: #666;
+  margin-bottom: 3px;
+}
+
+.proposal-confidence {
+  font-size: 11px;
+  color: #5c9bd4;
+  margin-bottom: 8px;
+}
+
+.proposal-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.proposal-apply,
+.proposal-decline {
+  padding: 4px 12px;
+  border-radius: 5px;
+  border: none;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.proposal-apply {
+  background: var(--accent, #5c7cfa);
+  color: #fff;
+}
+
+.proposal-decline {
+  background: #2a2a2a;
+  color: #888;
+  border: 1px solid #333;
+}
+
+.proposal-apply:disabled,
+.proposal-decline:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+

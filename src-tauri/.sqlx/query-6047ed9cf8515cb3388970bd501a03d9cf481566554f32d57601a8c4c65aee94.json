@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT prompt, selected_models FROM sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "prompt",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "selected_models",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6047ed9cf8515cb3388970bd501a03d9cf481566554f32d57601a8c4c65aee94"
+}

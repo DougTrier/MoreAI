@@ -1,0 +1,62 @@
+{
+  "id": "akool",
+  "display_name": "Akool",
+  "homepage": "https://www.akool.com",
+  "pricing_page": "https://akool.com/pricing",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_token",
+  "free_tier": "100 credits free, $19/mo Pro (1100 credits)",
+  "capabilities": ["talking-head", "face-swap", "motion-gen"],
+  "quality_strengths": "Fastest face swap + cheapest entry point.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Create Akool account",
+      "url": "https://akool.com/apps",
+      "note": "Sign up at akool.com. The free tier (100 credits) is enough to test the matrix integration."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API token",
+      "url": "https://akool.com/apps",
+      "note": "Developer → API token. Akool uses Authorization: Bearer."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste Akool token into More AI",
+      "field_label": "Akool API Token",
+      "field_placeholder": "your-akool-token",
+      "model_id": "akool_global"
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + scan models",
+      "deep": true,
+      "note": "Scan hits GET /api/open/v3/getCredit — free, returns remaining credit balance."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "akool_face_swap",
+      "display_name": "Face Swap",
+      "capability": "face-swap",
+      "quality_strengths": "Fastest face swap + cheapest entry point.",
+      "pricing": { "input": "0.02", "output": null, "unit": "credit" }
+    },
+    {
+      "id": "akool_talking_photo",
+      "display_name": "Talking Photo",
+      "capability": "talking-head",
+      "quality_strengths": "Cheap photo-to-video; high credit-per-second efficiency.",
+      "pricing": { "input": "0.04", "output": null, "unit": "credit" }
+    },
+    {
+      "id": "akool_motion",
+      "display_name": "Image Motion",
+      "capability": "motion-gen",
+      "quality_strengths": "Animate stills with body motion at low cost.",
+      "pricing": { "input": "0.03", "output": null, "unit": "credit" }
+    }
+  ]
+}

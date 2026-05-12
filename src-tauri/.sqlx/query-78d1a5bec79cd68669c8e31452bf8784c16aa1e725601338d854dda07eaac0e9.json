@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE user_behavior_profile SET quality_threshold = ?, last_updated = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "78d1a5bec79cd68669c8e31452bf8784c16aa1e725601338d854dda07eaac0e9"
+}

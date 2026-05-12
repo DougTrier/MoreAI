@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT prompt, steps_json, status FROM content_pipelines WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "prompt",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "steps_json",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a40b4a491f2ec6f2c949afd9c3a1ca9ee492e08f394c90e4380d4731840594e0"
+}

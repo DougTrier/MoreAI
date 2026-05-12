@@ -1,0 +1,139 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+
+import React, { useState, useEffect } from 'react';
+import { useTranslation } from '../../i18n';
+import { AgentRuntime } from './AgentRuntime';
+import { SkillCompiler } from './SkillCompiler';
+import { SkillLibrary } from './SkillLibrary';
+import { invoke } from '@tauri-apps/api/core';
+import './AgentDashboard.css';
+
+interface RouterMatrixCell {
+  capability: string;
+  complexity: number;
+  provider: string;
+  model: string;
+  sample_count: number;
+  avg_user_rating: number | null;
+  avg_latency_ms: number | null;
+  avg_cost_usd: number | null;
+  success_rate: number | null;
+}
+
+export const AgentDashboard: React.FC = () => {
+  const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState<'runtime' | 'compiler' | 'library' | 'matrix' | 'saved'>('runtime');
+  const [matrixData, setMatrixData] = useState<RouterMatrixCell[]>([]);
+
+  const fetchMatrix = async () => {
+    try {
+      const data: RouterMatrixCell[] = await invoke('get_router_quality_matrix');
+      setMatrixData(data);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'matrix') {
+      fetchMatrix();
+    }
+  }, [activeTab]);
+
+  return (
+    <div className="agent-dashboard">
+      <div className="ad-tabs">
+        <button 
+          className={`ad-tab ${activeTab === 'runtime' ? 'active' : ''}`}
+          onClick={() => setActiveTab('runtime')}
+        >
+          {t('agent_builder.tab_runtime') || 'Test Runtime'}
+        </button>
+        <button 
+          className={`ad-tab ${activeTab === 'compiler' ? 'active' : ''}`}
+          onClick={() => setActiveTab('compiler')}
+        >
+          {t('agent_builder.tab_compiler') || 'Skill Compiler'}
+        </button>
+        <button 
+          className={`ad-tab ${activeTab === 'library' ? 'active' : ''}`}
+          onClick={() => setActiveTab('library')}
+        >
+          {t('agent_builder.tab_library') || 'Skill Library'}
+        </button>
+        <button 
+          className={`ad-tab ${activeTab === 'matrix' ? 'active' : ''}`}
+          onClick={() => setActiveTab('matrix')}
+        >
+          {t('agent_builder.tab_matrix') || 'Quality Matrix'}
+        </button>
+        <button 
+          className={`ad-tab ${activeTab === 'saved' ? 'active' : ''}`}
+          onClick={() => setActiveTab('saved')}
+        >
+          {t('agent_builder.tab_saved') || 'Saved Agents'}
+        </button>
+      </div>
+
+      <div className="ad-content">
+        {activeTab === 'runtime' && <AgentRuntime />}
+        
+        {activeTab === 'compiler' && <SkillCompiler />}
+        
+        {activeTab === 'library' && <SkillLibrary />}
+        
+        {activeTab === 'matrix' && (
+          <div className="ad-panel-container">
+            <h2 className="ad-panel-heading">Router Quality Matrix</h2>
+            <div className="ad-heatmap">
+              {matrixData.map((cell, i) => {
+                const score = (
+                  ((cell.avg_user_rating || 3.0) / 5.0) * 0.4 +
+                  (cell.success_rate || 1.0) * 0.3 +
+                  (1.0 / Math.max(cell.avg_latency_ms || 100, 10)) * 0.1 +
+                  (1.0 / Math.max(cell.avg_cost_usd || 0.001, 0.0001)) * 0.2
+                );
+
+                return (
+                  <div key={i} className="ad-heatmap-cell">
+                    <div className="ad-cell-header">{cell.capability} (Level {cell.complexity})</div>
+                    <div><strong>{cell.provider}</strong> / {cell.model}</div>
+                    <div className="ad-cell-score" style={{ color: score > 0.6 ? 'var(--color-success, #34d399)' : 'inherit' }}>
+                      {score.toFixed(2)}
+                    </div>
+                    <div className="ad-cell-details">
+                      Samples: {cell.sample_count}<br/>
+                      Avg Rating: {cell.avg_user_rating ? cell.avg_user_rating.toFixed(1) : '--'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {matrixData.length === 0 && (
+              <p className="ad-empty-hint">No matrix data yet. Run some queries and aggregate!</p>
+            )}
+            <button
+              className="sc-btn sc-btn-primary ad-aggregate-btn"
+              onClick={async () => {
+                await invoke('aggregate_router_quality');
+                fetchMatrix();
+              }}
+            >
+              Run Nightly Aggregation Now
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'saved' && (
+          <div className="ad-panel-container">
+            <h2 className="ad-panel-heading">Saved Agents</h2>
+            <p className="ad-empty-hint">
+              Saved Agents management is available via the unified sidebar (placeholder for dashboard integration).
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+

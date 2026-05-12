@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM task_fingerprints WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "adc30a9c0b5c16b2e39181ee61d2789ff62ab6219474537c66f3bc7aacc2f714"
+}

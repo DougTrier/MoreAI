@@ -1,0 +1,440 @@
+/* DigitalTwinPanel.css — Phase 35 Industrial Digital Twin Mirror */
+
+.dt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.dt-header {
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.dt-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+  margin: 0 0 5px;
+}
+
+.dt-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Active banner */
+
+.dt-active-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 24px;
+  background: rgba(6,182,212,0.08);
+  border-bottom: 1px solid rgba(6,182,212,0.2);
+  font-size: 13px;
+  color: var(--color-text, #e0e0f0);
+  flex-shrink: 0;
+}
+
+.dt-active-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #06b6d4;
+  flex-shrink: 0;
+  animation: dt-pulse 2s infinite;
+}
+
+@keyframes dt-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.dt-active-cycle, .dt-active-safety {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dt-active-cycle { background: rgba(6,182,212,0.15); color: #06b6d4; }
+.dt-active-safety { background: rgba(239,68,68,0.15); color: #ef4444; }
+
+.dt-deactivate-link {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--color-text-secondary, #888);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* Tabs */
+
+.dt-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 10px 24px 0;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.dt-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #888);
+  font-size: 13px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.dt-tab.active {
+  color: var(--color-text, #e0e0f0);
+  border-bottom-color: #06b6d4;
+}
+
+.dt-count {
+  background: rgba(6,182,212,0.2);
+  color: #06b6d4;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 8px;
+}
+
+/* Body */
+
+.dt-body {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.dt-assets-panel {
+  padding: 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Connection sync bar */
+
+.dt-connections-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dt-connection-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 20px;
+  padding: 4px 6px 4px 12px;
+}
+
+.dt-connection-name { font-size: 12px; color: var(--color-text, #e0e0f0); }
+
+.dt-sync-btn {
+  padding: 3px 10px;
+  border-radius: 12px;
+  border: none;
+  background: rgba(6,182,212,0.15);
+  color: #06b6d4;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.dt-sync-btn:hover:not(:disabled) { background: rgba(6,182,212,0.3); }
+.dt-sync-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.dt-sync-error { font-size: 12px; color: #ef4444; }
+
+/* Empty state */
+
+.dt-empty {
+  text-align: center;
+  padding: 40px 0;
+  color: var(--color-text-secondary, #888);
+  font-size: 13px;
+}
+
+/* Asset list */
+
+.dt-assets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Asset card */
+
+.dt-asset-card {
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--color-surface, #1e1e2e);
+  transition: border-color 0.15s;
+}
+
+.dt-asset-card.dt-asset-active {
+  border-color: #06b6d4;
+  background: rgba(6,182,212,0.04);
+}
+
+.dt-asset-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.dt-asset-type-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dt-asset-names { flex: 1; }
+
+.dt-asset-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+}
+
+.dt-asset-type {
+  font-size: 11px;
+  color: var(--color-text-secondary, #888);
+}
+
+.dt-active-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #06b6d4;
+  border: 1px solid #06b6d4;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.dt-asset-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.dt-btn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border, #2a2a3a);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.dt-btn-activate {
+  background: rgba(6,182,212,0.12);
+  color: #06b6d4;
+  border-color: rgba(6,182,212,0.3);
+}
+
+.dt-btn-activate:hover { background: rgba(6,182,212,0.25); }
+
+.dt-btn-deactivate {
+  background: transparent;
+  color: var(--color-text-secondary, #888);
+}
+
+.dt-btn-deactivate:hover { background: rgba(255,255,255,0.06); }
+
+.dt-btn-delete {
+  background: transparent;
+  color: var(--color-text-secondary, #666);
+  border-color: transparent;
+  padding: 5px 8px;
+}
+
+.dt-btn-delete:hover { color: #ef4444; }
+
+/* Constraint grid */
+
+.dt-constraint-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+
+.dt-constraint-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 11px;
+}
+
+.dt-constraint-tag.dt-constraint-highlight {
+  background: rgba(239,68,68,0.08);
+  border-color: rgba(239,68,68,0.25);
+}
+
+.dt-constraint-label {
+  color: var(--color-text-secondary, #888);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.dt-constraint-value { color: var(--color-text, #e0e0f0); }
+
+/* Capabilities */
+
+.dt-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 14px 10px;
+}
+
+.dt-cap-chip {
+  font-size: 11px;
+  background: rgba(99,102,241,0.1);
+  color: #818cf8;
+  border-radius: 10px;
+  padding: 2px 8px;
+  border: 1px solid rgba(99,102,241,0.2);
+}
+
+/* Asset footer */
+
+.dt-asset-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 14px 10px;
+  font-size: 11px;
+  color: var(--color-text-secondary, #555);
+  font-family: monospace;
+}
+
+/* Forms */
+
+.dt-add-form {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 640px;
+}
+
+.dt-form-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+}
+
+.dt-form-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.dt-form-error {
+  background: rgba(239,68,68,0.1);
+  border: 1px solid rgba(239,68,68,0.3);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.dt-test-result {
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.dt-test-result.ok { background: rgba(34,197,94,0.1); color: #22c55e; border: 1px solid rgba(34,197,94,0.3); }
+.dt-test-result.fail { background: rgba(239,68,68,0.1); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
+
+.dt-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.dt-form-full { grid-column: 1 / -1; }
+
+.dt-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+}
+
+.dt-form-grid input,
+.dt-form-grid select {
+  background: var(--color-surface-2, #16162a);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--color-text, #e0e0f0);
+  font-size: 13px;
+}
+
+.dt-form-grid input:focus, .dt-form-grid select:focus {
+  outline: none;
+  border-color: #06b6d4;
+}
+
+.dt-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.dt-btn-save, .dt-btn-test {
+  padding: 8px 20px;
+  border-radius: 6px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.dt-btn-save {
+  background: #06b6d4;
+  color: #fff;
+}
+
+.dt-btn-save:hover:not(:disabled) { background: #0891b2; }
+.dt-btn-save:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.dt-btn-test {
+  background: rgba(99,102,241,0.15);
+  color: #818cf8;
+  border: 1px solid rgba(99,102,241,0.3);
+}
+
+.dt-btn-test:hover:not(:disabled) { background: rgba(99,102,241,0.3); }
+.dt-btn-test:disabled { opacity: 0.4; cursor: not-allowed; }

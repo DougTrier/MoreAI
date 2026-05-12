@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workflow_templates (id, name, description, schema_version, tags_json, steps_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "a97502e79df4eb34f6c150f480d80faf7937b5638a7c005a64c83ecaa38768fb"
+}

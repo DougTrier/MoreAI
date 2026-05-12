@@ -1,0 +1,59 @@
+{
+  "id": "scenario",
+  "display_name": "Scenario.gg",
+  "homepage": "https://scenario.com",
+  "docs_url": "https://docs.scenario.com",
+  "signup_url": "https://app.scenario.com/auth/signup",
+  "key_format": "Bearer token",
+  "auth_header": "Authorization",
+  "auth_scheme": "Bearer",
+  "endpoint_base": "https://api.cloud.scenario.com/v1",
+  "auth_probe_path": "/me",
+  "free_tier": "Limited trial via the workspace UI; API access is paid",
+  "billing_url": "https://app.scenario.com/account/billing",
+  "pricing_summary": "$39/mo Creator for 1500 generations (about $0.026 per generation)",
+  "capabilities": ["sprite-gen", "texture-gen", "image-gen"],
+  "wizard_steps": [
+    {
+      "title": "Sign up for Scenario",
+      "body": "Create a workspace at https://scenario.com. Pick the Creator plan or higher to enable API access."
+    },
+    {
+      "title": "Generate an API token",
+      "body": "Workspace Settings → API Keys → Generate. Copy the bearer token; it is shown once."
+    },
+    {
+      "title": "Paste the token",
+      "body": "Paste below. We will probe GET /me to verify auth — no generation credits are consumed."
+    }
+  ],
+  "models": [
+    {
+      "id": "scenario-sd-xl-1.0",
+      "display_name": "Scenario SDXL Base",
+      "capabilities": ["image-gen", "sprite-gen", "texture-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.026", "output": null, "unit": "image" },
+      "quality_strengths": "Specialised for game art / sprite sheets / 2D textures",
+      "speed_tier": "balanced"
+    },
+    {
+      "id": "scenario-flux-1-pro",
+      "display_name": "Scenario Flux 1 Pro",
+      "capabilities": ["image-gen", "sprite-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.030", "output": null, "unit": "image" },
+      "quality_strengths": "High prompt fidelity for stylised game characters",
+      "speed_tier": "quality"
+    },
+    {
+      "id": "scenario-pixel",
+      "display_name": "Scenario Pixel Art",
+      "capabilities": ["sprite-gen", "image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.026", "output": null, "unit": "image" },
+      "quality_strengths": "Native low-resolution pixel-art generation, no scaling artefacts",
+      "speed_tier": "fast"
+    }
+  ]
+}

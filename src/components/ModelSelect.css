@@ -1,0 +1,230 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+/* Shared model-selection custom dropdown with capability badges. */
+
+.msel-root {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+}
+.msel-root.msel-disabled { opacity: 0.45; pointer-events: none; }
+
+/* ── Trigger button ────────────────────────────────────────────────────── */
+.ms-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 7px 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease;
+  min-width: 0;
+}
+.ms-trigger:hover,
+.ms-open .ms-trigger { border-color: var(--color-accent); }
+
+.ms-trigger-content {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.ms-trigger-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-trigger-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ms-arrow {
+  font-size: 9px;
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+}
+
+/* ── Dropdown panel ────────────────────────────────────────────────────── */
+.ms-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 280px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-active);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.45);
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: ms-slide 0.12s ease;
+}
+@keyframes ms-slide {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Search bar */
+.ms-search-row {
+  padding: 8px 10px 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+.ms-search {
+  width: 100%;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+}
+.ms-search::placeholder { color: var(--color-text-dim); }
+.ms-search:focus { border-color: var(--color-accent); }
+
+/* Filter pills */
+.ms-pills {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+.ms-pill {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+.ms-pill:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.ms-pill-active {
+  background: rgba(var(--color-accent-rgb), 0.15);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* Options list */
+.ms-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ms-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--color-text-dim);
+  text-align: center;
+}
+
+.ms-option {
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background 0.1s ease;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.ms-option:last-child { border-bottom: none; }
+.ms-option:hover { background: rgba(255,255,255,0.05); }
+.ms-selected { background: rgba(var(--color-accent-rgb), 0.10); }
+.ms-option-none {
+  font-style: italic;
+  color: var(--color-text-dim);
+  font-size: 12px;
+}
+
+.ms-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ms-opt-name {
+  font-size: 13px;
+  color: var(--color-text-primary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-opt-badges {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.ms-opt-sub {
+  font-size: 10px;
+  color: var(--color-text-dim);
+  margin-top: 2px;
+  padding-left: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Shared badge styles ───────────────────────────────────────────────── */
+.ms-src-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ms-src-local { background: #22c55e; }
+.ms-src-cloud { background: #818cf8; }
+
+.ms-kind-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 8px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+.ms-kind-chat       { background: rgba(34,197,94,0.15);  color: #22c55e; border: 1px solid rgba(34,197,94,0.3); }
+.ms-kind-reasoning  { background: rgba(139,92,246,0.15); color: #a78bfa; border: 1px solid rgba(139,92,246,0.3); }
+.ms-kind-embedding  { background: rgba(251,191,36,0.15); color: #fbbf24; border: 1px solid rgba(251,191,36,0.3); }
+.ms-kind-image_gen  { background: rgba(236,72,153,0.15); color: #f472b6; border: 1px solid rgba(236,72,153,0.3); }
+.ms-kind-audio      { background: rgba(251,146,60,0.15); color: #fb923c; border: 1px solid rgba(251,146,60,0.3); }
+.ms-kind-moderation { background: rgba(100,116,139,0.15);color: #94a3b8; border: 1px solid rgba(100,116,139,0.3); }
+.ms-kind-unknown    { background: rgba(100,116,139,0.10);color: #64748b; border: 1px solid rgba(100,116,139,0.2); }
+
+.ms-cap {
+  font-size: 11px;
+  opacity: 0.75;
+  cursor: default;
+}
+.ms-ctx {
+  font-size: 10px;
+  color: var(--color-text-dim);
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.ms-cost {
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 1px 4px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+

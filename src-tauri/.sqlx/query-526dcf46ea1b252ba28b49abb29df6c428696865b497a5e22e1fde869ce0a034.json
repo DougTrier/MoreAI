@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT logic_id, domain, name, version, status, canonical_ir, approved_at, approved_by, created_at\n         FROM logic_registry WHERE logic_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "logic_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "domain",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "version",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "canonical_ir",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "approved_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "approved_by",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "526dcf46ea1b252ba28b49abb29df6c428696865b497a5e22e1fde869ce0a034"
+}

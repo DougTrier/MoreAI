@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE execution_metrics \n         SET retry_count = retry_count + 1, start_ts = ?, end_ts = NULL, latency_ms = NULL, status = 'running', output_bytes = 0 \n         WHERE session_id = ? AND model_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ee6d6776272ff1153f18419785fe7fab65554bd83ad4f6cb49b2dc96af0c2d6b"
+}

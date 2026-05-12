@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, cache_type, key_hash, value, model_id, hit_count, created_at, expires_at\n           FROM semantic_cache\n           WHERE cache_type = ? AND key_hash = ?\n             AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "cache_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "key_hash",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "value",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "hit_count",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6d97ad6ff7334b06bcfb1f429a4b6d81d2b25da0873f2a5f57d64f9c7cb936d4"
+}

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, from_node_id, to_node_id, relation_type, weight,\n                      properties, source_session_id, created_at\n               FROM kg_edges WHERE from_node_id = ? AND relation_type = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "from_node_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "to_node_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "relation_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "weight",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "properties",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_session_id",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "760c200bff57330523fcd9eeefb97ee61a6d4ba6ff57e8087d6a59b356e2920e"
+}

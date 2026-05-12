@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT input_json FROM logic_test_cases WHERE logic_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "input_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c1bbd4559c17d1ceabf3db944d21a49fc486891e649bbe1fbe0fc8e42745bd77"
+}

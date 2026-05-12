@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM kg_nodes WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ef27882bc1613a69f9534c8e5ea9d6dcdb2039fb0e6fd3a4f2800b404e4fe76a"
+}

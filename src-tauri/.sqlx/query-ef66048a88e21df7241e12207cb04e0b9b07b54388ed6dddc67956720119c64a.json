@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE campaigns SET status = 'success', completed_at = ? WHERE campaign_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ef66048a88e21df7241e12207cb04e0b9b07b54388ed6dddc67956720119c64a"
+}

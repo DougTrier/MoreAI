@@ -1,0 +1,57 @@
+{
+  "id": "meshy",
+  "display_name": "Meshy",
+  "homepage": "https://www.meshy.ai",
+  "pricing_page": "https://www.meshy.ai/pricing",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_token",
+  "free_tier": "200 credits/month — enough for ~20 generations.",
+  "capabilities": ["text-to-3d", "image-to-3d"],
+  "quality_strengths": "Game-asset-grade meshes with PBR textures, retopology, and rigging-friendly topology.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Create a Meshy account",
+      "url": "https://www.meshy.ai/auth/signin",
+      "note": "Free tier gives 200 credits/month — no credit card required."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API key",
+      "url": "https://www.meshy.ai/api",
+      "note": "Click 'Create new API key', name it 'More AI'."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste key into More AI",
+      "field_label": "Meshy API Key",
+      "field_placeholder": "msy_...",
+      "model_id": "meshy_global"
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key",
+      "deep": false,
+      "note": "Meshy has no free per-model probe; deep scan would burn credits."
+    },
+    {
+      "kind": "done"
+    }
+  ],
+  "models": [
+    {
+      "id": "meshy-4",
+      "display_name": "Meshy-4",
+      "capability": "text-to-3d",
+      "quality_strengths": "Best in class for stylised game-asset meshes from text prompts.",
+      "pricing": { "input": "0.10", "output": null, "unit": "generation" }
+    },
+    {
+      "id": "meshy-4",
+      "display_name": "Meshy-4",
+      "capability": "image-to-3d",
+      "quality_strengths": "Strong image-to-mesh with auto-retopology and PBR maps.",
+      "pricing": { "input": "0.10", "output": null, "unit": "generation" }
+    }
+  ]
+}

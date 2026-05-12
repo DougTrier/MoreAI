@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE threed_jobs SET status = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8bf2d8f5a51da1845054bc750fddc35575cbeb95bed74fbc1443cc87f88e0c2e"
+}

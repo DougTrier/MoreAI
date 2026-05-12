@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workflow_lessons SET user_annotation = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a2c7e83b0eb5461afa0064c39d500e476a648b7124a60edeb82bca3bde1c2680"
+}

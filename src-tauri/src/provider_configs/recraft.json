@@ -1,0 +1,59 @@
+{
+  "id": "recraft",
+  "display_name": "Recraft",
+  "homepage": "https://recraft.ai",
+  "docs_url": "https://www.recraft.ai/docs",
+  "signup_url": "https://www.recraft.ai/login",
+  "key_format": "Bearer token",
+  "auth_header": "Authorization",
+  "auth_scheme": "Bearer",
+  "endpoint_base": "https://external.api.recraft.ai/v1",
+  "auth_probe_path": "/users/me",
+  "free_tier": "50 free credits on signup; API requires a paid plan for sustained use",
+  "billing_url": "https://www.recraft.ai/account",
+  "pricing_summary": "Roughly $0.04 per raster image and $0.08 per vector image",
+  "capabilities": ["image-gen", "image-edit"],
+  "wizard_steps": [
+    {
+      "title": "Create a Recraft account",
+      "body": "Sign up at https://recraft.ai. The API key is on a paid plan (Pro or above)."
+    },
+    {
+      "title": "Generate an API token",
+      "body": "Account Settings → API → New Token. The bearer token is shown once."
+    },
+    {
+      "title": "Paste the token",
+      "body": "Paste below. We will probe GET /users/me to verify access — no image credits are consumed."
+    }
+  ],
+  "models": [
+    {
+      "id": "recraftv3",
+      "display_name": "Recraft V3 (raster)",
+      "capabilities": ["image-gen", "image-edit"],
+      "context_window": null,
+      "pricing": { "input": "0.04", "output": null, "unit": "image" },
+      "quality_strengths": "Best for vector + brand-consistent illustrations (raster output)",
+      "speed_tier": "balanced"
+    },
+    {
+      "id": "recraftv3-svg",
+      "display_name": "Recraft V3 SVG (vector)",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.08", "output": null, "unit": "image" },
+      "quality_strengths": "Native SVG output — clean vectors for UI / brand systems",
+      "speed_tier": "balanced"
+    },
+    {
+      "id": "recraft20b",
+      "display_name": "Recraft 20B",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.04", "output": null, "unit": "image" },
+      "quality_strengths": "Higher-fidelity successor to V2; balanced quality and price",
+      "speed_tier": "quality"
+    }
+  ]
+}

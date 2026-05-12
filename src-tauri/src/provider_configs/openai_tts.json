@@ -1,0 +1,75 @@
+{
+  "id": "openai_tts",
+  "display_name": "OpenAI Speech",
+  "homepage": "https://platform.openai.com",
+  "pricing_page": "https://openai.com/api/pricing/",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_token",
+  "free_tier": "No — pay-as-you-go from $5 minimum (shares OpenAI chat balance)",
+  "capabilities": ["tts", "stt"],
+  "quality_strengths": "Cheapest TTS, lowest latency, decent quality. Whisper is the industry-standard speech-to-text.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Reuses your existing OpenAI key",
+      "url": "https://platform.openai.com/api-keys",
+      "note": "If you already configured OpenAI for chat, TTS and Whisper are unlocked automatically — skip ahead to verify."
+    },
+    {
+      "kind": "external_link",
+      "title": "Create OpenAI account (skip if you already did)",
+      "url": "https://platform.openai.com/signup",
+      "note": "Same account as chat; ChatGPT Plus is separate billing."
+    },
+    {
+      "kind": "external_link",
+      "title": "Add credit balance",
+      "url": "https://platform.openai.com/account/billing",
+      "note": "Minimum $5 deposit. Shared between chat, TTS, and Whisper."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API key",
+      "url": "https://platform.openai.com/api-keys",
+      "note": "If you already have one in the chat panel, the same key works here."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste key into More AI",
+      "field_label": "OpenAI API Key (sk-…)",
+      "field_placeholder": "sk-...",
+      "model_id": "openai_global",
+      "note": "Stored once — same key powers chat, TTS, and Whisper."
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + scan models",
+      "deep": false,
+      "note": "Lists models accessible to this key. Free."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "tts-1",
+      "display_name": "TTS-1",
+      "capability": "tts",
+      "quality_strengths": "Cheapest TTS, lowest latency.",
+      "pricing": { "input": "0.015", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "tts-1-hd",
+      "display_name": "TTS-1 HD",
+      "capability": "tts",
+      "quality_strengths": "Studio-grade quality, slightly slower.",
+      "pricing": { "input": "0.030", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "whisper-1",
+      "display_name": "Whisper",
+      "capability": "stt",
+      "quality_strengths": "Industry-standard speech-to-text; strong on accents.",
+      "pricing": { "input": "0.006", "output": null, "unit": "minute" }
+    }
+  ]
+}

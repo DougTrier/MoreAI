@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO agent_contracts (id, agent_id, role_description, input_schema_json, output_schema_json, allowed_tools_json, validation_rules_json, failure_behavior, max_retries, created_at)\n               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 3, ?)\n               ON CONFLICT(id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "b00561d0704cc1a1466187571c5c981b40c97cc48997725dd37d5b263ba69827"
+}

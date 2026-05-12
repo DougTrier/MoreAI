@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO folder_watchers (id, name, inbox_path, output_path, pipeline_id, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "6fbf53a3589f686536d2c29e519aad332a92e2046950ae6ea5b0779325693ff6"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT call_hash, tool_name FROM tool_call_hashes WHERE session_id = ? ORDER BY called_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "call_hash",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "tool_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "62fd0d5d7c07bc3196957cb43dddc2c3ce1f8904bec4cd94b9e50ba47a4b4ed7"
+}

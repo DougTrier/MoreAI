@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_consensus (id, session_id, result_json, synthesis_model_id, created_at) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c0db79bb84d40e5a9dad9c7ca4f51f354faa0681bf270421dc0a716e58b6e657"
+}

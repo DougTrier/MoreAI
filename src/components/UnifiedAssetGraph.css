@@ -1,0 +1,197 @@
+.uag-workspace {
+  padding: 2rem;
+  color: #e8eaf0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.uag-header h2 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.uag-header p {
+  color: #8b90a8;
+  margin: 0 0 2rem 0;
+}
+
+.uag-layout {
+  display: flex;
+  gap: 2rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.uag-sidebar {
+  width: 300px;
+  background: #111318;
+  border: 1px solid #3d4263;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.uag-sidebar h3 {
+  margin: 0;
+  padding: 1rem;
+  border-bottom: 1px solid #3d4263;
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8b90a8;
+}
+
+.uag-create-box {
+  padding: 1rem;
+  border-bottom: 1px solid #3d4263;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.uag-input {
+  background: #1a1d26;
+  border: 1px solid #3d4263;
+  color: #e8eaf0;
+  padding: 8px;
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
+.uag-btn {
+  background: #6366f1;
+  color: white;
+  border: none;
+  padding: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: background 0.2s;
+}
+
+.uag-btn:hover {
+  background: #4f46e5;
+}
+
+.uag-list {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.uag-list-item {
+  padding: 1rem;
+  border-bottom: 1px solid #2a2e40;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.uag-list-item:hover {
+  background: #1a1d26;
+}
+
+.uag-list-item.active {
+  background: #2a2e40;
+  border-left: 3px solid #6366f1;
+}
+
+.uag-item-name {
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.uag-item-meta {
+  font-size: 0.8rem;
+  color: #8b90a8;
+  text-transform: uppercase;
+}
+
+.uag-empty {
+  padding: 1rem;
+  color: #8b90a8;
+  font-style: italic;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.uag-main {
+  flex: 1;
+  background: #111318;
+  border: 1px solid #3d4263;
+  border-radius: 8px;
+  padding: 2rem;
+  overflow-y: auto;
+}
+
+.uag-empty-state {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8b90a8;
+  font-size: 1.1rem;
+}
+
+.uag-entity-view h3 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.8rem;
+}
+
+.uag-badge {
+  display: inline-block;
+  background: #2a2e40;
+  color: #e8eaf0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  margin-bottom: 1rem;
+}
+
+.uag-meta-text {
+  color: #8b90a8;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  margin: 0 0 2rem 0;
+}
+
+.uag-assets-grid h4 {
+  margin: 0 0 1rem 0;
+  font-size: 1.1rem;
+  border-bottom: 1px solid #3d4263;
+  padding-bottom: 0.5rem;
+}
+
+.uag-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 1rem;
+}
+
+.uag-card {
+  background: #1a1d26;
+  border: 1px solid #3d4263;
+  padding: 1rem;
+  border-radius: 6px;
+}
+
+.uag-card-type {
+  font-size: 0.75rem;
+  color: #6366f1;
+  text-transform: uppercase;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.uag-card-name {
+  font-weight: 500;
+  margin-bottom: 0.5rem;
+}
+
+.uag-card-date {
+  font-size: 0.8rem;
+  color: #8b90a8;
+}

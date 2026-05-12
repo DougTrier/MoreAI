@@ -1,0 +1,104 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.agent-dashboard {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(--color-bg-primary, #0a0b0f);
+  color: var(--color-text-primary, #e8eaf0);
+  font-family: var(--font-sans, 'Inter', system-ui, sans-serif);
+}
+
+.ad-tabs {
+  display: flex;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+  background-color: var(--color-bg-surface, #111318);
+  border-bottom: 1px solid var(--color-border, #252936);
+  overflow-x: auto;
+}
+
+.ad-tab {
+  background: transparent;
+  border: none;
+  color: var(--color-text-secondary, #8b90a8);
+  font-weight: 500;
+  font-size: 0.95rem;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.ad-tab:hover {
+  background-color: var(--color-bg-elevated, #1a1d26);
+  color: var(--color-text-primary, #e8eaf0);
+}
+
+.ad-tab.active {
+  background-color: var(--color-accent-glow, rgba(91, 110, 245, 0.2));
+  color: var(--color-accent, #5b6ef5);
+}
+
+.ad-content {
+  flex: 1;
+  overflow: hidden;
+}
+
+.ad-panel-container {
+  padding: 1.5rem;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.ad-heatmap {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1rem;
+}
+
+.ad-heatmap-cell {
+  background-color: var(--color-bg-surface, #111318);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 6px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ad-cell-header {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary, #8b90a8);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+}
+
+.ad-cell-score {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.ad-cell-details {
+  font-size: 0.8rem;
+  color: var(--color-text-secondary, #8b90a8);
+}
+
+.ad-panel-heading {
+  margin-bottom: 1rem;
+}
+
+.ad-empty-hint {
+  color: var(--color-text-secondary);
+}
+
+.ad-aggregate-btn {
+  margin-top: 1.5rem;
+}
+
+.ad-cell-score--success {
+  color: var(--color-success, #34d399);
+}
+

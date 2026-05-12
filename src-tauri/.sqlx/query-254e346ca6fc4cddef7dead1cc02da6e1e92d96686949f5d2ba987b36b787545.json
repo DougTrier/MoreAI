@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO content_pipelines (id, prompt, steps_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "254e346ca6fc4cddef7dead1cc02da6e1e92d96686949f5d2ba987b36b787545"
+}

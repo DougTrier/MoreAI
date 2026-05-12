@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, prompt, selected_models, context_files, status,\n                created_at, governance_hash, governance_files, boundary_decision\n         FROM sessions\n         ORDER BY created_at DESC\n         LIMIT ? OFFSET ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "prompt",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "selected_models",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "context_files",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "governance_hash",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "governance_files",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "boundary_decision",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5ab2e248c399161f98ab8748233e755c4ddd6c9d9b60d3063077e20bb476684f"
+}

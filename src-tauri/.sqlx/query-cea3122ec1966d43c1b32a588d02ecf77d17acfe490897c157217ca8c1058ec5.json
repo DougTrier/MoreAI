@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO risk_assessment_history\n           (id, workflow_id, overall_risk_score, risk_level, factors_json, recommended_action,\n            estimated_cost_usd, estimated_duration_secs, assessed_at)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "cea3122ec1966d43c1b32a588d02ecf77d17acfe490897c157217ca8c1058ec5"
+}

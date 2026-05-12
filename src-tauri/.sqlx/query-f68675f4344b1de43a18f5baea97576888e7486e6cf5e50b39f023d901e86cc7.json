@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE consensus_sessions SET status = 'completed', completed_at = ?, consensus_score = ?, verdict = 'Sufficient' WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f68675f4344b1de43a18f5baea97576888e7486e6cf5e50b39f023d901e86cc7"
+}

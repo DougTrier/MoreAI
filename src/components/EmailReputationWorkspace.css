@@ -1,0 +1,411 @@
+/* EmailReputationWorkspace.css */
+
+/* ── Info button ── */
+.dmarc-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-color);
+  background: transparent;
+  color: var(--accent-color);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-style: italic;
+  font-family: Georgia, serif;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+  line-height: 1;
+  padding: 0;
+}
+.dmarc-info-btn:hover {
+  background: var(--accent-color);
+  color: #fff;
+}
+
+/* ── Info / guide panel ── */
+.dmarc-info-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 1.75rem 2rem;
+  margin-bottom: 1.5rem;
+  animation: dmarc-slide-down 0.18s ease;
+  overflow-y: auto;
+  max-height: 75vh;
+}
+
+@keyframes dmarc-slide-down {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0);    }
+}
+
+.dmarc-info-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.dmarc-info-panel-header h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.dmarc-info-section {
+  margin-bottom: 1.75rem;
+}
+
+.dmarc-info-section h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0 0 0.75rem 0;
+  color: var(--accent-color);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dmarc-info-section p {
+  color: var(--text-secondary);
+  line-height: 1.7;
+  margin: 0 0 0.6rem 0;
+  font-size: 0.9rem;
+}
+
+.dmarc-info-concepts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0.75rem;
+}
+
+.dmarc-info-concept {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.dmarc-info-concept-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 0.3rem;
+  font-size: 0.9rem;
+}
+
+.dmarc-info-steps {
+  padding-left: 1.5rem;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.dmarc-info-steps li {
+  margin-bottom: 1rem;
+}
+
+.dmarc-info-steps li strong {
+  color: var(--text-primary);
+}
+
+.dmarc-info-steps kbd {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.8rem;
+  font-family: monospace;
+  color: var(--text-primary);
+}
+
+.dmarc-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  padding: 1rem 2rem;
+  overflow-y: auto;
+}
+
+.dmarc-header {
+  margin-bottom: 1.5rem;
+}
+
+.dmarc-header h1 {
+  font-size: 1.8rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem 0;
+  color: var(--text-primary);
+}
+
+.dmarc-header p {
+  color: var(--text-secondary);
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.dmarc-layout {
+  display: flex;
+  flex: 1;
+  gap: 1.5rem;
+  min-height: 0;
+}
+
+/* Sidebar */
+.dmarc-sidebar {
+  width: 260px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dmarc-sidebar-header {
+  padding: 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.dmarc-sidebar-header h3 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1rem;
+}
+
+.dmarc-domain-input {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.dmarc-domain-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dmarc-domain-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+.dmarc-domain-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  margin-bottom: 0.25rem;
+}
+
+.dmarc-domain-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.dmarc-domain-item.active {
+  background-color: var(--bg-active, rgba(59, 130, 246, 0.1));
+  border-left: 3px solid var(--accent-color, #3b82f6);
+}
+
+.dmarc-domain-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.dmarc-domain-actions button {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.dmarc-domain-item:hover .dmarc-domain-actions button {
+  opacity: 1;
+}
+
+.dmarc-domain-actions button:hover {
+  color: var(--error-color, #ef4444);
+}
+
+/* Main Content */
+.dmarc-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dmarc-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.5rem;
+  overflow-x: auto;
+}
+
+.dmarc-tab {
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dmarc-tab:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-hover);
+}
+
+.dmarc-tab.active {
+  color: var(--accent-color);
+  background-color: var(--bg-active, rgba(59, 130, 246, 0.1));
+}
+
+.dmarc-content {
+  flex: 1;
+  overflow-y: auto;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+/* Overview Cards */
+.dmarc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.dmarc-card {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.dmarc-card-title {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 0.5rem;
+}
+
+.dmarc-card-value {
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+.dmarc-card-sub {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-top: 0.25rem;
+}
+
+.dmarc-score-green { color: #10b981; }
+.dmarc-score-yellow { color: #f59e0b; }
+.dmarc-score-red { color: #ef4444; }
+
+/* Panels */
+.dmarc-panel {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.dmarc-panel h3 {
+  margin: 0 0 1rem 0;
+  font-size: 1.1rem;
+}
+
+.dmarc-upload-zone {
+  border: 2px dashed var(--border-color);
+  border-radius: 8px;
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.dmarc-upload-zone:hover {
+  border-color: var(--accent-color);
+  background-color: var(--bg-hover);
+}
+
+.dmarc-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dmarc-table th,
+.dmarc-table td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.dmarc-table th {
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.dmarc-table tr:hover td {
+  background-color: var(--bg-hover);
+}
+
+.dmarc-badge {
+  display: inline-block;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background-color: var(--bg-hover);
+}
+
+.dmarc-badge.success { background-color: rgba(16, 185, 129, 0.1); color: #10b981; }
+.dmarc-badge.warning { background-color: rgba(245, 158, 11, 0.1); color: #f59e0b; }
+.dmarc-badge.error { background-color: rgba(239, 68, 68, 0.1); color: #ef4444; }
+
+.dmarc-dns-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  margin-bottom: 0.75rem;
+}
+
+.dmarc-dns-code {
+  font-family: monospace;
+  background-color: var(--bg-secondary);
+  padding: 0.5rem;
+  border-radius: 4px;
+  word-break: break-all;
+  flex: 1;
+  margin: 0 1rem;
+}

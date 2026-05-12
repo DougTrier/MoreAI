@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT task_type, optimal_branch_count, preferred_model_ids_json,\n                  preferred_routing_mode, retry_threshold, compression_ratio_target,\n                  avg_confidence_at_these_params, data_point_count, last_updated_at\n           FROM learned_execution_params ORDER BY data_point_count DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "optimal_branch_count",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "preferred_model_ids_json",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_routing_mode",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "retry_threshold",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "compression_ratio_target",
+        "ordinal": 5,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_confidence_at_these_params",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "data_point_count",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_updated_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "75a0650565f9ad50de803d763d47539419f8f64d3e9a1fd6f73472fee22199ea"
+}

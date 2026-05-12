@@ -1,0 +1,62 @@
+{
+  "id": "elevenlabs",
+  "display_name": "ElevenLabs",
+  "homepage": "https://elevenlabs.io",
+  "pricing_page": "https://elevenlabs.io/pricing",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "api_key_header",
+  "free_tier": "10,000 chars/month free; Starter $5/mo (30k); Creator $22/mo (100k)",
+  "capabilities": ["tts", "voice-clone"],
+  "quality_strengths": "Best emotional voice cloning, English-strong. Industry-leading naturalness for narration and audiobooks.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Sign up at ElevenLabs",
+      "url": "https://elevenlabs.io/sign-up",
+      "note": "Free tier requires no credit card. 10k chars/mo sufficient for first tests."
+    },
+    {
+      "kind": "external_link",
+      "title": "Open Profile → API Keys",
+      "url": "https://elevenlabs.io/app/settings/api-keys",
+      "note": "Click 'Create API Key' and copy the value immediately."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste key into More AI",
+      "field_label": "ElevenLabs API Key",
+      "field_placeholder": "Paste xi-key here",
+      "model_id": "elevenlabs_global"
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + scan voices",
+      "deep": false,
+      "note": "Lists your accessible voice catalogue. No charge — listing voices is free."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "eleven_multilingual_v2",
+      "display_name": "Multilingual v2",
+      "capability": "tts",
+      "quality_strengths": "Best emotional voice cloning, English-strong.",
+      "pricing": { "input": "0.30", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "eleven_turbo_v2_5",
+      "display_name": "Turbo v2.5",
+      "capability": "tts",
+      "quality_strengths": "Low-latency English voice generation; ~50% cheaper than Multilingual.",
+      "pricing": { "input": "0.15", "output": null, "unit": "1k_chars" }
+    },
+    {
+      "id": "eleven_voice_clone",
+      "display_name": "Instant Voice Clone",
+      "capability": "voice-clone",
+      "quality_strengths": "1-minute reference audio → personal voice clone (Creator tier).",
+      "pricing": { "input": "0.30", "output": null, "unit": "1k_chars" }
+    }
+  ]
+}

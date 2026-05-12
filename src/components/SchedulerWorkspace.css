@@ -1,0 +1,285 @@
+/* SchedulerWorkspace.css — Phase 25 */
+
+.scheduler {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #0f1117;
+  color: #e2e8f0;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+}
+
+/* ── Header ── */
+.scheduler__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+.scheduler__header h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  margin: 0;
+}
+.scheduler__icon { width: 28px; height: 28px; color: #34d399; }
+
+/* ── Tabs ── */
+.scheduler__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 20px 0;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+.scheduler__tab {
+  padding: 6px 16px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s, border-color 0.15s;
+}
+.scheduler__tab:hover { color: #e2e8f0; }
+.scheduler__tab--active { color: #34d399; border-bottom-color: #34d399; }
+
+/* ── Body ── */
+.scheduler__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+/* ── Calendar Grid ── */
+.cal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.cal-header h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  margin: 0;
+  flex: 1;
+  text-align: center;
+}
+.cal-nav-btn {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #94a3b8;
+  width: 28px; height: 28px;
+  cursor: pointer;
+  font-size: 1rem;
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.15s;
+}
+.cal-nav-btn:hover { background: #293548; color: #e2e8f0; }
+
+.cal-dow-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.cal-dow {
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #475569;
+  padding: 4px 0;
+  text-transform: uppercase;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.cal-cell {
+  min-height: 76px;
+  background: #161b27;
+  border: 1px solid #1e293b;
+  border-radius: 4px;
+  padding: 4px 6px;
+  position: relative;
+  transition: border-color 0.12s;
+}
+.cal-cell--today { border-color: #34d399; }
+.cal-cell--other-month { opacity: 0.35; }
+.cal-cell__day {
+  font-size: 0.75rem;
+  color: #64748b;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+.cal-cell--today .cal-cell__day { color: #34d399; font-weight: 700; }
+
+.cal-event {
+  display: block;
+  font-size: 0.68rem;
+  padding: 2px 5px;
+  border-radius: 3px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cal-event--scheduled { background: #14532d33; color: #4ade80; border: 1px solid #14532d; }
+.cal-event--ran-ok    { background: #1e3a5f33; color: #7dd3fc; border: 1px solid #1e3a5f; }
+.cal-event--ran-fail  { background: #450a0a33; color: #f87171; border: 1px solid #450a0a; }
+.cal-event--pending   { background: #422006; color: #fbbf24; border: 1px solid #92400e; }
+.cal-event--suspended { background: #2d2006; color: #f59e0b; border: 1px solid #78350f; }
+
+/* ── Schedules Panel ── */
+.sched-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.sched-table th {
+  text-align: left;
+  color: #64748b;
+  font-weight: 500;
+  padding: 6px 8px;
+  border-bottom: 1px solid #1e293b;
+}
+.sched-table td {
+  padding: 8px;
+  border-bottom: 1px solid #1a2133;
+  color: #cbd5e1;
+  vertical-align: middle;
+}
+.sched-table tr:last-child td { border-bottom: none; }
+.sched-table tr:hover td { background: #161b27; }
+
+/* ── Status badges ── */
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.badge--active    { background: #14532d; color: #4ade80; }
+.badge--paused    { background: #1e293b; color: #94a3b8; }
+.badge--suspended { background: #422006; color: #fbbf24; }
+.badge--success   { background: #14532d; color: #4ade80; }
+.badge--failed    { background: #450a0a; color: #f87171; }
+.badge--pending   { background: #422006; color: #fbbf24; }
+.badge--approved  { background: #1e3a5f; color: #7dd3fc; }
+
+/* ── Actions ── */
+.action-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn-sm {
+  padding: 4px 10px;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-sm:hover { background: #1e293b; color: #e2e8f0; }
+.btn-sm--danger { border-color: #7f1d1d; color: #f87171; }
+.btn-sm--danger:hover { background: #450a0a22; }
+.btn-sm--primary { border-color: #34d399; color: #34d399; }
+.btn-sm--primary:hover { background: #14532d22; }
+
+/* ── Create Form ── */
+.sched-form { max-width: 640px; }
+.sched-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.sched-form-row label {
+  font-size: 0.75rem;
+  color: #64748b;
+  font-weight: 500;
+}
+.sched-input, .sched-select {
+  background: #0f1117;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #e2e8f0;
+  padding: 8px 10px;
+  font-size: 0.83rem;
+  width: 100%;
+}
+.sched-input:focus, .sched-select:focus {
+  outline: none;
+  border-color: #34d399;
+}
+.sched-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sched-submit {
+  padding: 8px 22px;
+  border: none;
+  border-radius: 6px;
+  background: #059669;
+  color: #fff;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.sched-submit:hover { background: #047857; }
+.sched-submit:disabled { background: #374151; color: #6b7280; cursor: default; }
+
+/* ── Cron helper ── */
+.cron-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.cron-preset {
+  padding: 3px 8px;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.cron-preset:hover { background: #1e293b; color: #e2e8f0; }
+
+/* ── Circuit breaker alert ── */
+.circuit-alert {
+  background: #422006;
+  border: 1px solid #92400e;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.circuit-alert__icon { font-size: 1.2rem; flex-shrink: 0; }
+.circuit-alert__body { flex: 1; }
+.circuit-alert__title { font-size: 0.85rem; font-weight: 700; color: #fbbf24; margin-bottom: 4px; }
+.circuit-alert__detail { font-size: 0.78rem; color: #d97706; }
+.circuit-alert__actions { display: flex; gap: 6px; margin-top: 10px; }
+
+/* ── Run history ── */
+.run-history { margin-top: 10px; }
+.run-history h4 { font-size: 0.78rem; color: #64748b; font-weight: 500; margin-bottom: 8px; }
+
+/* ── Empty state ── */
+.sched-empty {
+  text-align: center;
+  color: #475569;
+  padding: 40px 20px;
+  font-size: 0.85rem;
+}

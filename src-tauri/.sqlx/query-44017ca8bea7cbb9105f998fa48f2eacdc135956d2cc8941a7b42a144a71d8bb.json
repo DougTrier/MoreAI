@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, workflow_id, overall_risk_score, risk_level, factors_json,\n                      recommended_action, estimated_cost_usd, estimated_duration_secs,\n                      assessed_at, outcome\n               FROM risk_assessment_history WHERE workflow_id = ? ORDER BY assessed_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "workflow_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "overall_risk_score",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "risk_level",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "factors_json",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "recommended_action",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "estimated_cost_usd",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "estimated_duration_secs",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "assessed_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "outcome",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "44017ca8bea7cbb9105f998fa48f2eacdc135956d2cc8941a7b42a144a71d8bb"
+}

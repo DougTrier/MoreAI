@@ -1,0 +1,7 @@
+# Gate 13.1 — Vocal Isolation
+# Pre-install these before running the app — don't wait for the app's auto-install fallback.
+# Model weights (~450 MB) cache to ~/.cache/audio-separator-models after first download.
+# Install: pip install -r requirements_voice.txt
+audio-separator[cpu]>=0.23.3
+static-ffmpeg>=2.5
+onnxruntime-gpu>=1.17   # GPU-accelerated ONNX inference (CUDA); falls back to CPU onnxruntime

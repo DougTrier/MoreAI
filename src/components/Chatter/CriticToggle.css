@@ -1,0 +1,99 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.critic-toggle-container {
+  position: absolute;
+  right: 20px;
+  bottom: 80px; /* Above input area */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 50;
+}
+
+.critic-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+.critic-toggle-btn:hover {
+  background-color: var(--color-bg-elevated);
+  border-color: var(--color-border-active);
+}
+
+.critic-toggle-btn.active {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent-hover);
+  color: #fff;
+  box-shadow: 0 0 15px var(--color-accent-glow);
+}
+
+.critic-toggle-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.critic-mode-selector {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  animation: slide-up 0.2s ease-out;
+}
+
+.critic-mode-option {
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: all 0.1s ease;
+}
+
+.critic-mode-option:hover {
+  background-color: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+
+.critic-mode-option.selected {
+  color: var(--color-accent);
+  font-weight: 600;
+  background-color: var(--color-accent-glow);
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.critic-dismiss-hint {
+  margin-left: 4px;
+  opacity: 0.7;
+  font-size: 10px;
+}
+

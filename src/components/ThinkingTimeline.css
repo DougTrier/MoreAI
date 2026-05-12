@@ -1,0 +1,223 @@
+.timeline-workspace {
+  padding: 30px 40px;
+  height: 100%;
+  overflow-y: auto;
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  display: flex;
+  flex-direction: column;
+}
+
+.timeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.timeline-header h2 {
+  margin: 0 0 8px 0;
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+.timeline-header p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.timeline-header-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.timeline-header-actions button {
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.2s;
+}
+
+.timeline-header-actions button:hover {
+  opacity: 0.9;
+}
+
+.btn-export {
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.btn-export-train {
+  background-color: var(--color-accent);
+  color: white;
+}
+
+.timeline-filters {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.timeline-filters input {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+
+.timeline-container {
+  flex: 1;
+  position: relative;
+  padding-left: 20px;
+}
+
+.timeline-loading, .timeline-empty {
+  color: var(--color-text-dim);
+  font-style: italic;
+  margin-top: 20px;
+}
+
+.timeline-track {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.timeline-track::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 7px;
+  width: 2px;
+  background-color: var(--color-border);
+}
+
+.timeline-item {
+  position: relative;
+  display: flex;
+  gap: 24px;
+}
+
+.timeline-node {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  margin-top: 6px;
+  z-index: 2;
+  border: 2px solid var(--color-bg-primary);
+  flex-shrink: 0;
+}
+
+.node-green { background-color: #48bb78; }
+.node-yellow { background-color: #ecc94b; }
+.node-red { background-color: #fc8181; }
+
+.timeline-content {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  flex: 1;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.timeline-content:hover {
+  border-color: var(--color-border-active);
+}
+
+.timeline-content-header {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 12px;
+}
+
+.timeline-date {
+  font-size: 0.8rem;
+  color: var(--color-text-dim);
+  margin-bottom: 4px;
+}
+
+.timeline-intent {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.timeline-metrics {
+  display: flex;
+  gap: 16px;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-elevated);
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+}
+
+.timeline-expanded {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+  cursor: default;
+}
+
+.timeline-detail-row {
+  margin-bottom: 8px;
+  font-size: 0.9rem;
+  color: var(--color-text-secondary);
+}
+
+.timeline-detail-row strong {
+  color: var(--color-text-primary);
+}
+
+.timeline-annotation-box {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.timeline-annotation-box label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.timeline-annotation-box textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  resize: vertical;
+}
+
+.timeline-annotation-box button {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-accent);
+  color: white;
+  border: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline-annotation-box button:hover {
+  background-color: var(--color-accent-hover);
+}

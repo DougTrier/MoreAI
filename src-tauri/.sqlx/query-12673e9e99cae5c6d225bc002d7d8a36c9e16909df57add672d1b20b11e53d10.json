@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, logic_id, language, failure_type, failure_detail, recorded_at\n         FROM failure_memory WHERE logic_id = ? ORDER BY recorded_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "logic_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "language",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_detail",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "recorded_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "12673e9e99cae5c6d225bc002d7d8a36c9e16909df57add672d1b20b11e53d10"
+}

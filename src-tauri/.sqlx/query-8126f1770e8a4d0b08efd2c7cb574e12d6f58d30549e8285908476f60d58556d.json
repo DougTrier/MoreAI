@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO skill_registry\n           (skill_id, name, description, version, status, compiled_skill_json,\n            compilation_hash, policy_snapshot_id, worker_registry_version, created_at)\n           VALUES (?, ?, ?, '1.0.0', 'registered', ?, ?, 'auto', 'auto', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "8126f1770e8a4d0b08efd2c7cb574e12d6f58d30549e8285908476f60d58556d"
+}

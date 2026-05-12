@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO optimization_proposals\n                   (id, proposal_type, title, description, current_value, proposed_value,\n                    expected_improvement, confidence, status, created_at)\n                   VALUES (?, 'context_tuning', 'Context window is oversized for your workload',\n                   ?, 'standard', 'compact',\n                   'Lower context overhead reduces per-request latency by ~15%', 0.65, 'pending', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "10eeb47be4a9a06229e4ce2fcef6d431b2a01824773c3b71c0d2dd13d1c7adce"
+}

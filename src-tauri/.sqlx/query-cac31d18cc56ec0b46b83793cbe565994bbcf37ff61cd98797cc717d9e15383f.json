@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT model_id FROM execution_metrics WHERE model_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cac31d18cc56ec0b46b83793cbe565994bbcf37ff61cd98797cc717d9e15383f"
+}

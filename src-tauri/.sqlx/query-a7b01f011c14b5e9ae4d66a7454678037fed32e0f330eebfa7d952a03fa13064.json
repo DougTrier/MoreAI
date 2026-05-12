@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO language_implementations (logic_id, language, source_code, hash)\n                 VALUES (?, ?, ?, ?)\n                 ON CONFLICT(logic_id, language) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a7b01f011c14b5e9ae4d66a7454678037fed32e0f330eebfa7d952a03fa13064"
+}

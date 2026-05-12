@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_name FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8eddf86b2f1ddc52df2939dbca72f7a6dfac39143c5de73cf16a0ad8e085f63e"
+}

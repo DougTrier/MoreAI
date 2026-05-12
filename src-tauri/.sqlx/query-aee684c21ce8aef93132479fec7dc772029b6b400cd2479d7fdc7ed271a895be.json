@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET health_status = ?, last_seen_at = COALESCE(?, last_seen_at), last_latency_ms = COALESCE(?, last_latency_ms) WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "aee684c21ce8aef93132479fec7dc772029b6b400cd2479d7fdc7ed271a895be"
+}

@@ -1,0 +1,117 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.project-picker-container {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-left: 1rem;
+  margin-right: auto; /* Push navigation to the right if needed, or stick near logo */
+}
+
+.project-picker-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: var(--transition-base);
+}
+
+.project-picker-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--color-border-active);
+}
+
+.project-picker-btn-icon {
+  opacity: 0.6;
+}
+
+.project-picker-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  width: 280px;
+  max-height: 400px;
+  overflow-y: auto;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.project-picker-item {
+  background: transparent;
+  border: none;
+  color: var(--color-text-primary);
+  padding: 0.75rem 1rem;
+  text-align: left;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.project-picker-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.project-picker-item--active {
+  background: rgba(91, 110, 245, 0.1);
+  border-left: 2px solid var(--color-accent);
+}
+
+.project-picker-item-name {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.project-picker-item-desc {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+}
+
+.project-picker-new {
+  padding: 0.75rem 1rem;
+  background: rgba(0, 0, 0, 0.2);
+  border-top: 1px solid var(--color-border);
+}
+
+.project-picker-new input {
+  width: 100%;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  border-radius: 4px;
+  padding: 0.4rem;
+  font-size: 0.8rem;
+  margin-bottom: 0.5rem;
+}
+
+.project-picker-new button {
+  width: 100%;
+  background: var(--color-accent);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.project-picker-new button:hover {
+  background: var(--color-accent-hover);
+}
+

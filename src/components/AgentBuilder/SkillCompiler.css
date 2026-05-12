@@ -1,0 +1,232 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.skill-compiler {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.5rem;
+  background-color: var(--color-bg-primary, #0a0b0f);
+  color: var(--color-text-primary, #e8eaf0);
+  font-family: var(--font-sans, 'Inter', system-ui, sans-serif);
+  height: 100%;
+  overflow-y: auto;
+}
+
+.sc-panel {
+  background-color: var(--color-bg-surface, #111318);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 8px;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.sc-header {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--color-text-primary, #e8eaf0);
+  margin-bottom: 0.5rem;
+}
+
+.sc-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sc-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-text-secondary, #8b90a8);
+}
+
+.sc-input, .sc-select, .sc-textarea {
+  width: 100%;
+  background-color: var(--color-bg-input, #15181f);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 6px;
+  padding: 0.75rem;
+  color: var(--color-text-primary, #e8eaf0);
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.sc-textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.sc-input:focus, .sc-select:focus, .sc-textarea:focus {
+  outline: none;
+  border-color: var(--color-accent-hover, #7b8ef8);
+  box-shadow: 0 0 0 2px var(--color-accent-glow, rgba(91, 110, 245, 0.2));
+}
+
+.sc-row {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.sc-row > * {
+  flex: 1;
+  min-width: 200px;
+}
+
+.sc-range-container {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.sc-range {
+  flex: 1;
+}
+
+.sc-range-val {
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+  text-align: right;
+  font-weight: 600;
+}
+
+.sc-actions {
+  display: flex;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.sc-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 0.75rem 1.5rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sc-btn-primary {
+  background-color: var(--color-accent, #5b6ef5);
+  color: white;
+}
+
+.sc-btn-primary:hover:not(:disabled) {
+  background-color: var(--color-accent-hover, #7b8ef8);
+}
+
+.sc-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sc-btn-secondary {
+  background-color: var(--color-bg-elevated, #1a1d26);
+  color: var(--color-text-primary, #e8eaf0);
+  border: 1px solid var(--color-border, #252936);
+}
+
+.sc-btn-secondary:hover:not(:disabled) {
+  background-color: var(--color-border-active, #3d4263);
+}
+
+.sc-btn-danger {
+  background-color: transparent;
+  color: var(--color-error, #f87171);
+  border: 1px solid var(--color-error, #f87171);
+}
+
+.sc-btn-danger:hover {
+  background-color: rgba(248, 113, 113, 0.1);
+}
+
+.sc-cost-estimate {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary, #8b90a8);
+}
+
+.sc-progress-panel {
+  background-color: var(--color-bg-elevated, #1a1d26);
+  border-radius: 8px;
+  padding: 1.5rem;
+  margin-top: 1rem;
+  border: 1px solid var(--color-border-active, #3d4263);
+}
+
+.sc-progress-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.sc-progress-title {
+  font-weight: 600;
+  color: var(--color-text-primary, #e8eaf0);
+}
+
+.sc-progress-status {
+  color: var(--color-accent, #5b6ef5);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+  letter-spacing: 0.05em;
+}
+
+.sc-progress-bar-container {
+  width: 100%;
+  height: 8px;
+  background-color: var(--color-bg-input, #15181f);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 1rem;
+}
+
+.sc-progress-fill {
+  height: 100%;
+  background-color: var(--color-accent, #5b6ef5);
+  transition: width 0.3s ease;
+}
+
+.sc-progress-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1rem;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary, #8b90a8);
+}
+
+.sc-progress-details strong {
+  display: block;
+  color: var(--color-text-primary, #e8eaf0);
+  font-size: 1.1rem;
+  margin-top: 0.25rem;
+}
+
+/* ── Skill Library reuse overrides ── */
+.sc-library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.sc-progress-panel--no-top-margin {
+  margin-top: 0;
+}
+
+.sc-actions--library-actions {
+  margin-top: 1rem;
+}
+
+.sc-btn--sm {
+  padding: 0.5rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sc-empty-hint {
+  color: var(--color-text-secondary);
+}
+

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT latency_ms FROM execution_metrics WHERE model_id = ? AND latency_ms IS NOT NULL ORDER BY latency_ms",
+  "describe": {
+    "columns": [
+      {
+        "name": "latency_ms",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a42af77d3500472c07971bc2389cf868892bbfc779f039eee47c2319b7366e77"
+}

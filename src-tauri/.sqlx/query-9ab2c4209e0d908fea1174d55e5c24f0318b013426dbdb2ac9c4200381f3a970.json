@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, endpoint_url, cert_fingerprint FROM models WHERE provider_type = 'bridge' AND enabled = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "9ab2c4209e0d908fea1174d55e5c24f0318b013426dbdb2ac9c4200381f3a970"
+}

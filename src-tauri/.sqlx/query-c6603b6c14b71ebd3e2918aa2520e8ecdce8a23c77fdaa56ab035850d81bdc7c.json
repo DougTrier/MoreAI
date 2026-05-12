@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tool_call_hashes WHERE session_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c6603b6c14b71ebd3e2918aa2520e8ecdce8a23c77fdaa56ab035850d81bdc7c"
+}

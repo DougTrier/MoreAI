@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO kg_nodes (id, node_type, label, properties, source_session_id, confidence, created_at, updated_at)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "6bfbb0b914f43eafa03aa9055f7fc497ad16915f0bd44658b6044b766cd87035"
+}

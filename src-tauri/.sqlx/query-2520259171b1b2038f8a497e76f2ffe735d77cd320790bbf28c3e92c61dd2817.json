@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE context_scores SET tier = 'warm'\n           WHERE tier = 'hot'\n             AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2520259171b1b2038f8a497e76f2ffe735d77cd320790bbf28c3e92c61dd2817"
+}

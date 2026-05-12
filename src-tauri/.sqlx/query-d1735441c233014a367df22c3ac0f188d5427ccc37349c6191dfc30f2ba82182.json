@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO pipeline_run_metrics (id, run_id, pipeline_id, step_metrics_json, total_latency_ms, total_cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "d1735441c233014a367df22c3ac0f188d5427ccc37349c6191dfc30f2ba82182"
+}

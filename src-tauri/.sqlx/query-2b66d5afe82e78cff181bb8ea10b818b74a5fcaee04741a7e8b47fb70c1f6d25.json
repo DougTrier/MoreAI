@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, session_id, pipeline_id, what_worked, what_failed, bottlenecks,\n                  underperforming_models, unnecessary_context, overall_quality_score,\n                  user_annotation, created_at\n           FROM workflow_lessons ORDER BY created_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "pipeline_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "what_worked",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "what_failed",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "bottlenecks",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "underperforming_models",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "unnecessary_context",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "overall_quality_score",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "user_annotation",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 10,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "2b66d5afe82e78cff181bb8ea10b818b74a5fcaee04741a7e8b47fb70c1f6d25"
+}

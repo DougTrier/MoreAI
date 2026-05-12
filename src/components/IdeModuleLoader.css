@@ -1,0 +1,32 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.ide-module-errors {
+  padding: 6px 10px;
+  background: rgba(248, 113, 113, 0.08);
+  border-top: 1px solid rgba(248, 113, 113, 0.25);
+  font-size: 10px;
+  color: var(--color-error, #f87171);
+}
+
+.ide-module-errors-title {
+  font-weight: 700;
+  display: block;
+  margin-bottom: 2px;
+}
+
+.ide-module-error-line {
+  font-family: var(--font-mono, monospace);
+  opacity: 0.8;
+  padding-left: 8px;
+}
+
+/* ── Module panel content wrapper ── */
+.ide-module-panel {
+  flex: 1;
+  overflow: auto;
+  padding: 8px;
+  min-height: 0;
+  color: var(--color-text-primary);
+  font-size: 13px;
+}
+

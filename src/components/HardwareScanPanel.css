@@ -1,0 +1,245 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/*
+ * HardwareScanPanel.css — Phase 5A Hardware Scanner
+ * ==================================================
+ * Hardware capability display and recommended stack view.
+ */
+
+.hs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--color-bg-surface);
+  border-radius: 10px;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--color-text-primary);
+  max-width: 900px;
+}
+
+/* ─── Header ───────────────────────────────────────────────────────────────── */
+
+.hs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  background: var(--color-bg-elevated);
+  border-bottom: 1px solid var(--color-border);
+  gap: 16px;
+}
+
+.hs-header__text h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.hs-header__text p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.hs-scan-btn {
+  padding: 8px 20px;
+  background: var(--color-accent);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  white-space: nowrap;
+}
+
+.hs-scan-btn:hover:not(:disabled) { background: var(--color-accent-hover); }
+.hs-scan-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ─── States ───────────────────────────────────────────────────────────────── */
+
+.hs-error {
+  padding: 14px 24px;
+  background: rgba(248, 113, 113, 0.08);
+  color: var(--color-error);
+  font-size: 13px;
+  border-bottom: 1px solid rgba(248, 113, 113, 0.2);
+}
+
+.hs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 24px;
+  gap: 14px;
+  color: var(--color-text-secondary);
+}
+
+.hs-empty__icon {
+  font-size: 40px;
+  opacity: 0.3;
+}
+
+.hs-scanning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+
+.hs-spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: hs-spin 0.8s linear infinite;
+}
+
+@keyframes hs-spin { to { transform: rotate(360deg); } }
+
+/* ─── Hardware summary ─────────────────────────────────────────────────────── */
+
+.hs-summary {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hs-tier-badge {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  align-self: flex-start;
+}
+
+.hs-tier--lite        { background: rgba(75,80,102,0.3);   color: var(--color-text-secondary); }
+.hs-tier--standard    { background: rgba(96,165,250,0.15); color: var(--color-streaming); }
+.hs-tier--perf        { background: rgba(91,110,245,0.15); color: var(--color-accent-hover); }
+.hs-tier--pro         { background: rgba(52,211,153,0.15); color: var(--color-success); }
+
+.hs-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.hs-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hs-spec__label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-dim);
+}
+
+.hs-spec__value {
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.hs-spec__value--highlight {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--color-accent-hover);
+}
+
+/* ─── Recommended stack ────────────────────────────────────────────────────── */
+
+.hs-stack-section {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hs-stack-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.hs-stack-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.hs-stack-sub {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.hs-stack-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.hs-stack-row {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 90px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border-bottom: 1px solid rgba(37,41,54,0.6);
+  font-size: 13px;
+  transition: background 0.1s ease;
+}
+
+.hs-stack-row:last-child { border-bottom: none; }
+.hs-stack-row:hover:not(.hs-stack-row--head) { background: var(--color-bg-elevated); }
+
+.hs-stack-row--head {
+  background: var(--color-bg-elevated);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-dim);
+  font-weight: 600;
+  padding: 8px 14px;
+}
+
+.hs-stack-task  { color: var(--color-text-secondary); }
+.hs-stack-model { font-weight: 500; }
+.hs-stack-vram  { font-family: var(--font-mono); font-size: 12px; color: var(--color-text-secondary); }
+
+.hs-stack-status { font-size: 12px; font-weight: 500; }
+.hs-status--fits   { color: var(--color-success); }
+.hs-status--bridge { color: var(--color-warning); font-size: 11px; }
+
+.hs-stack-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+/* ─── Footer ───────────────────────────────────────────────────────────────── */
+
+.hs-footer {
+  padding: 10px 24px;
+  font-size: 11px;
+  color: var(--color-text-dim);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+}
+

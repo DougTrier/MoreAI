@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE coach_recommendations SET snoozed_until = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8a6fddf3803839c7bad38fc7f5e1d3810ccfb1501c50addcfcf25529a5048f4f"
+}

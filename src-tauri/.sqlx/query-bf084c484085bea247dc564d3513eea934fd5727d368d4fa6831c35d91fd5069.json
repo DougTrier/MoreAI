@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO coach_recommendations (id, type, title, description, estimated_savings_label, action_command_json, dismissed, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "bf084c484085bea247dc564d3513eea934fd5727d368d4fa6831c35d91fd5069"
+}

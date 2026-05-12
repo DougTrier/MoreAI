@@ -1,0 +1,59 @@
+{
+  "id": "ideogram",
+  "display_name": "Ideogram",
+  "homepage": "https://ideogram.ai",
+  "docs_url": "https://developer.ideogram.ai/api-reference",
+  "signup_url": "https://ideogram.ai/manage-api",
+  "key_format": "API key in Api-Key header (NOT bearer)",
+  "auth_header": "Api-Key",
+  "auth_scheme": "raw",
+  "endpoint_base": "https://api.ideogram.ai",
+  "auth_probe_path": "/balance",
+  "free_tier": "No free API tier; manage-api dashboard requires top-up",
+  "billing_url": "https://ideogram.ai/manage-api",
+  "pricing_summary": "$0.08 per image (Standard) and $0.10 per image (Pro)",
+  "capabilities": ["image-gen"],
+  "wizard_steps": [
+    {
+      "title": "Create an Ideogram developer account",
+      "body": "Sign up at https://ideogram.ai/manage-api and add credit. API access is pay-as-you-go."
+    },
+    {
+      "title": "Generate an API key",
+      "body": "Manage API → API Keys → Generate. Copy the key — it is shown once."
+    },
+    {
+      "title": "Paste the key",
+      "body": "Paste below. We send the key in the Api-Key header (NOT Bearer). We probe GET /balance to verify — no image credits are consumed."
+    }
+  ],
+  "models": [
+    {
+      "id": "ideogram-v3",
+      "display_name": "Ideogram 3.0",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.08", "output": null, "unit": "image" },
+      "quality_strengths": "Best text rendering inside images",
+      "speed_tier": "balanced"
+    },
+    {
+      "id": "ideogram-v3-turbo",
+      "display_name": "Ideogram 3.0 Turbo",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.05", "output": null, "unit": "image" },
+      "quality_strengths": "Lower latency variant — still strong at typography",
+      "speed_tier": "fast"
+    },
+    {
+      "id": "ideogram-v3-pro",
+      "display_name": "Ideogram 3.0 Pro",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.10", "output": null, "unit": "image" },
+      "quality_strengths": "Highest fidelity — strongest text rendering of the family",
+      "speed_tier": "quality"
+    }
+  ]
+}

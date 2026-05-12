@@ -1,0 +1,512 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/*
+ * AddEditModelModal.css — Add/Edit Model Form Styles
+ * ===================================================
+ * Simple functional form styling. Uses design tokens from App.css.
+ */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 500;
+  animation: modal-fade 0.15s ease;
+}
+
+@keyframes modal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.modal-card {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-active);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: var(--shadow-modal);
+  animation: modal-slide 0.18s ease;
+}
+
+@keyframes modal-slide {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.modal-close {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 13px;
+  transition: all 0.15s ease;
+}
+
+.modal-close:hover {
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+
+.modal-body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+/* ── Form fields ── */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+}
+
+.form-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.form-field-hint {
+  font-weight: 400;
+  color: var(--color-text-dim);
+}
+
+.form-field input,
+.form-field select {
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 8px 10px;
+  outline: none;
+  transition: border-color 0.15s ease;
+  width: 100%;
+}
+
+.form-field input:focus,
+.form-field select:focus {
+  border-color: var(--color-accent);
+}
+
+.form-field input::placeholder {
+  color: var(--color-text-dim);
+}
+
+.form-field select option {
+  background: var(--color-bg-surface);
+}
+
+.form-row {
+  display: flex;
+  gap: 12px;
+}
+
+.form-toggles {
+  gap: 20px;
+  align-items: center;
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.toggle-label input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.form-error {
+  font-size: 12px;
+  color: var(--color-error);
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.2);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0;
+}
+
+/* ── Buttons ── */
+.btn-primary {
+  background: linear-gradient(135deg, var(--color-accent) 0%, #8b5cf6 100%);
+  border: none;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 20px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 2px 12px rgba(var(--color-accent-rgb), 0.30);
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 20px rgba(var(--color-accent-rgb), 0.40);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Scan Models section ── */
+.scan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scan-btn {
+  background: rgba(var(--color-accent-rgb), 0.12);
+  border: 1px dashed var(--color-accent);
+  border-radius: var(--radius-md);
+  color: var(--color-accent);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+  width: 100%;
+}
+
+.scan-btn:hover:not(:disabled) {
+  background: rgba(var(--color-accent-rgb), 0.22);
+  border-style: solid;
+}
+
+.scan-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.scan-btn.scanning {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.scan-btn.scan-done {
+  background: rgba(34, 197, 94, 0.10);
+  border-color: #22c55e;
+  color: #22c55e;
+  border-style: solid;
+}
+
+.scan-hint {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  text-align: center;
+  padding: 2px 0;
+}
+
+.scan-results {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.scan-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: rgba(var(--color-accent-rgb), 0.07);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.scan-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scan-toggle-all {
+  background: transparent;
+  border: none;
+  color: var(--color-accent);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.scan-toggle-all:hover { text-decoration: underline; }
+
+/* Probe reachability button */
+.scan-probe-btn {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 5px;
+  color: #60a5fa;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.scan-probe-btn:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.22);
+}
+.scan-probe-btn:disabled { opacity: 0.5; cursor: wait; }
+.scan-probe-btn.probe-done {
+  background: rgba(34, 197, 94, 0.10);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #4ade80;
+}
+
+/* Per-model probe status dot */
+.scan-probe-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.scan-probe-dot.probe-ok   { background: #22c55e; box-shadow: 0 0 4px rgba(34, 197, 94, 0.5); }
+.scan-probe-dot.probe-fail { background: #f87171; box-shadow: 0 0 4px rgba(248, 113, 113, 0.5); }
+
+/* Unreachable row styling */
+.scan-model-unreachable {
+  opacity: 0.5;
+}
+
+/* Error note variant */
+.scan-model-note--error { color: #f87171; }
+
+.scan-model-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.scan-model-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  transition: background 0.1s;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.scan-model-item:last-child { border-bottom: none; }
+
+.scan-model-item:hover { background: rgba(255, 255, 255, 0.04); }
+
+.scan-model-item input[type="checkbox"] {
+  accent-color: var(--color-accent);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.scan-model-id {
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+  color: var(--color-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Layout inside each scan row */
+.scan-model-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.scan-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scan-model-caps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.scan-model-note {
+  font-size: 10px;
+  color: var(--color-text-dim);
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* Kind badge — colored pill showing the model's functional category */
+.scan-kind-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+.scan-kind-chat       { background: rgba(34, 197, 94, 0.15);  color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.25); }
+.scan-kind-reasoning  { background: rgba(139, 92, 246, 0.15); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.25); }
+.scan-kind-embedding  { background: rgba(251, 191, 36, 0.15); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.25); }
+.scan-kind-image_gen  { background: rgba(236, 72, 153, 0.15); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.25); }
+.scan-kind-audio      { background: rgba(251, 146, 60, 0.15); color: #fb923c; border: 1px solid rgba(251, 146, 60, 0.25); }
+.scan-kind-moderation { background: rgba(100, 116, 139, 0.15); color: #94a3b8; border: 1px solid rgba(100, 116, 139, 0.25); }
+.scan-kind-unknown    { background: rgba(100, 116, 139, 0.10); color: #64748b; border: 1px solid rgba(100, 116, 139, 0.15); }
+
+/* Capability pill (icon) */
+.scan-cap-pill {
+  font-size: 11px;
+  opacity: 0.75;
+  cursor: default;
+}
+.scan-cap-pill:hover { opacity: 1; }
+
+/* Context window badge */
+.scan-ctx-badge {
+  font-size: 10px;
+  color: var(--color-text-dim);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.scan-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--color-text-dim);
+  margin: 0;
+  text-align: center;
+}
+
+/* ── Advanced Settings ── */
+.advanced-section {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.advanced-toggle {
+  background: transparent;
+  border: none;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  padding: 9px 12px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  transition: background 0.1s, color 0.1s;
+}
+
+.advanced-toggle:hover {
+  background: rgba(255,255,255,0.04);
+  color: var(--color-text-primary);
+}
+
+.advanced-toggle-arrow {
+  font-size: 9px;
+  opacity: 0.6;
+}
+
+.advanced-body {
+  border-top: 1px solid var(--color-border);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: rgba(0,0,0,0.15);
+}
+

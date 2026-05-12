@@ -1,0 +1,653 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { buildAgentSpatialContext } from '../lib/uiMap';
+import { type ModelRecord } from '../types/models';
+import ModelSelect from './ModelSelect';
+import './SwarmModeWorkspace.css';
+import { useTranslation } from '../i18n';
+
+interface SwarmBranch {
+  id: string; role: string; task: string;
+  model_id?: string; model_name?: string;
+}
+
+interface SwarmPlan { goal: string; branches: SwarmBranch[]; }
+
+interface BranchState {
+  id: string; role: string; task: string;
+  model_id: string; model_name: string;
+  status: 'pending' | 'running' | 'complete' | 'failed';
+  output: string; latency_ms: number | null;
+}
+
+interface SwarmRunSummary {
+  id: string; goal: string; status: string;
+  branch_count: number; conductor_model_id: string | null;
+  quality_score: number | null; created_at: string;
+}
+
+interface SwarmRunDetail {
+  id: string; goal: string; status: string;
+  merged_output: string | null; quality_score: number | null;
+  created_at: string;
+  branches: Array<{
+    id: string; role: string; task: string;
+    model_id: string | null; model_name: string | null;
+    assignment_mode: string; status: string;
+    output: string | null; latency_ms: number | null;
+  }>;
+}
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const ROLE_COLORS: Record<string, string> = {
+  researcher: '#06b6d4', architect: '#3b82f6', generator: '#8b5cf6',
+  analyst: '#f59e0b', polisher: '#22c55e', conductor: '#ec4899',
+  verifier: '#f87171', custom: '#94a3b8',
+};
+
+
+const PLANNER_SYSTEM_PROMPT_BASE = `You are a Swarm Execution Planner for More AI by Trier OS.
+
+Decompose the user's goal into parallel subtasks for specialized AI agents. Each agent works INDEPENDENTLY on its branch — branches do not depend on each other during execution. A Conductor agent merges all outputs afterward.
+
+Available roles: researcher, architect, generator, analyst, polisher, custom
+
+Rules:
+- 2 to 20 branches (scale to the complexity of the goal)
+- Each branch task must be self-contained and independently executable
+- Assign each branch a concise, specific task description
+- For large goals, use more branches with narrower scope per branch
+
+IMPORTANT: Respond with ONLY a valid JSON object, no explanation or markdown:
+{
+  "goal": "concise restatement of the goal",
+  "branches": [
+    {"id": "b1", "role": "researcher", "task": "specific task description"},
+    {"id": "b2", "role": "generator",  "task": "specific task description"}
+  ]
+}`;
+
+const CONDUCTOR_SYSTEM_PROMPT_BASE = `You are the Conductor agent inside More AI by Trier OS Swarm Mode. You have received the outputs of multiple parallel AI agents that each worked on a different aspect of the same goal.
+
+Your job:
+1. Read all branch outputs carefully
+2. Synthesize them into a single coherent, complete result
+3. Resolve any contradictions between branches (note your choice)
+4. Preserve attribution by referencing which branch contributed which part when relevant
+5. Produce a polished, comprehensive final output
+
+Output ONLY the merged result — no preamble, no meta-commentary about what you're doing.`;
+
+const VERIFIER_SYSTEM_PROMPT_BASE = `You are the Verifier agent inside More AI by Trier OS Swarm Mode. Review the merged output against the original goal.
+
+Score the output from 0–100 based on:
+- Completeness: does it fully address the goal?
+- Accuracy: is the content correct and consistent?
+- Quality: is it well-structured and polished?
+
+Output a JSON object:
+{"score": <0-100>, "passed": <true/false>, "notes": "brief assessment"}`;
+
+// Spatial context appended at call-time (not module init) to avoid Vite HMR dynamic-import race
+function swarmSpatial(role: string) {
+  return buildAgentSpatialContext(role, `running ${role} stage inside Swarm Mode of More AI by Trier OS`);
+}
+
+// ── Streaming helper ──────────────────────────────────────────────────────────
+
+async function runModelStreaming(
+  sessionId: string,
+  modelId: string,
+  prompt: string,
+  systemPrompt: string,
+  onChunk?: (chunk: string) => void,
+): Promise<string> {
+  const challenge = await invoke<{ nonce: string; antigravity_hash: string }>(
+    'issue_antigravity_challenge', { sessionId }
+  );
+  const complianceBlock = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+    acknowledged: true,
+    nonce: challenge.nonce,
+    antigravity_hash: challenge.antigravity_hash,
+    session_id: sessionId,
+    timestamp: new Date().toISOString(),
+  });
+
+  return new Promise((resolve, reject) => {
+    let output = '';
+    const pChunk = listen<{ chunk: string }>(`stream:chunk:${sessionId}:${modelId}`, e => {
+      output += e.payload.chunk;
+      onChunk?.(e.payload.chunk);
+    });
+    const pDone = listen(`stream:done:${sessionId}:${modelId}`, () => {
+      Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+      resolve(output);
+    });
+    const pErr = listen(`stream:error:${sessionId}:${modelId}`, () => {
+      Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+      reject(new Error(`Model error: ${modelId}`));
+    });
+    invoke('execute_prompt', {
+      input: {
+        prompt,
+        model_ids: [modelId],
+        session_id: sessionId,
+        compliance_block: complianceBlock,
+        system_prompt_override: systemPrompt,
+        context_files: null, images: null,
+        history: null, conversation_id: null,
+      }
+    }).catch(e => {
+      Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+      reject(e);
+    });
+  });
+}
+
+// ── Main Component ────────────────────────────────────────────────────────────
+
+type SwarmTab = 'plan' | 'execute' | 'result' | 'history';
+
+export default function SwarmModeWorkspace() {
+  const { t } = useTranslation();
+  const [models, setModels]   = useState<ModelRecord[]>([]);
+  const [runs, setRuns]       = useState<SwarmRunSummary[]>([]);
+  const [activeTab, setActiveTab] = useState<SwarmTab>('plan');
+
+  // Planning phase
+  const [goal, setGoal]         = useState('');
+  const [plannerModelId, setPlannerModelId] = useState('');
+  const [plan, setPlan]         = useState<SwarmPlan | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  // Branch model overrides (branchId → modelId)
+  const [branchModels, setBranchModels] = useState<Record<string, string>>({});
+  const [conductorModelId, setConductorModelId] = useState('');
+  const [verifierModelId, setVerifierModelId]   = useState('');
+
+  // Execution phase
+  const [runId, setRunId]       = useState<string | null>(null);
+  const [branches, setBranches] = useState<BranchState[]>([]);
+  const [phase, setPhase]       = useState<'idle' | 'dispatching' | 'conducting' | 'verifying' | 'done'>('idle');
+  const [conductorOutput, setConductorOutput] = useState('');
+  const [verifierOutput, setVerifierOutput]   = useState('');
+  const [qualityScore, setQualityScore]       = useState<number | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+  const abortRef = useRef(false);
+
+  // History
+  const [selectedRun, setSelectedRun] = useState<SwarmRunDetail | null>(null);
+
+  // Adaptive Swarm Optimization config (Task 17)
+  const [convergenceThreshold, setConvergenceThreshold] = useState(0.85);
+  const [confidenceRerouteThreshold, setConfidenceRerouteThreshold] = useState(0.5);
+  const [maxBranches, setMaxBranches] = useState(10);
+  const [autoOptimize, setAutoOptimize] = useState(true);
+
+  const loadModels = useCallback(async () => {
+    try { setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.enabled)); } catch {}
+  }, []);
+
+  const loadRuns = useCallback(async () => {
+    try { setRuns(await invoke<SwarmRunSummary[]>('list_swarm_runs')); } catch {}
+  }, []);
+
+  useEffect(() => { loadModels(); loadRuns(); }, [loadModels, loadRuns]);
+
+  // Auto-pick first model as defaults
+  useEffect(() => {
+    if (models.length > 0) {
+      if (!plannerModelId) setPlannerModelId(models[0].id);
+      if (!conductorModelId) setConductorModelId(models[0].id);
+      if (!verifierModelId) setVerifierModelId(models[0].id);
+    }
+  }, [models]);
+
+  // ── Planning ────────────────────────────────────────────────────────────────
+
+  const generatePlan = async () => {
+    if (!goal.trim() || !plannerModelId) return;
+    setPlanLoading(true); setPlanError(null); setPlan(null);
+    const sessionId = `swarm-plan-${Date.now()}`;
+    try {
+      let targetBranchCount = maxBranches;
+      if (autoOptimize) {
+        try {
+          const learned: any = await invoke('get_learned_params', { taskType: 'swarm_plan' });
+          if (learned && learned.optimal_branch_count) {
+            targetBranchCount = learned.optimal_branch_count;
+            console.log(`Using learned optimal_branch_count: ${targetBranchCount}`);
+          }
+        } catch (e) { console.warn('Failed to fetch learned params', e); }
+      }
+
+      const promptOverride = PLANNER_SYSTEM_PROMPT_BASE.replace('2 to 20 branches', `exactly ${targetBranchCount} branches`) + swarmSpatial('Planner');
+      const raw = await runModelStreaming(sessionId, plannerModelId, goal.trim(), promptOverride);
+      // Extract JSON — model may wrap in backticks
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) throw new Error('Planner did not return valid JSON');
+      const parsed: SwarmPlan = JSON.parse(jsonMatch[0]);
+      if (!parsed.branches || parsed.branches.length < 2) throw new Error('Plan must have at least 2 branches');
+      setPlan(parsed);
+    } catch (e: any) {
+      setPlanError(String(e));
+    } finally {
+      setPlanLoading(false);
+    }
+  };
+
+  const resolveModelForBranch = (branch: SwarmBranch): ModelRecord => {
+    const override = branchModels[branch.id];
+    if (override) return models.find(m => m.id === override) ?? models[0];
+    // Smart: first available
+    return models[0];
+  };
+
+  // ── Execution ───────────────────────────────────────────────────────────────
+
+  const startSwarm = async () => {
+    if (!plan || models.length === 0) return;
+    abortRef.current = false;
+    setRunError(null); setConductorOutput(''); setVerifierOutput('');
+    setQualityScore(null); setPhase('dispatching');
+
+    const initialBranches: BranchState[] = plan.branches.map(b => {
+      const m = resolveModelForBranch(b);
+      return { id: b.id, role: b.role, task: b.task, model_id: m?.id ?? '', model_name: m?.display_name ?? '', status: 'pending', output: '', latency_ms: null };
+    });
+    setBranches(initialBranches);
+
+    // Register run in DB
+    const branchSpecs = initialBranches.map(b => ({
+      id: b.id, role: b.role, task: b.task, model_id: b.model_id, model_name: b.model_name,
+    }));
+    let rid: string;
+    try {
+      rid = await invoke<string>('start_swarm_run', {
+        goal: plan.goal, planJson: JSON.stringify(plan), branches: branchSpecs,
+        conductorModelId: conductorModelId || null,
+        verifierModelId: verifierModelId || null,
+      });
+    } catch (e: any) { setRunError(String(e)); setPhase('idle'); return; }
+    setRunId(rid);
+    setActiveTab('execute');
+
+    // Dispatch all branches in parallel
+    const branchPromises = initialBranches.map(async (branch) => {
+      if (abortRef.current) return;
+      setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, status: 'running' } : b));
+      const start = Date.now();
+      const sessionId = `${rid}-${branch.id}`;
+      try {
+        const output = await runModelStreaming(
+          sessionId, branch.model_id,
+          `## Goal\n${plan.goal}\n\n## Your Task\n${branch.task}`,
+          `You are a ${branch.role} agent. Complete your assigned task. Output only your work product.`,
+          (chunk) => {
+            setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, output: b.output + chunk } : b));
+          }
+        );
+        const lat = Date.now() - start;
+        setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, status: 'complete', output, latency_ms: lat } : b));
+        await invoke('record_branch_output', { runId: rid, branchRole: branch.role, output, latencyMs: lat });
+      } catch (e: any) {
+        setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, status: 'failed', output: String(e) } : b));
+        await invoke('mark_branch_failed', { runId: rid, branchRole: branch.role, error: String(e) });
+      }
+    });
+
+    await Promise.allSettled(branchPromises);
+    if (abortRef.current) { await invoke('abort_swarm_run', { runId: rid }); setPhase('idle'); return; }
+
+    // Conductor step
+    setPhase('conducting');
+    const currentBranches = await invoke<SwarmRunDetail>('get_swarm_run', { runId: rid }).then(r => r.branches);
+    const conductorPrompt = plan.goal + '\n\n' +
+      currentBranches.filter(b => b.status === 'complete' && b.output).map(b =>
+        `## ${b.role.toUpperCase()} (${b.task})\n${b.output}`
+      ).join('\n\n---\n\n');
+
+    const conductorSessId = `${rid}-conductor`;
+    let mergedOutput = '';
+    try {
+      mergedOutput = await runModelStreaming(conductorSessId, conductorModelId || models[0].id, conductorPrompt, CONDUCTOR_SYSTEM_PROMPT_BASE + swarmSpatial('Conductor'),
+        chunk => setConductorOutput(prev => prev + chunk));
+    } catch (e: any) {
+      mergedOutput = `[Conductor error: ${e}]`;
+      setConductorOutput(mergedOutput);
+    }
+
+    // Verifier step
+    setPhase('verifying');
+    const verifierPrompt = `## Original Goal\n${plan.goal}\n\n## Merged Output\n${mergedOutput}`;
+    const verifierSessId = `${rid}-verifier`;
+    let score: number | null = null;
+    try {
+      const verRaw = await runModelStreaming(verifierSessId, verifierModelId || models[0].id, verifierPrompt, VERIFIER_SYSTEM_PROMPT_BASE + swarmSpatial('Verifier'),
+        chunk => setVerifierOutput(prev => prev + chunk));
+      const verJson = verRaw.match(/\{[\s\S]*\}/)?.[0];
+      if (verJson) { const v = JSON.parse(verJson); score = v.score ?? null; }
+    } catch {}
+    setQualityScore(score);
+
+    await invoke('complete_swarm_run', { runId: rid, mergedOutput, qualityScore: score, status: 'complete' });
+    await loadRuns();
+    setPhase('done');
+    setActiveTab('result');
+  };
+
+  const handleAbort = async () => {
+    abortRef.current = true;
+    if (runId) await invoke('abort_swarm_run', { runId });
+    setPhase('idle');
+  };
+
+  const viewRun = async (id: string) => {
+    try { setSelectedRun(await invoke<SwarmRunDetail>('get_swarm_run', { runId: id })); setActiveTab('history'); }
+    catch {}
+  };
+
+  const completedCount   = branches.filter(b => b.status === 'complete').length;
+  const failedCount      = branches.filter(b => b.status === 'failed').length;
+  const totalBranchCount = branches.length;
+
+  return (
+    <div className="swarm-workspace">
+      <div className="swarm-header">
+        <div>
+          <h2>{t('swarm.title', 'Swarm Mode')}</h2>
+          <p className="swarm-subtitle">
+            {t('swarm.subtitle', 'Divide a goal into parallel branches — 2 to 20+ agents running simultaneously. Each works an independent subtask. A Conductor merges the outputs. A Verifier scores the result.')}
+          </p>
+        </div>
+      </div>
+
+      <div className="swarm-tabs">
+        {(['plan', 'execute', 'result', 'history'] as SwarmTab[]).map(tabId => (
+          <button key={tabId} className={`swarm-tab ${activeTab === tabId ? 'active' : ''}`} onClick={() => setActiveTab(tabId)}>
+            {tabId === 'plan' ? t('swarm.tabPlan', 'Plan') : tabId === 'execute' ? `${t('swarm.tabExecute', 'Execute')}${totalBranchCount > 0 ? ` (${completedCount}/${totalBranchCount})` : ''}` : tabId === 'result' ? t('swarm.tabResult', 'Result') : t('swarm.tabHistory', 'History')}
+          </button>
+        ))}
+      </div>
+
+      {/* ── PLAN TAB ── */}
+      {activeTab === 'plan' && (
+        <div className="swarm-plan-panel">
+          <div className="swarm-form-row">
+            <div style={{ flex: 1 }}>
+              <label className="swarm-label">{t('swarm.goalLabel', 'Goal')}</label>
+              <textarea className="swarm-goal-input" value={goal} onChange={e => setGoal(e.target.value)}
+                placeholder={t('swarm.goalPlaceholder', 'What do you want the swarm to accomplish? Be specific — the planner will decompose it into parallel branches.')}
+                rows={3} disabled={planLoading} />
+            </div>
+          </div>
+
+          <div className="swarm-form-row" style={{ alignItems: 'flex-end', gap: 12 }}>
+            <div style={{ flex: 1 }}>
+              <label className="swarm-label">{t('swarm.plannerModel', 'Planner Model')}</label>
+              <ModelSelect
+                models={models}
+                value={plannerModelId}
+                onChange={setPlannerModelId}
+                filterKinds={['chat', 'reasoning']}
+              />
+            </div>
+            <button className="swarm-btn-primary" onClick={generatePlan} disabled={planLoading || !goal.trim() || !plannerModelId}>
+              {planLoading ? <><span className="swarm-spinner" /> {t('swarm.generatingPlan', 'Generating Plan…')}</> : t('swarm.generatePlan', 'Generate Swarm Plan')}
+            </button>
+          </div>
+
+          {planError && <p className="swarm-error">{planError}</p>}
+
+          {plan && (
+            <div className="swarm-plan-review">
+              <div className="swarm-plan-header">
+                <h3>{t('swarm.swarmPlan', 'Swarm Plan')} — {plan.branches.length} {t('swarm.branches', 'branches')}</h3>
+                <p className="swarm-plan-goal">{plan.goal}</p>
+              </div>
+
+              <div className="swarm-branches-grid">
+                {plan.branches.map(b => (
+                  <div key={b.id} className="swarm-branch-card">
+                    <div className="swarm-branch-header">
+                      <div className="swarm-role-dot" style={{ background: ROLE_COLORS[b.role] ?? ROLE_COLORS.custom }} />
+                      <span className="swarm-role-label">{b.role}</span>
+                    </div>
+                    <p className="swarm-branch-task">{b.task}</p>
+                    <ModelSelect
+                      models={models}
+                      value={branchModels[b.id] ?? ''}
+                      onChange={(id) => setBranchModels(prev => ({ ...prev, [b.id]: id }))}
+                      allowNone
+                      noneLabel={`— smart assign (${models[0]?.display_name ?? 'default'}) —`}
+                      filterKinds={['chat', 'reasoning']}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              {/* Conductor + Verifier */}
+              <div className="swarm-conductor-row">
+                <div>
+                  <label className="swarm-label">{t('swarm.conductorModel', 'Conductor Model')}</label>
+                  <ModelSelect
+                    models={models}
+                    value={conductorModelId}
+                    onChange={setConductorModelId}
+                    filterKinds={['chat', 'reasoning']}
+                  />
+                </div>
+                <div>
+                  <label className="swarm-label">{t('swarm.verifierModel', 'Verifier Model')}</label>
+                  <ModelSelect
+                    models={models}
+                    value={verifierModelId}
+                    onChange={setVerifierModelId}
+                    filterKinds={['chat', 'reasoning']}
+                  />
+                </div>
+                <button className="swarm-btn-approve" onClick={startSwarm}>
+                  {t('swarm.approveDispatch', 'Approve & Dispatch Swarm →')}
+                </button>
+              </div>
+
+              {/* Adaptive Swarm Optimization Config — Task 17.6 */}
+              <details className="swarm-optim-config" style={{ marginTop: 16 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--color-text-secondary, #94a3b8)', userSelect: 'none' }}>
+                  {t('swarm.optimSettings', '⚙ Swarm Optimization Settings')}
+                </summary>
+                <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 24px', padding: '12px 0' }}>
+                  <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span>{t('swarm.convergenceThreshold', 'Convergence Threshold')}</span>
+                      <span style={{ color: 'var(--color-text)' }}>{convergenceThreshold.toFixed(2)}</span>
+                    </div>
+                    <input type="range" min={0.5} max={1.0} step={0.05}
+                      value={convergenceThreshold}
+                      onChange={e => setConvergenceThreshold(parseFloat(e.target.value))}
+                      disabled={autoOptimize}
+                      style={{ width: '100%' }} />
+                    <div style={{ fontSize: 10, marginTop: 2 }}>{t('swarm.convergenceHint', 'When this fraction of branches agree, cancel remaining branches')}</div>
+                  </label>
+                  <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span>{t('swarm.confidenceReroute', 'Confidence Reroute Threshold')}</span>
+                      <span style={{ color: 'var(--color-text)' }}>{confidenceRerouteThreshold.toFixed(2)}</span>
+                    </div>
+                    <input type="range" min={0.2} max={0.8} step={0.05}
+                      value={confidenceRerouteThreshold}
+                      onChange={e => setConfidenceRerouteThreshold(parseFloat(e.target.value))}
+                      disabled={autoOptimize}
+                      style={{ width: '100%' }} />
+                    <div style={{ fontSize: 10, marginTop: 2 }}>{t('swarm.confidenceHint', 'Branches below this confidence score are escalated to a better model')}</div>
+                  </label>
+                  <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span>{t('swarm.maxBranches', 'Max Branches')}</span>
+                      <span style={{ color: 'var(--color-text)' }}>{maxBranches}</span>
+                    </div>
+                    <input type="range" min={2} max={20} step={1}
+                      value={maxBranches}
+                      onChange={e => setMaxBranches(parseInt(e.target.value))}
+                      disabled={autoOptimize}
+                      style={{ width: '100%' }} />
+                  </label>
+                  <label style={{ fontSize: 12, color: 'var(--color-text-secondary)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input type="checkbox" checked={autoOptimize} onChange={e => setAutoOptimize(e.target.checked)} />
+                    <span><strong>{t('swarm.autoLabel', 'Auto')}</strong> — {t('swarm.autoOptimize', 'use learned params from prior swarm history')}</span>
+                  </label>
+                </div>
+              </details>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── EXECUTE TAB ── */}
+      {activeTab === 'execute' && (
+        <div className="swarm-execute-panel">
+          <div className="swarm-execute-header">
+            <div className="swarm-phase-badge" data-phase={phase}>
+              {phase === 'dispatching' ? `${t('swarm.phaseBranches', 'Branches running')} — ${completedCount + failedCount}/${totalBranchCount} ${t('swarm.phaseDone', 'done')}` :
+               phase === 'conducting' ? t('swarm.phaseConducting', 'Conductor merging outputs…') :
+               phase === 'verifying'  ? t('swarm.phaseVerifying', 'Verifier scoring result…') :
+               phase === 'done'       ? t('swarm.phaseComplete', 'Complete') : ''}
+            </div>
+            {(phase === 'dispatching' || phase === 'conducting' || phase === 'verifying') && (
+              <button className="swarm-btn-abort" onClick={handleAbort}>{t('swarm.abort', 'Abort')}</button>
+            )}
+          </div>
+
+          {totalBranchCount > 0 && (
+            <div className="swarm-progress-bar-wrap">
+              <div className="swarm-progress-bar"
+                style={{ width: `${totalBranchCount > 0 ? (completedCount / totalBranchCount) * 100 : 0}%` }} />
+            </div>
+          )}
+
+          <div className="swarm-live-branches">
+            {branches.map(b => (
+              <div key={b.id} className={`swarm-live-branch branch-${b.status}`}>
+                <div className="slb-header">
+                  <div className="slb-dot" style={{ background: ROLE_COLORS[b.role] ?? ROLE_COLORS.custom }} />
+                  <span className="slb-role">{b.role}</span>
+                  <span className="slb-model">{b.model_name}</span>
+                  <span className={`slb-status slb-status-${b.status}`}>{b.status}</span>
+                  {b.latency_ms && <span className="slb-lat">{(b.latency_ms / 1000).toFixed(1)}s</span>}
+                </div>
+                <div className="slb-task">{b.task}</div>
+                {b.output && (
+                  <div className="slb-output">{b.output.slice(0, 300)}{b.output.length > 300 ? '…' : ''}</div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {phase === 'conducting' && conductorOutput && (
+            <div className="swarm-conductor-output">
+              <div className="swarm-section-title">{t('swarm.conductorStreaming', 'Conductor Output (streaming…)')}</div>
+              <pre className="swarm-output-pre">{conductorOutput.slice(-1000)}</pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── RESULT TAB ── */}
+      {activeTab === 'result' && (
+        <div className="swarm-result-panel">
+          {phase !== 'done' && !conductorOutput ? (
+            <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>{t('swarm.runFirst', 'Run a swarm first.')}</p>
+          ) : (
+            <>
+              {qualityScore !== null && (
+                <div className={`swarm-quality-badge ${qualityScore >= 70 ? 'pass' : 'fail'}`}>
+                  {t('swarm.qualityScore', 'Quality Score')}: {qualityScore}/100 — {qualityScore >= 70 ? t('swarm.qualityPassed', 'PASSED') : t('swarm.qualityReview', 'REVIEW NEEDED')}
+                </div>
+              )}
+              <div className="swarm-result-section">
+                <h3>{t('swarm.mergedOutput', 'Merged Output')}</h3>
+                <pre className="swarm-output-pre">{conductorOutput}</pre>
+              </div>
+              {verifierOutput && (
+                <div className="swarm-result-section">
+                  <h3>{t('swarm.verifierNotes', 'Verifier Notes')}</h3>
+                  <pre className="swarm-output-pre">{verifierOutput}</pre>
+                </div>
+              )}
+              <div className="swarm-result-section">
+                <h3>{t('swarm.branchAttribution', 'Branch Attribution')}</h3>
+                <div className="swarm-attribution-table">
+                  {branches.map(b => (
+                    <div key={b.id} className="sat-row">
+                      <div className="sat-role" style={{ borderLeftColor: ROLE_COLORS[b.role] }}>{b.role}</div>
+                      <div className="sat-model">{b.model_name}</div>
+                      <div className={`sat-status sat-status-${b.status}`}>{b.status}</div>
+                      <div className="sat-lat">{b.latency_ms ? `${(b.latency_ms / 1000).toFixed(1)}s` : '—'}</div>
+                      <div className="sat-task">{b.task}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+          {runError && <p className="swarm-error">{runError}</p>}
+        </div>
+      )}
+
+      {/* ── HISTORY TAB ── */}
+      {activeTab === 'history' && (
+        <div className="swarm-history-panel">
+          <div className="swarm-history-list">
+            <h3 style={{ fontSize: 14, marginBottom: 12 }}>{t('swarm.runHistory', 'Run History')}</h3>
+            {runs.length === 0 && <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{t('swarm.noRuns', 'No swarm runs yet.')}</p>}
+            {runs.map(r => (
+              <div key={r.id} className={`swarm-run-card ${selectedRun?.id === r.id ? 'active' : ''}`}
+                onClick={() => viewRun(r.id)}>
+                <div className="src-goal">{r.goal.slice(0, 70)}{r.goal.length > 70 ? '…' : ''}</div>
+                <div className="src-meta">
+                  <span className={`src-status src-status-${r.status}`}>{r.status}</span>
+                  <span>{r.branch_count} {t('swarm.branches', 'branches')}</span>
+                  {r.quality_score !== null && <span>Score: {r.quality_score}/100</span>}
+                  <span>{new Date(r.created_at).toLocaleString()}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {selectedRun && (
+            <div className="swarm-history-detail">
+              <h3 style={{ fontSize: 14, marginBottom: 12 }}>{selectedRun.goal.slice(0, 80)}</h3>
+              {selectedRun.quality_score !== null && (
+                <div className={`swarm-quality-badge ${selectedRun.quality_score >= 70 ? 'pass' : 'fail'}`} style={{ marginBottom: 16 }}>
+                  Quality: {selectedRun.quality_score}/100
+                </div>
+              )}
+              <div className="swarm-attribution-table" style={{ marginBottom: 16 }}>
+                {selectedRun.branches.map(b => (
+                  <div key={b.id} className="sat-row">
+                    <div className="sat-role" style={{ borderLeftColor: ROLE_COLORS[b.role] }}>{b.role}</div>
+                    <div className="sat-model">{b.model_name ?? '—'}</div>
+                    <div className={`sat-status sat-status-${b.status}`}>{b.status}</div>
+                    <div className="sat-lat">{b.latency_ms ? `${(b.latency_ms / 1000).toFixed(1)}s` : '—'}</div>
+                    <div className="sat-task">{b.task}</div>
+                  </div>
+                ))}
+              </div>
+              {selectedRun.merged_output && (
+                <div className="swarm-result-section">
+                  <h4 style={{ fontSize: 13, marginBottom: 8 }}>{t('swarm.mergedOutput', 'Merged Output')}</h4>
+                  <pre className="swarm-output-pre">{selectedRun.merged_output}</pre>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

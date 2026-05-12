@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE auto_optimization_config SET current_value = ?, auto_tune = 1, last_tuned_at = ? WHERE param_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "886a4b456c9c64cac795a84055c1b4d8dfaae240bdccb6787bc8c6138c590fc7"
+}

@@ -1,0 +1,219 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/*
+ * AboutModal.css — About Modal Styles
+ * =====================================
+ * Styles for the About More AI by Trier OS modal dialog.
+ * Uses design tokens from App.css — no raw color values.
+ */
+
+/* ── Backdrop ── */
+.about-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: about-fade-in 0.18s ease;
+}
+
+@keyframes about-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Modal card ── */
+.about-modal {
+  position: relative;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-active);
+  border-radius: 16px;
+  padding: 40px 48px;
+  width: 100%;
+  max-width: 520px;
+  max-height: 92vh;
+  overflow-y: auto;
+  box-shadow:
+    0 0 0 1px rgba(91, 110, 245, 0.12),
+    0 24px 64px rgba(0, 0, 0, 0.6),
+    0 0 80px rgba(91, 110, 245, 0.08);
+  animation: about-slide-in 0.22s ease;
+  text-align: center;
+}
+
+@keyframes about-slide-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ── Close button ── */
+.about-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.15s ease;
+}
+
+.about-close:hover {
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+/* ── Logo ── */
+.about-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.about-logo {
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 32px rgba(91, 110, 245, 0.3);
+}
+
+/* ── Title ── */
+.about-title {
+  font-family: var(--font-sans);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 0 0 4px;
+  letter-spacing: -0.3px;
+}
+
+/* ── Description ── */
+.about-description {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+  margin: 10px 0 0;
+}
+
+.about-ecosystem {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--color-accent);
+  margin: 10px 0 0;
+  font-style: italic;
+}
+
+/* ── Divider ── */
+.about-divider {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 20px 0;
+}
+
+/* ── Creator block ── */
+.about-creator-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.about-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+}
+
+.about-creator-name {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+/* ── Support block ── */
+.about-support-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-link-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ── Links ── */
+.about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.about-link--github {
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.about-link--github:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent-hover);
+  box-shadow: 0 0 16px var(--color-accent-glow);
+}
+
+.about-link--coffee {
+  background: #1f1300;
+  border-color: #f6ad55;
+  color: #f6ad55;
+}
+
+.about-link--coffee:hover {
+  background: #2a1a00;
+  box-shadow: 0 0 16px rgba(246, 173, 85, 0.2);
+}
+
+.about-link-icon {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* ── Copyright ── */
+.about-copyright {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--color-text-dim);
+  margin: 0;
+  line-height: 1.6;
+}
+

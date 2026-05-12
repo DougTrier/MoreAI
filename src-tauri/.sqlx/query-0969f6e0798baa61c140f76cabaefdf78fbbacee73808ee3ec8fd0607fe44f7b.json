@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT endpoint_url, model_name, provider_type FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "endpoint_url",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0969f6e0798baa61c140f76cabaefdf78fbbacee73808ee3ec8fd0607fe44f7b"
+}

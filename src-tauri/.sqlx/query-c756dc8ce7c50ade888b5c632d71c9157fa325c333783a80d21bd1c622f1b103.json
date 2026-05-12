@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_responses (id, session_id, model_id, started_at)\n                 VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c756dc8ce7c50ade888b5c632d71c9157fa325c333783a80d21bd1c622f1b103"
+}

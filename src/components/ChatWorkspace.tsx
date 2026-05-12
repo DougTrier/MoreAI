@@ -1,0 +1,2480 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+
+/**
+ * ChatWorkspace.tsx — Main Chat Engine UI
+ * =========================================
+ * Phase 10C: 5-category model bar replaces the left sidebar.
+ * All selected models (local + API + peer) run concurrently on every prompt.
+ *
+ * DATA FLOW OVERVIEW
+ * ------------------
+ * 1. User selects models → `activeModelIds` (derived from catSelections + selectedOnlineIds + selectedPeerId)
+ * 2. User submits prompt → `handleSubmitWithPrompt`
+ *    a. Issues an antigravity challenge nonce from the backend.
+ *    b. Calls `execute_prompt` Tauri command, which spawns one Tokio task per model.
+ *    c. Backend emits `stream:chunk:{sessionId}:{modelId}` Tauri events for each token.
+ *    d. Frontend `listen()` handlers accumulate tokens into `turnResponsesRef` (NOT state).
+ *    e. On `stream:done`, the ref value is finalized and injected into `conversationHistoryRef`.
+ *
+ * WHY TWO SOURCES OF TRUTH FOR RESPONSE TEXT
+ * --------------------------------------------
+ * Streaming responses update on every token. Storing them in React state would
+ * cause a re-render per token across every active model — unusable at speed.
+ * `turnResponsesRef` (Map<"sessionId:modelId", string>) holds the live accumulating text;
+ * `ResponsePanel` subscribes to the same Tauri events directly to update its own
+ * local state. Once streaming is complete, the ref holds the final text for
+ * history injection, debate prompts, and export — but never triggers a parent re-render.
+ *
+ * SESSION / TURN / CONVERSATION MODEL
+ * -------------------------------------
+ * - A `Conversation` groups multiple turns under one chat thread (persists across renders).
+ * - A `Turn` = one user prompt + the set of models that ran against it + a `sessionId`.
+ * - A `session` (backend) = the DB record for one Turn; its `id` equals the Turn's `sessionId`.
+ * - `currentConversationId` (and `conversationIdRef`) identify the active thread and are sent
+ *   to the backend so sessions can be grouped for the history sidebar.
+ *
+ * LIVE VIEW vs HISTORICAL VIEW
+ * -----------------------------
+ * `isHistorical` switches the thread pane between two render paths:
+ *   - Live view:       renders `turns[]`, ResponsePanel reads live Tauri events.
+ *   - Historical view: renders `historicalTurns[]`, ResponsePanel receives pre-loaded
+ *     `initialContent` from DB (no streaming). The prompt bar becomes read-only.
+ */
+
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { save as dialogSave } from '@tauri-apps/plugin-dialog';
+import { useBrain } from '../lib/brainContext';
+import { useTranslation } from '../i18n';
+import type { ModelRecord } from '../types/models';
+import type { SessionRecord, SessionResponseRecord, ConversationRecord } from '../types/engine';
+import type { ModelCategory } from '../lib/ollamaCategories';
+import { modelMatchesCategory } from '../lib/ollamaCategories';
+import ResponsePanel from './ResponsePanel';
+import VideoResponsePanel from './VideoResponsePanel';
+import VideoQualityPanel, { defaultDisplayState } from './VideoQualityPanel';
+import type { VideoDisplayState } from './VideoQualityPanel';
+import type { VideoSettings } from '../lib/videoPresets';
+import { resolveSettings, getProfile } from '../lib/videoPresets';
+import { refreshProfileCache } from '../utils/modelProfileCache';
+import ExecutionTrace from './ExecutionTrace';
+import ConfirmModal from './ConfirmModal';
+import OllamaModelPickerModal from './OllamaModelPickerModal';
+import ErrorBanner, { parseTrierError } from './ErrorBanner';
+import DebugContextButton from './DebugContextButton';
+import GuidedModeBar from './GuidedModeBar';
+import { ConsensusPanel, type ConsensusResult } from './ConsensusPanel';
+import { RoutingModeSelector, type RoutingMode as RouterMode } from './RoutingModeSelector';
+import { CleanModeToggle } from './CleanModeToggle';
+import { RiskAssessmentBadge } from './RiskAssessmentBadge';
+import { TurnIntoSkillButton } from './TurnIntoSkillButton';
+import ExecutionSummaryPanel from './ExecutionSummaryPanel';
+import ProjectMemoryPanel from './ProjectMemoryPanel';
+import { buildUIAwarenessBlock } from '../lib/uiMap';
+import './ChatWorkspace.css';
+
+import type { RoutingMode, TaskIntent, TaskPriority } from '../types/workflow';
+
+
+interface ChatWorkspaceProps {
+  onNavigateToSettings?: () => void;
+  routingMode:   RoutingMode;
+  taskIntent:    TaskIntent;
+  taskPriority:  TaskPriority;
+  activeModules: Set<string>;
+  guidedMode?:   boolean;
+  onExitGuidedMode?: () => void;
+}
+
+/**
+ * One user-initiated exchange: a single prompt submitted to one or more models.
+ * `sessionId` is the backend DB key; `models` is the snapshot of models active at
+ * submission time (not the live `activeModels` derived value, which can change mid-stream).
+ */
+interface Turn {
+  sessionId: string;
+  userMessage: string;
+  models: ModelRecord[];
+  timestamp: number;
+  attachments?: Attachment[];
+  // Chain mode — each model uses its own backend session to avoid DB PK conflicts.
+  chainSessionIds?: Record<string, string>; // modelId → actual session ID used for streaming events
+  isChain?: boolean;
+  chainRoles?: Record<string, string>;      // modelId → role label (for display)
+}
+
+// ── Chain Mode ────────────────────────────────────────────────────────────────
+
+const CHAIN_ROLES = ['respond', 'teacher', 'student', 'critic', 'synthesizer'] as const;
+type ChainRole = typeof CHAIN_ROLES[number];
+
+const CHAIN_ROLE_LABELS: Record<ChainRole, string> = {
+  respond: 'Respond', teacher: 'Teach', student: 'Learn', critic: 'Critique', synthesizer: 'Synthesize',
+};
+
+const CHAIN_ROLE_SYSTEM: Record<ChainRole, string> = {
+  respond:     'You are a helpful AI assistant. Provide your own perspective on the question.',
+  teacher:     'You are a teacher and expert. Provide a thorough, detailed, educational answer. Explain your reasoning step by step. Use examples and analogies where helpful.',
+  student:     'You are a student learning from the teacher. Carefully study the teacher\'s response shown in the conversation, then answer the original question in your own words — demonstrating that you understood the material.',
+  critic:      'You are a critical reviewer. Evaluate the previous response(s) objectively. Identify what is strong, what is weak, what is missing or inaccurate, and suggest specific improvements.',
+  synthesizer: 'You are a synthesizer. Review all previous perspectives and produce a definitive, well-rounded final answer that incorporates the strongest insights from each contributor.',
+};
+
+function buildChainPrompt(
+  originalPrompt: string,
+  priorResponses: Array<{ model: ModelRecord; response: string; role: ChainRole }>,
+  currentRole: ChainRole
+): string {
+  const priorText = priorResponses
+    .map(({ model, response, role }) =>
+      `**${model.display_name}** (${CHAIN_ROLE_LABELS[role]}):\n${response.trim()}`
+    )
+    .join('\n\n---\n\n');
+
+  const roleInstruction =
+    currentRole === 'student'
+      ? 'Having studied the above, now answer the original question in your own words.'
+      : currentRole === 'critic'
+      ? 'Critically evaluate the above response(s). What is strong, weak, missing, or incorrect?'
+      : currentRole === 'synthesizer'
+      ? 'Synthesize all the above into a definitive, comprehensive final answer.'
+      : 'Now provide your own perspective on the original question.';
+
+  return `**Original question:**\n${originalPrompt}\n\n**Previous responses:**\n\n${priorText}\n\n---\n\n${roleInstruction}`;
+}
+
+function cleanPromptPreview(text: string): string {
+  return text
+    .replace(/\[Image:[^\]]*\]\s*data:image\/[^\s]+/g, '[image]')
+    .replace(/data:image\/[^\s]+/g, '[image]')
+    .trim();
+}
+
+interface ConversationEntry {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+// A turn loaded from DB for historical conversation view
+interface HistoricalTurn {
+  sessionId: string;
+  userMessage: string;
+  modelRecords: ModelRecord[];
+  responses: SessionResponseRecord[];
+}
+
+interface Attachment {
+  id: string;
+  name: string;
+  kind: 'image' | 'text' | 'audio' | 'video' | 'document';
+  size: number;
+  content: string;   // text content for text, base64 for images
+  dataUrl?: string;  // preview URL for images
+}
+
+// Replaces inline base64 images with a short placeholder before storing in
+// conversation history. Prevents multi-MB data URIs from being re-sent to
+// models on every subsequent turn, which causes Ollama/local models to hang.
+function stripBase64Images(text: string): string {
+  return text.replace(/!\[([^\]]*)\]\(data:[^)]{20,}\)/g, '[image: $1]');
+}
+
+// ── Context window management ─────────────────────────────────────────────────
+// Prevents context_length_exceeded errors in long multi-model sessions.
+// Budget = chars, using ~4 chars/token and targeting 50% of each model's window
+// to leave headroom for system prompt + new message + response generation.
+
+function modelContextBudgetChars(modelName: string): number {
+  const n = modelName.toLowerCase();
+  if (n.includes('gpt-3.5') || n.includes('gpt3.5'))    return 15_000;  // 16k ctx
+  if (n.includes('gpt-4o-mini'))                         return 100_000; // 128k ctx
+  if (n.includes('gpt-4o') || n.startsWith('gpt-4'))    return 150_000; // 128k ctx
+  if (n.includes('claude-3-haiku') || n.includes('claude-haiku')) return 80_000;
+  if (n.includes('claude'))                              return 200_000; // 200k ctx
+  if (n.includes('gemini-1.5') || n.includes('gemini-2')) return 400_000;
+  if (n.includes('gemini'))                              return 60_000;
+  if (n.includes('deepseek'))                            return 40_000;
+  if (n.includes('mistral-large') || n.includes('mixtral')) return 60_000;
+  if (n.includes('mistral'))                             return 24_000;
+  if (n.includes('llama-3'))                             return 40_000;
+  if (n.includes('llama'))                               return 16_000;
+  if (n.includes('qwen'))                                return 40_000;
+  return 16_000; // conservative default for unknown / local models
+}
+
+// Per-entry cap: prevents one giant multi-model combined response from eating
+// the entire history budget for the next turn.
+const MAX_HISTORY_ENTRY_CHARS = 3_500;
+
+function trimHistoryForBudget(
+  history: ConversationEntry[],
+  budgetChars: number,
+): { entries: ConversationEntry[]; wasTrimmed: boolean } {
+  // Cap individual entries first
+  const capped = history.map(e =>
+    e.content.length > MAX_HISTORY_ENTRY_CHARS
+      ? { role: e.role, content: e.content.slice(0, MAX_HISTORY_ENTRY_CHARS) + '\n[…trimmed]' }
+      : e
+  );
+  // Walk backwards keeping entries until we'd exceed budget
+  let used = 0;
+  const kept: ConversationEntry[] = [];
+  for (let i = capped.length - 1; i >= 0; i--) {
+    const cost = capped[i].content.length + 20;
+    if (used + cost > budgetChars && kept.length > 0) break;
+    kept.unshift(capped[i]);
+    used += cost;
+  }
+  const wasTrimmed =
+    kept.length < history.length ||
+    capped.some((e, i) => e.content !== history[i].content);
+  return { entries: kept, wasTrimmed };
+}
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
+// Binary document types that need server-side text extraction via Rust
+const BINARY_DOC_EXTS = new Set(['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt']);
+
+async function readFileAsAttachment(file: File): Promise<Attachment> {
+  const id = crypto.randomUUID();
+  const { name, size, type } = file;
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+
+  if (type.startsWith('image/')) {
+    return new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = e => {
+        const dataUrl = e.target?.result as string;
+        resolve({ id, name, kind: 'image', size, content: dataUrl.split(',')[1] ?? '', dataUrl });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  if (type.startsWith('audio/')) return { id, name, kind: 'audio', size, content: '' };
+  if (type.startsWith('video/')) return { id, name, kind: 'video', size, content: '' };
+
+  // Binary office formats — must extract text via Tauri Rust command
+  if (BINARY_DOC_EXTS.has(ext) || type === 'application/pdf') {
+    const filePath = (file as any).path as string | undefined;
+    if (filePath) {
+      try {
+        const content = await invoke<string>('extract_file_text_for_chat', { path: filePath });
+        return { id, name, kind: 'text', size, content };
+      } catch (err) {
+        const msg = String(err);
+        return { id, name, kind: 'document', size, content: `[${name}: ${msg}]` };
+      }
+    }
+    // Path not available — drag from outside Tauri sandbox
+    return { id, name, kind: 'document', size, content: `[${ext.toUpperCase()} attached — use the file picker (📎) to attach documents so text can be extracted]` };
+  }
+
+  // Plain text / code — read directly
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = e => resolve({ id, name, kind: 'text', size, content: (e.target?.result as string) ?? '' });
+    reader.onerror = () => resolve({ id, name, kind: 'document', size, content: '' });
+    reader.readAsText(file);
+  });
+}
+
+
+function localModelsForCategory(registryModels: ModelRecord[], category: ModelCategory): ModelRecord[] {
+  switch (category) {
+    case 'video':
+      return registryModels.filter(m => m.source_class === 'local_video');
+    case 'pictures':
+      return registryModels.filter(m =>
+        m.source_class === 'local_image' ||
+        (m.source_class === 'local_llm' && modelMatchesCategory(m.model_name, 'pictures'))
+      );
+    case 'chat':
+    case 'documents':
+    default:
+      return registryModels.filter(m => m.source_class === 'local_llm');
+  }
+}
+
+// ── Per-model scrollable column ──────────────────────────────────────────────
+// One persistent column per model. Each column accumulates all turns for that
+// model and auto-scrolls independently — so you can read one model while others
+// stream. Expand button focuses a single model full-width.
+function ModelScrollColumn({
+  header, children, onCopy, expanded, hidden, onExpand,
+}: {
+  header:    ReactNode;
+  children:  ReactNode;
+  onCopy?:   () => void;
+  expanded?: boolean;
+  hidden?:   boolean;
+  onExpand?: () => void;
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const obs = new MutationObserver(() => {
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (dist < 120) el.scrollTop = el.scrollHeight;
+    });
+    obs.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => obs.disconnect();
+  }, []);
+  return (
+    <div className={`chat-model-col${expanded ? ' chat-model-col--expanded' : ''}${hidden ? ' chat-model-col--hidden' : ''}`}>
+      <div className="chat-model-col-header">
+        <span className="chat-model-col-title">{header}</span>
+        <span className="chat-model-col-actions">
+          {onCopy && (
+            <button className="chat-col-action-btn" onClick={onCopy} title="Copy this model's responses">
+              ⎘
+            </button>
+          )}
+          <button
+            className="chat-col-action-btn"
+            onClick={onExpand}
+            title={expanded ? 'Collapse back to grid' : 'Expand to full width'}
+          >
+            {expanded ? '⊙' : '⊞'}
+          </button>
+        </span>
+      </div>
+      <div ref={bodyRef} className="chat-model-col-body">{children}</div>
+    </div>
+  );
+}
+
+export default function ChatWorkspace({
+  onNavigateToSettings,
+  routingMode: _routingMode,   // execution hooks ship Phase 12
+  taskIntent,
+  taskPriority,
+  activeModules: _activeModules, // execution hooks ship Phase 12
+  guidedMode = false,
+  onExitGuidedMode,
+}: ChatWorkspaceProps) {
+  const { reportTabContext } = useBrain();
+  const { t } = useTranslation();
+  const [models, setModels] = useState<ModelRecord[]>([]);
+  const [prompt, setPrompt] = useState('');
+  const [debugContextAttached, setDebugContextAttached] = useState(false);
+  const [aiRouterMode, setAiRouterMode] = useState<RouterMode>('balanced');
+
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [execSummarySessionId, setExecSummarySessionId] = useState<string | null>(null);
+  const [showExecSummary, setShowExecSummary] = useState(false);
+
+
+  // Sessions still used for currentSession governance badge lookup
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  // Sidebar conversations (one entry per chat thread)
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  // Live chat thread
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [consensusResult, setConsensusResult] = useState<ConsensusResult | null>(null);
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+
+  // Unique models across all live turns, in first-appearance order.
+  // Drives the persistent per-model column layout when 2+ models are active.
+  const columnModels = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ModelRecord[] = [];
+    for (const turn of turns) {
+      for (const m of turn.models) {
+        if (!seen.has(m.id)) { seen.add(m.id); list.push(m); }
+      }
+    }
+    return list;
+  }, [turns]);
+
+  // Which model column (if any) is currently expanded to full width.
+  const [expandedModelId, setExpandedModelId] = useState<string | null>(null);
+
+  // Copy all responses for a single model across all turns.
+  const copyModelResponses = useCallback(async (model: ModelRecord) => {
+    const lines: string[] = [`${model.display_name}`, '─'.repeat(40)];
+    for (const turn of turns) {
+      if (!turn.models.find(m => m.id === model.id)) continue;
+      const ts  = new Date(turn.timestamp).toLocaleTimeString();
+      const msg = turn.userMessage === '__CONTINUE__' ? '[continued]' : turn.userMessage;
+      lines.push(`\n[${ts}] You: ${msg}`);
+      const text = turnResponsesRef.current.get(`${turn.sessionId}:${model.id}`)?.trim();
+      if (text) lines.push(text);
+    }
+    await navigator.clipboard.writeText(lines.join('\n'));
+  }, [turns]);
+
+  // Conversation ID that persists across turns within one chat session
+  const [currentConversationId, setCurrentConversationId] = useState(() => crypto.randomUUID());
+  const conversationIdRef = useRef<string>(currentConversationId);
+
+  // Historical conversation view (from sidebar click)
+  const [isHistorical, setIsHistorical] = useState(false);
+  const [historicalTurns, setHistoricalTurns] = useState<HistoricalTurn[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+
+  const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
+  const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
+
+  const [govValid, setGovValid] = useState<boolean | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  // ── Model bar state ──
+  const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(new Set());
+  const [selectedOnlineIds, setSelectedOnlineIds] = useState<Set<string>>(new Set());
+  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
+  const [localPopoverOpen, setLocalPopoverOpen] = useState(false);
+  const [onlinePopoverOpen, setOnlinePopoverOpen] = useState(false);
+  const [peerPopoverOpen, setPeerPopoverOpen] = useState(false);
+  const [modelTestStatus, setModelTestStatus] = useState<Record<string, 'testing'|'ok'|'fail'>>({});
+  type ChatOnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
+  type ChatOnlineSortDir = 'asc' | 'desc';
+  const [chatOnlineSortCol, setChatOnlineSortCol] = useState<ChatOnlineSortCol>('name');
+  const [chatOnlineSortDir, setChatOnlineSortDir] = useState<ChatOnlineSortDir>('asc');
+  const barRef = useRef<HTMLDivElement>(null);
+  const localPopoverRef = useRef<HTMLDivElement>(null);
+  const onlinePopoverRef = useRef<HTMLDivElement>(null);
+  const peerPopoverRef = useRef<HTMLDivElement>(null);
+
+  // ── Video quality settings per model ──
+  const [videoDisplayMap, setVideoDisplayMap] = useState<Record<string, VideoDisplayState>>({});
+  const [videoQualityOpenId, setVideoQualityOpenId] = useState<string | null>(null);
+  const [videoQualityAnchor, setVideoQualityAnchor] = useState<DOMRect | null>(null);
+
+  // Derived model groups
+  const localModels = models.filter(m =>
+    m.source_class === 'local_llm' ||
+    m.source_class === 'local_image' ||
+    m.source_class === 'local_video'
+  );
+  const onlineModels = models.filter(m => m.source_class === 'online_api');
+  const peerModels = models.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
+
+  const handleChatOnlineSort = (col: ChatOnlineSortCol) => {
+    if (col === chatOnlineSortCol) {
+      setChatOnlineSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setChatOnlineSortCol(col);
+      setChatOnlineSortDir('asc');
+    }
+  };
+  const CHAT_COST_ORDER: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
+  const sortedOnlineModels = [...onlineModels].sort((a, b) => {
+    let cmp = 0;
+    if (chatOnlineSortCol === 'name')    cmp = a.display_name.localeCompare(b.display_name);
+    else if (chatOnlineSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
+    else if (chatOnlineSortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
+    else if (chatOnlineSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    return chatOnlineSortDir === 'asc' ? cmp : -cmp;
+  });
+  const visibleOnlineModels = sortedOnlineModels; // all API models in one list
+  const totalOnlineCount = onlineModels.length;
+
+  // `activeModelIds` is the deduped union of selected local, online API, and peer models.
+  const activeModelIds: string[] = (() => {
+    const ids: string[] = [];
+    ids.push(...selectedLocalIds);
+    ids.push(...selectedOnlineIds);
+    if (selectedPeerId) ids.push(selectedPeerId);
+    return [...new Set(ids)];
+  })();
+
+  const activeModels = models.filter(m => activeModelIds.includes(m.id));
+
+  // Per-feature instance counts for API models — persisted via model_instance_counts table
+  const [instanceCounts, setInstanceCounts] = useState<Record<string, number>>({});
+  const [referencedChatIds, setReferencedChatIds] = useState<string[]>([]);
+  const [showPriorChatsMenu, setShowPriorChatsMenu] = useState(false);
+  const [priorChatsPreview, setPriorChatsPreview] = useState<{ conversation_id: string; first_prompt: string }[]>([]);
+
+  // Tracks full conversation for history injection into new prompts
+  const conversationHistoryRef = useRef<ConversationEntry[]>([]);
+
+  // Mirror of `turns` state accessible inside stale closures (stream listeners).
+  const turnsRef = useRef<Turn[]>([]);
+
+  // App data directory for auto-transcript writes — resolved once on mount.
+  const [transcriptDir, setTranscriptDir] = useState<string | null>(null);
+
+  // Non-null when the history was trimmed to fit a model's context window.
+  const [contextTrimInfo, setContextTrimInfo] = useState<{ sent: number; avail: number } | null>(null);
+
+  /**
+   * Accumulates streaming token text per model without triggering React re-renders.
+   * Each `stream:chunk` Tauri event appends to the matching entry here; the final
+   * value is read back when building debate prompts, export markdown, and the combined
+   * assistant history entry. Key format: `"${sessionId}:${modelId}"`.
+   *
+   * This is a ref (not state) because token delivery is too frequent for React's
+   * reconciler — ResponsePanel manages its own display state via its own Tauri listeners.
+   */
+  const turnResponsesRef = useRef<Map<string, string>>(new Map());
+
+  // Chain mode — models run sequentially, each seeing prior responses
+  const [chainMode, setChainMode] = useState(false);
+  const [chainRoles, setChainRoles] = useState<Record<string, ChainRole>>({});
+
+  const toggleChainRole = (modelId: string) => {
+    setChainRoles(prev => {
+      const current = prev[modelId] ?? 'respond';
+      const idx = CHAIN_ROLES.indexOf(current);
+      const next = CHAIN_ROLES[(idx + 1) % CHAIN_ROLES.length];
+      return { ...prev, [modelId]: next };
+    });
+  };
+
+  // Auto-continue: when true, models keep talking to each other after each turn
+  const [autoContinue, setAutoContinue] = useState(false);
+  const autoContinueRef = useRef(false);
+  const toggleAutoContinue = () => {
+    const next = !autoContinueRef.current;
+    autoContinueRef.current = next;
+    setAutoContinue(next);
+  };
+
+  // Attachments to include in the next prompt
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [attachWarn, setAttachWarn] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Tool Loop Detector warning (Task 6.5) ──────────────────────────────────
+  const [loopDetectorWarning, setLoopDetectorWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unlisten = listen<{ session_id: string; loop_detected: boolean; message: string; tool_name?: string; repeat_count?: number }>(
+      'loop_detector:loop_detected',
+      (event) => {
+        if (event.payload.loop_detected) {
+          setLoopDetectorWarning(event.payload.message);
+        }
+      }
+    );
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
+
+  // ── Task-Based UX (Phase 3) — intent/priority come from global WorkflowPrefsPanel ──
+
+  // Callback ref: connects MutationObserver as soon as the thread div mounts/remounts.
+  // This reliably handles conditional rendering (the div doesn't exist until models load).
+  const threadObserverRef = useRef<MutationObserver | null>(null);
+  const threadNodeRef = useRef<HTMLDivElement | null>(null);
+  const setThreadRef = useCallback((node: HTMLDivElement | null) => {
+    threadNodeRef.current = node;
+    if (threadObserverRef.current) {
+      threadObserverRef.current.disconnect();
+      threadObserverRef.current = null;
+    }
+    if (node) {
+      node.scrollTop = node.scrollHeight;
+      const observer = new MutationObserver(() => {
+        const dist = node.scrollHeight - node.scrollTop - node.clientHeight;
+        if (dist < 200) node.scrollTop = node.scrollHeight;
+      });
+      observer.observe(node, { childList: true, subtree: true, characterData: true });
+      threadObserverRef.current = observer;
+    }
+  }, []);
+
+  // Also scroll to bottom when a new turn is appended (handles the turn bubble appearing)
+  useEffect(() => {
+    if (threadNodeRef.current) {
+      threadNodeRef.current.scrollTop = threadNodeRef.current.scrollHeight;
+    }
+  }, [turns.length, historicalTurns.length]);
+
+  const handleFilesAdded = async (files: File[]) => {
+    if (files.length === 0) return;
+    const MAX_DOC   = 20 * 1024 * 1024; // 20 MB for documents
+    const MAX_IMAGE =  8 * 1024 * 1024; // 8 MB for images
+    const rejected: string[] = [];
+    const valid = files.filter(f => {
+      if (f.type.startsWith('image/') && f.size > MAX_IMAGE) { rejected.push(f.name); return false; }
+      if (!f.type.startsWith('image/') && !f.type.startsWith('audio/') && !f.type.startsWith('video/') && f.size > MAX_DOC) { rejected.push(f.name); return false; }
+      return true;
+    });
+    if (rejected.length > 0) {
+      setAttachWarn(`File too large (max 20 MB): ${rejected.join(', ')}`);
+      setTimeout(() => setAttachWarn(null), 5000);
+    }
+    if (valid.length === 0) return;
+    const processed = await Promise.all(valid.map(readFileAsAttachment));
+    setAttachments(prev => [...prev, ...processed]);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragging(false);
+  };
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    await handleFilesAdded(Array.from(e.dataTransfer.files));
+  };
+
+  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files);
+    if (files.length > 0) {
+      e.preventDefault();
+      await handleFilesAdded(files);
+    }
+    // If no files, normal text paste proceeds
+  };
+
+  const removeAttachment = (id: string) => setAttachments(prev => prev.filter(a => a.id !== id));
+
+  // Close all popovers on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      const t = e.target as Node;
+      const inBar    = barRef.current?.contains(t) ?? false;
+      const inLocal  = localPopoverRef.current?.contains(t) ?? false;
+      const inOnline = onlinePopoverRef.current?.contains(t) ?? false;
+      const inPeer   = peerPopoverRef.current?.contains(t) ?? false;
+      if (!inBar && !inLocal && !inOnline && !inPeer) {
+        setLocalPopoverOpen(false);
+        setOnlinePopoverOpen(false);
+        setPeerPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  // Keep turnsRef in sync so stream-done closures can read current turns.
+  useEffect(() => { turnsRef.current = turns; }, [turns]);
+
+  // Resolve app data dir once for auto-transcript writes.
+  useEffect(() => {
+    import('@tauri-apps/api/path')
+      .then(m => m.appDataDir())
+      .then(dir => setTranscriptDir(dir.replace(/\\/g, '/')))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    invoke<any>('get_governance_state')
+      .then(state => setGovValid(state.is_valid))
+      .catch(() => setGovValid(false));
+  }, []);
+
+  useEffect(() => {
+    if (isExecuting) document.title = 'More AI by Trier OS — Streaming…';
+    else document.title = 'More AI by Trier OS';
+  }, [isExecuting]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isExecuting) handleCancel();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isExecuting, activeSessionId]);
+
+  const loadModels = useCallback(async () => {
+    try {
+      const result = await invoke<ModelRecord[]>('list_models');
+      setModels(result.filter(m => m.enabled));
+      // AI-1: warm the Rust-side profile cache after model list loads
+      refreshProfileCache();
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const loadSessions = useCallback(async () => {
+    try {
+      const result = await invoke<SessionRecord[]>('list_sessions');
+      setSessions(result.filter(s => !s.id.startsWith('ide_')));
+    } catch (e) {
+      console.error('Failed to load sessions', e);
+    }
+  }, []);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const result = await invoke<ConversationRecord[]>('list_conversations');
+      setConversations(result);
+    } catch (e) {
+      console.error('Failed to load conversations', e);
+    }
+  }, []);
+
+
+  useEffect(() => {
+    loadModels();
+    loadSessions();
+    loadConversations();
+  }, [loadModels, loadSessions, loadConversations]);
+
+  useEffect(() => {
+    const unlistenSessions = listen('session:updated', () => { loadSessions(); loadConversations(); });
+    const unlistenHealth = listen('bridge:health_updated', () => loadModels());
+    const unlistenModels = listen('models:updated', () => loadModels());
+    return () => {
+      unlistenSessions.then(f => f());
+      unlistenHealth.then(f => f());
+      unlistenModels.then(f => f());
+    };
+  }, [loadSessions, loadConversations, loadModels]);
+
+  useEffect(() => {
+    if (!isExecuting || !activeSessionId) return;
+    const active = sessions.find(s => s.id === activeSessionId);
+    if (active && ['complete', 'partial', 'error', 'cancelled', 'blocked'].includes(active.status)) {
+      setIsExecuting(false);
+    }
+  }, [sessions, activeSessionId, isExecuting]);
+
+  const toggleLocalModel = (id: string) => {
+    setSelectedLocalIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const handleTestModelKey = async (modelId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setModelTestStatus(prev => ({ ...prev, [modelId]: 'testing' }));
+    try {
+      await invoke('test_model_key', { modelId });
+      setModelTestStatus(prev => ({ ...prev, [modelId]: 'ok' }));
+    } catch {
+      setModelTestStatus(prev => ({ ...prev, [modelId]: 'fail' }));
+    }
+    setTimeout(() => setModelTestStatus(prev => { const n = { ...prev }; delete n[modelId]; return n; }), 4000);
+  };
+
+  const toggleOnlineModel = (id: string) => {
+    setSelectedOnlineIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const removePill = (modelId: string) => {
+    setSelectedLocalIds(prev => { const next = new Set(prev); next.delete(modelId); return next; });
+    setSelectedOnlineIds(prev => { const next = new Set(prev); next.delete(modelId); return next; });
+    if (selectedPeerId === modelId) setSelectedPeerId(null);
+  };
+
+  const buildExecutionPrompt = (raw: string): string => raw.trim();
+
+  const handleDebate = () => {
+    // Only debate with the active models that are currently selected in the sidebar,
+    // not necessarily all models that participated in the original turn (some might have been toggled off).
+    const modelsToDebate = models.filter(m => activeModelIds.includes(m.id));
+    if (modelsToDebate.length < 2) return;
+    
+    // Auto-continue sets the sentinel so the prompt bubble renders "continuing…"
+    handleSubmitWithPrompt('__CONTINUE__');
+  };
+
+  const handleSynthesize = async (baseTurn: Turn) => {
+    setIsSynthesizing(true);
+    try {
+      // Find a fast model for synthesis
+      const synthesisModel = models.find(m => m.source_class === 'online_api' && m.model_name.includes('gpt-4o-mini')) || 
+                             models.find(m => m.source_class === 'online_api') || 
+                             models[0];
+                             
+      if (!synthesisModel) throw new Error("No models available for synthesis");
+      
+      const res = await invoke<ConsensusResult>('synthesize_responses', {
+        sessionId: baseTurn.sessionId,
+        synthesisModelId: synthesisModel.id
+      });
+      setConsensusResult(res);
+    } catch (e) {
+      setError(`Synthesis failed: ${e}`);
+    } finally {
+      setIsSynthesizing(false);
+    }
+  };
+
+  /**
+   * Triggers a continuation turn using the `__CONTINUE__` sentinel rather than a
+   * real user message. The backend receives a canned "continue the conversation"
+   * instruction; the UI renders the turn bubble as "continuing…" instead of raw text.
+   * This sentinel is also used by auto-continue so the history doesn't pollute with
+   * the literal string.
+   */
+  const handleContinue = () => {
+    handleSubmitWithPrompt('__CONTINUE__');
+  };
+
+  const handleSubmit = () => handleSubmitWithPrompt(prompt);
+
+  const handleSubmitWithPrompt = async (overridePrompt: string) => {
+    const isContinue = overridePrompt === '__CONTINUE__';
+    if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
+    if (activeModelIds.length === 0 || isExecuting) return;
+
+    setError(null);
+    setIsExecuting(true);
+    setShowExecSummary(false); // Reset exec summary on new prompt
+    setIsHistorical(false);
+    setHistoricalTurns([]);
+    setConsensusResult(null);
+
+    const modelsToRun = models.filter(m => activeModelIds.includes(m.id));
+    const videoModels = modelsToRun.filter(m => m.source_class === 'local_video');
+    const chatModels  = modelsToRun.filter(m => m.source_class !== 'local_video');
+
+    let executionPrompt = isContinue
+      ? 'Continue your conversation with each other. Build naturally on what was just said.'
+      : buildExecutionPrompt(overridePrompt || '(see attachments)');
+
+    // Debug context — appended when user explicitly attached it
+    if (debugContextAttached) {
+      const { buildDebugContext } = await import('../lib/consoleCapture');
+      executionPrompt = `${executionPrompt}\n\n${buildDebugContext()}`;
+      setDebugContextAttached(false);
+    }
+
+    // Media references appended as text (audio/video can't be sent as data)
+    const mediaAtts = attachments.filter(a => a.kind === 'audio' || a.kind === 'video');
+    if (mediaAtts.length > 0) {
+      const refs = mediaAtts.map(a => `[${a.kind === 'audio' ? 'Audio' : 'Video'} file attached: ${a.name} (${formatAttachmentSize(a.size)})]`).join('\n');
+      executionPrompt = `${executionPrompt}\n\n${refs}`;
+    }
+
+    // Images sent as structured multimodal data — not embedded in the text prompt
+    const imageAtts = attachments.filter(a => a.kind === 'image' && a.content);
+    const imageData = imageAtts.map(a => ({
+      media_type: `image/${a.name.split('.').pop()?.toLowerCase().replace('jpg', 'jpeg') || 'png'}`,
+      base64_data: a.content,
+    }));
+
+    // Build context_files from text attachments
+    const contextFiles = attachments
+      .filter(a => a.kind === 'text' || a.kind === 'document')
+      .map(a => ({ name: a.name, path: a.name, size: a.size, content: a.content }));
+
+    // Trim history to fit the tightest context window among active chat models.
+    // This prevents context_length_exceeded for small-window models (e.g. gpt-3.5-turbo).
+    const minContextBudget = chatModels.length > 0
+      ? chatModels.reduce((min, m) => Math.min(min, modelContextBudgetChars(m.model_name)), Infinity)
+      : 16_000;
+    const { entries: historySnapshot } =
+      trimHistoryForBudget(conversationHistoryRef.current, minContextBudget);
+    // SQL store handles full history server-side — suppress the client-side trim banner.
+    setContextTrimInfo(null);
+
+    // Only inject into conversation history for chat models
+    if (chatModels.length > 0) {
+      conversationHistoryRef.current.push({ role: 'user', content: executionPrompt });
+    }
+
+    try {
+      const sessionId = crypto.randomUUID();
+      const attachmentSnapshot = !isContinue && attachments.length > 0 ? [...attachments] : undefined;
+
+      // ── Video models: fire generate_video for each (non-blocking) ────────────
+      if (videoModels.length > 0) {
+        const videoPrompt = isContinue ? prompt : overridePrompt.trim() || 'a short video';
+        let videoDoneCount = 0;
+        for (const model of videoModels) {
+          // Track completion to reset isExecuting when all video jobs finish
+          let vDoneUnsub: Promise<() => void>;
+          let vErrUnsub: Promise<() => void>;
+          vDoneUnsub = listen(`video:done:${sessionId}:${model.id}`, () => {
+            videoDoneCount++;
+            if (videoDoneCount === videoModels.length && chatModels.length === 0) {
+              setIsExecuting(false);
+            }
+            vDoneUnsub.then(f => f());
+            vErrUnsub.then(f => f());
+          });
+          vErrUnsub = listen(`video:error:${sessionId}:${model.id}`, () => {
+            videoDoneCount++;
+            if (videoDoneCount === videoModels.length && chatModels.length === 0) {
+              setIsExecuting(false);
+            }
+            vDoneUnsub.then(f => f());
+            vErrUnsub.then(f => f());
+          });
+          const vqDisplay = videoDisplayMap[model.id] ?? defaultDisplayState();
+          const vqProfile = getProfile(model.model_name);
+          const vqSettings: VideoSettings = resolveSettings(
+            vqProfile,
+            vqDisplay.mode,
+            vqDisplay.lengthSec,
+            vqDisplay.guidanceIdx,
+            vqDisplay.seedLocked ? vqDisplay.seedValue : -1,
+            vqDisplay.proExpanded && (vqDisplay.proSteps !== null || vqDisplay.proFps !== null)
+              ? { numSteps: vqDisplay.proSteps ?? undefined, fps: vqDisplay.proFps ?? undefined }
+              : undefined,
+          );
+          invoke<string>('generate_video', {
+            sessionId,
+            modelId: model.id,
+            modelName: model.model_name,
+            prompt: videoPrompt,
+            numSteps: vqSettings.numSteps,
+            numFrames: vqSettings.numFrames,
+            fps: vqSettings.fps,
+            guidance: vqSettings.guidance,
+            seed: vqSettings.seed,
+          }).catch(() => {}); // VideoResponsePanel surfaces errors via video:error event
+        }
+      }
+
+      // ── Chat models: parallel or chain execution ──────────────────────────────
+      const chatSystemPrompt = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock('chat')}`;
+
+      if (chatModels.length > 0) {
+        if (chainMode && chatModels.length > 1 && !isContinue) {
+          // ── CHAIN MODE: sequential, each model sees prior responses ──────────
+          // Precompute session IDs so ResponsePanels can subscribe immediately on mount.
+          const chainSessionIds: Record<string, string> = {};
+          chatModels.forEach((m, i) => { chainSessionIds[m.id] = `${sessionId}_c${i}`; });
+
+          setTurns(prev => [...prev, {
+            sessionId,
+            userMessage: overridePrompt,
+            models: modelsToRun,
+            timestamp: Date.now(),
+            attachments: attachmentSnapshot,
+            chainSessionIds,
+            isChain: true,
+            chainRoles: Object.fromEntries(chatModels.map(m => [m.id, chainRoles[m.id] ?? 'respond'])),
+          }]);
+          setActiveSessionId(sessionId);
+          if (!isContinue) { setPrompt(''); setAttachments([]); }
+          await loadSessions();
+          await loadConversations();
+
+          // Give React one tick to mount ResponsePanels before streaming begins
+          await new Promise(r => setTimeout(r, 50));
+
+          const priorResponses: Array<{ model: ModelRecord; response: string; role: ChainRole }> = [];
+          try {
+            for (let i = 0; i < chatModels.length; i++) {
+              const model = chatModels[i];
+              const role = chainRoles[model.id] ?? 'respond';
+              const modelSessionId = chainSessionIds[model.id];
+              const roleSystem = CHAIN_ROLE_SYSTEM[role] ?? chatSystemPrompt;
+
+              const subChallenge = await invoke<{ nonce: string; antigravity_hash: string }>(
+                'issue_antigravity_challenge', { sessionId: modelSessionId }
+              );
+              const subCompliance = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+                acknowledged: true,
+                nonce: subChallenge.nonce,
+                antigravity_hash: subChallenge.antigravity_hash,
+                session_id: modelSessionId,
+                timestamp: new Date().toISOString(),
+              });
+
+              const modelPrompt = i === 0
+                ? executionPrompt
+                : buildChainPrompt(executionPrompt, priorResponses, role);
+
+              const response = await new Promise<string>((resolve, reject) => {
+                let acc = '';
+                const pChunk = listen<{ chunk: string }>(
+                  `stream:chunk:${modelSessionId}:${model.id}`, e => { acc += e.payload.chunk; }
+                );
+                const pDone = listen(`stream:done:${modelSessionId}:${model.id}`, () => {
+                  Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+                  resolve(acc);
+                });
+                const pErr = listen(`stream:error:${modelSessionId}:${model.id}`, () => {
+                  Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+                  reject(new Error(`Chain error on ${model.display_name}`));
+                });
+                invoke<string>('execute_prompt', {
+                  input: {
+                    prompt: modelPrompt,
+                    model_ids: [model.id],
+                    session_id: modelSessionId,
+                    compliance_block: subCompliance,
+                    history: i === 0 && historySnapshot.length > 0 ? historySnapshot : null,
+                    conversation_id: conversationIdRef.current,
+                    system_prompt_override: roleSystem,
+                    context_files: i === 0 && contextFiles.length > 0 ? contextFiles : null,
+                    images: i === 0 && imageData.length > 0 ? imageData : null,
+                    project_id: activeProjectId,
+                  }
+                }).catch(reject);
+              });
+
+              priorResponses.push({ model, response, role });
+              turnResponsesRef.current.set(`${sessionId}:${model.id}`, response);
+            }
+
+            const combined = priorResponses
+              .map(({ model, response }) => `[${model.display_name}]: ${response.trim()}`)
+              .filter(Boolean).join('\n\n---\n\n');
+            if (combined) conversationHistoryRef.current.push({ role: 'assistant', content: stripBase64Images(combined) });
+          } finally {
+            setIsExecuting(false);
+          }
+          return; // chain mode handled fully above
+        } else {
+          // ── PARALLEL MODE (default) ──────────────────────────────────────────
+          const challenge = await invoke<{ nonce: string; antigravity_hash: string; expires_at: string }>(
+            'issue_antigravity_challenge', { sessionId }
+          );
+          const complianceBlock = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+            acknowledged: true,
+            nonce: challenge.nonce,
+            antigravity_hash: challenge.antigravity_hash,
+            session_id: sessionId,
+            timestamp: new Date().toISOString(),
+          });
+          // Build expanded model instances list for the backend fan-out
+          const modelInstances = chatModels.map(m => ({
+            id: m.id,
+            count: instanceCounts[m.id] ?? 1,
+          }));
+          await invoke<string>('execute_prompt', {
+            input: {
+              prompt: executionPrompt,
+              model_ids: chatModels.map(m => m.id),
+              model_instances: modelInstances,
+              context_files: contextFiles.length > 0 ? contextFiles : null,
+              images: imageData.length > 0 ? imageData : null,
+              session_id: sessionId,
+              compliance_block: complianceBlock,
+              conversation_id: conversationIdRef.current,
+              system_prompt_override: chatSystemPrompt,
+              project_id: activeProjectId,
+              referenced_conversation_ids: referencedChatIds.length > 0 ? referencedChatIds : null,
+            }
+          });
+        }
+      }
+
+      // Expand model records by instance count so each instance gets its own column
+      const expandedModelsForTurn = modelsToRun.flatMap(m => {
+        const count = instanceCounts[m.id] ?? 1;
+        return Array.from({ length: count }, (_, i) => ({
+          ...m,
+          id: count > 1 ? `${m.id}:${i + 1}` : m.id,
+          display_name: count > 1 ? `${m.display_name} #${i + 1}` : m.display_name,
+        }));
+      });
+      setTurns(prev => [...prev, {
+        sessionId,
+        userMessage: isContinue ? '__CONTINUE__' : overridePrompt,
+        models: expandedModelsForTurn,
+        timestamp: Date.now(),
+        attachments: attachmentSnapshot,
+      }]);
+      setActiveSessionId(sessionId);
+      if (!isContinue) { setPrompt(''); setAttachments([]); }
+      await loadSessions();
+      await loadConversations();
+
+      // ── Chat model response listeners ─────────────────────────────────────────
+      if (chatModels.length > 0) {
+        // Expand chatModels by instance counts — each instance gets its own listener
+        const expandedInstances = chatModels.flatMap(m => {
+          const count = instanceCounts[m.id] ?? 1;
+          return Array.from({ length: count }, (_, i) => ({
+            ...m,
+            id: count > 1 ? `${m.id}:${i + 1}` : m.id,
+            display_name: count > 1 ? `${m.display_name} #${i + 1}` : m.display_name,
+          }));
+        });
+
+        const totalChatModels = expandedInstances.length;
+        let doneCount = 0;
+
+        for (const model of expandedInstances) {
+          let acc = '';
+          const unsubChunk = listen<{ chunk: string }>(`stream:chunk:${sessionId}:${model.id}`, e => {
+            acc += e.payload.chunk;
+          });
+          // Must be declared before use in the callbacks below.
+          let unsubError: Promise<() => void>;
+          const unsubDone = listen(`stream:done:${sessionId}:${model.id}`, () => {
+            turnResponsesRef.current.set(`${sessionId}:${model.id}`, acc);
+            doneCount++;
+            if (doneCount === totalChatModels) {
+              // swarm_messages handles persistent history; conversationHistoryRef kept for legacy fallback
+              if (totalChatModels === 1) {
+                conversationHistoryRef.current.push({ role: 'assistant', content: stripBase64Images(acc) });
+              } else {
+                const combined = expandedInstances
+                  .map(m => {
+                    const text = turnResponsesRef.current.get(`${sessionId}:${m.id}`)?.trim();
+                    return text ? `[${m.display_name}]: ${text}` : null;
+                  })
+                  .filter((t): t is string => t !== null)
+                  .join('\n\n---\n\n');
+                if (combined) conversationHistoryRef.current.push({ role: 'assistant', content: stripBase64Images(combined) });
+              }
+              if (autoContinueRef.current && totalChatModels > 1) {
+                setTimeout(() => handleContinue(), 800);
+              }
+              // Trigger Execution Summary Panel after all streams complete (Task 6)
+              setExecSummarySessionId(sessionId);
+              setShowExecSummary(true);
+              // Auto-save full transcript to disk so long sessions are never lost.
+              if (transcriptDir) {
+                const tPath = `${transcriptDir}transcripts/${conversationIdRef.current}.md`;
+                const tLines: string[] = [`# Conversation\n\n_Auto-saved: ${new Date().toISOString()}_\n`];
+                let tNum = 1;
+                for (const t of turnsRef.current) {
+                  const msg = t.userMessage === '__CONTINUE__' ? '[continued]' : t.userMessage;
+                  tLines.push(`\n## Turn ${tNum++}\n\n**You:** ${msg}\n`);
+                  for (const m of t.models) {
+                    const text = turnResponsesRef.current.get(`${t.sessionId}:${m.id}`)?.trim();
+                    if (text) tLines.push(`\n**${m.display_name}:**\n\n${text}\n`);
+                  }
+                  tLines.push('\n---');
+                }
+                invoke('save_text_file', { path: tPath, content: tLines.join('\n') }).catch(() => {});
+              }
+            }
+            unsubChunk.then(f => f());
+            unsubDone.then(f => f());
+            unsubError.then(f => f());
+          });
+          unsubError = listen(`stream:error:${sessionId}:${model.id}`, () => {
+            doneCount++;
+            unsubChunk.then(f => f());
+            unsubDone.then(f => f());
+            unsubError.then(f => f());
+          });
+        }
+      }
+
+      // Prune turnResponsesRef: keep only entries for active session IDs (last 30 sessions).
+      // Prevents unbounded accumulation of response text across many conversation turns.
+      if (turnResponsesRef.current.size > 150) {
+        const activeKeys = new Set(
+          [...turnResponsesRef.current.keys()].slice(-150)
+        );
+        for (const k of turnResponsesRef.current.keys()) {
+          if (!activeKeys.has(k)) turnResponsesRef.current.delete(k);
+        }
+      }
+    } catch (e) {
+      // Roll back user message from history on failure (only relevant for chat models)
+      if (chatModels.length > 0) conversationHistoryRef.current.pop();
+      setError(String(e));
+      setIsExecuting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    // Stop auto-continue first so it doesn't fire another turn after cancellation
+    autoContinueRef.current = false;
+    setAutoContinue(false);
+    if (!activeSessionId) return;
+    try { await invoke('cancel_prompt', { sessionId: activeSessionId }); } catch (e) { console.error('Cancel failed:', e); }
+    setIsExecuting(false);
+    await loadSessions();
+  };
+
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
+
+  // ── Task-Based UX helpers (Phase 3) ──
+  const INTENT_CONFIG: Record<string, { icon: string; label: string; placeholder: string; preferCat: ModelCategory }> = {
+    code:     { icon: '💻', label: 'Code',     placeholder: 'Describe what you want to build or fix…', preferCat: 'chat' },
+    write:    { icon: '✍️', label: 'Write',    placeholder: 'What should I write? Blog post, email, documentation…', preferCat: 'documents' },
+    analyze:  { icon: '🔍', label: 'Analyze',  placeholder: 'Paste data or describe what to analyze…', preferCat: 'chat' },
+    research: { icon: '📚', label: 'Research', placeholder: 'What topic should I research in depth?', preferCat: 'chat' },
+    create:   { icon: '🎨', label: 'Create',   placeholder: 'Describe the image or visual to generate…', preferCat: 'pictures' },
+    chat:     { icon: '💬', label: 'Chat',     placeholder: 'Ask anything…', preferCat: 'chat' },
+  };
+
+  // When intent changes from WorkflowPrefsPanel, auto-select the preferred model category
+  const prevIntentRef = useRef<TaskIntent>(null);
+  if (taskIntent !== prevIntentRef.current) {
+    prevIntentRef.current = taskIntent;
+    if (taskIntent) {
+      const cfg = INTENT_CONFIG[taskIntent];
+      if (cfg) {
+        if (taskPriority === 'private') {
+          setSelectedOnlineIds(new Set());
+          setSelectedPeerId(null);
+        }
+        const catModels = localModelsForCategory(localModels, cfg.preferCat);
+        if (catModels.length > 0 && !catModels.some(m => selectedLocalIds.has(m.id))) {
+          setSelectedLocalIds(prev => new Set([...prev, catModels[0].id]));
+        }
+      }
+    }
+  }
+
+
+  const activeIntentPlaceholder = taskIntent && INTENT_CONFIG[taskIntent]
+    ? INTENT_CONFIG[taskIntent].placeholder
+    : t('chat.inputPlaceholder', 'Type your message…');
+
+  const handleRetry = async (modelId: string) => {
+    if (!activeSessionId) return;
+    const turn = turns.find(t => t.sessionId === activeSessionId);
+    const retryPrompt = turn?.userMessage ?? prompt;
+    try {
+      const challenge = await invoke<{ nonce: string; antigravity_hash: string; expires_at: string }>(
+        'issue_antigravity_challenge', { sessionId: activeSessionId }
+      );
+      const complianceBlock = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+        acknowledged: true,
+        nonce: challenge.nonce,
+        antigravity_hash: challenge.antigravity_hash,
+        session_id: activeSessionId,
+        timestamp: new Date().toISOString(),
+      });
+      await invoke('retry_prompt', {
+        input: { session_id: activeSessionId, model_id: modelId, prompt: retryPrompt, compliance_block: complianceBlock }
+      });
+    } catch (e) { console.error('Retry failed:', e); }
+  };
+
+  const confirmClearAllSessions = async () => {
+    if (isExecuting && activeSessionId) {
+      try { await invoke('cancel_prompt', { sessionId: activeSessionId }); } catch {}
+    }
+    try {
+      await invoke('clear_all_sessions');
+      const newConvId = crypto.randomUUID();
+      conversationIdRef.current = newConvId;
+      setCurrentConversationId(newConvId);
+      setTurns([]);
+      conversationHistoryRef.current = [];
+      setIsHistorical(false); setActiveSessionId(null); setPrompt('');
+      setHistoricalTurns([]); setActiveConversationId(null);
+      setIsExecuting(false);
+      await loadSessions();
+      await loadConversations();
+    } catch (err) { console.error('Failed to clear sessions:', err); }
+    setShowClearAllConfirm(false);
+  };
+
+  const startNewConversation = async () => {
+    if (isExecuting && activeSessionId) {
+      try { await invoke('cancel_prompt', { sessionId: activeSessionId }); } catch {}
+    }
+    const newConvId = crypto.randomUUID();
+    conversationIdRef.current = newConvId;
+    setCurrentConversationId(newConvId);
+    setTurns([]);
+    conversationHistoryRef.current = [];
+    setIsHistorical(false); setActiveSessionId(null); setPrompt('');
+    setHistoricalTurns([]); setActiveConversationId(null);
+    setIsExecuting(false);
+    setContextTrimInfo(null);
+  };
+
+  const exitHistoricalView = () => {
+    setIsHistorical(false);
+    setHistoricalTurns([]);
+    setActiveConversationId(null);
+  };
+
+  const handleOpenConversation = async (conversationId: string) => {
+    if (isExecuting) return;
+    try {
+      const sessionList = await invoke<SessionRecord[]>('get_conversation_sessions', { conversationId });
+      const builtTurns: HistoricalTurn[] = [];
+      for (const session of sessionList) {
+        const responses = await invoke<SessionResponseRecord[]>('get_session_responses', { sessionId: session.id });
+        const modelIds: string[] = JSON.parse(session.selected_models);
+        const modelRecords = modelIds.map(id =>
+          models.find(m => m.id === id) ?? {
+            id, display_name: id.substring(0, 8), provider_type: 'custom_openai' as const,
+            source_class: 'online_api' as const, endpoint_url: '', api_key_ref: '', key_hint: '',
+            model_name: id, enabled: false, supports_streaming: false, cert_fingerprint: null,
+            health_status: null, last_seen_at: null, last_latency_ms: null,
+            cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
+            pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '',
+          }
+        );
+        builtTurns.push({ sessionId: session.id, userMessage: session.prompt, modelRecords, responses });
+      }
+      setHistoricalTurns(builtTurns);
+      setActiveConversationId(conversationId);
+      setIsHistorical(true);
+      setActiveSessionId(sessionList[sessionList.length - 1]?.id ?? null);
+    } catch (e) { console.error('Failed to open conversation:', e); }
+  };
+
+  const handleDeleteConversation = (e: React.MouseEvent, conversationId: string) => {
+    e.stopPropagation();
+    setDeleteConversationId(conversationId);
+  };
+
+  const confirmDeleteConversation = async () => {
+    if (!deleteConversationId) return;
+    try {
+      await invoke('delete_conversation', { conversationId: deleteConversationId });
+      if (activeConversationId === deleteConversationId) {
+        exitHistoricalView();
+        setActiveSessionId(null);
+        setTurns([]);
+        conversationHistoryRef.current = [];
+      }
+      if (currentConversationId === deleteConversationId) {
+        const newConvId = crypto.randomUUID();
+        conversationIdRef.current = newConvId;
+        setCurrentConversationId(newConvId);
+        setTurns([]);
+        conversationHistoryRef.current = [];
+      }
+      await loadSessions();
+      await loadConversations();
+    } catch (err) { console.error('Failed to delete conversation:', err); }
+    setDeleteConversationId(null);
+  };
+
+  // Load persisted instance counts whenever active API models change
+  useEffect(() => {
+    const apiModels = activeModels.filter(m => m.source_class === 'online_api');
+    if (apiModels.length === 0) return;
+    const load = async () => {
+      const updates: Record<string, number> = {};
+      for (const m of apiModels) {
+        try {
+          const c = await invoke<number>('get_model_instance_count', { feature: 'chat', modelId: m.id });
+          updates[m.id] = Math.max(1, Math.min(8, c));
+        } catch { updates[m.id] = 1; }
+      }
+      setInstanceCounts(prev => ({ ...prev, ...updates }));
+    };
+    load();
+  }, [activeModels.map(m => m.id).join(',')]);
+
+  const adjustInstanceCount = async (modelId: string, delta: number) => {
+    const current = instanceCounts[modelId] ?? 1;
+    const next = Math.max(1, Math.min(8, current + delta));
+    setInstanceCounts(prev => ({ ...prev, [modelId]: next }));
+    try { await invoke('set_model_instance_count', { feature: 'chat', modelId, count: next }); } catch {}
+  };
+
+  // Report state to Central Brain
+  useEffect(() => {
+    const modelNames = activeModels.map(m => m.display_name).join(', ') || 'none';
+    const lastMsg = turns.length > 0 ? cleanPromptPreview(turns[turns.length - 1].userMessage).slice(0, 80) : 'no messages';
+    reportTabContext('Chat', `Models: ${modelNames}. Last message: "${lastMsg}"`);
+  }, [activeModels.map(m => m.id).join(','), turns.length]);
+
+  const currentSession = sessions.find(s => s.id === activeSessionId);
+  const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+  const isLastTurnMultiModel = lastTurn !== null && lastTurn.models.length >= 2;
+
+  const [copiedConversation, setCopiedConversation] = useState(false);
+  const [savedConversation, setSavedConversation] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
+
+  const buildConversationMd = (): string => {
+    const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    const lines: string[] = [`# Conversation\n\n_Exported: ${date}_\n`];
+    let turnNum = 1;
+    if (isHistorical) {
+      for (const turn of historicalTurns) {
+        lines.push(`\n## Turn ${turnNum++}\n\n**You:** ${turn.userMessage}\n`);
+        for (const model of turn.modelRecords) {
+          const resp = turn.responses.find(r => r.model_id === model.id);
+          const text = resp?.content?.trim();
+          if (text) lines.push(`\n**${model.display_name}:**\n\n${text}\n`);
+        }
+        lines.push('\n---');
+      }
+    } else {
+      for (const turn of turns) {
+        const msg = turn.userMessage === '__CONTINUE__' ? '[continued]' : turn.userMessage;
+        lines.push(`\n## Turn ${turnNum++}\n\n**You:** ${msg}\n`);
+        for (const model of turn.models) {
+          const text = turnResponsesRef.current.get(`${turn.sessionId}:${model.id}`)?.trim();
+          if (text) lines.push(`\n**${model.display_name}:**\n\n${text}\n`);
+        }
+        lines.push('\n---');
+      }
+    }
+    return lines.join('\n');
+  };
+
+  const copyConversation = async () => {
+    const lines: string[] = [];
+    if (isHistorical) {
+      for (const turn of historicalTurns) {
+        lines.push(`You: ${turn.userMessage}`);
+        for (const model of turn.modelRecords) {
+          const resp = turn.responses.find(r => r.model_id === model.id);
+          const text = resp?.content?.trim();
+          if (text) lines.push(`\n${model.display_name}:\n${text}`);
+        }
+        lines.push('\n---');
+      }
+    } else {
+      // Multi-model: output interleaved by turn timestamp so the reader can
+      // follow the chronological conversation across all agents.
+      for (const turn of turns) {
+        const ts  = new Date(turn.timestamp).toLocaleTimeString();
+        const msg = turn.userMessage === '__CONTINUE__' ? '[continued]' : turn.userMessage;
+        lines.push(`[${ts}] You: ${msg}`);
+        for (const model of turn.models) {
+          const text = turnResponsesRef.current.get(`${turn.sessionId}:${model.id}`)?.trim();
+          if (text) lines.push(`\n[${ts}] ${model.display_name}:\n${text}`);
+        }
+        lines.push('\n---');
+      }
+    }
+    await navigator.clipboard.writeText(lines.join('\n'));
+    setCopiedConversation(true);
+    setTimeout(() => setCopiedConversation(false), 2000);
+  };
+
+  const saveConversationAsMd = async () => {
+    const dateStr = new Date().toISOString().substring(0, 10);
+    const filePath = await dialogSave({
+      title: 'Save Conversation',
+      defaultPath: `conversation-${dateStr}.md`,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (!filePath) return;
+    // Use SQL-backed export when available (complete history including all instances)
+    const convId = isHistorical ? activeConversationId : conversationIdRef.current;
+    let content: string;
+    if (convId) {
+      try {
+        content = await invoke<string>('export_conversation_md', { conversationId: convId });
+      } catch {
+        content = buildConversationMd();
+      }
+    } else {
+      content = buildConversationMd();
+    }
+    await invoke('save_text_file', { path: filePath, content });
+    setSavedConversation(true);
+    setTimeout(() => setSavedConversation(false), 2000);
+  };
+
+  const saveConversationAsPdf = () => {
+    const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    const esc = (s: string) => s
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const activeTurns = isHistorical ? historicalTurns : turns;
+    let bodyHtml = `<h1>Conversation</h1><p class="meta">Exported: ${esc(date)}</p>`;
+
+    let turnNum = 1;
+    if (isHistorical) {
+      for (const turn of historicalTurns) {
+        bodyHtml += `<div class="turn"><div class="turn-num">Turn ${turnNum++}</div>`;
+        bodyHtml += `<div class="user-msg"><span class="label">You</span><div class="body">${esc(turn.userMessage)}</div></div>`;
+        for (const model of turn.modelRecords) {
+          const resp = turn.responses.find(r => r.model_id === model.id);
+          const text = resp?.content?.trim();
+          if (text) bodyHtml += `<div class="model-msg"><span class="label">${esc(model.display_name)}</span><div class="body">${esc(text)}</div></div>`;
+        }
+        bodyHtml += `</div>`;
+      }
+    } else {
+      for (const turn of turns) {
+        const msg = turn.userMessage === '__CONTINUE__' ? '[continued]' : turn.userMessage;
+        bodyHtml += `<div class="turn"><div class="turn-num">Turn ${turnNum++}</div>`;
+        bodyHtml += `<div class="user-msg"><span class="label">You</span><div class="body">${esc(msg)}</div></div>`;
+        for (const model of turn.models) {
+          const text = turnResponsesRef.current.get(`${turn.sessionId}:${model.id}`)?.trim();
+          if (text) bodyHtml += `<div class="model-msg"><span class="label">${esc(model.display_name)}</span><div class="body">${esc(text)}</div></div>`;
+        }
+        bodyHtml += `</div>`;
+      }
+    }
+
+    if (activeTurns.length === 0) return;
+
+    const css = `
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      @page { size: letter portrait; margin: 20mm 22mm 24mm; }
+      body { font-family: system-ui, -apple-system, sans-serif; color: #1a1a1a; background: #fff; font-size: 11pt; line-height: 1.6; }
+      h1 { font-size: 22pt; font-weight: 800; color: #111; margin-bottom: 4px; }
+      .meta { font-size: 9pt; color: #888; margin-bottom: 28px; }
+      .turn { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid #e0e0e0; page-break-inside: avoid; }
+      .turn:last-child { border-bottom: none; }
+      .turn-num { font-size: 8pt; font-weight: 700; color: #aaa; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px; }
+      .label { display: inline-block; font-size: 9pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 3px; margin-bottom: 6px; }
+      .user-msg .label { background: #6366f1; color: #fff; }
+      .model-msg .label { background: #f0f0f0; color: #444; }
+      .user-msg, .model-msg { margin-bottom: 12px; }
+      .user-msg:last-child, .model-msg:last-child { margin-bottom: 0; }
+      .body { font-size: 11pt; color: #222; white-space: pre-wrap; word-break: break-word; padding-left: 2px; }
+    `;
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>Conversation — ${esc(date)}</title>
+<style>${css}</style>
+</head><body>${bodyHtml}</body></html>`;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;border:none;opacity:0;';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument!;
+    doc.open(); doc.write(html); doc.close();
+
+    setPrintingPdf(true);
+    setTimeout(() => {
+      iframe.contentWindow!.focus();
+      iframe.contentWindow!.print();
+      setTimeout(() => { iframe.remove(); setPrintingPdf(false); }, 1000);
+    }, 150);
+  };
+
+  const hasCopyableContent = isHistorical ? historicalTurns.length > 0 : turns.length > 0;
+
+  return (
+    <div className="chat-container">
+
+      {/* ── Main Workspace ── */}
+      <main
+        className={`chat-workspace${isDragging ? ' chat-workspace--dragging' : ''}${guidedMode ? ' chat-workspace--guided' : ''}`}
+        data-testid="chat-workspace"
+        onDragOver={!isHistorical && !isExecuting ? handleDragOver : undefined}
+        onDragLeave={!isHistorical && !isExecuting ? handleDragLeave : undefined}
+        onDrop={!isHistorical && !isExecuting ? handleDrop : undefined}
+      >
+        {isDragging && (
+          <div className="chat-workspace-drop-overlay">Drop files here</div>
+        )}
+
+        {guidedMode && (
+          <GuidedModeBar
+            step={turns.length === 0 ? 1 : isExecuting ? 3 : 2}
+            onExit={() => onExitGuidedMode?.()}
+          />
+        )}
+
+        {govValid === false && (
+          <div className="chat-gov-banner chat-gov-banner--error">
+            ⚠️ Governance invalid — execution blocked
+          </div>
+        )}
+
+        {/* Tool Loop Detector Warning (Task 6.5) */}
+        {loopDetectorWarning && (
+          <div style={{ background: '#7f1d1d', border: '1px solid #ef4444', borderRadius: '6px', padding: '10px 14px', margin: '8px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9rem' }}>
+            <span><strong>Loop Detected:</strong> {loopDetectorWarning}</span>
+            <button onClick={() => setLoopDetectorWarning(null)} style={{ background: 'none', border: '1px solid white', color: 'white', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', marginLeft: '12px', flexShrink: 0 }}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {currentSession?.governance_hash && (
+          <div className="governance-active-badge" data-testid="governance-active-badge">
+            <span className="gov-badge-label">🛡️ Governance Applied</span>
+            <span className="gov-badge-meta">| Hash: {currentSession.governance_hash.substring(0, 8)}</span>
+            {currentSession.governance_files && (
+              <span className="gov-badge-meta">
+                | Files: {JSON.parse(currentSession.governance_files).join(', ')}
+              </span>
+            )}
+          </div>
+        )}
+
+        {currentSession?.boundary_decision && (() => {
+          try {
+            const bd = JSON.parse(currentSession.boundary_decision);
+            if (bd.status === 'blocked') {
+              return (
+                <div data-testid="boundary-preflight-error" className="chat-boundary-block">
+                  <h4>⛔ Execution Blocked by Data Boundary Policy</h4>
+                  <ul>{bd.reasons?.map((r: string, i: number) => <li key={i}>{r}</li>)}</ul>
+                </div>
+              );
+            }
+          } catch {}
+          return null;
+        })()}
+
+
+        {/* Intent/Priority moved to global WorkflowPrefsPanel — see App.tsx */}
+
+        {/* ── Model Bar ── */}
+        <div className="chat-model-bar" ref={barRef}>
+          <div className="model-bar-right">
+            <span className="model-bar-section-label">API</span>
+          <div className="model-bar-extra">
+            {/* Local model popover */}
+            <div className="model-bar-popover-wrap">
+              <button
+                className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
+                onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
+              >
+                Local{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
+              </button>
+              {localPopoverOpen && createPortal(
+                <div ref={localPopoverRef} className="chat-model-centered-popup">
+                  <div className="chat-online-popover-header">
+                    <span>Local Models</span>
+                    <button className="model-select-panel-close" onClick={() => setLocalPopoverOpen(false)}>✕</button>
+                  </div>
+                  {localModels.length === 0 ? (
+                    <div className="model-bar-popover-empty">
+                      No local models installed.{' '}
+                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setLocalPopoverOpen(false); }}>
+                        Go to Settings
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="chat-online-table-wrap">
+                      <table className="chat-online-table">
+                        <colgroup>
+                          <col style={{ width: '60%' }} />
+                          <col style={{ width: '25%' }} />
+                          <col style={{ width: '15%' }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th className="chat-online-th">Model</th>
+                            <th className="chat-online-th">Type</th>
+                            <th className="chat-online-th chat-online-th--c">Active</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {localModels.map(m => {
+                            const active = selectedLocalIds.has(m.id);
+                            const typeLabel = m.source_class === 'local_image' ? 'Image' : m.source_class === 'local_video' ? 'Video' : 'LLM';
+                            return (
+                              <tr
+                                key={m.id}
+                                className={`chat-online-row${active ? ' chat-online-row--active' : ''}`}
+                                onClick={() => toggleLocalModel(m.id)}
+                              >
+                                <td className="chat-online-td">
+                                  <span className="chat-online-model-name">{m.display_name}</span>
+                                  <span className="chat-online-model-id">{m.model_name}</span>
+                                </td>
+                                <td className="chat-online-td">
+                                  <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
+                                </td>
+                                <td className="chat-online-td chat-online-td--c">
+                                  <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
+                                    {active ? 'On' : 'Off'}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {selectedLocalIds.size > 0 && (
+                    <div className="model-select-panel-footer">
+                      {selectedLocalIds.size} local model{selectedLocalIds.size !== 1 ? 's' : ''} active
+                    </div>
+                  )}
+                </div>
+              , document.body)}
+            </div>
+
+            {/* Online (AI Web) popover */}
+            <div className="model-bar-popover-wrap">
+              <button
+                className={`model-bar-btn${selectedOnlineIds.size > 0 ? ' active' : ''}`}
+                onClick={() => { setOnlinePopoverOpen(v => !v); setLocalPopoverOpen(false); setPeerPopoverOpen(false); }}
+              >
+                {t('chat.aiWeb', 'AI Web')}{selectedOnlineIds.size > 0 && <span className="model-bar-btn-count">{selectedOnlineIds.size}</span>}
+              </button>
+              {onlinePopoverOpen && createPortal(
+                <>
+                  <div
+                    style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }}
+                    onClick={() => setOnlinePopoverOpen(false)}
+                  />
+                <div
+                  ref={onlinePopoverRef}
+                  className="chat-model-centered-popup chat-online-model-popover"
+                  style={{ background: '#000', backgroundColor: '#000' }}
+                >
+                  <div className="chat-online-popover-header">
+                    <span>{t('chat.addApiModels', 'Add API Models to Chat')}</span>
+                    <button className="model-select-panel-close" onClick={() => setOnlinePopoverOpen(false)}>✕</button>
+                  </div>
+                  <div className="chat-online-tabs">
+                    <span className="chat-online-tab chat-online-tab--active">
+                      APIs{totalOnlineCount > 0 && <span className="chat-online-tab-count">{totalOnlineCount}</span>}
+                    </span>
+                  </div>
+                  {visibleOnlineModels.length === 0 ? (
+                    <div className="model-bar-popover-empty">
+                      No API models configured. Go to Settings → Models to add some.{' '}
+                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setOnlinePopoverOpen(false); }}>
+                        Go to Settings
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="chat-online-table-wrap">
+                      <table className="chat-online-table">
+                        <colgroup>
+                          <col style={{ width: '38%' }} />
+                          <col style={{ width: '12%' }} />
+                          <col style={{ width: '12%' }} />
+                          <col style={{ width: '12%' }} />
+                          <col style={{ width: '13%' }} />
+                          <col style={{ width: '13%' }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th className="chat-online-th" onClick={() => handleChatOnlineSort('name')}>
+                              Model{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            </th>
+                            <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('context')}>
+                              Context{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            </th>
+                            <th className="chat-online-th chat-online-th--c" onClick={() => handleChatOnlineSort('cost')}>
+                              Cost /1M tok{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            </th>
+                            <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('latency')}>
+                              Latency{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            </th>
+                            <th className="chat-online-th chat-online-th--c">Test</th>
+                            <th className="chat-online-th chat-online-th--c">Active</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleOnlineModels.map(m => {
+                            const active = selectedOnlineIds.has(m.id);
+                            const knownTiers = ['free', 'cheap', 'mid', 'premium'];
+                            const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
+                            const costClass = tier === 'free'    ? 'chat-online-badge--free'
+                                            : tier === 'cheap'   ? 'chat-online-badge--cheap'
+                                            : tier === 'mid'     ? 'chat-online-badge--mid'
+                                            : tier === 'premium' ? 'chat-online-badge--premium'
+                                            : 'chat-online-badge--unknown';
+                            const ctx = m.max_context_tokens;
+                            const ctxLabel = ctx == null ? '—'
+                              : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M`
+                              : ctx >= 1000 ? `${Math.round(ctx / 1000)}K`
+                              : String(ctx);
+                            const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
+                            const testStatus = modelTestStatus[m.id];
+                            return (
+                              <tr
+                                key={m.id}
+                                className={`chat-online-row${active ? ' chat-online-row--active' : ''}`}
+                                onClick={() => toggleOnlineModel(m.id)}
+                              >
+                                <td className="chat-online-td">
+                                  <span className="chat-online-model-name">{m.display_name}</span>
+                                  <span className="chat-online-model-id">{m.model_name}</span>
+                                </td>
+                                <td className="chat-online-td chat-online-td--r">{ctxLabel}</td>
+                                <td className="chat-online-td chat-online-td--c">
+                                  <span
+                                    className={`chat-online-badge ${costClass}`}
+                                    title={m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok}/1M in · $${m.output_cost_per_mtok ?? '?'}/1M out` : tier}
+                                  >
+                                    {m.input_cost_per_mtok != null
+                                      ? `$${m.input_cost_per_mtok < 1 ? m.input_cost_per_mtok.toFixed(2) : m.input_cost_per_mtok.toFixed(2)}`
+                                      : tier || '?'}
+                                  </span>
+                                </td>
+                                <td className="chat-online-td chat-online-td--r">{latLabel}</td>
+                                <td className="chat-online-td chat-online-td--c">
+                                  <button
+                                    className={`chat-test-key-btn${testStatus === 'ok' ? ' chat-test-key-btn--ok' : testStatus === 'fail' ? ' chat-test-key-btn--fail' : ''}`}
+                                    onClick={e => handleTestModelKey(m.id, e)}
+                                    disabled={testStatus === 'testing'}
+                                    title="Test API key for this model"
+                                  >
+                                    {testStatus === 'testing' ? '...' : testStatus === 'ok' ? 'OK' : testStatus === 'fail' ? 'Fail' : 'Test'}
+                                  </button>
+                                </td>
+                                <td className="chat-online-td chat-online-td--c">
+                                  <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
+                                    {active ? 'On' : 'Off'}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {selectedOnlineIds.size > 0 && (
+                    <div className="model-select-panel-footer">
+                      {selectedOnlineIds.size} model{selectedOnlineIds.size !== 1 ? 's' : ''} active in chat
+                    </div>
+                  )}
+                </div>
+              </>
+              , document.body)}
+            </div>
+
+            {/* Peer popover */}
+            <div className="model-bar-popover-wrap">
+              <button
+                className={`model-bar-btn${selectedPeerId ? ' active' : ''}`}
+                onClick={() => { setPeerPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); }}
+              >
+                {t('chat.peer', 'Peer')}{selectedPeerId && <span className="model-bar-btn-count">1</span>}
+              </button>
+              {peerPopoverOpen && createPortal(
+                <div
+                  ref={peerPopoverRef}
+                  className="chat-model-centered-popup"
+                >
+                  <div className="model-bar-popover-title">{t('chat.peerBridgeModels', 'Peer / Bridge Models')}</div>
+                  {peerModels.length === 0 ? (
+                    <div className="model-bar-popover-empty">
+                      {t('chat.noModels', 'No models configured')}{' '}
+                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setPeerPopoverOpen(false); }}>
+                        {t('chat.goToSettings', 'Go to Settings')}
+                      </button>
+                    </div>
+                  ) : (
+                    <ul className="model-bar-popover-list">
+                      {peerModels.map(m => (
+                        <li key={m.id}>
+                          <label className="model-bar-popover-item">
+                            <input
+                              type="radio"
+                              name="peer-model"
+                              checked={selectedPeerId === m.id}
+                              onChange={() => { setSelectedPeerId(m.id); setPeerPopoverOpen(false); }}
+                            />
+                            {m.display_name}
+                            {m.health_status && m.health_status !== 'online' && (
+                              <span className="model-bar-offline-badge">{m.health_status}</span>
+                            )}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              , document.body)}
+            </div>
+          </div>
+          </div>{/* end model-bar-right */}
+        </div>
+
+        {/* ── Routing + Clean Mode toolbar row ── */}
+        <div className="chat-routing-bar">
+          <RoutingModeSelector compact value={aiRouterMode} onChange={setAiRouterMode} />
+          <CleanModeToggle />
+        </div>
+
+        {/* Active model pills + live stop button */}
+        {activeModels.length > 0 && (
+          <div className="model-active-pills">
+            {activeModels.map(m => {
+              const isLocal = m.source_class.startsWith('local_');
+              const srcKey = isLocal ? 'local' : m.source_class === 'online_api' ? 'api' : 'peer';
+              const srcLabel = isLocal ? 'LOCAL' : m.source_class === 'online_api' ? 'API' : 'PEER';
+              const isVideo = m.source_class === 'local_video';
+              const isQualityOpen = videoQualityOpenId === m.id;
+              const role = chainMode && !isVideo ? (chainRoles[m.id] ?? 'respond') : null;
+              return (
+                <span key={m.id} className={`model-pill model-pill--${srcKey}${isVideo ? ' model-pill--video' : ''}`}>
+                  <span className="model-pill-source">{srcLabel}</span>
+                  {m.display_name}
+                  {role && (
+                    <button
+                      className="model-pill-chain-role"
+                      title="Click to change role"
+                      onClick={e => { e.stopPropagation(); toggleChainRole(m.id); }}
+                    >
+                      {CHAIN_ROLE_LABELS[role]}
+                    </button>
+                  )}
+                  {isVideo && (
+                    <button
+                      className={`model-pill-settings${isQualityOpen ? ' model-pill-settings--open' : ''}`}
+                      title="Video quality settings"
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (isQualityOpen) {
+                          setVideoQualityOpenId(null);
+                        } else {
+                          setVideoQualityAnchor((e.currentTarget.closest('.model-pill') as HTMLElement)?.getBoundingClientRect() ?? null);
+                          setVideoQualityOpenId(m.id);
+                        }
+                      }}
+                    >
+                      ⚙
+                    </button>
+                  )}
+                  {!isVideo && srcKey !== 'peer' && (
+                    <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
+                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, -1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) <= 1}>▼</button>
+                      <span className="model-pill-inst-count">{instanceCounts[m.id] ?? 1}</span>
+                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, +1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) >= 8}>▲</button>
+                    </span>
+                  )}
+                  <button className="model-pill-remove" onClick={() => removePill(m.id)} title="Remove" disabled={isExecuting}>{t('chat.dismiss', '×')}</button>
+                </span>
+              );
+            })}
+            {/* Chain mode toggle — only when 2+ chat models are active */}
+            {activeModels.filter(m => m.source_class !== 'local_video').length >= 2 && !isExecuting && (
+              <button
+                className={`btn-chain-mode${chainMode ? ' btn-chain-mode--on' : ''}`}
+                onClick={() => setChainMode(v => !v)}
+                title={chainMode ? 'Switch to Parallel mode (all models respond at once)' : 'Switch to Chain mode (models run sequentially, each seeing prior responses)'}
+              >
+                {chainMode ? '🔗 Chain' : '⚡ Parallel'}
+              </button>
+            )}
+            {/* Video quality popover — anchors to the clicked model pill */}
+            {videoQualityOpenId && videoQualityAnchor && (() => {
+              const vidModel = activeModels.find(m => m.id === videoQualityOpenId);
+              if (!vidModel) return null;
+              const display = videoDisplayMap[videoQualityOpenId] ?? defaultDisplayState();
+              return (
+                <VideoQualityPanel
+                  model={vidModel}
+                  displayState={display}
+                  onChange={(next, _resolved) => {
+                    setVideoDisplayMap(prev => ({ ...prev, [videoQualityOpenId]: next }));
+                  }}
+                  onClose={() => setVideoQualityOpenId(null)}
+                  anchorRect={videoQualityAnchor}
+                />
+              );
+            })()}
+          </div>
+        )}
+
+        {/* ── Content Area ── */}
+        {models.length === 0 ? (
+          <div className="chat-onboarding-empty">
+            <h2>{t('chat.welcomeTitle', 'Welcome to More AI')}</h2>
+            <p>{t('chat.welcomeNoModels', "You don't have any active models configured yet.")}</p>
+            <p>{t('chat.welcomeHeadOver', 'Head over to the')} <strong>AI</strong> {t('chat.welcomeTabConnect', 'tab to connect your first provider.')}</p>
+          </div>
+        ) : isHistorical ? (
+          <div className="chat-thread chat-thread--historical" ref={setThreadRef}>
+            {historicalTurns.length === 0 ? (
+              <div className="chat-thread-empty"><p>{t('chat.noMessages', 'No messages in this conversation.')}</p></div>
+            ) : (
+              historicalTurns.map((turn, tIdx) => {
+                const isLast = tIdx === historicalTurns.length - 1;
+                return (
+                <div key={turn.sessionId} className="chat-turn">
+                  <div className="chat-user-message">
+                    <span className="chat-user-label">{t('chat.you', 'You')}</span>
+                    <div className="chat-user-text">{turn.userMessage}</div>
+                  </div>
+                  <div className="chat-ai-responses">
+                    {turn.modelRecords.map(model => {
+                      const resp = turn.responses.find(r => r.model_id === model.id);
+                      return (
+                        <div key={model.id} className="chat-response-model-group">
+                          <div className="chat-response-model-header">
+                            <span className="chat-response-model-badge">{model.display_name}</span>
+                          </div>
+                          <ResponsePanel
+                            model={model}
+                            sessionId={turn.sessionId}
+                            isHistorical={true}
+                            initialContent={resp?.content}
+                            initialStatus={resp?.status as any}
+                            initialError={resp?.error_message}
+                          />
+                        </div>
+                      );
+                    })}
+                    {isLast && consensusResult && (
+                      <div className="chat-consensus-wrapper">
+                        <ConsensusPanel result={consensusResult} onClose={() => setConsensusResult(null)} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )})
+            )}
+          </div>
+        ) : columnModels.length > 1 ? (
+          /* ── Multi-model: one persistent column per model ────────────────── */
+          /* All turns accumulate inside each model's column. Expand ⊞ button  */
+          /* focuses one column full-width so you can read it without distraction. */
+          <div className={`chat-columns-wrap${expandedModelId ? ' chat-columns-wrap--has-expanded' : ''}`}>
+            {columnModels.map(model => {
+                const isHidden = expandedModelId !== null && expandedModelId !== model.id;
+                const isLocal = model.source_class.startsWith('local_');
+                const srcKey  = isLocal ? 'local' : model.source_class === 'online_api' ? 'api' : 'peer';
+                const srcLabel = isLocal ? 'LOCAL' : model.source_class === 'online_api' ? 'API' : 'PEER';
+                return (
+                  <ModelScrollColumn
+                    key={model.id}
+                    expanded={expandedModelId === model.id}
+                    hidden={isHidden}
+                    onExpand={() => setExpandedModelId(id => id === model.id ? null : model.id)}
+                    onCopy={() => copyModelResponses(model)}
+                    header={<>
+                      <span className="chat-response-model-badge">{model.display_name}</span>
+                      <span className={`chat-response-source-badge chat-response-source-badge--${srcKey}`}>{srcLabel}</span>
+                    </>}
+                  >
+                    {turns.map(turn => {
+                      const m = turn.models.find(tm => tm.id === model.id);
+                      if (!m) return null;
+                      const effectiveSessionId = turn.chainSessionIds?.[model.id] ?? turn.sessionId;
+                      return (
+                        <div key={turn.sessionId} className="chat-col-turn">
+                          {turn.userMessage && turn.userMessage !== '__CONTINUE__' && (
+                            <div className="chat-col-user-msg">{turn.userMessage}</div>
+                          )}
+                          {turn.userMessage === '__CONTINUE__' && (
+                            <div className="chat-continue-indicator">continuing…</div>
+                          )}
+                          {m.source_class === 'local_video' ? (
+                            <VideoResponsePanel
+                              model={m}
+                              sessionId={effectiveSessionId}
+                              prompt={turn.userMessage}
+                            />
+                          ) : (
+                            <ResponsePanel
+                              model={m}
+                              sessionId={effectiveSessionId}
+                              isHistorical={false}
+                              onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </ModelScrollColumn>
+                );
+              })}
+          </div>
+        ) : (
+          /* ── Single model or chain: classic stacked layout ───────────────── */
+          <div className="chat-thread" ref={setThreadRef}>
+            {turns.length === 0 ? (
+              <div className="chat-thread-empty">
+                <p>Select a model above and start chatting.</p>
+              </div>
+            ) : (
+              turns.map(turn => (
+                <div key={turn.sessionId} className={`chat-turn${turn.isChain ? ' chat-turn--chain' : ''}`}>
+                  <div className="chat-user-message">
+                    <span className="chat-user-label">{t('chat.you', 'You')}</span>
+                    {turn.isChain && (
+                      <span className="chat-chain-badge">
+                        Chain: {turn.models.map((m, i) => {
+                          const role = turn.chainRoles?.[m.id];
+                          return `${i + 1}. ${m.display_name}${role && role !== 'respond' ? ` (${CHAIN_ROLE_LABELS[role as ChainRole]})` : ''}`;
+                        }).join(' → ')}
+                      </span>
+                    )}
+                    {turn.attachments?.filter(a => a.kind === 'image' && a.dataUrl).map(att => (
+                      <img key={att.id} src={att.dataUrl} className="chat-user-image-thumb" alt={att.name} title={att.name} />
+                    ))}
+                    {turn.attachments?.filter(a => a.kind !== 'image').map(att => (
+                      <div key={att.id} className="chat-user-file-pill">
+                        <span>{att.kind === 'audio' ? '🎵' : att.kind === 'video' ? '🎬' : '📄'}</span>
+                        <span>{att.name}</span>
+                      </div>
+                    ))}
+                    {turn.userMessage && turn.userMessage !== '__CONTINUE__' && (
+                      <div className="chat-user-text">{turn.userMessage}</div>
+                    )}
+                    {turn.userMessage === '__CONTINUE__' && (
+                      <div className="chat-continue-indicator">continuing…</div>
+                    )}
+                  </div>
+                  <div className={`chat-ai-responses${turn.isChain ? ' chat-ai-responses--chain' : ''}`}>
+                    {turn.models.map((model, idx) => {
+                      const isLocal = model.source_class.startsWith('local_');
+                      const srcKey  = isLocal ? 'local' : model.source_class === 'online_api' ? 'api' : 'peer';
+                      const srcLabel = isLocal ? 'LOCAL' : model.source_class === 'online_api' ? 'API' : 'PEER';
+                      const effectiveSessionId = turn.chainSessionIds?.[model.id] ?? turn.sessionId;
+                      const roleLabel = turn.chainRoles?.[model.id];
+                      return (
+                        <div key={model.id} className="chat-response-model-group">
+                          {turn.isChain && idx > 0 && (
+                            <div className="chat-chain-arrow">↓</div>
+                          )}
+                          <div className="chat-response-model-header">
+                            {turn.isChain && (
+                              <span className="chat-chain-seq">{idx + 1}</span>
+                            )}
+                            <span className="chat-response-model-badge">{model.display_name}</span>
+                            <span className={`chat-response-source-badge chat-response-source-badge--${srcKey}`}>{srcLabel}</span>
+                            {roleLabel && roleLabel !== 'respond' && (
+                              <span className="chat-chain-role-badge">{CHAIN_ROLE_LABELS[roleLabel as ChainRole]}</span>
+                            )}
+                          </div>
+                          {model.source_class === 'local_video' ? (
+                            <VideoResponsePanel
+                              model={model}
+                              sessionId={effectiveSessionId}
+                              prompt={turn.userMessage}
+                            />
+                          ) : (
+                            <ResponsePanel
+                              model={model}
+                              sessionId={effectiveSessionId}
+                              isHistorical={false}
+                              onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        <ExecutionTrace />
+
+        {/* ── Execution Summary Panel — shown after stream:done (Task 6) ── */}
+        {showExecSummary && execSummarySessionId && (
+          <div style={{ margin: '0 0.5rem' }}>
+            <ExecutionSummaryPanel
+              sessionId={execSummarySessionId}
+              autoLoad
+              cleanModeActive={false}
+              onViewTrace={(_sid) => {
+                // Navigate to Run Intel execution traces tab
+                // (best-effort: emit a custom event that App.tsx can catch)
+                window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'execution' }));
+              }}
+            />
+          </div>
+        )}
+
+        {contextTrimInfo && (
+          <div className="chat-context-trim-notice">
+            <span>
+              {t('chat.contextTrimmed', 'Context trimmed:')} {contextTrimInfo.sent} {t('chat.contextTrimOf', 'of')} {contextTrimInfo.avail} {t('chat.contextTrimEntries', 'history entries sent (budget limit)')}
+            </span>
+            <button className="chat-context-trim-close" onClick={() => setContextTrimInfo(null)} title={t('chat.dismiss', '×')}>✕</button>
+          </div>
+        )}
+
+        {error && (
+          <div style={{ margin: '0.5rem 1rem 0' }}>
+            <ErrorBanner error={parseTrierError(error)} onDismiss={() => setError(null)} />
+          </div>
+        )}
+
+        {/* ── Prompt Bar ── */}
+        <div className={`chat-prompt-bar${isDragging ? ' chat-prompt-bar--dragging' : ''}`}>
+          {/* Attachment size warning */}
+          {attachWarn && (
+            <div className="chat-attach-warn">
+              {attachWarn}
+              <button onClick={() => setAttachWarn(null)} className="chat-attach-warn-dismiss">×</button>
+            </div>
+          )}
+          {/* Attachment previews */}
+          {attachments.length > 0 && (
+            <div className="chat-attachments">
+              {attachments.map(att => (
+                <div key={att.id} className={`attachment-pill attachment-pill--${att.kind}`}>
+                  {att.dataUrl && (
+                    <img src={att.dataUrl} className="attachment-thumb" alt={att.name} />
+                  )}
+                  {!att.dataUrl && (
+                    <span className="attachment-icon">
+                      {att.kind === 'audio' ? '🎵' : att.kind === 'video' ? '🎬' : att.kind === 'document' ? '📄' : '📝'}
+                    </span>
+                  )}
+                  <span className="attachment-name" title={att.name}>{att.name}</span>
+                  <span className="attachment-size">{formatAttachmentSize(att.size)}</span>
+                  <button className="attachment-remove" onClick={() => removeAttachment(att.id)} title="Remove">{t('chat.dismiss', '×')}</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <textarea
+            ref={promptInputRef}
+            className="chat-prompt-input"
+            placeholder={
+              models.length === 0
+                ? t('chat.placeholderNoModel', 'Configure a model in the AI tab first...')
+                : isHistorical
+                  ? t('chat.placeholderHistorical', "Viewing a past conversation — click 'Back to Chat' to continue.")
+                  : activeModelIds.length === 0
+                    ? t('chat.placeholderNoActive', 'Select a model from the bar above...')
+                    : activeModels.every(m => m.source_class === 'local_video')
+                      ? t('chat.placeholderVideo', 'Describe the video you want to generate…')
+                      : activeIntentPlaceholder
+            }
+            value={prompt}
+            onChange={e => !isHistorical && setPrompt(e.target.value)}
+            disabled={isExecuting || isHistorical || models.length === 0}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
+            }}
+            onPaste={!isHistorical && !isExecuting ? handlePromptPaste : undefined}
+          />
+          <div className="chat-prompt-controls">
+            {isHistorical ? (
+              <>
+                {hasCopyableContent && (
+                  <button className="btn-copy-chat" onClick={copyConversation} title="Copy entire conversation">
+                    {copiedConversation ? t('chat.copied', 'Copied!') : t('chat.copy', 'Copy')}
+                  </button>
+                )}
+                {hasCopyableContent && (
+                  <button className="btn-save-md" onClick={saveConversationAsMd} title="Save conversation as Markdown file">
+                    {savedConversation ? t('chat.saved', 'Saved!') : t('chat.saveMd', 'Save MD')}
+                  </button>
+                )}
+                {hasCopyableContent && (
+                  <button className="btn-save-pdf" onClick={saveConversationAsPdf} title="Print / Save conversation as PDF" disabled={printingPdf}>
+                    {printingPdf ? t('chat.opening', 'Opening…') : t('chat.savePdf', 'Save PDF')}
+                  </button>
+                )}
+                <button className="btn-new-chat" onClick={exitHistoricalView}>{t('chat.backToChat', 'Back to Chat')}</button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="btn-attach"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach file"
+                  disabled={models.length === 0}
+                >
+                  +
+                </button>
+                <DebugContextButton
+                  attached={debugContextAttached}
+                  onAttach={() => setDebugContextAttached(true)}
+                  onDetach={() => setDebugContextAttached(false)}
+                />
+                <button
+                  className="btn-chat-action btn-copy-chat"
+                  onClick={copyConversation}
+                  title="Copy entire conversation to clipboard"
+                  disabled={!hasCopyableContent}
+                >
+                  {copiedConversation ? t('chat.copied', 'Copied!') : t('chat.copy', 'Copy')}
+                </button>
+                <button
+                  className="btn-chat-action btn-save-md"
+                  onClick={saveConversationAsMd}
+                  title="Save conversation as Markdown file"
+                  disabled={!hasCopyableContent}
+                >
+                  {savedConversation ? t('chat.saved', 'Saved!') : t('chat.saveMd', 'Save MD')}
+                </button>
+                <button
+                  className="btn-chat-action btn-save-pdf"
+                  onClick={saveConversationAsPdf}
+                  title="Print / Save conversation as PDF"
+                  disabled={!hasCopyableContent || printingPdf}
+                >
+                  {printingPdf ? t('chat.opening', 'Opening…') : t('chat.savePdf', 'Save PDF')}
+                </button>
+                <button
+                  className="btn-chat-action btn-new-chat"
+                  onClick={startNewConversation}
+                  title="Start a new conversation"
+                  disabled={turns.length === 0}
+                >
+                  {t('chat.newConversation', 'New Conversation')}
+                </button>
+                <div className="prior-chats-container" style={{ position: 'relative', display: 'inline-block' }}>
+                  <button
+                    className={`btn-chat-action btn-prior-chats${referencedChatIds.length > 0 ? ' btn-prior-chats--active' : ''}`}
+                    title="Attach previous chats as context for agents"
+                    onClick={async () => {
+                      if (!showPriorChatsMenu) {
+                        try {
+                          const list = await invoke<{ conversation_id: string; first_prompt: string }[]>('list_conversations_with_preview', { limit: 20 });
+                          setPriorChatsPreview(list.filter(c => c.conversation_id !== conversationIdRef.current));
+                        } catch {}
+                      }
+                      setShowPriorChatsMenu(v => !v);
+                    }}
+                    disabled={isExecuting}
+                  >
+                    Prior Chats{referencedChatIds.length > 0 ? ` (${referencedChatIds.length})` : ''}
+                  </button>
+                  {showPriorChatsMenu && (
+                    <div className="prior-chats-menu" style={{ position: 'absolute', bottom: '110%', left: 0, background: '#1a1a2e', border: '1px solid #333', borderRadius: 6, padding: 8, minWidth: 280, maxHeight: 300, overflowY: 'auto', zIndex: 999 }}>
+                      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Select chats to attach as context:</div>
+                      {priorChatsPreview.map(c => (
+                        <label key={c.conversation_id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>
+                          <input
+                            type="checkbox"
+                            checked={referencedChatIds.includes(c.conversation_id)}
+                            onChange={e => {
+                              setReferencedChatIds(prev =>
+                                e.target.checked ? [...prev, c.conversation_id] : prev.filter(id => id !== c.conversation_id)
+                              );
+                            }}
+                          />
+                          <span style={{ color: '#ccc', lineClamp: 2, overflow: 'hidden' }}>{c.first_prompt?.slice(0, 80) || c.conversation_id.slice(0, 12)}</span>
+                        </label>
+                      ))}
+                      {priorChatsPreview.length === 0 && <div style={{ color: '#666', fontSize: 12 }}>No previous chats found</div>}
+                      {referencedChatIds.length > 0 && (
+                        <button style={{ marginTop: 6, fontSize: 11, color: '#f66', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setReferencedChatIds([])}>Clear all</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <button
+                  className="btn-chat-action btn-debate"
+                  onClick={() => handleDebate()}
+                  title="Have the models formally debate each other"
+                  disabled={!isLastTurnMultiModel}
+                >
+                  Debate →
+                </button>
+                <button
+                  className="btn-chat-action btn-synthesize"
+                  onClick={() => handleSynthesize(lastTurn!)}
+                  title="Synthesize answers into a judge consensus"
+                  disabled={!isLastTurnMultiModel || isSynthesizing || isExecuting}
+                >
+                  {isSynthesizing ? 'Synthesizing...' : 'Synthesize'}
+                </button>
+                <button
+                  className="btn-chat-action btn-continue"
+                  onClick={handleContinue}
+                  title="Have the models continue the conversation"
+                  disabled={!isLastTurnMultiModel}
+                >
+                  {t('chat.continueAll', 'Continue All')}
+                </button>
+                <button
+                  className={`btn-chat-action btn-auto-continue${autoContinue ? ' btn-auto-continue--on' : ''}`}
+                  onClick={toggleAutoContinue}
+                  title={autoContinue ? 'Auto-continue is ON — click to stop' : 'Auto-continue: keep them talking automatically'}
+                  disabled={!isLastTurnMultiModel && !autoContinue}
+                >
+                  <span className={`btn-auto-dot${autoContinue ? ' btn-auto-dot--on' : ''}`} />
+                  Auto {autoContinue ? 'ON' : 'OFF'}
+                </button>
+                <RiskAssessmentBadge
+                  modelIds={[...activeModelIds]}
+                  taskType="chat"
+                  estimatedSteps={1}
+                />
+                {activeSessionId && turns.length > 0 && (
+                  <TurnIntoSkillButton sessionId={activeSessionId} />
+                )}
+                {isExecuting ? (
+                  <button className="btn-cancel" onClick={handleCancel} title="Cancel (Esc)">
+                    {t('chat.stop', 'Stop')}
+                  </button>
+                ) : (
+                  <button
+                    className="btn-send"
+                    onClick={handleSubmit}
+                    disabled={(!prompt.trim() && attachments.length === 0) || activeModelIds.length === 0}
+                    title="Send (Enter)"
+                  >
+                    {t('chat.send', 'Send')}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          style={{ display: 'none' }}
+          onChange={async e => {
+            await handleFilesAdded(Array.from(e.target.files ?? []));
+            e.target.value = '';
+          }}
+        />
+      </main>
+
+      {/* ── History Sidebar ── */}
+      <aside className="history-sidebar">
+        <ProjectMemoryPanel 
+          activeProjectId={activeProjectId} 
+          onProjectChange={setActiveProjectId} 
+        />
+        <div className="history-sidebar-header">
+          <h3 className="history-sidebar-title">{t('chat.chats', 'Chats')}</h3>
+          {conversations.length > 0 && (
+            <button className="btn-clear-all" onClick={() => setShowClearAllConfirm(true)} title={t('chat.clearAllTitle', 'Clear all conversations')}>
+              {t('chat.clearAll', 'Clear All')}
+            </button>
+          )}
+        </div>
+        <ul className="history-list">
+          {conversations.map(conv => {
+            const isActive = isHistorical
+              ? conv.conversation_id === activeConversationId
+              : conv.conversation_id === currentConversationId;
+            return (
+              <li
+                key={conv.conversation_id}
+                className={`history-item${isActive ? ' active' : ''}`}
+                onClick={() => handleOpenConversation(conv.conversation_id)}
+              >
+                <div className="history-item-header">
+                  <span className="history-time">{new Date(conv.last_updated).toLocaleString()}</span>
+                  <div className="history-item-header-right">
+                    {conv.session_count > 1 && (
+                      <span className="history-turn-count">{conv.session_count} msgs</span>
+                    )}
+                    <button
+                      className="btn-delete-session"
+                      onClick={e => handleDeleteConversation(e, conv.conversation_id)}
+                      title="Delete conversation"
+                    >{t('chat.dismiss', '×')}</button>
+                  </div>
+                </div>
+                <div className="history-prompt-preview">
+                  {(() => {
+                    const clean = cleanPromptPreview(conv.first_prompt);
+                    return clean.length > 60 ? clean.substring(0, 60) + '...' : clean;
+                  })()}
+                </div>
+              </li>
+            );
+          })}
+          {conversations.length === 0 && <li className="history-empty">{t('chat.noConversations', 'No past conversations.')}</li>}
+        </ul>
+      </aside>
+
+      {/* ── Modals ── */}
+      <OllamaModelPickerModal
+        isOpen={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        onModelAdded={() => loadModels()}
+      />
+      <ConfirmModal
+        isOpen={deleteConversationId !== null}
+        title="Delete Conversation"
+        message="Are you sure you want to permanently delete this conversation and all its messages? This cannot be undone."
+        confirmText="Delete"
+        onConfirm={confirmDeleteConversation}
+        onCancel={() => setDeleteConversationId(null)}
+      />
+      <ConfirmModal
+        isOpen={showClearAllConfirm}
+        title="Clear All Conversations"
+        message="Are you sure you want to permanently delete ALL conversations? This cannot be undone."
+        confirmText="Clear All"
+        onConfirm={confirmClearAllSessions}
+        onCancel={() => setShowClearAllConfirm(false)}
+      />
+    </div>
+  );
+}
+

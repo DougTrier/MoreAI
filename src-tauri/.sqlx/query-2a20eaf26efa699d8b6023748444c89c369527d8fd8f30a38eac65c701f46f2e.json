@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT em.source_class as task_type, em.model_id,\n                  CAST(AVG(em.latency_ms) AS REAL) as avg_latency,\n                  COUNT(*) as n\n           FROM execution_metrics em\n           WHERE em.latency_ms IS NOT NULL\n             AND em.start_ts > datetime('now', '-14 days')\n           GROUP BY em.model_id\n           HAVING COUNT(*) >= 5 AND AVG(em.latency_ms) > 8000\n           ORDER BY avg_latency DESC\n           LIMIT 10",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "avg_latency",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "n",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "2a20eaf26efa699d8b6023748444c89c369527d8fd8f30a38eac65c701f46f2e"
+}

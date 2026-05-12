@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO file_reservations (session_id, file_path, reservation_type)\n         VALUES (?, ?, ?)\n         ON CONFLICT(file_path, session_id) DO UPDATE SET\n           reservation_type = excluded.reservation_type,\n           claimed_at = datetime('now'),\n           released_at = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "82764b57055cc9ec99aa25e4d79d49afa2d27c061dedaa9295c712ba538a2126"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET\n           display_name = ?, provider_type = ?, endpoint_url = ?, source_class = ?,\n           model_name = ?, enabled = ?, supports_streaming = ?, cert_fingerprint = ?,\n           cost_tier = ?, shareable = ?, max_context_tokens = ?, updated_at = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "5fb6488ae720fd6f68ec456518a794d6f923364002042de8d1e0668647ba0a67"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET cert_fingerprint = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7686e3636148430368feb2cbb5c3ef2cb21a7001cbdb7b872b05a5ae7ed46a7a"
+}

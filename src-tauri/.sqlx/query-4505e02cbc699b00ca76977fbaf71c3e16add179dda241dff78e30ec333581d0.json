@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "start_ts",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4505e02cbc699b00ca76977fbaf71c3e16add179dda241dff78e30ec333581d0"
+}

@@ -1,0 +1,301 @@
+/* AuditChainPanel.css — Phase 37 Cryptographic Audit Chain */
+
+.audit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.audit-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.audit-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+  margin: 0 0 5px;
+}
+
+.audit-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.audit-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.audit-verify-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(99,102,241,0.35);
+  background: rgba(99,102,241,0.1);
+  color: #818cf8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.audit-verify-btn:hover:not(:disabled) { background: rgba(99,102,241,0.2); }
+.audit-verify-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.audit-export-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border, #2a2a3a);
+  background: rgba(255,255,255,0.04);
+  color: var(--color-text-secondary, #888);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.audit-export-btn:hover:not(:disabled) {
+  background: rgba(255,255,255,0.08);
+  color: var(--color-text, #e0e0f0);
+}
+.audit-export-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ── Stats ── */
+
+.audit-stats-row {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.audit-stat {
+  flex: 1;
+  padding: 12px 20px;
+  border-right: 1px solid var(--color-border, #2a2a3a);
+  text-align: center;
+}
+.audit-stat:last-child { border-right: none; }
+
+.audit-stat-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text, #e0e0f0);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-stat-val--mono {
+  font-size: 11px;
+  font-family: monospace;
+  color: #818cf8;
+}
+
+.audit-stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary, #555);
+  margin-top: 2px;
+}
+
+/* ── Verification result ── */
+
+.audit-verify-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.audit-verify-result--valid {
+  background: rgba(34, 197, 94, 0.06);
+  border-color: rgba(34, 197, 94, 0.2);
+}
+
+.audit-verify-result--invalid {
+  background: rgba(239, 68, 68, 0.06);
+  border-color: rgba(239, 68, 68, 0.2);
+}
+
+.audit-verify-icon { font-size: 20px; flex-shrink: 0; }
+
+.audit-verify-status {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+}
+
+.audit-tamper-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+/* ── Filter bar ── */
+
+.audit-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.audit-filter-label {
+  font-size: 11px;
+  color: var(--color-text-secondary, #666);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.audit-type-btn {
+  padding: 3px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border, #2a2a3a);
+  background: transparent;
+  color: var(--color-text-secondary, #888);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+
+.audit-type-btn.active {
+  background: rgba(99,102,241,0.15);
+  border-color: rgba(99,102,241,0.4);
+  color: #818cf8;
+}
+
+.audit-type-btn:hover { background: rgba(255,255,255,0.05); }
+
+/* ── Entry list ── */
+
+.audit-entries {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.audit-empty {
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--color-text-secondary, #666);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.audit-entry {
+  display: grid;
+  grid-template-columns: 50px 180px 28px 1fr 140px 90px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 24px;
+  border: none;
+  background: transparent;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+  width: 100%;
+}
+
+.audit-entry:hover { background: rgba(255,255,255,0.03); }
+
+.audit-entry--selected {
+  background: rgba(99,102,241,0.06);
+  border-color: rgba(99,102,241,0.15);
+  grid-template-columns: 1fr;
+}
+
+.audit-entry-pos {
+  font-size: 11px;
+  font-family: monospace;
+  color: var(--color-text-secondary, #555);
+}
+
+.audit-entry-type {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-entry-actor { font-size: 14px; text-align: center; }
+
+.audit-entry-preview {
+  font-size: 12px;
+  color: var(--color-text, #e0e0f0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-entry-time {
+  font-size: 10px;
+  font-family: monospace;
+  color: var(--color-text-secondary, #555);
+  text-align: right;
+}
+
+.audit-entry-hash {
+  font-size: 10px;
+  font-family: monospace;
+  color: #818cf8;
+  text-align: right;
+}
+
+/* ── Entry detail (expanded) ── */
+
+.audit-entry-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 24px;
+  background: rgba(0,0,0,0.2);
+  border-top: 1px solid rgba(99,102,241,0.15);
+  width: 100%;
+}
+
+.audit-detail-row {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+}
+
+.audit-detail-key {
+  color: var(--color-text-secondary, #666);
+  min-width: 90px;
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10px;
+  padding-top: 1px;
+}
+
+.audit-detail-val {
+  color: var(--color-text, #e0e0f0);
+  word-break: break-all;
+}
+
+.audit-detail-val--mono {
+  font-family: monospace;
+  color: #818cf8;
+  font-size: 11px;
+}

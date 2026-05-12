@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO federated_execution_metrics\n               (id, peer_node_id, task_type, model_id_hash, avg_latency_ms,\n                avg_quality_score, success_rate, sample_count, received_at)\n               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "b4c8cd892b519ab678fa14f464aca0d3df8f90853b801a23abf3d6331293dea0"
+}

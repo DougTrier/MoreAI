@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_model_profiles (id, name, description, models_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "6431273a00e70c8da737eed0241a7c1302fc14c7b776623705bcddaac98e32c5"
+}

@@ -1,0 +1,140 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mp.model_id, mp.cost_tier, mp.is_local, mp.model_kind,\n                  mp.supports_vision, mp.supports_tools, mp.supports_streaming,\n                  mp.context_k, mp.latency_avg_ms, mp.latency_p95_ms,\n                  mp.reasoning_quality_score, mp.coding_quality_score,\n                  mp.hallucination_rate, mp.token_efficiency,\n                  mp.json_reliability_score, mp.cost_efficiency_score,\n                  mp.context_handling_score, mp.failure_patterns,\n                  mp.acceptance_rate, mp.sample_count,\n                  m.model_name\n           FROM model_performance_profiles mp\n           LEFT JOIN models m ON m.id = mp.model_id\n           WHERE mp.model_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_local",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "model_kind",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "supports_vision",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "supports_tools",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "supports_streaming",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "context_k",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "latency_avg_ms",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "latency_p95_ms",
+        "ordinal": 9,
+        "type_info": "Float"
+      },
+      {
+        "name": "reasoning_quality_score",
+        "ordinal": 10,
+        "type_info": "Float"
+      },
+      {
+        "name": "coding_quality_score",
+        "ordinal": 11,
+        "type_info": "Float"
+      },
+      {
+        "name": "hallucination_rate",
+        "ordinal": 12,
+        "type_info": "Float"
+      },
+      {
+        "name": "token_efficiency",
+        "ordinal": 13,
+        "type_info": "Float"
+      },
+      {
+        "name": "json_reliability_score",
+        "ordinal": 14,
+        "type_info": "Float"
+      },
+      {
+        "name": "cost_efficiency_score",
+        "ordinal": 15,
+        "type_info": "Float"
+      },
+      {
+        "name": "context_handling_score",
+        "ordinal": 16,
+        "type_info": "Float"
+      },
+      {
+        "name": "failure_patterns",
+        "ordinal": 17,
+        "type_info": "Text"
+      },
+      {
+        "name": "acceptance_rate",
+        "ordinal": 18,
+        "type_info": "Float"
+      },
+      {
+        "name": "sample_count",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 20,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "9b16aa7e5539f264028441005c2ff48f9a057275910bd3a4a0be6b3f1073b17c"
+}

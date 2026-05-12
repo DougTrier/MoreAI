@@ -1,0 +1,924 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/* ── Root ── */
+.vs-root {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background: #0a0a0f;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+}
+
+/* ── Left Panel — Voice Library ── */
+.vs-left {
+  width: 320px;
+  flex-shrink: 0;
+  background: #0e0e18;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.vs-left-header {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-left-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vs-left-title-icon {
+  font-size: 15px;
+  color: var(--color-accent);
+}
+
+.vs-add-btn {
+  padding: 5px 12px;
+  background: var(--color-accent);
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+.vs-add-btn:hover { background: var(--color-accent-hover); }
+
+.vs-library-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+/* ── Voice Card ── */
+.vs-voice-card {
+  padding: 12px 16px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+  transition: background 0.1s, border-color 0.1s;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vs-voice-card:hover { background: rgba(255, 255, 255, 0.04); }
+.vs-voice-card.vs-voice-card--active {
+  background: rgba(99, 102, 241, 0.1);
+  border-left-color: var(--color-accent);
+}
+
+.vs-voice-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--color-accent) 0%, #a78bfa 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.vs-voice-meta { flex: 1; min-width: 0; }
+
+.vs-voice-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vs-voice-desc {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.vs-voice-dur {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+}
+
+/* ── Empty State ── */
+.vs-empty {
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--color-text-dim);
+}
+.vs-empty-icon { font-size: 36px; margin-bottom: 12px; opacity: 0.4; }
+.vs-empty-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--color-text-secondary); }
+.vs-empty-hint { font-size: 12px; line-height: 1.5; }
+
+/* ── Right Panel ── */
+.vs-right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.vs-panel-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vs-panel-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.vs-panel-subtitle {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-left: auto;
+}
+
+.vs-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+/* ── Detail View ── */
+.vs-detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.vs-detail-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--color-accent) 0%, #a78bfa 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  flex-shrink: 0;
+}
+
+.vs-detail-info h2 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+.vs-detail-info p {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.vs-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.vs-tag {
+  padding: 3px 10px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 20px;
+  font-size: 11px;
+  color: var(--color-accent-hover);
+  font-weight: 500;
+}
+
+.vs-detail-player {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.vs-detail-player-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+  margin-bottom: 10px;
+}
+
+.vs-detail-player audio {
+  width: 100%;
+  height: 36px;
+  filter: invert(0.85) hue-rotate(220deg);
+}
+
+.vs-detail-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.vs-btn-delete {
+  padding: 8px 18px;
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  border-radius: 6px;
+  color: var(--color-error);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-btn-delete:hover { background: rgba(248, 113, 113, 0.2); }
+
+.vs-btn-use-in-music {
+  padding: 8px 18px;
+  background: rgba(52, 211, 153, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  border-radius: 6px;
+  color: var(--color-success);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-btn-use-in-music:hover { background: rgba(52, 211, 153, 0.2); }
+
+/* ── Add Voice Form ── */
+.vs-form {
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.vs-field { display: flex; flex-direction: column; gap: 6px; }
+
+.vs-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.vs-input,
+.vs-textarea {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 10px 12px;
+  outline: none;
+  transition: border-color 0.15s;
+  resize: none;
+}
+.vs-input:focus,
+.vs-textarea:focus { border-color: var(--color-accent); }
+
+.vs-textarea { min-height: 72px; }
+
+.vs-tag-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.vs-tag-toggle {
+  padding: 4px 12px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.vs-tag-toggle:hover { background: rgba(255, 255, 255, 0.06); }
+.vs-tag-toggle.vs-tag-toggle--on {
+  background: rgba(99, 102, 241, 0.15);
+  border-color: rgba(99, 102, 241, 0.4);
+  color: var(--color-accent-hover);
+}
+
+/* ── Audio Upload Zone ── */
+.vs-upload-zone {
+  border: 2px dashed rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.vs-upload-zone:hover {
+  border-color: var(--color-accent);
+  background: rgba(99, 102, 241, 0.05);
+}
+.vs-upload-zone--filled {
+  border-color: var(--color-success);
+  background: rgba(52, 211, 153, 0.04);
+}
+.vs-upload-icon { font-size: 28px; opacity: 0.4; margin-bottom: 8px; }
+.vs-upload-hint { font-size: 12px; color: var(--color-text-secondary); }
+.vs-upload-filename {
+  font-size: 12px;
+  color: var(--color-success);
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.vs-upload-preview audio {
+  width: 100%;
+  height: 32px;
+  margin-top: 10px;
+  filter: invert(0.85) hue-rotate(220deg);
+}
+
+.vs-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.vs-btn-save {
+  padding: 10px 24px;
+  background: var(--color-accent);
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-btn-save:hover:not(:disabled) { background: var(--color-accent-hover); }
+.vs-btn-save:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.vs-btn-cancel {
+  padding: 10px 18px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-btn-cancel:hover { background: rgba(255, 255, 255, 0.05); }
+
+.vs-error-msg {
+  font-size: 12px;
+  color: var(--color-error);
+  padding: 8px 12px;
+  background: rgba(248, 113, 113, 0.08);
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.2);
+}
+
+/* ── Welcome State ── */
+.vs-welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px;
+  color: var(--color-text-dim);
+}
+.vs-welcome-icon { font-size: 64px; margin-bottom: 16px; opacity: 0.25; }
+.vs-welcome-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; color: var(--color-text-secondary); }
+.vs-welcome-hint { font-size: 13px; line-height: 1.6; max-width: 380px; }
+
+/* ── Left panel action row ── */
+.vs-left-actions {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.vs-tool-btn {
+  padding: 5px 10px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.vs-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--color-text-primary);
+}
+.vs-tool-btn.vs-tool-btn--active {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--color-accent-hover);
+}
+
+/* ── Extraction progress ── */
+.vs-extract-progress {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.vs-extract-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.vs-extract-phase-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+
+.vs-btn-cancel-sm {
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  border-radius: 5px;
+  color: var(--color-error);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-btn-cancel-sm:hover { background: rgba(248, 113, 113, 0.1); }
+
+.vs-progress-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.vs-progress-fill {
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+.vs-progress-fill--done  { background: var(--color-success); }
+.vs-progress-fill--error { background: var(--color-error); }
+
+.vs-extract-pct {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  text-align: right;
+  margin-top: 4px;
+}
+
+.vs-extract-result {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.vs-extract-result-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-success);
+  margin-bottom: 4px;
+}
+
+.vs-extract-result audio {
+  width: 100%;
+  height: 36px;
+  filter: invert(0.85) hue-rotate(220deg);
+}
+
+/* ── Model picker ── */
+.vs-model-picker {
+  position: relative;
+}
+
+.vs-model-selected {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  text-align: left;
+}
+.vs-model-selected:hover {
+  border-color: var(--color-accent);
+  background: rgba(99, 102, 241, 0.06);
+}
+
+.vs-model-selected-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vs-model-selected-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.vs-model-selected-arch {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.vs-model-selected-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vs-model-sdr-pill {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+
+.vs-model-ready-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  color: var(--color-success);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vs-model-dl-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  color: var(--color-warning);
+}
+
+.vs-model-chevron {
+  font-size: 10px;
+  color: var(--color-text-dim);
+}
+
+.vs-model-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: #13141d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.vs-model-option {
+  width: 100%;
+  display: block;
+  padding: 12px 14px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+.vs-model-option:last-child { border-bottom: none; }
+.vs-model-option:hover { background: rgba(255, 255, 255, 0.04); }
+.vs-model-option.vs-model-option--active { background: rgba(99, 102, 241, 0.1); }
+
+.vs-model-option-row1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.vs-model-option-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  flex: 1;
+}
+
+.vs-model-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.2);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: var(--color-accent-hover);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.vs-model-option-sdr {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.vs-model-sdr-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.vs-model-sdr-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.vs-model-option-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.vs-model-option-arch {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-dim);
+}
+
+.vs-model-option-size {
+  font-size: 10px;
+  color: var(--color-text-secondary);
+}
+
+.vs-model-option-note {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+/* ── Error log panel ── */
+.vs-extract-log {
+  margin-top: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.vs-extract-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(248, 113, 113, 0.08);
+  border-bottom: 1px solid rgba(248, 113, 113, 0.15);
+}
+
+.vs-extract-log-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-error);
+}
+
+.vs-extract-log-copy {
+  padding: 3px 10px;
+  background: transparent;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  border-radius: 4px;
+  color: var(--color-error);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vs-extract-log-copy:hover { background: rgba(248, 113, 113, 0.1); }
+
+.vs-extract-log-body {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-error);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 180px;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.2);
+  user-select: text;
+}
+.vs-extract-log-body--stderr {
+  color: var(--color-text-secondary);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* ── Info box ── */
+.vs-info-box {
+  background: rgba(99, 102, 241, 0.05);
+  border: 1px solid rgba(99, 102, 241, 0.15);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.vs-info-box-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+  margin-bottom: 8px;
+}
+
+.vs-info-box-body {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+/* ── Duration helper ── */
+.vs-dur-badge {
+  font-size: 10px;
+  padding: 2px 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  color: var(--color-text-dim);
+  margin-top: 4px;
+  display: inline-block;
+}
+
+/* ── Left panel section labels ── */
+.vs-section-label {
+  padding: 8px 16px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  margin-top: 4px;
+}
+.vs-section-label:first-child {
+  border-top: none;
+  margin-top: 0;
+}
+.vs-section-label--spaced { margin-top: 12px; }
+
+/* ── Voice Model avatar variant ── */
+.vs-voice-avatar--model {
+  background: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
+}
+
+/* ── Training file list ── */
+.vs-train-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.vs-train-file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+}
+
+.vs-train-file-icon { font-size: 14px; flex-shrink: 0; }
+
+.vs-train-file-name {
+  flex: 1;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vs-train-file-remove {
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.vs-train-file-remove:hover {
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--color-error);
+}
+
+/* ── File count badge on label ── */
+.vs-file-count-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  background: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--color-accent-hover);
+  vertical-align: middle;
+}
+
+/* ── Upload zone as add-more button ── */
+.vs-upload-zone--btn {
+  margin-top: 0;
+  cursor: pointer;
+}
+
+/* ── Voice Model detail metadata grid ── */
+.vs-detail-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 20px 0;
+}
+
+.vs-detail-meta-item {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.vs-detail-meta-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+  margin-bottom: 4px;
+}
+
+.vs-detail-meta-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+}
+

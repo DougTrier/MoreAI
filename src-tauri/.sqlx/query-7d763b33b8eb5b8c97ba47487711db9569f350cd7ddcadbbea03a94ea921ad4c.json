@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, name, description, schema_version, tags_json, steps_json, created_at FROM workflow_templates ORDER BY created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "schema_version",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "tags_json",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "steps_json",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7d763b33b8eb5b8c97ba47487711db9569f350cd7ddcadbbea03a94ea921ad4c"
+}

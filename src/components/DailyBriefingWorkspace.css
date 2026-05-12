@@ -1,0 +1,166 @@
+.briefing-workspace {
+  padding: 30px 40px;
+  height: 100%;
+  overflow-y: auto;
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.briefing-workspace.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  color: var(--color-text-dim);
+}
+
+.briefing-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 30px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.briefing-header h2 {
+  margin: 0 0 8px 0;
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+.briefing-subtitle {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.95rem;
+}
+
+.briefing-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.briefing-history-select {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.btn-generate-briefing {
+  background-color: var(--color-accent);
+  color: white;
+  border: none;
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.btn-generate-briefing:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+
+.btn-generate-briefing:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.briefing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+}
+
+@media (max-width: 1024px) {
+  .briefing-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.briefing-section {
+  background-color: var(--color-bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  border: 1px solid var(--color-border);
+}
+
+.attention-section { border-top: 3px solid #fc8181; }
+.runnable-section { border-top: 3px solid #68d391; }
+.changes-section { border-top: 3px solid #63b3ed; }
+.automatable-section { border-top: 3px solid #b794f4; }
+
+.briefing-section h3 {
+  margin: 0 0 16px 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.briefing-empty {
+  color: var(--color-text-dim);
+  font-style: italic;
+  margin: 0;
+}
+
+.briefing-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.briefing-card {
+  background-color: var(--color-bg-primary);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  border: 1px solid var(--color-border);
+}
+
+.briefing-card h4 {
+  margin: 0 0 8px 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.briefing-card p {
+  margin: 0 0 12px 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.briefing-card button {
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.briefing-card button:hover:not(:disabled) {
+  background-color: var(--color-border-active);
+}
+
+.briefing-card button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.btn-run-for-me {
+  background-color: #68d391 !important;
+  color: #1a202c !important;
+  border: none !important;
+}
+
+.btn-run-for-me:hover:not(:disabled) {
+  background-color: #48bb78 !important;
+}

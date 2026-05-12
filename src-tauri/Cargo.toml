@@ -1,0 +1,78 @@
+[package]
+name = "tauri-app"
+version = "0.1.0"
+description = "More AI by Trier OS — Local-first multi-model AI orchestration IDE"
+authors = ["Doug Trier"]
+edition = "2021"
+default-run = "tauri-app"
+
+[lib]
+name = "tauri_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri               = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-opener = "2"
+serde               = { version = "1", features = ["derive"] }
+serde_json          = "1"
+sqlx                = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
+tokio               = { version = "1", features = ["full"] }
+chrono              = { version = "0.4", features = ["serde"] }
+uuid                = { version = "1", features = ["v4"] }
+keyring             = "3"
+reqwest             = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart"], default-features = false }
+aes-gcm             = "0.10"
+argon2              = "0.5"
+rand                = "0.8"
+base64              = "0.22"
+hostname            = "0.4"
+url                 = "2"
+async-trait = "0.1.89"
+tokio-util = "0.7.18"
+eventsource-stream = "0.2.3"
+futures = "0.3.32"
+tauri-plugin-dialog = "2.7.0"
+sha2 = "0.11.0"
+dirs = "6.0.0"
+rustls = "0.23.40"
+tokio-rustls = "0.26.4"
+rustls-pki-types = "1.14.1"
+hex = "0.4.3"
+sysinfo = "0.38.4"
+zip     = { version = "2", default-features = false, features = ["deflate"] }
+lopdf   = "0.34"
+regex = "1.12.3"
+lazy_static = "1.5.0"
+cron        = "0.12"
+notify = "8.2.0"
+tree-sitter = "0.26.8"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+walkdir = "2.5.0"
+tower-lsp = "0.20"
+serde_yaml = "0.9"
+bollard = { version = "0.18", default-features = false, features = ["ssl", "pipe"] }
+tauri-plugin-fs = "2.5.1"
+futures-util = "0.3.32"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows = { version = "0.58", features = ["Win32_UI_Accessibility", "Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+
+[features]
+smoke-tests = []
+
+# Exclude smoke-test binaries from normal builds — they crash rustc in release mode
+# on some Windows toolchain versions. Run manually with: cargo test --features smoke-tests
+[[bin]]
+name = "smoke_test"
+path = "src/bin/smoke_test.rs"
+required-features = ["smoke-tests"]
+
+[[bin]]
+name = "smoke_test_bridge"
+path = "src/bin/smoke_test_bridge.rs"
+required-features = ["smoke-tests"]

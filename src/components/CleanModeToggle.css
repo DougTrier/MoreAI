@@ -1,0 +1,80 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.clean-mode-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.clean-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 6px;
+  background: var(--surface-1, #1a1a1a);
+  color: var(--text-secondary, #aaa);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.12s;
+}
+
+.clean-mode-toggle.active .clean-mode-btn {
+  background: linear-gradient(135deg, #1e3a5f, #2d5a8e);
+  border-color: #5c9bd4;
+  color: #a8d4ff;
+}
+
+.clean-mode-btn:hover {
+  border-color: var(--accent, #5c7cfa);
+  color: var(--text-primary, #eee);
+}
+
+.clean-icon {
+  font-size: 14px;
+}
+
+.clean-detail-btn {
+  padding: 4px 6px;
+  border: 1px solid #5c9bd4;
+  border-radius: 0 6px 6px 0;
+  background: rgba(92, 155, 212, 0.15);
+  color: #a8d4ff;
+  cursor: pointer;
+  font-size: 11px;
+  margin-left: -1px;
+}
+
+.clean-detail-popup {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  background: var(--surface-2, #222);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 8px;
+  padding: 8px 12px;
+  min-width: 180px;
+  z-index: 100;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.clean-detail-header {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a8d4ff;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #333;
+}
+
+.clean-detail-row {
+  font-size: 11px;
+  padding: 2px 0;
+}
+
+.clean-detail-row .on { color: #6fcf97; }
+.clean-detail-row .off { color: #666; }
+

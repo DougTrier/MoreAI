@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE coach_recommendations SET dismissed = 1 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9e80c8e71d26d4c9468430f05c5cfbe7b135e175d92693ffe7c00157f24c6484"
+}
