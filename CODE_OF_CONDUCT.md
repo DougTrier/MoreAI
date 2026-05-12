@@ -27,8 +27,9 @@ orientation.
 
 Report unacceptable behavior privately to the project owner.
 Do not post personal details in public issues. All complaints will be reviewed and investigated
-promptly and fairly. The project team reserves the right to remove, edit, or
-reject contributions that do not align with this Code of Conduct.
+promptly and fairly — acknowledgement within 48 hours, resolution within 7 days.
+The project team reserves the right to remove, edit, or reject contributions
+that do not align with this Code of Conduct.
 
 ## Attribution
 

@@ -367,11 +367,12 @@ Before starting any task, output this acknowledgement block in full:
 - `ANTIGRAVITY.md` re-read this step: YES
 - Architecture model understood (Tauri v2 + Rust + React + SQLite)
 - Streaming model confirmed (Tauri events only — no polling)
-- All AI-1 through AI-13 invariants acknowledged
+- All AI-1 through AI-22 invariants acknowledged
 - No provider logic will be placed in React
 - API keys will not touch the React layer (SEC-18: OS keychain preferred)
 - Model Registry is the sole source of truth
 - Local-first confirmed — this feature works with zero internet connection (AI-13)
+- AI-22 confirmed — no terminal instructions will be given to end users
 - Context Refresh Rule acknowledged — this file was re-read before this task
 
 If this acknowledgement is not present, the task is invalid and must not proceed.
@@ -382,15 +383,16 @@ Before completing any task, output this compliance check:
 
 ### ANTIGRAVITY.md Compliance Check
 - `ANTIGRAVITY.md` was re-read at task start: PASS / FAIL
-- No provider logic in React components: PASS / FAIL
-- No HTTP polling introduced: PASS / FAIL
-- No hardcoded model endpoints: PASS / FAIL
-- No API keys in Tauri events or React state: PASS / FAIL
-- No blocking on slowest model: PASS / FAIL
-- Session Log writes regardless of model outcome: PASS / FAIL
+- No provider logic in React components (AI-1): PASS / FAIL
+- No HTTP polling introduced (AI-2): PASS / FAIL
+- No hardcoded model endpoints (AI-3): PASS / FAIL
+- No API keys in Tauri events or React state (AI-6): PASS / FAIL
+- No blocking on slowest model (AI-7): PASS / FAIL
+- Session Log writes regardless of model outcome (AI-5): PASS / FAIL
 - File headers present on all new/modified files: PASS / FAIL
 - No new migration files modified (new ones only): PASS / FAIL
 - Feature works with zero internet connection (AI-13 local-first): PASS / FAIL
+- No terminal instructions given to end users (AI-22): PASS / FAIL
 
 **Overall Status: PASS / FAIL**
 
@@ -473,22 +475,18 @@ Agents must never call these as if they are cloud APIs. All calls go through the
 
 ---
 
-## What Is Not Built in V1
+## What Is Not Built
 
-Do not build these. Do not add code for these. Show them as disabled buttons only.
+Do not build these without explicit approval. Do not add code for these.
 
-- Full code editor (Monaco or similar)
-- Agent chains / multi-turn agent execution
-- Visual workflow builder
-- Voting engine
-- Automatic merge engine
-- Enterprise authentication / multi-user
-- Multi-tenant SaaS infrastructure
-- Plugin marketplace
+- **Voting engine** — no multi-agent voting protocol exists yet
+- **Enterprise multi-user authentication** — single-user desktop only; no RBAC or identity provider integration
+- **Multi-tenant SaaS infrastructure** — More AI is a local desktop app, not a hosted service
+- **External plugin marketplace** — the IDE Module System handles agent-installed panels, but no public marketplace exists
 
 ---
 
 ## Current Version
 
-v0.1.0-dev — Foundation in progress.
-See ROADMAP.md for phase definitions and TASK_LIST.md for build checklist.
+1.0.2 — Production release. 31 workspaces, 58-chapter manual, 11 languages.
+See CHANGELOG.md for full version history.

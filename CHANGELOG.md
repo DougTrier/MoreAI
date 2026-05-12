@@ -4,6 +4,37 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ---
 
+## [1.0.3] — 2026-05-12
+
+### Manual Overhaul — 46 → 58 Chapters
+
+- **Ghost chapter removal (13 chapters)** — `campaign`, `plan-sim`, `social-hub`, `self-evolution`, `replay-sandbox`, `formal-verification`, `confidence-scoring`, `local-sandbox`, `trusted-peer`, `federated-pool`, `resource-governance`, `causal-attribution`, `explainability-dashboard` — all documented features that no longer exist in the app; removed from chapter list and body JSON
+- **Nav link corrections (5 links)** — `adv-swarm`, `red-team-swarm`, `playbooks`, `unified-agent`, `p2p-bridge` all pointed at tab IDs that no longer exist; corrected to their current workspace tab targets
+- **New chapters (15)** — full documentation added for every active workspace that had no manual entry:
+  - **Decision Journal** — workflow archaeology, annotation, export, and training data usage
+  - **AI Skill Builder** — JSON DAG design, 13-point schema validation, SHA-256 compile lock, sandbox execution, template gallery
+  - **Orchestra Mode** — 4-role sequential pipeline: Researcher → Writer → Critic → Publisher
+  - **Swarm Mode** — 2–20 parallel agent branches, Conductor merge, Verifier 0–100 score
+  - **Execution Intelligence** — Diff, Simulate, Provenance, Confidence tools with knowledge graph and agent contracts panel
+  - **Workflow Scheduler** — cron scheduling, model policy, budget caps, confidence circuit breaker
+  - **Multi-App Pipeline** — chain internal workers with external apps; SHA-256 hash chain per run
+  - **Folder Watchers** — file system monitor with configurable triggers and automatic pipeline dispatch
+  - **Growth & Content Pipelines** — SEO articles, newsletters, LinkedIn, Twitter/X threads, email sequences
+  - **Knowledge Base** — local RAG over PDFs and notes; FAISS embeddings; source-cited chat
+  - **Offline Translation** — argostranslate offline engine; auto-detect; live meeting overlay mode
+  - **External Apps Registry** — register desktop apps as governed workers with capability contracts
+  - **Bridge Agent** — P2P compute sharing via HTTPS with TLS fingerprint pinning; relay architecture
+  - **MCP Server Integration** — external MCP server registry; tool explorer; local MCP server mode
+  - **OpenRouter Catalog** — 200+ model browser with search, filter, and one-click add to registry
+- **Settings body** — removed ghost bullets for Campaign Center and Social Hub from the Settings chapter content
+- **`TabId` type** — expanded from 10 values to 29 to cover all navigable workspace tabs
+
+### Repository
+
+- Fresh Git repository initialized; 44-phase build history preserved in `CHANGELOG.md`
+
+---
+
 ## [1.0.2] — 2026-05-08
 
 ### Agent Performance Layer (23 tasks)
