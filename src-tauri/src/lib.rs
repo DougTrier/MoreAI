@@ -317,6 +317,7 @@ pub fn run() {
             commands::music::list_loras,
             commands::music::import_lora,
             commands::music::delete_lora,
+            commands::music::check_model_cached,
             commands::ollama_server::start_ollama_server,
             commands::ollama_server::stop_ollama_server,
             commands::ollama_server::get_ollama_server_running,
