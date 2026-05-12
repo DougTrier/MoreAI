@@ -77,6 +77,7 @@ export default function OpenRouterWorkspace() {
   const [keySaving, setKeySaving]     = useState(false);
   const [keyMsg, setKeyMsg]           = useState<string | null>(null);
   const [showKeyInput, setShowKeyInput] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   // Per-row feedback
   const [rowMsg, setRowMsg]           = useState<Record<string, string>>({});
@@ -198,10 +199,11 @@ export default function OpenRouterWorkspace() {
 
   const handleClearKey = async () => {
     setKeyMsg(null);
+    setConfirmRemove(false);
     try {
       await invoke('clear_openrouter_key');
       setKeyHint(null);
-      setKeyMsg('Key cleared');
+      setKeyMsg('Key removed');
     } catch (e) {
       setKeyMsg(`Error: ${e}`);
     }
@@ -268,10 +270,26 @@ export default function OpenRouterWorkspace() {
           {keyHint ? (
             <>
               <span className="or-key-hint">{keyHint}</span>
-              <button className="or-btn or-btn--ghost" onClick={() => setShowKeyInput(v => !v)}>
-                {showKeyInput ? t('or.cancel', 'Cancel') : t('or.replace', 'Replace')}
-              </button>
-              <button className="or-btn or-btn--danger" onClick={handleClearKey}>{t('or.clear', 'Clear')}</button>
+              {confirmRemove ? (
+                <>
+                  <span className="or-key-confirm-label">{t('or.confirmRemove', 'Remove this key?')}</span>
+                  <button className="or-btn or-btn--danger-solid" onClick={handleClearKey}>
+                    {t('or.yesRemove', 'Yes, remove')}
+                  </button>
+                  <button className="or-btn or-btn--ghost" onClick={() => setConfirmRemove(false)}>
+                    {t('or.cancel', 'Cancel')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="or-btn or-btn--ghost" onClick={() => { setShowKeyInput(v => !v); setConfirmRemove(false); }}>
+                    {showKeyInput ? t('or.cancel', 'Cancel') : t('or.replace', 'Replace')}
+                  </button>
+                  <button className="or-btn or-btn--danger" onClick={() => { setConfirmRemove(true); setShowKeyInput(false); }}>
+                    {t('or.removeKey', 'Remove Key')}
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <button className="or-btn or-btn--ghost" onClick={() => setShowKeyInput(v => !v)}>

@@ -205,7 +205,6 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [selectedIdePeerId, setSelectedIdePeerId] = useState<string | null>(() => localStorage.getItem('ide_peer_model_id'));
   const [ideOnlinePopoverOpen, setIdeOnlinePopoverOpen] = useState(false);
   const [idePeerPopoverOpen, setIdePeerPopoverOpen] = useState(false);
-  const [ideOnlinePopoverPos, setIdeOnlinePopoverPos] = useState<{ top: number; left: number } | null>(null);
   const [idePeerPopoverPos, setIdePeerPopoverPos] = useState<{ top: number; left: number } | null>(null);
   type OnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
   type OnlineSortDir = 'asc' | 'desc';
