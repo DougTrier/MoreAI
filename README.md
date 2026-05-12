@@ -18,6 +18,31 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 
 ---
 
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><img src="Screenshots/screenshot-chat.png" alt="Chat — multi-model parallel streaming" width="440"/><br/><sub>Chat — multi-model parallel streaming, API · Local · Peer</sub></td>
+<td align="center"><img src="Screenshots/screenshot-ide.png" alt="IDE — Monaco editor with agent sidebar" width="440"/><br/><sub>IDE — Monaco editor, Skill Builder, Orchestra, Swarm, Red Team</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/screenshot-music-studio.png" alt="Music Studio — local ACE-Step generation" width="440"/><br/><sub>Music Studio — local ACE-Step generation with hardware-aware model selector</sub></td>
+<td align="center"><img src="Screenshots/screenshot-morning-briefing.png" alt="Morning Briefing — daily AI digest" width="440"/><br/><sub>Morning Briefing — daily digest with alerts, pending workflows, and automation suggestions</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/screenshot-openrouter.png" alt="OpenRouter — 368 models cached" width="440"/><br/><sub>OpenRouter Catalog — 368 models with context, capabilities, and live pricing</sub></td>
+<td align="center"><img src="Screenshots/screenshot-mcp.png" alt="MCP Servers — tool integrations" width="440"/><br/><sub>MCP Servers — connect agents to PostgreSQL, GitHub, Slack, and 2,000+ community servers</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/screenshot-metrics.png" alt="Metrics — real-time execution dashboard" width="440"/><br/><sub>Metrics — real-time CPU/RAM/GPU, execution traces, cost savings vs. cloud routing</sub></td>
+<td align="center"><img src="Screenshots/screenshot-add-model.png" alt="Add Model — one-click provider setup" width="440"/><br/><sub>Add Model — one-click setup for any cloud provider or local runtime</sub></td>
+</tr>
+</table>
+
+**[▶ Watch the demo video](Videos/demo.mp4)**
+
+---
+
 ## Workspaces
 
 ### Build
