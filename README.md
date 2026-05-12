@@ -64,7 +64,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 | **External Apps** | Register desktop apps as governed workers with declared capability contracts |
 | **Metrics** | Real-time CPU/RAM/GPU charts. Bridge peer status. AI intelligence feed. Telemetry event log |
 | **Settings** | Governance policies, execution profiles, API keys, developer context, hardware panels, audit chain |
-| **Manual** | 38-chapter built-in user guide in all 11 supported languages |
+| **Manual** | 58-chapter built-in user guide in all 11 supported languages |
 
 ---
 

@@ -27,8 +27,9 @@ orientation.
 
 Instances of unacceptable behavior may be reported to the project owner at
 **dougtrier69@gmail.com**. All complaints will be reviewed and investigated
-promptly and fairly. The project team reserves the right to remove, edit, or
-reject contributions that do not align with this Code of Conduct.
+promptly and fairly — acknowledgement within 48 hours, resolution within 7 days.
+The project team reserves the right to remove, edit, or reject contributions
+that do not align with this Code of Conduct.
 
 ## Attribution
 

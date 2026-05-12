@@ -13,9 +13,11 @@ IP in the form of prompts, code, and session history. A disclosed vulnerability 
 keys, session data, or bridge agent endpoints on remote machines.
 
 To report a vulnerability:
-1. Open a Private Advisory on the GitHub repository
+1. Open a **GitHub Security Advisory** (Security tab → Advisories → Report a vulnerability) on the repository
 2. Provide: steps to reproduce, file path of the vulnerability, and a suggested mitigation
-3. Response SLA: acknowledgement within 48 hours
+3. Response SLA: acknowledgement within 48 hours, patch or workaround within 14 days
+
+The security architecture constraints (API key isolation, bridge agent transport rules, CSP policy) are formally documented in [ANTIGRAVITY.md](ANTIGRAVITY.md) as invariants AI-1, AI-6, and SEC-1 through SEC-25.
 
 ---
 
