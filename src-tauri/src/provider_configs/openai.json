@@ -1,0 +1,98 @@
+{
+  "id": "openai",
+  "display_name": "OpenAI",
+  "homepage": "https://openai.com",
+  "pricing_page": "https://openai.com/api/pricing/",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_token",
+  "free_tier": "No — pay-as-you-go from $5 minimum",
+  "capabilities": ["chat", "vision", "image-gen", "tts", "stt", "embedding"],
+  "quality_strengths": "Frontier reasoning (o-series), best-in-class function calling, fastest TTS-1 voice synthesis. Strong general-purpose default.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Create OpenAI account",
+      "url": "https://platform.openai.com/signup",
+      "note": "If you have ChatGPT Plus, that's separate billing — you still need API credits here."
+    },
+    {
+      "kind": "external_link",
+      "title": "Add credit balance",
+      "url": "https://platform.openai.com/account/billing",
+      "note": "Minimum $5 deposit. New accounts wait ~10 minutes after first payment before keys work."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API key",
+      "url": "https://platform.openai.com/api-keys",
+      "note": "Click 'Create new secret key', name it 'More AI', copy the sk-… string immediately."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste key into More AI",
+      "field_label": "OpenAI API Key",
+      "field_placeholder": "sk-...",
+      "model_id": "openai_global"
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + scan models",
+      "deep": true,
+      "note": "Deep scan tests each model with a 1-token request. Cost: ~$0.05–0.10 total across all your accessible models."
+    },
+    {
+      "kind": "done"
+    }
+  ],
+  "models": [
+    {
+      "id": "gpt-4o",
+      "display_name": "GPT-4o",
+      "capability": "chat",
+      "quality_strengths": "Multimodal, fast, the default for most chat tasks.",
+      "pricing": { "input": "0.0025", "output": "0.010", "unit": "1k_tokens" }
+    },
+    {
+      "id": "gpt-4o-mini",
+      "display_name": "GPT-4o Mini",
+      "capability": "chat",
+      "quality_strengths": "Cheapest GPT-4 class — good for high-volume routine tasks.",
+      "pricing": { "input": "0.00015", "output": "0.0006", "unit": "1k_tokens" }
+    },
+    {
+      "id": "o1",
+      "display_name": "o1",
+      "capability": "chat",
+      "quality_strengths": "Frontier reasoning — best for hard math, code, and multi-step planning.",
+      "pricing": { "input": "0.015", "output": "0.060", "unit": "1k_tokens" }
+    },
+    {
+      "id": "dall-e-3",
+      "display_name": "DALL-E 3",
+      "capability": "image-gen",
+      "quality_strengths": "Best for stylised illustrations and prompt adherence; weaker on photo realism.",
+      "pricing": { "unit": "image", "input": "0.040", "output": null }
+    },
+    {
+      "id": "tts-1",
+      "display_name": "TTS-1",
+      "capability": "tts",
+      "quality_strengths": "Fastest TTS, low latency for live voice apps.",
+      "pricing": { "unit": "1k_chars", "input": "0.015", "output": null }
+    },
+    {
+      "id": "tts-1-hd",
+      "display_name": "TTS-1 HD",
+      "capability": "tts",
+      "quality_strengths": "Higher-fidelity TTS — better for narration and voiceover.",
+      "pricing": { "unit": "1k_chars", "input": "0.030", "output": null }
+    },
+    {
+      "id": "whisper-1",
+      "display_name": "Whisper",
+      "capability": "stt",
+      "quality_strengths": "Robust multilingual speech-to-text, strong on accents.",
+      "pricing": { "unit": "minute", "input": "0.006", "output": null }
+    }
+  ]
+}

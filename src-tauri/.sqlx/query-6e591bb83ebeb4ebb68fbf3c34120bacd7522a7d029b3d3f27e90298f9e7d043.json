@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id, plan_json, diff_text, plan_valid, diff_valid, rejection_reason, attempted_at\n         FROM patch_attempts WHERE session_id = ?\n         ORDER BY attempted_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "plan_json",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "diff_text",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "plan_valid",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "diff_valid",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rejection_reason",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "attempted_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "6e591bb83ebeb4ebb68fbf3c34120bacd7522a7d029b3d3f27e90298f9e7d043"
+}

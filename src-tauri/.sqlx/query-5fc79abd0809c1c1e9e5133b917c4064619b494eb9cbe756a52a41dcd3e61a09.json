@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_performance_profiles\n               (model_id, latency_avg_ms, latency_p95_ms, acceptance_rate, sample_count,\n                cost_tier, is_local, model_kind, supports_vision, supports_tools, supports_streaming, context_k)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)\n           ON CONFLICT(model_id) DO UPDATE SET\n               latency_avg_ms  = excluded.latency_avg_ms,\n               latency_p95_ms  = excluded.latency_p95_ms,\n               acceptance_rate = excluded.acceptance_rate,\n               sample_count    = excluded.sample_count,\n               last_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "5fc79abd0809c1c1e9e5133b917c4064619b494eb9cbe756a52a41dcd3e61a09"
+}

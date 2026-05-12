@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO agent_traces (id, agent_id, action_type, tool_calls, output_quality_score)\n           VALUES (?, ?, 'contract_violation', ?, 0.0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "14dad7e963ef4e6bcf937395d26b820adf77c192c285dd6c8faba8f5bf78a55f"
+}

@@ -1,0 +1,89 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.exec-mode-picker-container {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-left: 1rem;
+}
+
+.exec-mode-picker-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: var(--transition-base);
+}
+
+.exec-mode-picker-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--color-border-active);
+}
+
+.exec-mode-picker-btn-icon {
+  opacity: 0.8;
+}
+
+.exec-mode-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  width: 260px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.exec-mode-item {
+  background: transparent;
+  border: none;
+  color: var(--color-text-primary);
+  padding: 0.75rem 1rem;
+  text-align: left;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.exec-mode-item:last-child {
+  border-bottom: none;
+}
+
+.exec-mode-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.exec-mode-item--active {
+  background: rgba(91, 110, 245, 0.1);
+  border-left: 2px solid var(--color-accent);
+}
+
+.exec-mode-item-name {
+  font-weight: 600;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.exec-mode-item-desc {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+  line-height: 1.3;
+}
+

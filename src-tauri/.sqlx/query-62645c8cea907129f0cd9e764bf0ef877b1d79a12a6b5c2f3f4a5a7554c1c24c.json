@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE task_fingerprints SET execution_dag_json = ?, last_used_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "62645c8cea907129f0cd9e764bf0ef877b1d79a12a6b5c2f3f4a5a7554c1c24c"
+}

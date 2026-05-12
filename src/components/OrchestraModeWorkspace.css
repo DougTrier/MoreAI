@@ -1,0 +1,143 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.orchestra-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.orchestra-header { margin-bottom: 20px; }
+.orchestra-header h2 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+.orchestra-subtitle { font-size: 13px; color: var(--color-text-secondary); }
+
+/* Tabs */
+.orchestra-tabs {
+  display: flex; gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 24px;
+}
+.orchestra-tab {
+  background: none; border: none; cursor: pointer;
+  padding: 8px 16px; font-size: 13px; color: var(--color-text-secondary);
+  border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s;
+}
+.orchestra-tab:hover { color: var(--color-text-primary); }
+.orchestra-tab.active { color: #8b5cf6; border-bottom-color: #8b5cf6; font-weight: 600; }
+
+/* Run panel */
+.orchestra-run-panel { max-width: 720px; }
+
+.orchestra-role-pipeline {
+  display: flex; gap: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+.orchestra-pipeline-step {
+  flex: 1; display: flex; align-items: center; gap: 10;
+  padding: 14px 16px;
+  border-right: 1px solid var(--color-border);
+  transition: background 0.2s;
+}
+.orchestra-pipeline-step:last-child { border-right: none; }
+.orchestra-pipeline-step.active { background: rgba(139,92,246,0.12); }
+
+.pipeline-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+}
+.pipeline-role { font-size: 12px; font-weight: 600; }
+.pipeline-model { font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100px; }
+
+.orchestra-goal-input {
+  width: 100%; padding: 12px 14px;
+  background: rgba(0,0,0,0.3);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans); font-size: 13px;
+  resize: vertical; outline: none;
+  transition: border-color 0.15s;
+  margin-bottom: 16px;
+}
+.orchestra-goal-input:focus { border-color: #8b5cf6; }
+
+.orchestra-run-btn {
+  background: #8b5cf6; color: #fff;
+  border: none; border-radius: 8px;
+  padding: 10px 24px; font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: background 0.15s;
+}
+.orchestra-run-btn:hover:not(:disabled) { background: #7c3aed; }
+.orchestra-run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.orchestra-running {
+  display: flex; align-items: center; gap: 12;
+  font-size: 14px; color: var(--color-text-secondary);
+  padding: 10px 0;
+}
+.orchestra-spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid rgba(139,92,246,0.3);
+  border-top-color: #8b5cf6;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.orchestra-error { color: #f87171; font-size: 13px; margin-bottom: 12px; }
+
+/* Config panel */
+.orchestra-config-panel { max-width: 700px; }
+.orchestra-role-row {
+  display: flex; align-items: flex-start; gap: 20;
+  padding: 14px 0; border-bottom: 1px solid var(--color-border);
+}
+.orchestra-role-row:last-child { border-bottom: none; }
+.role-label-col { display: flex; align-items: flex-start; gap: 12; flex: 1; }
+.role-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; }
+.role-name { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+.role-prompt-preview { font-size: 11px; color: var(--color-text-secondary); }
+
+.orchestra-model-select {
+  flex-shrink: 0;
+  width: 240px;
+}
+
+/* History panel */
+.orchestra-history-panel { display: flex; gap: 20; height: calc(100vh - 220px); }
+.orchestra-history-list {
+  width: 300px; flex-shrink: 0;
+  overflow-y: auto; padding-right: 4px;
+}
+.orchestra-run-card {
+  padding: 12px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  margin-bottom: 8px; transition: border-color 0.15s, background 0.15s;
+}
+.orchestra-run-card:hover { border-color: #8b5cf6; }
+.orchestra-run-card.active { border-color: #8b5cf6; background: rgba(139,92,246,0.08); }
+.run-goal { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.run-meta { display: flex; gap: 10; font-size: 11px; color: var(--color-text-secondary); flex-wrap: wrap; }
+.run-status { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.run-status-complete { background: rgba(34,197,94,0.15); color: #4ade80; }
+.run-status-running  { background: rgba(139,92,246,0.15); color: #a78bfa; }
+.run-status-aborted  { background: rgba(248,113,113,0.15); color: #f87171; }
+
+.orchestra-steps-panel { flex: 1; overflow-y: auto; }
+.orchestra-step-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border); border-radius: 8px;
+  padding: 14px 16px; margin-bottom: 12px;
+}
+.step-header { display: flex; align-items: center; gap: 10; margin-bottom: 8px; }
+.step-role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.step-role { font-size: 13px; font-weight: 600; }
+.step-time { font-size: 11px; color: var(--color-text-secondary); margin-left: auto; }
+.step-output { font-size: 12px; color: var(--color-text-secondary); white-space: pre-wrap; line-height: 1.6; margin: 0; }
+

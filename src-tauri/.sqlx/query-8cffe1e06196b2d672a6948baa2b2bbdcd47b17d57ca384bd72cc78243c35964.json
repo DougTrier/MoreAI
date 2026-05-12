@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE context_scores SET access_frequency = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8cffe1e06196b2d672a6948baa2b2bbdcd47b17d57ca384bd72cc78243c35964"
+}

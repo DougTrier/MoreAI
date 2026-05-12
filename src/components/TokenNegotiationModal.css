@@ -1,0 +1,78 @@
+/* TokenNegotiationModal.css — Phase 6 Task 3 */
+
+.tnm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+}
+
+.tnm-modal {
+  background: #1a1d2e;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  padding: 1.5rem;
+  width: 420px;
+  max-width: calc(100vw - 2rem);
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+}
+
+.tnm-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+.tnm-icon { font-size: 1.3rem; }
+.tnm-title { margin: 0; flex: 1; font-size: 1rem; font-weight: 700; color: #e2e8f0; }
+.tnm-risk {
+  font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em;
+  padding: 0.2rem 0.5rem; border-radius: 4px; color: #000;
+}
+
+.tnm-message {
+  font-size: 0.82rem; color: #94a3b8; margin: 0 0 1rem 0; line-height: 1.55;
+}
+
+.tnm-stats {
+  display: flex; gap: 0.75rem; margin-bottom: 1rem;
+}
+.tnm-stat {
+  flex: 1; background: rgba(255,255,255,0.04); border-radius: 8px;
+  padding: 0.6rem; text-align: center;
+}
+.tnm-stat-val { font-size: 1.25rem; font-weight: 700; color: #e2e8f0; }
+.tnm-stat-lbl { font-size: 0.68rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.07em; margin-top: 0.15rem; }
+
+.tnm-deal {
+  background: rgba(99,102,241,0.08);
+  border: 1px solid rgba(99,102,241,0.2);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin-bottom: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.tnm-deal-row {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 0.82rem; color: #94a3b8;
+}
+.tnm-deal-val { font-weight: 700; color: #c4b5fd; }
+
+.tnm-footer {
+  display: flex; gap: 0.75rem;
+}
+.tnm-btn {
+  flex: 1; padding: 0.6rem 1rem; border-radius: 8px; border: none;
+  font-size: 0.85rem; font-weight: 700; cursor: pointer; transition: opacity 0.15s;
+}
+.tnm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tnm-btn-deny    { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.3); }
+.tnm-btn-deny:hover  { background: rgba(239,68,68,0.25); }
+.tnm-btn-approve { background: #059669; color: #fff; }
+.tnm-btn-approve:hover { opacity: 0.87; }

@@ -1,0 +1,136 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/*
+ * ModelDownloadGate.css — Model Pre-flight Status Gate Styles
+ * ============================================================
+ * Shown in media workspaces when the Python AI server is offline,
+ * loading, or running in demo mode. Clears automatically once ready.
+ */
+
+.mdg-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: 2rem 2.5rem;
+  margin: 1.5rem;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-surface);
+  max-width: 640px;
+}
+
+.mdg-panel--checking {
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.5rem 2rem;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.mdg-panel--offline {
+  border-color: rgba(139, 144, 168, 0.3);
+}
+
+.mdg-panel--loading {
+  border-color: rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.04);
+}
+
+.mdg-panel--demo {
+  border-color: rgba(91, 110, 245, 0.3);
+  background: rgba(91, 110, 245, 0.04);
+}
+
+.mdg-icon {
+  font-size: 2rem;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.mdg-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+}
+
+.mdg-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.mdg-body {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.mdg-hint {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  font-style: italic;
+}
+
+.mdg-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.mdg-start,
+.mdg-retry,
+.mdg-continue {
+  align-self: flex-start;
+  padding: 0.4rem 1rem;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.mdg-start {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+.mdg-start:hover:not(:disabled)  { background: var(--color-accent-hover, #4f5fd4); }
+.mdg-start:disabled               { opacity: 0.6; cursor: not-allowed; }
+.mdg-retry:hover                  { background: var(--color-bg-surface); border-color: var(--color-border-active); }
+.mdg-retry:disabled               { opacity: 0.5; cursor: not-allowed; }
+.mdg-continue:hover               { background: rgba(91,110,245,0.15); border-color: var(--color-accent); }
+
+.mdg-error {
+  font-size: 11px;
+  color: var(--color-error, #f08080);
+  background: rgba(220, 53, 69, 0.08);
+  border: 1px solid rgba(220, 53, 69, 0.2);
+  border-radius: 5px;
+  padding: 6px 10px;
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+/* Spinner */
+.mdg-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: mdg-spin 0.9s linear infinite;
+}
+
+.mdg-spinner--amber {
+  border-top-color: var(--color-warning);
+}
+
+@keyframes mdg-spin {
+  to { transform: rotate(360deg); }
+}
+

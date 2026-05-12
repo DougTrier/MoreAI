@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, source_class, api_key_ref,\n                 model_name, enabled, supports_streaming, cert_fingerprint, health_status, last_seen_at, last_latency_ms, cost_tier, shareable, max_context_tokens, created_at, updated_at\n         FROM models\n         ORDER BY display_name ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key_ref",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "enabled",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "supports_streaming",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_latency_ms",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "shareable",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_context_tokens",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 17,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "dcc726ac5d34a5774125da4db02ffe72281ce2663f327fb1c8d8c0433ea2ced2"
+}

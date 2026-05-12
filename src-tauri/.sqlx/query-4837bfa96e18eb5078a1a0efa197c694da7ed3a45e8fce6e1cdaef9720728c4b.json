@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT output_schema_json, failure_behavior FROM agent_contracts WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "output_schema_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_behavior",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4837bfa96e18eb5078a1a0efa197c694da7ed3a45e8fce6e1cdaef9720728c4b"
+}

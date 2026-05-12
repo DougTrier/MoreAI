@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, fingerprint_hash, task_type, execution_dag_json, success_rate,\n                avg_latency_ms, avg_cost_usd, use_count, last_used_at, created_at\n         FROM task_fingerprints ORDER BY use_count DESC LIMIT 200",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "fingerprint_hash",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "task_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "execution_dag_json",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "success_rate",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_latency_ms",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_cost_usd",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "use_count",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_used_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "46a935624583bcc38e30cd2f7f63c0f60302b931d7d0bda35043e2acafb1455c"
+}

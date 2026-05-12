@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE user_behavior_profile SET cost_sensitivity = ?, last_updated = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ffd1f1df10f195fe48b7e8b3153f0d964be559bb8a0746763e02be3333af46d4"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workflow_lessons\n               (id, session_id, what_worked, what_failed, bottlenecks,\n                underperforming_models, unnecessary_context, overall_quality_score)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "08a51433515b7f3be5b1992f1bc23ce970789c5258cfc0e7d26fd8285dfe9a3e"
+}

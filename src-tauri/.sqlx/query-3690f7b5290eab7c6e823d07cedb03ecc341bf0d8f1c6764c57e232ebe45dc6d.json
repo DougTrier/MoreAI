@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE journal_entries SET user_annotation = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3690f7b5290eab7c6e823d07cedb03ecc341bf0d8f1c6764c57e232ebe45dc6d"
+}

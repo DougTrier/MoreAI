@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO execution_metrics (id, session_id, model_id, source_class, start_ts, status, input_bytes, context_bytes, token_estimate_in, governance_hash, boundary_decision, cost_tier, shareable, trust_decision)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "19b35adbba126ebef58da9df5a71a3290bbdbb72f04f89fe716c17f3e774b784"
+}

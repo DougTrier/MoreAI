@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE risk_assessment_history SET outcome = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "14654f09b2f716b0218147730f4d881033b536c0487a6e9b56fa22ed05bab554"
+}

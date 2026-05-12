@@ -1,0 +1,204 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.swarm-workspace {
+  display: flex; flex-direction: column;
+  height: 100%; padding: 24px;
+  overflow-y: auto;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.swarm-header { margin-bottom: 20px; }
+.swarm-header h2 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+.swarm-subtitle { font-size: 13px; color: var(--color-text-secondary); }
+
+/* Tabs */
+.swarm-tabs {
+  display: flex; gap: 4px;
+  border-bottom: 1px solid var(--color-border); margin-bottom: 24px;
+}
+.swarm-tab {
+  background: none; border: none; cursor: pointer;
+  padding: 8px 16px; font-size: 13px; color: var(--color-text-secondary);
+  border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s;
+}
+.swarm-tab:hover { color: var(--color-text-primary); }
+.swarm-tab.active { color: #06b6d4; border-bottom-color: #06b6d4; font-weight: 600; }
+
+/* Form helpers */
+.swarm-label { display: block; font-size: 12px; color: var(--color-text-secondary); margin-bottom: 5px; }
+.swarm-form-row { display: flex; gap: 12px; margin-bottom: 16px; align-items: flex-start; }
+.swarm-select { width: 100%; }
+.swarm-goal-input {
+  width: 100%; padding: 10px 12px;
+  background: rgba(0,0,0,0.3); border: 1px solid var(--color-border); border-radius: 8px;
+  color: var(--color-text-primary); font-family: var(--font-sans); font-size: 13px;
+  resize: vertical; outline: none; transition: border-color 0.15s;
+}
+.swarm-goal-input:focus { border-color: #06b6d4; }
+.swarm-error { color: #f87171; font-size: 13px; margin: 8px 0; }
+
+/* Buttons */
+.swarm-btn-primary {
+  background: #06b6d4; color: #fff; border: none; border-radius: 8px;
+  padding: 9px 20px; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background 0.15s; white-space: nowrap; display: flex; align-items: center; gap: 8px;
+}
+.swarm-btn-primary:hover:not(:disabled) { background: #0891b2; }
+.swarm-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.swarm-btn-approve {
+  background: #22c55e; color: #fff; border: none; border-radius: 8px;
+  padding: 9px 20px; font-size: 13px; font-weight: 700; cursor: pointer;
+  transition: background 0.15s; white-space: nowrap; align-self: flex-end;
+}
+.swarm-btn-approve:hover { background: #16a34a; }
+.swarm-btn-abort {
+  background: transparent; border: 1px solid #f87171; color: #f87171;
+  border-radius: 6px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.swarm-btn-abort:hover { background: #f87171; color: #fff; }
+
+.swarm-spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
+  animation: swarm-spin 0.7s linear infinite; flex-shrink: 0;
+}
+@keyframes swarm-spin { to { transform: rotate(360deg); } }
+
+/* Plan review */
+.swarm-plan-panel { max-width: 900px; }
+.swarm-plan-review {
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: 10px; padding: 20px; margin-top: 4px;
+}
+.swarm-plan-header { margin-bottom: 16px; }
+.swarm-plan-header h3 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+.swarm-plan-goal { font-size: 13px; color: var(--color-text-secondary); }
+
+.swarm-branches-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px; margin-bottom: 20px;
+}
+.swarm-branch-card {
+  background: rgba(0,0,0,0.2); border: 1px solid var(--color-border);
+  border-radius: 8px; padding: 12px;
+}
+.swarm-branch-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.swarm-role-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.swarm-role-label { font-size: 12px; font-weight: 700; text-transform: capitalize; }
+.swarm-branch-task { font-size: 12px; color: var(--color-text-secondary); margin-bottom: 8px; line-height: 1.5; }
+.swarm-branch-model { width: 100%; font-size: 11px; }
+
+.swarm-conductor-row {
+  display: flex; gap: 16px; align-items: flex-end;
+  padding-top: 16px; border-top: 1px solid var(--color-border);
+}
+.swarm-conductor-row > div { flex: 1; }
+
+/* Execute panel */
+.swarm-execute-panel { display: flex; flex-direction: column; gap: 16px; }
+.swarm-execute-header { display: flex; align-items: center; justify-content: space-between; gap: 12; }
+.swarm-phase-badge {
+  padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 600;
+  background: rgba(6,182,212,0.15); color: #06b6d4;
+}
+.swarm-phase-badge[data-phase="conducting"] { background: rgba(236,72,153,0.15); color: #ec4899; }
+.swarm-phase-badge[data-phase="verifying"]  { background: rgba(248,113,113,0.15); color: #f87171; }
+.swarm-phase-badge[data-phase="done"]       { background: rgba(34,197,94,0.15); color: #22c55e; }
+
+.swarm-progress-bar-wrap {
+  height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;
+}
+.swarm-progress-bar {
+  height: 100%; background: linear-gradient(90deg, #06b6d4, #22c55e);
+  border-radius: 2px; transition: width 0.4s ease;
+}
+
+.swarm-live-branches {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px;
+}
+.swarm-live-branch {
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: 8px; padding: 12px; transition: border-color 0.2s;
+}
+.swarm-live-branch.branch-running  { border-color: #06b6d4; }
+.swarm-live-branch.branch-complete { border-color: rgba(34,197,94,0.4); }
+.swarm-live-branch.branch-failed   { border-color: rgba(248,113,113,0.4); }
+
+.slb-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.slb-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.slb-role { font-size: 12px; font-weight: 700; text-transform: capitalize; }
+.slb-model { font-size: 11px; color: var(--color-text-secondary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slb-status { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; }
+.slb-status-pending  { background: rgba(148,163,184,0.15); color: #94a3b8; }
+.slb-status-running  { background: rgba(6,182,212,0.15); color: #06b6d4; }
+.slb-status-complete { background: rgba(34,197,94,0.15); color: #4ade80; }
+.slb-status-failed   { background: rgba(248,113,113,0.15); color: #f87171; }
+.slb-lat { font-size: 11px; color: var(--color-text-dim); margin-left: auto; }
+.slb-task { font-size: 11px; color: var(--color-text-secondary); margin-bottom: 4px; }
+.slb-output {
+  font-size: 11px; color: var(--color-text-dim); white-space: pre-wrap;
+  max-height: 80px; overflow: hidden; line-height: 1.5;
+  border-top: 1px solid var(--color-border); padding-top: 6px; margin-top: 4px;
+}
+
+.swarm-conductor-output {
+  background: rgba(236,72,153,0.06); border: 1px solid rgba(236,72,153,0.25);
+  border-radius: 8px; padding: 14px;
+}
+.swarm-section-title { font-size: 12px; font-weight: 700; color: #ec4899; margin-bottom: 8px; }
+
+/* Result panel */
+.swarm-result-panel { max-width: 900px; }
+.swarm-quality-badge {
+  display: inline-block; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 700;
+  margin-bottom: 16px;
+}
+.swarm-quality-badge.pass { background: rgba(34,197,94,0.15); color: #4ade80; }
+.swarm-quality-badge.fail { background: rgba(248,113,113,0.15); color: #f87171; }
+.swarm-result-section { margin-bottom: 24px; }
+.swarm-result-section h3 { font-size: 14px; margin-bottom: 10px; }
+.swarm-output-pre {
+  background: rgba(0,0,0,0.3); border: 1px solid var(--color-border);
+  border-radius: 8px; padding: 14px; font-size: 12px; line-height: 1.7;
+  white-space: pre-wrap; overflow-y: auto; max-height: 400px; color: var(--color-text-primary);
+}
+
+.swarm-attribution-table { display: flex; flex-direction: column; gap: 6px; }
+.sat-row {
+  display: grid; grid-template-columns: 110px 160px 80px 60px 1fr;
+  gap: 12px; align-items: center; font-size: 12px; padding: 8px 12px;
+  background: var(--color-surface); border-radius: 6px;
+}
+.sat-role { font-weight: 700; text-transform: capitalize; padding-left: 8px; border-left: 3px solid; }
+.sat-model { color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sat-status { font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.sat-status-complete { color: #4ade80; }
+.sat-status-failed   { color: #f87171; }
+.sat-status-pending  { color: #94a3b8; }
+.sat-lat { color: var(--color-text-dim); }
+.sat-task { color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* History panel */
+.swarm-history-panel { display: flex; gap: 20px; height: calc(100vh - 220px); }
+.swarm-history-list {
+  width: 300px; flex-shrink: 0; overflow-y: auto; padding-right: 4px;
+}
+.swarm-run-card {
+  padding: 12px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--color-border); background: var(--color-surface);
+  margin-bottom: 8px; transition: border-color 0.15s;
+}
+.swarm-run-card:hover { border-color: #06b6d4; }
+.swarm-run-card.active { border-color: #06b6d4; background: rgba(6,182,212,0.06); }
+.src-goal { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.src-meta { display: flex; gap: 8px; font-size: 11px; color: var(--color-text-secondary); flex-wrap: wrap; }
+.src-status { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.src-status-complete { background: rgba(34,197,94,0.15); color: #4ade80; }
+.src-status-running  { background: rgba(6,182,212,0.15); color: #06b6d4; }
+.src-status-aborted  { background: rgba(248,113,113,0.15); color: #f87171; }
+
+.swarm-history-detail { flex: 1; overflow-y: auto; }
+

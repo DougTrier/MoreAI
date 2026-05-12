@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT input_schema_json FROM agent_contracts WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "input_schema_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "829ecb25b9feb4dd6c04dc41b5554018d728b0cd6eb7b4d44ab63d1adad786fc"
+}

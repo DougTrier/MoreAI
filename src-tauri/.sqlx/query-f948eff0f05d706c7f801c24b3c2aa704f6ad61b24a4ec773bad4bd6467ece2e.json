@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT proposal_type, proposed_value, param_name FROM optimization_proposals\n         LEFT JOIN auto_optimization_config ON auto_optimization_config.param_name = optimization_proposals.proposal_type\n         WHERE optimization_proposals.id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "proposal_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "proposed_value",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "param_name",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f948eff0f05d706c7f801c24b3c2aa704f6ad61b24a4ec773bad4bd6467ece2e"
+}

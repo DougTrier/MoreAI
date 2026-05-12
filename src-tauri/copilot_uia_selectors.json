@@ -1,0 +1,22 @@
+{
+  "input_box": {
+    "control_type": "Edit",
+    "name": "Ask me anything...",
+    "automation_id": "SearchBox"
+  },
+  "send_button": {
+    "control_type": "Button",
+    "name": "Submit",
+    "automation_id": "SubmitButton"
+  },
+  "new_topic_button": {
+    "control_type": "Button",
+    "name": "New Topic",
+    "automation_id": "NewTopicButton"
+  },
+  "response_container": {
+    "control_type": "Group",
+    "name": "Chat Message",
+    "automation_id": "ResponseMessageContainer"
+  }
+}

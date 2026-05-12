@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE pipeline_optimization_proposals SET status = 'accepted' WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8043273d73034e0e64b36856f8ad30b8d8edc53529c55b31200a17aefe6a4aeb"
+}

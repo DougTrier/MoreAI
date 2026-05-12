@@ -1,0 +1,477 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+/*
+ * HardwareVisionPanel.css — Phase 38 Multimodal Hardware Vision
+ * ==============================================================
+ * Photo → VLM OCR → HardwarePart identification panel.
+ * Cyan/teal accent (#06b6d4) to distinguish the hardware pipeline.
+ */
+
+.hw-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  gap: 0;
+}
+
+/* ── Header ── */
+
+.hw-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.hw-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+  margin: 0 0 5px;
+}
+
+.hw-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary, #888);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ── Upload zone ── */
+
+.hw-upload-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.hw-dropzone {
+  flex: 1;
+  min-width: 200px;
+  border: 2px dashed rgba(6,182,212,0.3);
+  border-radius: 10px;
+  padding: 18px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  background: rgba(6,182,212,0.03);
+  color: var(--color-text-secondary, #888);
+  font-size: 13px;
+}
+
+.hw-dropzone:hover,
+.hw-dropzone--active {
+  border-color: rgba(6,182,212,0.6);
+  background: rgba(6,182,212,0.07);
+  color: #06b6d4;
+}
+
+.hw-dropzone-icon {
+  font-size: 28px;
+  display: block;
+  margin-bottom: 6px;
+  opacity: 0.7;
+}
+
+.hw-dropzone-name {
+  font-size: 12px;
+  color: #06b6d4;
+  font-weight: 600;
+  margin-top: 4px;
+  word-break: break-all;
+}
+
+.hw-model-select {
+  background: var(--color-bg-input, #0d0f18);
+  border: 1px solid var(--color-border, #2a2a3a);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--color-text, #e0e0f0);
+  font-size: 13px;
+  min-width: 180px;
+}
+
+.hw-model-select:focus { outline: none; border-color: #06b6d4; }
+
+.hw-analyze-btn {
+  padding: 9px 20px;
+  border-radius: 8px;
+  border: 1px solid rgba(6,182,212,0.4);
+  background: rgba(6,182,212,0.12);
+  color: #06b6d4;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.hw-analyze-btn:hover:not(:disabled) {
+  background: rgba(6,182,212,0.22);
+}
+
+.hw-analyze-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hw-analyzing-indicator {
+  font-size: 12px;
+  color: #06b6d4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes hw-spin {
+  to { transform: rotate(360deg); }
+}
+
+.hw-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(6,182,212,0.25);
+  border-top-color: #06b6d4;
+  border-radius: 50%;
+  animation: hw-spin 0.8s linear infinite;
+  display: inline-block;
+}
+
+/* ── Main two-column body ── */
+
+.hw-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ── Result panel (left in two-col) ── */
+
+.hw-result {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  border-right: 1px solid var(--color-border, #2a2a3a);
+}
+
+.hw-result-empty {
+  color: var(--color-text-secondary, #666);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  padding: 40px 0;
+}
+
+.hw-result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.hw-result-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text, #e0e0f0);
+}
+
+.hw-status-badge {
+  padding: 3px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.hw-status-badge--identified {
+  background: rgba(6,182,212,0.12);
+  border: 1px solid rgba(6,182,212,0.3);
+  color: #06b6d4;
+}
+
+.hw-status-badge--confirmed {
+  background: rgba(34,197,94,0.12);
+  border: 1px solid rgba(34,197,94,0.3);
+  color: #22c55e;
+}
+
+.hw-status-badge--needs_review {
+  background: rgba(245,158,11,0.12);
+  border: 1px solid rgba(245,158,11,0.3);
+  color: #f59e0b;
+}
+
+/* ── Field grid ── */
+
+.hw-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.hw-field {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.hw-field-key {
+  width: 110px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary, #666);
+  padding-top: 3px;
+}
+
+.hw-field-val {
+  flex: 1;
+  font-size: 13px;
+  color: var(--color-text, #e0e0f0);
+  word-break: break-word;
+}
+
+.hw-field-val--null {
+  color: var(--color-text-secondary, #555);
+  font-style: italic;
+}
+
+/* ── Confidence bar ── */
+
+.hw-conf-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 90px;
+}
+
+.hw-conf-bar-bg {
+  flex: 1;
+  height: 5px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.hw-conf-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.hw-conf-bar-fill--high   { background: #22c55e; }
+.hw-conf-bar-fill--mid    { background: #f59e0b; }
+.hw-conf-bar-fill--low    { background: #ef4444; }
+
+.hw-conf-val {
+  font-size: 10px;
+  font-family: monospace;
+  min-width: 30px;
+  text-align: right;
+}
+
+.hw-conf-val--high { color: #22c55e; }
+.hw-conf-val--mid  { color: #f59e0b; }
+.hw-conf-val--low  { color: #ef4444; }
+
+/* ── Tag list (connectors, protocols) ── */
+
+.hw-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hw-tag {
+  padding: 2px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(6,182,212,0.25);
+  background: rgba(6,182,212,0.07);
+  color: #06b6d4;
+  font-size: 11px;
+}
+
+.hw-tag--protocol {
+  border-color: rgba(99,102,241,0.3);
+  background: rgba(99,102,241,0.08);
+  color: #818cf8;
+}
+
+/* ── Electrical ratings grid ── */
+
+.hw-ratings-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hw-rating-card {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.hw-rating-label {
+  font-size: 10px;
+  color: var(--color-text-secondary, #555);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.hw-rating-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+  margin-top: 2px;
+}
+
+/* ── Action buttons row ── */
+
+.hw-result-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.hw-action-btn {
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.hw-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hw-action-btn--confirm {
+  background: rgba(34,197,94,0.1);
+  border-color: rgba(34,197,94,0.3);
+  color: #22c55e;
+}
+
+.hw-action-btn--confirm:hover:not(:disabled) {
+  background: rgba(34,197,94,0.2);
+}
+
+.hw-action-btn--inject {
+  background: rgba(99,102,241,0.1);
+  border-color: rgba(99,102,241,0.3);
+  color: #818cf8;
+}
+
+.hw-action-btn--inject:hover:not(:disabled) {
+  background: rgba(99,102,241,0.2);
+}
+
+.hw-action-btn--delete {
+  background: rgba(239,68,68,0.07);
+  border-color: rgba(239,68,68,0.25);
+  color: #ef4444;
+  margin-left: auto;
+}
+
+.hw-action-btn--delete:hover:not(:disabled) {
+  background: rgba(239,68,68,0.15);
+}
+
+/* ── History sidebar ── */
+
+.hw-history {
+  width: 260px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.hw-history-header {
+  padding: 14px 16px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-secondary, #666);
+  border-bottom: 1px solid var(--color-border, #2a2a3a);
+  flex-shrink: 0;
+}
+
+.hw-history-empty {
+  padding: 24px 16px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #666);
+  text-align: center;
+}
+
+.hw-history-item {
+  padding: 10px 16px;
+  border: none;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background 0.1s;
+}
+
+.hw-history-item:hover {
+  background: rgba(255,255,255,0.03);
+}
+
+.hw-history-item--active {
+  background: rgba(6,182,212,0.07);
+  border-color: rgba(6,182,212,0.12);
+}
+
+.hw-history-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text, #e0e0f0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hw-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+}
+
+.hw-history-time {
+  font-size: 10px;
+  color: var(--color-text-secondary, #555);
+  font-family: monospace;
+}
+
+.hw-history-conf {
+  font-size: 10px;
+  font-family: monospace;
+  font-weight: 600;
+}
+
+.hw-history-conf--high { color: #22c55e; }
+.hw-history-conf--mid  { color: #f59e0b; }
+.hw-history-conf--low  { color: #ef4444; }
+

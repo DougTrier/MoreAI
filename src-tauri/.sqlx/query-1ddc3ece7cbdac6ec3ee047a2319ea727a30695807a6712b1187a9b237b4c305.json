@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET name = ?, brand_voice = ?, style_preferences = ?, file_locations_json = ?, preferred_models_json = ?, budget_usd = ?, publishing_channels_json = ?, client_constraints_json = ?, reusable_prompts_json = ?, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "1ddc3ece7cbdac6ec3ee047a2319ea727a30695807a6712b1187a9b237b4c305"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM models WHERE model_name = ? AND api_key_ref = 'openrouter_key'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ab810d49b43d5534bf6d859bfc2180ad6e324c8f390dcc2d8de7345eb2128c35"
+}

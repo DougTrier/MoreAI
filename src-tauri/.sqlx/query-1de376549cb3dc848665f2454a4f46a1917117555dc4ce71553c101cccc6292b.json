@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.id, e.start_ts, e.session_id, m.model_name, e.source_class, e.status, e.latency_ms, e.token_estimate_in, e.token_estimate_out, e.context_bytes, e.retry_count, e.boundary_decision\n         FROM execution_metrics e\n         JOIN models m ON e.model_id = m.id\n         ORDER BY e.start_ts DESC\n         LIMIT 20",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "start_ts",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "token_estimate_in",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "token_estimate_out",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "context_bytes",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "retry_count",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "boundary_decision",
+        "ordinal": 11,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1de376549cb3dc848665f2454a4f46a1917117555dc4ce71553c101cccc6292b"
+}

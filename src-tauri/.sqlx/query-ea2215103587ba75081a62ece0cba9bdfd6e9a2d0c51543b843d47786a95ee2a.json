@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT latency_ms FROM execution_metrics WHERE latency_ms IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "latency_ms",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "ea2215103587ba75081a62ece0cba9bdfd6e9a2d0c51543b843d47786a95ee2a"
+}

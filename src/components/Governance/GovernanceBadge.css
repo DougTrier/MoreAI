@@ -1,0 +1,11 @@
+.gov-badge {
+  background: transparent;
+  border: 1px solid var(--card-border, #2a2a35);
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.gov-badge:hover { background: var(--row-hover, #22222a); }

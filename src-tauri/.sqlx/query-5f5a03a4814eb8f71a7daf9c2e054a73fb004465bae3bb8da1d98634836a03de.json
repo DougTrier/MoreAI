@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT endpoint_url, provider_type, cert_fingerprint, source_class FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "endpoint_url",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "5f5a03a4814eb8f71a7daf9c2e054a73fb004465bae3bb8da1d98634836a03de"
+}

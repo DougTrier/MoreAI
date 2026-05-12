@@ -1,0 +1,62 @@
+{
+  "id": "stability_audio",
+  "display_name": "Stable Audio",
+  "homepage": "https://stability.ai/stable-audio",
+  "pricing_page": "https://platform.stability.ai/pricing",
+  "pricing_verified_at": "2026-05-05",
+  "auth_type": "bearer_token",
+  "free_tier": "$10 = 1,000 credits → ~111 generations at 9 credits each",
+  "capabilities": ["music-gen", "sfx"],
+  "quality_strengths": "Best for sound effects + short stems up to 47s. Drop-in replacement for game audio and ambient SFX libraries.",
+  "setup_steps": [
+    {
+      "kind": "external_link",
+      "title": "Reuses your existing Stability key",
+      "url": "https://platform.stability.ai/account/keys",
+      "note": "If you already configured Stability for image gen, audio is unlocked automatically — skip ahead to verify."
+    },
+    {
+      "kind": "external_link",
+      "title": "Sign up at Stability AI Platform",
+      "url": "https://platform.stability.ai/sign-up",
+      "note": "Same account as image generation; credits are pooled across modalities."
+    },
+    {
+      "kind": "external_link",
+      "title": "Generate API key",
+      "url": "https://platform.stability.ai/account/keys",
+      "note": "Click 'Create API Key'. The same key works for both image and audio."
+    },
+    {
+      "kind": "paste_token",
+      "title": "Paste key into More AI",
+      "field_label": "Stability API Key",
+      "field_placeholder": "sk-...",
+      "model_id": "stability_global",
+      "note": "Stored once — same key powers Stable Diffusion images and Stable Audio."
+    },
+    {
+      "kind": "verify",
+      "title": "Verify key + check balance",
+      "deep": false,
+      "note": "Calls /v1/user/account to confirm credits. Free."
+    },
+    { "kind": "done" }
+  ],
+  "models": [
+    {
+      "id": "stable-audio-2",
+      "display_name": "Stable Audio 2.0",
+      "capability": "music-gen",
+      "quality_strengths": "Best for sound effects + short stems up to 47s. Game audio drop-in.",
+      "pricing": { "input": "0.09", "output": null, "unit": "generation" }
+    },
+    {
+      "id": "stable-audio-2-sfx",
+      "display_name": "Stable Audio 2.0 (SFX)",
+      "capability": "sfx",
+      "quality_strengths": "Same engine, surfaced under SFX for game/foley pipelines.",
+      "pricing": { "input": "0.09", "output": null, "unit": "generation" }
+    }
+  ]
+}

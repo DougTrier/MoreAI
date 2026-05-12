@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE content_pipelines SET steps_json = ?, status = ?, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ffea9e0d9e5075dfc8efd2abee2cb16b35e48714bf6291e0124afc32772c0fa4"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE multi_app_pipelines SET nodes_json = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "379674277241f44ad0d6abdbc4b93e5a7f3be484a4d291b9020c9ba1260b77bc"
+}

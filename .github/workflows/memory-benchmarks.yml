@@ -1,0 +1,18 @@
+name: Memory Benchmarks CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+    - name: Run Memory Benchmarks
+      run: cargo test --test memory_benchmarks
+      working-directory: ./src-tauri

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM pipeline_optimization_proposals WHERE pipeline_id = ? AND status = 'pending'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "23b1dc69a46ade595b6d2f515e141b5c381972da60f9a8542b5f81fe7a5f2548"
+}

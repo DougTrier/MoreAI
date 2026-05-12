@@ -1,0 +1,21 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.pt-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pt-label {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.pt-pill {
+  display: flex;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 16px;
+  padding: 2px;
+}
+

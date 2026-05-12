@@ -1,0 +1,70 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Trier OS Specific Exclusions
+.env
+*.db
+*.db-shm
+*.db-wal
+bridge_config.json
+*.pem
+*.key
+*.crt
+*.pfx
+release/
+*.sha256
+src-tauri/target/
+more-ai-bridge/target/
+playwright-report/
+test-results/
+
+# Archived planning/task docs
+_archive/
+
+# Large model weight caches — never commit binaries
+shap_e_model_cache/
+*.ckpt
+*.safetensors
+*.bin
+*.pt
+*.pth
+
+# Claude Code internal files
+.claude/worktrees/
+src-tauri/scratch/
+src-tauri/build_error.txt
+src-tauri/consensus_build_error.txt
+
+# Future Plans
+Future Plans/
+
+# Python bytecode and temp files
+__pycache__/
+*.pyc
+src-tauri/check_errors.txt
+src-tauri/_*.png
+src-tauri/_*.glb
+src-tauri/*.txt
+C\:Temp*

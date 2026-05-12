@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) as cnt,\n                  CAST(AVG(latency_ms) AS REAL) as avg_lat,\n                  CAST(AVG(CASE WHEN status = 'complete' THEN 1.0 ELSE 0.0 END) AS REAL) as acc_rate\n           FROM execution_metrics\n           WHERE model_id = ? AND latency_ms IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "cnt",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_lat",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "acc_rate",
+        "ordinal": 2,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c3d19c0581bc2ba810f813525f665c5306c649f50692af87335509dc4dbc436d"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_performance_profiles\n               (model_id, cost_tier, is_local, model_kind, supports_vision, supports_tools,\n                supports_streaming, context_k, latency_avg_ms, latency_p95_ms, acceptance_rate, sample_count)\n           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)\n           ON CONFLICT(model_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "239a79d882d8f05a4ccf55f2cddae5033cd25064225305072f5e4a6c22cde033"
+}

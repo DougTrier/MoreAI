@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO consensus_sessions (id, session_id, prompt, models_json, arbiter_model_id, started_at, status)\n         VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "efa7c0e5423fdb550bc410d6520f9b6cc6b2b8fb49b4a9a8b1a85099d1424737"
+}

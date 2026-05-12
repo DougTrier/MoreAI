@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM semantic_cache WHERE id IN (\n               SELECT id FROM semantic_cache ORDER BY hit_count ASC, last_hit_at ASC LIMIT 500)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "3103e80f9838b8791398007b117c8aa26fb22ebcd2d6dfc44a8d520d925284d3"
+}

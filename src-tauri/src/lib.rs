@@ -1,0 +1,1085 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! lib.rs — More AI by Trier OS — Tauri Application Entry Point
+//! =============================================================
+//! This is the Rust crate root. It wires together the app and is the only
+//! place that touches Tauri's builder API.
+//!
+//! BOOTSTRAP SEQUENCE (inside `run()`)
+//! -------------------------------------
+//! 1. WebView2 GPU flags are set (Windows only) before the WebView starts.
+//! 2. `tauri::Builder::default()` registers plugins (opener, dialog).
+//! 3. `.setup()` runs synchronously on the main thread; async init is done
+//!    via `block_on` so all managed state is ready before the first command arrives:
+//!    a. `EngineState`, `AntigravityState`, `ExtractorState`, `VoiceTrainerState`
+//!       are managed first (no DB dependency).
+//!    b. `db::init_db` opens (or creates) the SQLite file and runs all pending
+//!       migrations via `sqlx::migrate!`. On failure the process exits — there is
+//!       no meaningful app without a DB.
+//!    c. `AppState { pool }` is managed after a successful DB init.
+//!    d. Background workers are started: health poller, telemetry poller,
+//!       Ollama watchdog, and a one-shot zombie port checker (3 s delay).
+//! 4. `.invoke_handler(tauri::generate_handler![...])` registers every Rust function
+//!    callable from the TypeScript frontend via `invoke("command_name", args)`.
+//!    Adding a new command requires BOTH implementing it in `commands/` AND listing
+//!    it here — the macro does not auto-discover.
+//!
+//! DATABASE MIGRATION PATTERN
+//! ---------------------------
+//! `db::init_db` calls `sqlx::migrate!("../migrations")` which applies all
+//! `migrations/NNNN_*.sql` files in order, skipping ones already recorded in
+//! `_sqlx_migrations`. New columns/tables always go in a new numbered migration file;
+//! never edit existing migration files.
+//!
+//! ANTIGRAVITY GATE
+//! -----------------
+//! Before any `execute_prompt` or `retry_prompt` call is processed, the engine
+//! validates an antigravity compliance proof. The frontend first calls
+//! `issue_antigravity_challenge` to obtain a nonce tied to the session, then
+//! embeds a signed `ANTIGRAVITY_COMPLIANCE` block in the execute request.
+//! The backend verifies the nonce matches, the ANTIGRAVITY.md hash is current,
+//! and the challenge hasn't expired (60 s TTL). This rejects responses that
+//! would waste tokens without producing concrete artifacts — the mechanism
+//! forces the model to acknowledge the efficiency contract before each execution.
+//!
+//! -- MANAGED STATE --
+//!   AppState.pool — SqlitePool, available to all commands via
+//!                   tauri::State<'_, AppState>
+
+pub mod adapters;
+pub mod commands;
+pub mod error;
+mod db;
+mod key_store;
+pub mod tls;
+pub mod antigravity_gate;
+pub mod telemetry;
+
+use sqlx::SqlitePool;
+use tauri::{Emitter, Manager};
+use tokio::sync::Mutex;
+use std::collections::HashMap;
+
+/// Lazily-initialized pool wrapper managed immediately on startup (before DB init
+/// completes). Derefs transparently to `SqlitePool`, so all existing command code
+/// is unchanged. Panics with a clear message if accessed before `init()` is called,
+/// which cannot happen in practice because the DB initialises in < 500 ms and the
+/// WebView2 frontend takes 2+ seconds to mount.
+pub struct PoolSlot(std::sync::OnceLock<SqlitePool>);
+
+impl PoolSlot {
+    fn new() -> Self { PoolSlot(std::sync::OnceLock::new()) }
+    /// Called exactly once, after `db::init_db` succeeds.
+    pub fn init(&self, pool: SqlitePool) { let _ = self.0.set(pool); }
+}
+
+impl std::ops::Deref for PoolSlot {
+    type Target = SqlitePool;
+    fn deref(&self) -> &SqlitePool {
+        for _ in 0..150 {
+            if let Some(pool) = self.0.get() {
+                return pool;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        self.0.get().expect("[More AI] DB pool accessed before initialization completed, timed out after 15s")
+    }
+}
+
+/// Shared database pool injected into every Tauri command handler via `tauri::State<'_, AppState>`.
+/// Managed before DB init so commands always see valid state; the pool is populated once
+/// `db::init_db` completes. The pool is connection-pool backed (SQLite WAL mode).
+pub struct AppState {
+    pub pool: PoolSlot,
+    pub threed_model_manager: std::sync::Arc<tokio::sync::Mutex<commands::threed_pipeline::threed_model_manager::ModelManager>>,
+    pub threed_pause_channels: std::sync::Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<commands::threed_pipeline::threed_job::ExpertApprovalResult>>>>,
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // GPU flags are set via tauri.conf.json `additionalBrowserArgs` — do NOT also set
+    // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS here. Both mechanisms apply independently
+    // and duplicate/conflicting flags cause STATUS_ACCESS_VIOLATION on startup.
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+
+            // Initialize EngineState
+            app_handle.manage(commands::engine::EngineState {
+                cancel_tokens: Mutex::new(HashMap::new()),
+            });
+
+            // Initialize AntigravityState
+            app_handle.manage(antigravity_gate::AntigravityState::new());
+
+            // Initialize ExtractorState (Gate 13.1 vocal isolation)
+            app_handle.manage(commands::voice_extractor::ExtractorState::new());
+
+            // Initialize VoiceTrainerState (Gate 13.2 voice profile builder)
+            app_handle.manage(commands::voice_trainer::VoiceTrainerState::new());
+
+            // Initialize DMARC server state
+            app_handle.manage(commands::email_reputation::DmarcServerState::new());
+
+            // Initialize Folder Watcher state
+            app_handle.manage(commands::folder_watcher_service::WatcherState::new());
+
+            // AppState is managed immediately so commands never see "state not managed".
+            // The pool slot is empty until db::init_db completes (< 500 ms in practice;
+            // the frontend takes 2+ s to mount, so the slot is always populated before
+            // any command can be invoked).
+            app_handle.manage(AppState { 
+                pool: PoolSlot::new(),
+                threed_model_manager: std::sync::Arc::new(tokio::sync::Mutex::new(
+                    commands::threed_pipeline::threed_model_manager::ModelManager::new()
+                )),
+                threed_pause_channels: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            });
+
+            // IMPORTANT: DB init must NOT block the main thread via block_on.
+            // setup() runs on the main UI thread, which is also the COM STA message loop
+            // that WebView2 needs to complete CreateCoreWebView2ControllerAsync. Blocking
+            // it prevents the COM callback from firing, leaving the controller at a sentinel
+            // value (0x1) that crashes on the first put_Bounds call (window drag / resize).
+            tauri::async_runtime::spawn(async move {
+                // Initialize keys.db first — independent of main DB migrations.
+                // On failure, log and continue; main DB is still usable without keys.
+                match db::init_keys_db(&app_handle).await {
+                    Ok(keys_pool) => {
+                        key_store::set_keys_pool(keys_pool);
+                        println!("[More AI] Keys database initialized successfully");
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] WARNING: Keys database initialization failed: {e}");
+                    }
+                }
+
+                match db::init_db(&app_handle).await {
+                    Ok(pool) => {
+                        // One-time migration: copy existing keys from main DB → keys.db
+                        key_store::migrate_keys_from_main(&pool).await;
+
+                        app_handle.state::<AppState>().pool.init(pool.clone());
+                        println!("[More AI] Database initialized successfully");
+                        commands::health::start_health_poller(app_handle.clone(), pool.clone());
+                        telemetry::start_telemetry_poller(app_handle.clone());
+                        commands::ollama_server::start_ollama_watchdog(app_handle.clone());
+
+                        // Warm the repo index on startup so agents have immediate access.
+                        // Runs in background — does not block app launch.
+                        {
+                            let pool_for_index = pool.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let root = std::env::current_dir()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .unwrap_or_else(|_| ".".to_string());
+                                let _ = commands::repo_index::run_index_repo_background(root, pool_for_index).await;
+                            });
+                        }
+                        commands::hardware_bridge::launch_hardware_monitor(app_handle.clone(), pool.clone());
+                        // Startup cleanup — kill any stale server processes left from a previous
+                        // crashed or force-killed run, so servers start clean on next use.
+                        // Runs after a short delay to let the UI mount first.
+                        let app_for_cleanup = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                            let killed = commands::port_manager::kill_all_app_ports();
+                            if killed > 0 {
+                                println!("[More AI] Startup cleanup: evicted {killed} stale server process(es)");
+                                let _ = app_for_cleanup.emit("services:log", serde_json::json!({
+                                    "msg": format!("Startup: cleared {killed} stale server process(es) from previous session.")
+                                }));
+                            }
+                            // After cleanup, check if anything is still occupied (permission issue?)
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            let statuses = commands::port_manager::check_all_ports();
+                            let still_blocked: Vec<u16> = statuses.iter()
+                                .filter(|s| s.in_use)
+                                .map(|s| s.port)
+                                .collect();
+                            if !still_blocked.is_empty() {
+                                eprintln!("[More AI] WARNING: ports still occupied after startup cleanup: {still_blocked:?}");
+                                let _ = app_for_cleanup.emit("services:zombie_alert",
+                                    serde_json::json!({ "ports": still_blocked }));
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] FATAL: Database initialization failed: {e}");
+                        use tauri_plugin_dialog::DialogExt;
+                        app_handle.dialog()
+                            .message(format!(
+                                "More AI could not start.\n\n{e}\n\nIf this follows an app update, contact support or delete the app data folder and relaunch."
+                            ))
+                            .title("Database Error")
+                            .blocking_show();
+                        std::process::exit(1);
+                    }
+                }
+            });
+            Ok(())
+        })
+        // Every Rust function callable from the TypeScript frontend must be listed here.
+        // `tauri::generate_handler!` macro-expands these into the IPC dispatch table.
+        // If a command is implemented in Rust but not listed here, `invoke()` on the
+        // frontend will return a "command not found" error at runtime.
+        .invoke_handler(tauri::generate_handler![
+            commands::models::list_models,
+            commands::models::create_model,
+            commands::models::update_model,
+            commands::models::delete_model,
+            commands::models::clear_all_api_keys,
+            commands::models::clear_all_models,
+            commands::models::toggle_model_enabled,
+            commands::models::test_model_connection,
+            commands::models::fetch_available_models,
+            commands::models::probe_models,
+            commands::models::store_hf_token,
+            commands::models::get_hf_token_hint,
+            commands::models::clear_hf_token,
+            commands::engine::execute_prompt,
+            commands::engine::evaluate_boundaries,
+            commands::engine::retry_prompt,
+            commands::engine::cancel_prompt,
+            commands::sessions::list_sessions,
+            commands::sessions::get_session_responses,
+            commands::sessions::delete_session,
+            commands::sessions::clear_all_sessions,
+            commands::sessions::list_conversations,
+            commands::sessions::get_conversation_sessions,
+            commands::sessions::delete_conversation,
+            commands::sessions::get_model_instance_count,
+            commands::sessions::set_model_instance_count,
+            commands::sessions::export_conversation_md,
+            commands::sessions::list_conversations_with_preview,
+            commands::fs::read_dir,
+            commands::fs::read_file_content,
+            commands::fs::write_file_content,
+            commands::fs::list_workspace_tree,
+            commands::fs::save_text_file,
+            commands::fs::save_binary_file,
+            commands::fs::collect_workspace_context,
+            commands::fs::delete_file,
+            commands::fs::rename_file,
+            commands::fs::create_dir,
+            commands::governance::get_governance_state,
+            commands::governance::create_default_governance_folder,
+            commands::governance::open_governance_folder_in_os,
+            commands::governance::get_model_trust_state,
+            commands::metrics::get_metrics_dashboard,
+            commands::metrics::get_model_intelligence,
+            commands::tasks::parse_workspace_task_list,
+            commands::evidence::collect_file_exists,
+            commands::evidence::collect_file_changed,
+            commands::evidence::collect_build_passed,
+            commands::evidence::collect_test_passed,
+            commands::evidence::collect_lint_passed,
+            commands::verification::evaluate_verification_run,
+            commands::verification::guard_task_completion,
+            commands::verification::get_pending_verifications,
+            commands::verification::submit_human_verification_decision,
+            commands::verification::submit_model_verification_decision,
+            commands::verification::mark_task_complete,
+            antigravity_gate::issue_antigravity_challenge,
+            antigravity_gate::validate_antigravity_compliance,
+            commands::p2p::generate_bridge_invite,
+            commands::p2p::parse_bridge_invite,
+            commands::p2p::import_bridge_invite,
+            commands::p2p::revoke_bridge_pairing,
+            commands::catalogue::list_catalogue_models,
+            commands::catalogue::refresh_catalogue_category,
+            commands::hf_download::download_hf_model,
+            commands::ollama::pull_ollama_model,
+            commands::ollama::check_ollama_status,
+            commands::ollama::launch_ollama,
+            commands::ollama::list_local_ollama_models,
+            commands::ollama::get_ollama_ps,
+            commands::ollama::open_ollama_models_folder,
+            commands::ollama::get_ollama_models_path,
+            commands::ollama::set_ollama_models_path,
+            commands::gpu::list_gpu_adapters,
+            commands::gpu::get_vram_detail,
+            commands::gpu::get_gpu_preference,
+            commands::gpu::set_gpu_preference,
+            commands::terminal::execute_terminal_command,
+            commands::music::ensure_musicgen_server,
+            commands::music::restart_music_server,
+            commands::music::generate_music,
+            commands::music::get_generation_log,
+            commands::music::chat_music_server,
+            commands::music::generate_lyrics_music_server,
+            commands::music::generate_styles_music_server,
+            commands::music::get_music_dir,
+            commands::music::list_loras,
+            commands::music::import_lora,
+            commands::music::delete_lora,
+            commands::ollama_server::start_ollama_server,
+            commands::ollama_server::stop_ollama_server,
+            commands::ollama_server::get_ollama_server_running,
+            commands::ollama_server::restart_ollama_service,
+            commands::port_manager::check_all_ports,
+            commands::port_manager::kill_port,
+            commands::port_manager::kill_all_servers,
+            commands::style_trainer::analyze_audio_files,
+            commands::style_trainer::start_style_training,
+            commands::style_trainer::get_training_progress,
+            commands::style_trainer::cancel_training,
+            commands::style_trainer::list_sound_styles,
+            commands::style_trainer::delete_sound_style,
+            commands::style_trainer::get_style_lora_path,
+            commands::style_trainer::detect_training_pythons,
+            commands::style_trainer::test_training_python,
+            commands::style_trainer::install_training_deps,
+            commands::voice::list_voice_profiles,
+            commands::voice::save_voice_profile,
+            commands::voice::delete_voice_profile,
+            commands::voice::get_voice_profiles_dir,
+            commands::voice::generate_voice_clone,
+            commands::voice::stop_voice_server,
+            commands::voice_extractor::extract_vocals,
+            commands::voice_extractor::get_extract_progress,
+            commands::voice_extractor::cancel_extract,
+            commands::voice_extractor::list_cached_vocal_models,
+            commands::voice_trainer::train_voice_model,
+            commands::voice_trainer::get_train_progress,
+            commands::voice_trainer::cancel_train,
+            commands::voice_trainer::list_trained_voice_models,
+            commands::voice_trainer::delete_trained_voice_model,
+            commands::video::generate_video,
+            commands::video::stop_video_server,
+            commands::openrouter::sync_openrouter_catalog,
+            commands::openrouter::get_openrouter_catalog,
+            commands::openrouter::get_openrouter_catalog_count,
+            commands::openrouter::add_openrouter_model,
+            commands::openrouter::remove_openrouter_model,
+            commands::openrouter::get_added_openrouter_models,
+            commands::openrouter::save_openrouter_key,
+            commands::openrouter::get_openrouter_key_hint,
+            commands::openrouter::clear_openrouter_key,
+            commands::openrouter::test_model_key,
+            commands::pricing::refresh_model_pricing,
+            commands::pricing::set_pricing_url,
+            commands::pricing::refresh_all_pricing,
+            commands::marketing::validate_campaign_plan,
+            commands::marketing::compile_campaign_plan,
+            commands::marketing::execute_campaign_plan,
+            commands::marketing::get_campaign_status,
+            commands::voice_changer::get_audio_devices,
+            commands::voice_changer::start_voice_changer,
+            commands::voice_changer::stop_voice_changer,
+            commands::voice_changer::kill_voice_changer_server,
+            commands::sfx::generate_sfx,
+            commands::sfx::stop_sfx_server,
+            commands::threed::generate_threed,
+            commands::threed::stop_threed_server,
+            commands::threed::restart_threed_server,
+            commands::threed::generate_threed_views,
+            commands::threed::get_threed_assets,
+            commands::threed::export_threed_asset,
+            commands::threed::validate_threed_asset,
+            commands::threed::download_threed_model,
+            commands::threed::check_threed_models_installed,
+            commands::threed::install_threed_package,
+            commands::threed::threed_repair_mesh,
+            commands::threed::open_in_avatar_studio,
+            commands::threed::open_in_game_studio,
+            commands::threed::install_neural_model,
+            commands::threed::install_neural_weights_from_folder,
+            commands::threed_pipeline::create_threed_job,
+            commands::threed_pipeline::get_threed_job,
+            commands::threed_pipeline::cancel_threed_job,
+            commands::threed_pipeline::clear_threed_jobs,
+            commands::threed_pipeline::list_threed_jobs,
+            commands::threed_pipeline::list_threed_models,
+            commands::threed_pipeline::get_threed_model_status,
+            commands::threed_pipeline::unload_threed_model,
+            commands::threed_pipeline::threed_model_manager::check_3d_cpu_fallback,
+            commands::threed_pipeline::validate_threed_image,
+            commands::threed_pipeline::threed_installer::install_threed_model_pack,
+            commands::threed_pipeline::threed_installer::verify_model_integrity,
+            commands::threed_pipeline::resume_threed_job,
+            commands::threed_pipeline::retry_sfm,
+            commands::threed_pipeline::submit_threed_batch,
+            commands::threed_pipeline::get_threed_audit_manifest,
+            commands::orchestrator::get_service_registry,
+            commands::orchestrator::get_vram_budget,
+            commands::orchestrator::set_vram_budget,
+            commands::orchestrator::request_start_service,
+            commands::orchestrator::notify_service_stopped,
+            commands::orchestrator::submit_job,
+            commands::orchestrator::get_job_queue,
+            commands::orchestrator::cancel_job,
+            commands::orchestrator::get_concurrency_limits,
+            commands::orchestrator::set_concurrency_limits,
+            commands::orchestrator::get_version_drift,
+            commands::orchestrator::fix_version_drift,
+            commands::secrets::scan_for_secrets,
+            commands::secrets::scan_file_for_secrets,
+            commands::workflow::get_workflow_presets,
+            commands::git::get_git_status,
+            commands::git::commit_ai_changes,
+            commands::replay::create_replay_scenario,
+            commands::replay::execute_replay,
+            commands::task_graph::get_task_graph,
+            commands::context_suggestions::suggest_context_files,
+            commands::cost::get_session_cost,
+            commands::cost::track_cost,
+            commands::prompt_versioning::get_prompt_history,
+            commands::fabric::get_fabric_nodes,
+            commands::fabric::route_to_fabric,
+            commands::validation_harness::run_validation_suite,
+            commands::validation_harness::run_ui_regression_suite,
+            commands::knowledge::query_knowledge_index,
+            commands::knowledge::ingest_document,
+            commands::knowledge::index_workspace_directory,
+            commands::knowledge::get_knowledge_stats,
+            commands::knowledge::list_indexed_files,
+            commands::knowledge::remove_indexed_file,
+            commands::knowledge::rag_chat,
+            commands::knowledge::research_agent,
+            commands::knowledge::extract_file_text_for_chat,
+            commands::worker_registry::get_worker_registry,
+            commands::worker_registry::register_worker,
+            commands::pipeline_engine::execute_pipeline,
+            commands::pipeline_engine::get_pipeline_presets,
+            commands::brand_memory::get_brand_profile,
+            commands::channel_presets::get_channel_presets,
+            commands::writing_studio::generate_screenplay,
+            commands::writing_studio::expand_screenplay_scene,
+            commands::writing_studio::generate_presentation,
+            commands::writing_studio::transcribe_audio,
+            commands::writing_studio::save_transcript,
+            commands::writing_studio::continue_writing,
+            commands::writing_studio::rewrite_passage,
+            commands::writing_studio::save_writing_document,
+            commands::translation::ensure_translation_server,
+            commands::translation::stop_translation_server,
+            commands::translation::translate_text,
+            commands::translation::translate_bulk,
+            commands::translation::detect_language,
+            commands::translation::list_installed_packs,
+            commands::translation::list_available_packs,
+            commands::translation::install_language_pack,
+            commands::translation::translate_document,
+            commands::translation::get_translation_history,
+            commands::game_studio::ensure_game_asset_server,
+            commands::game_studio::stop_game_asset_server,
+            commands::game_studio::generate_sprite_sheet,
+            commands::game_studio::generate_texture,
+            commands::game_studio::generate_ui_elements,
+            commands::game_studio::generate_dataset,
+            commands::game_studio::list_generated_assets,
+            commands::game_studio::create_asset_pack,
+            commands::game_studio::list_asset_packs,
+            commands::game_studio::add_asset_to_pack,
+            commands::game_studio::list_pack_assets,
+            commands::game_studio::export_asset_pack,
+            commands::game_studio::delete_asset_pack,
+            commands::game_studio::open_game_assets_folder,
+            commands::avatar_studio::ensure_avatar_server,
+            commands::avatar_studio::stop_avatar_server,
+            commands::avatar_studio::generate_talking_avatar,
+            commands::avatar_studio::extract_motion_capture,
+            commands::avatar_studio::run_character_pipeline,
+            commands::avatar_studio::list_avatar_outputs,
+            commands::avatar_studio::get_avatar_history,
+            commands::avatar_studio::get_motion_history,
+            commands::avatar_studio::open_avatar_outputs_folder,
+            commands::bridge_agent::list_bridge_nodes,
+            commands::bridge_agent::add_bridge_node,
+            commands::bridge_agent::remove_bridge_node,
+            commands::bridge_agent::test_bridge_connection,
+            commands::bridge_agent::refresh_bridge_node,
+            commands::bridge_agent::start_local_bridge,
+            commands::bridge_agent::stop_local_bridge,
+            commands::bridge_agent::get_local_bridge_status,
+            commands::mcp::list_mcp_connections,
+            commands::mcp::add_mcp_connection,
+            commands::mcp::remove_mcp_connection,
+            commands::mcp::toggle_mcp_connection,
+            commands::mcp::test_mcp_connection,
+            commands::mcp::list_mcp_tools,
+            commands::mcp::call_mcp_tool,
+            commands::autonomy::list_execution_profiles,
+            commands::autonomy::get_active_profile,
+            commands::autonomy::set_active_profile,
+            commands::autonomy::update_profile_timeout,
+            commands::autonomy::list_users,
+            commands::autonomy::add_user,
+            commands::autonomy::update_user_role,
+            commands::autonomy::remove_user,
+            commands::autonomy::get_sharing_policy,
+            commands::autonomy::update_sharing_policy,
+            commands::autonomy::generate_compliance_report,
+            commands::federation::share_model_access,
+            commands::federation::start_collaborative_workspace,
+            commands::federation::configure_enterprise_auth,
+            commands::agent_layer::list_agent_tokens,
+            commands::agent_layer::generate_agent_token,
+            commands::agent_layer::revoke_agent_token,
+            commands::agent_layer::validate_agent_token,
+            commands::agent_layer::start_agent_mcp_server,
+            commands::agent_layer::generate_headless_api_token,
+            commands::performance_monitor::get_runtime_metrics,
+            commands::performance_monitor::query_plugin_marketplace,
+            commands::performance_monitor::get_live_token_stats,
+            commands::swarm_gate::get_swarm_gate_config,
+            commands::swarm_gate::set_swarm_project_root,
+            commands::swarm_gate::update_swarm_gate_flags,
+            commands::swarm_gate::deactivate_swarm_gate,
+            commands::swarm_gate::validate_swarm_path,
+            commands::swarm_gate::get_swarm_gate_status,
+            commands::executor::start_workflow_run,
+            commands::executor::get_workflow_run,
+            commands::executor::get_run_steps,
+            commands::executor::list_workflow_runs,
+            commands::executor::abort_workflow_run,
+            commands::executor::get_intent_log,
+            commands::skill_registry::register_skill,
+            commands::skill_registry::list_skills,
+            commands::skill_registry::get_skill,
+            commands::skill_registry::deprecate_skill,
+            commands::executor::replay_workflow_run,
+            commands::executor::get_run_report,
+            commands::context_registry::save_context_object,
+            commands::context_registry::list_context_objects,
+            commands::context_registry::get_context_object,
+            commands::context_registry::delete_context_object,
+            commands::context_registry::save_session_summary,
+            commands::context_registry::list_audience_profiles,
+            commands::hardware_scanner::get_hardware_scan,
+            commands::hardware_scanner::get_recommended_stack,
+            commands::hardware_scanner::check_launch_requirements,
+            commands::lockfile::lock_server_deps,
+            commands::lockfile::get_lock_status,
+            commands::lockfile::check_server_drift,
+            commands::lockfile::check_all_server_drift,
+            commands::lockfile::restore_locked_deps,
+            commands::policy_schema::load_governance_policies,
+            commands::policy_schema::list_active_policies,
+            commands::policy_schema::apply_static_preflight,
+            commands::policy_schema::apply_dynamic_check,
+            commands::policy_schema::set_policy_active,
+            commands::goal_drift::declare_goal,
+            commands::goal_drift::check_goal_drift,
+            commands::goal_drift::complete_goal,
+            commands::goal_drift::get_goal_status,
+            commands::goal_drift::list_goals,
+            commands::model_fabric::get_fabric_status,
+            commands::model_fabric::select_fabric_node,
+            commands::model_fabric::register_fabric_node,
+            commands::model_fabric::deregister_fabric_node,
+            commands::skill_validator::validate_skill_plan,
+            commands::skill_compiler::compile_skill_plan,
+            commands::skill_compiler::generate_skill_plan,
+            commands::skill_executor::run_skill,
+            commands::skill_executor::get_skill_run,
+            commands::skill_executor::list_skill_runs,
+            commands::skill_executor::uninstall_skill,
+            commands::skill_executor::get_skill_status,
+            commands::project_context::scan_project_files,
+            commands::project_context::save_project_context,
+            commands::project_context::get_active_project_context,
+            commands::project_context::list_project_context_versions,
+            commands::project_context::deactivate_project_context,
+            commands::project_context::activate_project_context_version,
+            commands::social::get_social_accounts,
+            commands::social::add_social_account,
+            commands::social::remove_social_account,
+            commands::social::sync_social_posts,
+            commands::social::import_manual_posts,
+            commands::social::get_social_posts,
+            commands::social::get_style_profiles,
+            commands::social::save_style_profile,
+            commands::social::set_active_style_profile,
+            commands::social::get_active_style_profile,
+            commands::social::delete_style_profile,
+            commands::growth::keyword_research,
+            commands::growth::optimize_seo,
+            commands::growth::repurpose_content,
+            commands::growth::score_content,
+            commands::growth::generate_variants,
+            commands::growth::export_growth_package,
+            commands::growth::create_growth_run,
+            commands::growth::update_growth_run,
+            commands::growth::list_growth_runs,
+            commands::growth::add_growth_feedback,
+            commands::growth::generate_content,
+            commands::growth::open_export_folder,
+            commands::intelligence_feed::get_model_suggestions,
+            commands::intelligence_feed::dismiss_suggestion,
+            commands::intelligence_feed::scan_for_model_upgrades,
+            commands::intelligence_feed::get_ai_digest,
+            commands::learning_pathway::get_user_progression,
+            commands::orchestra_mode::get_orchestra_roles,
+            commands::orchestra_mode::set_orchestra_role,
+            commands::orchestra_mode::create_orchestra_run,
+            commands::orchestra_mode::add_orchestra_step,
+            commands::orchestra_mode::complete_orchestra_run,
+            commands::orchestra_mode::list_orchestra_runs,
+            commands::orchestra_mode::get_orchestra_steps,
+            commands::swarm::start_swarm_run,
+            commands::swarm::record_branch_output,
+            commands::swarm::mark_branch_failed,
+            commands::swarm::complete_swarm_run,
+            commands::swarm::abort_swarm_run,
+            commands::swarm::list_swarm_runs,
+            commands::swarm::get_swarm_run,
+            // Phase 24 — Execution Intelligence
+            commands::execution_intelligence::diff_workflow_runs,
+            commands::execution_intelligence::simulate_execution,
+            commands::execution_intelligence::record_provenance_node,
+            commands::execution_intelligence::get_provenance_tree,
+            commands::execution_intelligence::compute_confidence_score,
+            commands::execution_intelligence::get_confidence_score,
+            // Phase 28B — Migration State
+            commands::project_context::get_migration_state,
+            // Phase 28C — Bootstrap Skill
+            commands::bootstrap::bootstrap_module,
+            // Phase 29 — Unified Agent Interface
+            commands::unified_agent::resolve_intent,
+            commands::unified_agent::store_intent_plan,
+            commands::unified_agent::list_intent_plans,
+            commands::unified_agent::approve_intent_plan,
+            commands::unified_agent::cancel_intent_plan,
+            commands::unified_agent::share_asset,
+            commands::unified_agent::list_shared_assets,
+            commands::unified_agent::delete_shared_asset,
+            commands::unified_agent::get_quality_gate_config,
+            commands::unified_agent::update_quality_gate_config,
+            // Phase 30 — External Application Control Layer
+            commands::external_apps::get_known_app_templates,
+            commands::external_apps::register_external_app,
+            commands::external_apps::list_external_apps,
+            commands::external_apps::get_external_app,
+            commands::external_apps::revoke_external_app,
+            commands::external_apps::restore_external_app,
+            commands::external_apps::delete_external_app,
+            commands::external_apps::preflight_app_actions,
+            commands::external_apps::log_app_execution,
+            commands::external_apps::list_app_executions,
+            commands::external_apps::list_all_app_executions,
+            // Phase 31 — Multi-App Workflow Engine
+            commands::multi_app_pipeline::create_pipeline_definition,
+            commands::multi_app_pipeline::list_pipeline_definitions,
+            commands::multi_app_pipeline::get_pipeline_definition,
+            commands::multi_app_pipeline::update_pipeline_definition,
+            commands::multi_app_pipeline::delete_pipeline_definition,
+            commands::multi_app_pipeline::preflight_pipeline,
+            commands::multi_app_pipeline::approve_pipeline_run,
+            commands::multi_app_pipeline::cancel_pipeline_run,
+            commands::multi_app_pipeline::advance_pipeline_step,
+            commands::multi_app_pipeline::list_pipeline_runs,
+            commands::multi_app_pipeline::get_pipeline_run,
+            commands::multi_app_pipeline::list_all_pipeline_runs,
+            // Phase 32 — Reasoning Memory Layer
+            commands::reasoning_memory::list_reasoning_patterns,
+            commands::reasoning_memory::record_pattern,
+            commands::reasoning_memory::confirm_pattern,
+            commands::reasoning_memory::suppress_pattern,
+            commands::reasoning_memory::restore_pattern,
+            commands::reasoning_memory::delete_pattern,
+            commands::reasoning_memory::get_patterns_for_context,
+            commands::reasoning_memory::detect_workflow_failure,
+            commands::reasoning_memory::detect_resource_conflict,
+            commands::reasoning_memory::record_routing_outcome,
+            // Phase 35 — Email Reputation
+            commands::email_reputation::ensure_dmarc_server,
+            commands::email_reputation::stop_dmarc_server,
+            commands::email_reputation::add_domain,
+            commands::email_reputation::list_domains,
+            commands::email_reputation::remove_domain,
+            commands::email_reputation::get_domain_dashboard,
+            commands::email_reputation::check_domain_dns,
+            commands::email_reputation::upload_rua_files,
+            commands::email_reputation::get_domain_records,
+            commands::email_reputation::get_domain_sources,
+            commands::email_reputation::get_domain_reports,
+            commands::email_reputation::get_domain_dns_history,
+            commands::email_reputation::fetch_rua_from_imap,
+            commands::email_reputation::generate_dns_recommendation,
+            commands::email_reputation::authorize_source,
+            commands::email_reputation::label_source,
+            commands::email_reputation::get_domain_alerts,
+            commands::email_reputation::dismiss_alert,
+            commands::email_reputation::get_domain_summaries,
+            commands::email_reputation::generate_domain_summary,
+            commands::email_reputation::seed_demo_data,
+            // Phase 25 — Workflow Calendar & Scheduler
+            commands::scheduler::create_scheduled_job,
+            commands::scheduler::list_scheduled_jobs,
+            commands::scheduler::get_scheduled_job,
+            commands::scheduler::update_scheduled_job,
+            commands::scheduler::pause_scheduled_job,
+            commands::scheduler::resume_scheduled_job,
+            commands::scheduler::delete_scheduled_job,
+            commands::scheduler::record_scheduled_run,
+            commands::scheduler::list_scheduled_runs,
+            commands::scheduler::check_due_jobs,
+            commands::scheduler::check_circuit_breaker,
+            commands::scheduler::approve_pending_run,
+            // Phase 35 — Industrial Digital Twin Mirror
+            commands::digital_twin::add_aas_connection,
+            commands::digital_twin::list_aas_connections,
+            commands::digital_twin::remove_aas_connection,
+            commands::digital_twin::test_aas_connection,
+            commands::digital_twin::sync_aas_assets,
+            commands::digital_twin::create_manual_asset,
+            commands::digital_twin::list_aas_assets,
+            commands::digital_twin::activate_digital_twin,
+            commands::digital_twin::deactivate_digital_twin,
+            commands::digital_twin::get_active_digital_twin,
+            commands::digital_twin::delete_aas_asset,
+            // Phase 34 — Adversarial Security Swarm
+            commands::adversarial_swarm::run_adversary_check,
+            commands::adversarial_swarm::save_security_report,
+            commands::adversarial_swarm::get_security_report,
+            commands::adversarial_swarm::list_security_reports,
+            commands::adversarial_swarm::delete_security_report,
+            // Phase 33 — Pre-Execution Plan Simulation
+            commands::plan_simulation::simulate_plan,
+            commands::plan_simulation::save_simulation_report,
+            commands::plan_simulation::get_simulation_report,
+            commands::plan_simulation::list_simulation_reports,
+            commands::plan_simulation::get_simulation_preference,
+            commands::plan_simulation::set_simulation_preference,
+            // Phase 36 — Negotiated Autonomy Protocol
+            commands::negotiation::create_agent_proposal,
+            commands::negotiation::list_pending_proposals,
+            commands::negotiation::respond_to_proposal,
+            commands::negotiation::get_proposal,
+            commands::negotiation::list_negotiation_log,
+            commands::negotiation::get_negotiation_preferences,
+            commands::negotiation::update_negotiation_preferences,
+            // Phase 37 — Cryptographic Audit Chain
+            commands::audit_chain::append_audit_entry,
+            commands::audit_chain::verify_audit_chain,
+            commands::audit_chain::list_audit_entries,
+            commands::audit_chain::get_audit_stats,
+            commands::audit_chain::export_audit_chain,
+            // Phase 38 — Multimodal Hardware Vision
+            commands::hardware_vision::analyze_hardware_photo,
+            commands::hardware_vision::list_hardware_parts,
+            commands::hardware_vision::get_hardware_part,
+            commands::hardware_vision::delete_hardware_part,
+            commands::hardware_vision::confirm_hardware_part,
+            commands::hardware_vision::inject_part_into_ide_context,
+            // Phase 39 — Technical Schema Extractor
+            commands::schema_extractor::extract_hardware_schema,
+            commands::schema_extractor::list_hardware_schemas,
+            commands::schema_extractor::get_hardware_schema,
+            commands::schema_extractor::delete_hardware_schema,
+            commands::schema_extractor::confirm_hardware_schema,
+            commands::schema_extractor::link_schema_to_part,
+            // Phase 40 — Legacy Protocol Bridge
+            commands::legacy_protocol::register_protocol_adapter,
+            commands::legacy_protocol::list_protocol_adapters,
+            commands::legacy_protocol::delete_protocol_adapter,
+            commands::legacy_protocol::test_protocol_adapter,
+            commands::legacy_protocol::synthesize_driver,
+            commands::legacy_protocol::review_driver,
+            commands::legacy_protocol::approve_driver,
+            commands::legacy_protocol::list_generated_drivers,
+            commands::legacy_protocol::get_generated_driver,
+            commands::legacy_protocol::delete_generated_driver,
+            // Phase 42 — AI Firmware & Hardware Revival Engine
+            commands::firmware_revival::register_revival_session,
+            commands::firmware_revival::list_revival_sessions,
+            commands::firmware_revival::get_revival_session,
+            commands::firmware_revival::delete_revival_session,
+            commands::firmware_revival::analyze_firmware,
+            commands::firmware_revival::synthesize_firmware_plan,
+            commands::firmware_revival::run_firmware_adversary_review,
+            commands::firmware_revival::approve_firmware_plan,
+            commands::firmware_revival::generate_flash_script,
+            commands::firmware_revival::update_revival_status,
+            // Phase 41 — Universal Hardware Bridge
+            commands::hardware_bridge::start_hardware_monitor,
+            commands::hardware_bridge::enumerate_devices,
+            commands::hardware_bridge::list_detected_devices,
+            commands::hardware_bridge::build_device_profile,
+            commands::hardware_bridge::get_device_profile,
+            commands::hardware_bridge::get_synthesis_templates,
+            commands::hardware_bridge::synthesize_device_app,
+            commands::hardware_bridge::sandbox_validate_app,
+            commands::hardware_bridge::approve_synthesized_app,
+            commands::hardware_bridge::list_synthesized_apps,
+            commands::hardware_bridge::delete_detected_device,
+            // Doc Extractor — document-to-Excel extraction pipeline
+            commands::doc_extractor::ensure_doc_extractor_server,
+            commands::doc_extractor::stop_doc_extractor_server,
+            commands::doc_extractor::scan_doc_folder,
+            commands::doc_extractor::read_excel_schema,
+            commands::doc_extractor::create_extraction_job,
+            commands::doc_extractor::run_extraction_job,
+            commands::doc_extractor::get_extraction_job,
+            commands::doc_extractor::get_extraction_results,
+            commands::doc_extractor::update_extraction_result,
+            commands::doc_extractor::save_correction_feedback,
+            commands::doc_extractor::export_doc_excel,
+            commands::doc_extractor::list_extraction_jobs,
+            commands::doc_extractor::delete_extraction_job,
+            commands::folder_watcher_service::add_folder_watcher,
+            commands::folder_watcher_service::remove_folder_watcher,
+            commands::folder_watcher_service::list_folder_watchers,
+            commands::folder_watcher_service::toggle_folder_watcher,
+            commands::folder_watcher_service::log_watcher_event,
+            commands::folder_watcher_service::list_watcher_logs,
+            // Consensus
+            commands::consensus::synthesize_responses,
+            commands::consensus::list_model_profiles,
+            commands::consensus::save_model_profile,
+            commands::consensus::delete_model_profile,
+            commands::consensus::synthesize_consensus,
+            // Workflow Patterns
+            commands::workflow_pattern::get_pattern_suggestions,
+            commands::workflow_pattern::dismiss_pattern,
+            commands::workflow_pattern::turn_pattern_into_pipeline,
+            // Project Memory
+            commands::project_memory::list_projects,
+            commands::project_memory::get_project,
+            commands::project_memory::create_project,
+            commands::project_memory::update_project,
+            commands::project_memory::delete_project,
+            // Onboarding
+            commands::onboarding::is_onboarding_completed,
+            commands::onboarding::set_onboarding_completed,
+            commands::onboarding::generate_starter_workflows,
+            commands::onboarding::get_app_config_value,
+            commands::onboarding::set_app_config_value,
+            // ARCE
+            commands::arce_engine::generate_arce_manifest,
+            commands::arce_engine::run_content_pipeline,
+            commands::arce_engine::rerun_pipeline_step,
+            commands::arce_engine::get_content_pipelines,
+            // Living Pipelines
+            commands::living_pipelines::record_pipeline_metrics,
+            commands::living_pipelines::get_pending_proposals,
+            commands::living_pipelines::respond_to_pipeline_proposal,
+            commands::living_pipelines::rollback_pipeline,
+            // Manual Agent
+            commands::manual_agent::get_current_tab_context,
+            commands::manual_agent::chat_with_manual,
+            commands::manual_agent::emit_proactive_suggestion,
+            // Workflow Templates
+            commands::workflow_templates::save_pipeline_as_template,
+            commands::workflow_templates::export_template_to_file,
+            commands::workflow_templates::import_template_from_file,
+            commands::workflow_templates::list_templates,
+            commands::workflow_templates::delete_template,
+            // Workflow Coach
+            commands::workflow_coach::evaluate_coach_rules,
+            commands::workflow_coach::get_coach_recommendations,
+            commands::workflow_coach::dismiss_recommendation,
+            commands::workflow_coach::snooze_recommendation,
+            commands::workflow_coach::execute_coach_action,
+            // Daily Briefing
+            commands::daily_briefing::generate_daily_briefing,
+            commands::daily_briefing::list_briefing_history,
+            // Workflow Archaeology
+            commands::workflow_archaeology::log_journal_entry,
+            commands::workflow_archaeology::get_journal_entries,
+            commands::workflow_archaeology::annotate_journal_entry,
+            commands::workflow_archaeology::export_journal,
+            commands::workflow_archaeology::export_journal_as_intent_training_data,
+            // P2P Knowledge
+            commands::p2p_knowledge::export_optimization_profile,
+            commands::p2p_knowledge::import_optimization_profile,
+            commands::p2p_knowledge::share_profile_with_peer,
+            commands::p2p_knowledge::fetch_profiles_from_peer,
+            // Repo Index
+            commands::repo_index::index_repo,
+            commands::repo_index::query_repo_symbols,
+            commands::repo_index::get_index_status,
+            // Role Hash
+            commands::role_hash::get_role_library,
+            commands::role_hash::get_role_manifest,
+            commands::role_hash::run_role_hash,
+            commands::role_hash::update_role_manifest,
+            // Compile Loop
+            commands::compile_loop::run_compile_loop,
+            commands::compile_loop::get_compile_loop_status,
+            // Connector Layer
+            commands::connector_layer::create_connector,
+            commands::connector_layer::list_connectors,
+            commands::connector_layer::delete_connector,
+            commands::connector_layer::test_connector,
+            // Trace Writer
+            commands::contract_validator::list_agent_contracts,
+            commands::contract_validator::save_agent_contract,
+            commands::contract_validator::delete_agent_contract,
+            commands::contract_validator::validate_input,
+            commands::contract_validator::validate_output,
+            commands::contract_validator::seed_builtin_contracts,
+            commands::trace_writer::get_execution_traces,
+            commands::trace_writer::get_pipeline_traces,
+            commands::trace_writer::get_swarm_traces,
+            commands::trace_writer::get_agent_traces,
+            commands::trace_writer::replay_execution,
+            // Model Profiler (AI-1 fix — inferCap/inferCost moved to Rust)
+            commands::model_profiler::get_model_cap_profile,
+            commands::model_profiler::list_model_cap_profiles,
+            commands::model_profiler::refresh_model_profile,
+            commands::model_profiler::refresh_all_model_profiles,
+            commands::model_profiler::list_model_profiles_by_capability,
+            commands::model_profiler::recommend_model_for_task,
+            // Execution Summary
+            commands::execution_summary::get_session_execution_summary,
+            // Flight Recorder
+            commands::flight_recorder::get_flight_recorder_timeline,
+            commands::flight_recorder::record_agent_trace,
+            commands::flight_recorder::export_audit_package,
+            // Context Compressor
+            commands::context_compressor::compress_context,
+            commands::context_compressor::get_compression_stats,
+            commands::context_compressor::update_context_tiers,
+            // Context Bus
+            commands::context_bus::publish_context_bus_message,
+            commands::context_bus::query_context_bus,
+            commands::context_bus::expire_context_bus_messages,
+            commands::context_bus::get_context_bus_feed,
+            // Semantic Cache
+            commands::semantic_cache::query_semantic_cache,
+            commands::semantic_cache::store_semantic_cache,
+            commands::semantic_cache::invalidate_cache_entry,
+            commands::semantic_cache::evict_expired_cache,
+            commands::semantic_cache::get_cache_stats,
+            // Agent Contracts
+            commands::agent_contracts::get_agent_contract,
+            commands::agent_contracts::upsert_agent_contract,
+            commands::agent_contracts::validate_agent_tool_use,
+            commands::agent_contracts::record_contract_violation,
+            // Workflow Reflector
+            commands::workflow_reflector::reflect_on_session,
+            commands::workflow_reflector::get_workflow_lessons,
+            commands::workflow_reflector::annotate_workflow_lesson,
+            // Learned Execution
+            commands::learned_execution::get_learned_execution_params,
+            commands::learned_execution::run_execution_learning_cycle,
+            commands::learned_execution::list_learned_execution_params,
+            // DAG Compiler
+            commands::dag_compiler::compile_execution_dag,
+            // Knowledge Graph
+            commands::knowledge_graph::add_kg_node,
+            commands::knowledge_graph::add_kg_edge,
+            commands::knowledge_graph::get_related_kg_nodes,
+            commands::knowledge_graph::query_kg_by_type,
+            commands::knowledge_graph::list_kg_nodes,
+            commands::knowledge_graph::delete_kg_node,
+            commands::knowledge_graph::get_kg_stats,
+            // Behavior Tracker
+            commands::behavior_tracker::get_user_behavior_profile,
+            commands::behavior_tracker::update_behavior_from_session,
+            commands::behavior_tracker::set_behavior_preference,
+            commands::behavior_tracker::reset_behavior_profile,
+            // Federated Intelligence
+            commands::federated_intelligence::export_execution_metrics_for_federation,
+            commands::federated_intelligence::import_federated_metrics,
+            commands::federated_intelligence::get_federated_insights,
+            commands::federated_intelligence::list_federated_peer_nodes,
+            commands::federated_intelligence::clear_federated_metrics_from_peer,
+            // Autonomous Optimizer
+            commands::autonomous_optimizer::run_optimization_cycle,
+            commands::autonomous_optimizer::get_optimization_proposals,
+            commands::autonomous_optimizer::accept_optimization_proposal,
+            commands::autonomous_optimizer::decline_optimization_proposal,
+            commands::autonomous_optimizer::get_optimization_configs,
+            // Risk Predictor
+            commands::risk_predictor::assess_pre_execution_risk,
+            commands::risk_predictor::get_risk_history,
+            commands::risk_predictor::record_risk_outcome,
+            // Manual Agent (Interactive Manual)
+            commands::manual_agent::get_current_tab_context,
+            commands::manual_agent::chat_with_manual,
+            commands::manual_agent::emit_proactive_suggestion,
+            // Dynamic Router (Task 5)
+            commands::dynamic_router::route_request,
+            commands::dynamic_router::get_escalation_model,
+            commands::dynamic_router::get_local_fallback_model,
+            commands::dynamic_router::reroute_if_low_confidence,
+            // Predictive Prewarmer (Task 16)
+            commands::predictive_prewarmer::get_prewarm_prediction,
+            commands::predictive_prewarmer::trigger_prewarming,
+            commands::predictive_prewarmer::get_prewarming_status,
+            commands::predictive_prewarmer::set_prewarming_enabled,
+            // Adaptive Swarm Optimization (Task 17)
+            commands::swarm::cluster_swarm_branches,
+            commands::swarm::check_swarm_convergence,
+            commands::swarm::reroute_low_confidence_branch,
+            commands::swarm::record_swarm_branch_performance,
+            // Turn Into Skill (Task 7)
+            commands::session_skills::convert_session_to_skill,
+            commands::session_skills::list_session_derived_skills,
+            // Execution Mode
+            commands::execution_mode::get_execution_mode,
+            commands::execution_mode::set_execution_mode,
+            // Clean Execution Mode (Task 8)
+            commands::execution_mode::get_clean_mode_config,
+            commands::execution_mode::set_clean_mode,
+            // Sprint 1 — Tool Loop Detector (Task 6)
+            commands::loop_detector::record_tool_call,
+            commands::loop_detector::check_loop_status,
+            commands::loop_detector::reset_loop_detector,
+            // Sprint 1 — File Reservation System (Task 5)
+            commands::file_reservation::claim_file_reservation,
+            commands::file_reservation::release_file_reservation,
+            commands::file_reservation::release_all_reservations,
+            commands::file_reservation::get_file_reservations,
+            commands::file_reservation::list_active_reservations,
+            // Sprint 1 — Patch-Only Gate (Task 2)
+            commands::patch_gate::validate_sprint_plan,
+            commands::patch_gate::validate_patch_diff,
+            commands::patch_gate::record_patch_attempt,
+            commands::patch_gate::get_patch_history,
+            // Sprint 1 — Invariant Scanner (Task 4)
+            commands::invariant_scanner::scan_file_invariants,
+            commands::invariant_scanner::scan_multiple_files,
+            // Sprint 1 — Translation Layer (Task 9)
+            commands::translation_layer::register_logic_id,
+            commands::translation_layer::approve_logic_id,
+            commands::translation_layer::deprecate_logic_id,
+            commands::translation_layer::get_logic_id,
+            commands::translation_layer::list_logic_ids,
+            commands::translation_layer::add_implementation,
+            commands::translation_layer::get_implementations,
+            commands::translation_layer::add_test_case,
+            commands::translation_layer::get_test_cases,
+            commands::translation_layer::check_logic_gate,
+            commands::translation_layer::record_failure,
+            commands::translation_layer::get_failure_history,
+            commands::translation_layer::record_validation_run,
+            commands::translation_layer::get_validation_status,
+            commands::translation_layer::run_validation_protocol,
+            commands::translation_layer::seed_atomic_logic_ids,
+            // Sprint 1 — Code Sprint Button (Task 7)
+            commands::code_sprint::run_code_sprint,
+            commands::code_sprint::get_sprint_history,
+            // Provider Matrix
+            commands::provider_matrix::list_provider_matrix,
+            commands::provider_matrix::verify_provider_key,
+            commands::provider_matrix::get_setup_wizard,
+            commands::provider_matrix::refresh_health,
+            commands::provider_matrix::test_provider_connection,
+            // Catalog Refresh
+            commands::catalog_refresh::refresh_model_catalog,
+            commands::catalog_refresh::list_catalog_for_bucket,
+            commands::catalog_refresh::get_catalog_refresh_state,
+            commands::catalog_refresh::list_deprecation_impact,
+        ])
+        // On window close: synchronously kill every app-owned server process before exit.
+        // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
+        .on_window_event(|_window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let killed = commands::port_manager::kill_all_app_ports();
+                if killed > 0 {
+                    println!("[More AI] Window close: killed {killed} server process(es)");
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

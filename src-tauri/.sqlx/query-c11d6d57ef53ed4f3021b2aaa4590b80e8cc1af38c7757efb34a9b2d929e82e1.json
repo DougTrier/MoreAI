@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT em.id, em.session_id, em.model_id, em.status,\n                  COALESCE(em.latency_ms, 0) as latency_ms,\n                  COALESCE(em.token_estimate_in, 0) as tokens_in,\n                  COALESCE(em.token_estimate_out, 0) as tokens_out,\n                  COALESCE(em.start_ts, '') as ts,\n                  COALESCE(m.display_name, em.model_id) as label\n           FROM execution_metrics em\n           LEFT JOIN models m ON m.id = em.model_id\n           ORDER BY em.start_ts DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tokens_in",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tokens_out",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ts",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "label",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c11d6d57ef53ed4f3021b2aaa4590b80e8cc1af38c7757efb34a9b2d929e82e1"
+}

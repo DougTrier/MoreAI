@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO app_config (key, value) VALUES ('onboarding_completed', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "1175e4001372ade17fbd09ec75e3e11c8a9caa5cfdf99e2b4e8bf43d0f431235"
+}

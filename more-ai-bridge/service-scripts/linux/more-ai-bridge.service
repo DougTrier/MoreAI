@@ -1,0 +1,12 @@
+[Unit]
+Description=More AI P2P Bridge Server
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/more-ai-bridge run
+Restart=always
+User=more-ai
+Group=more-ai
+
+[Install]
+WantedBy=multi-user.target

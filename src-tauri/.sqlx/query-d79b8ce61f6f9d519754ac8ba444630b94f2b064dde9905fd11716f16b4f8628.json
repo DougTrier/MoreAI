@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(em.source_class, 'unknown') as task_type,\n                  COUNT(*) as cnt,\n                  CAST(AVG(em.latency_ms) AS REAL) as avg_latency,\n                  CAST(AVG(CASE WHEN em.status = 'complete' THEN 1.0 ELSE 0.0 END) AS REAL) as acceptance,\n                  GROUP_CONCAT(em.model_id) as model_ids\n           FROM execution_metrics em\n           WHERE em.latency_ms IS NOT NULL\n             AND em.start_ts > datetime('now', '-30 days')\n           GROUP BY em.source_class\n           HAVING COUNT(*) >= 5",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "cnt",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_latency",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "acceptance",
+        "ordinal": 3,
+        "type_info": "Float"
+      },
+      {
+        "name": "model_ids",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d79b8ce61f6f9d519754ac8ba444630b94f2b064dde9905fd11716f16b4f8628"
+}

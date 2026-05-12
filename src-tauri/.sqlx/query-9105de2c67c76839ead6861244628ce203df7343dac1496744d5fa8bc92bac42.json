@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE auto_optimization_config SET last_tuned_at = ? WHERE param_name = 'optimization_last_run'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9105de2c67c76839ead6861244628ce203df7343dac1496744d5fa8bc92bac42"
+}

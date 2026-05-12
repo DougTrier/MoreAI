@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE semantic_cache SET hit_count = hit_count + 1,\n               last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n               WHERE cache_type = ? AND key_hash = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b4acaff2c527f23f726c2b0949d3d0f204795f662a71204797bad713731b5c71"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT session_id, reservation_type FROM file_reservations\n         WHERE file_path = ? AND released_at IS NULL AND session_id != ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "reservation_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a220c04a7caed06c6b556ee2120479be3cbad9ca108a441a1ee4cb8d9f0c3683"
+}

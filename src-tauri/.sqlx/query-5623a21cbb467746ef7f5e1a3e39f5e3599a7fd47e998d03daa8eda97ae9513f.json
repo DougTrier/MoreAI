@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO logic_test_cases (logic_id, label, input_json, expected_output, language)\n         VALUES (?, ?, ?, ?, ?)\n         RETURNING id, logic_id, label, input_json, expected_output, language",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "logic_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "label",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "input_json",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "expected_output",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "language",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "5623a21cbb467746ef7f5e1a3e39f5e3599a7fd47e998d03daa8eda97ae9513f"
+}

@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable \n             FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "shareable",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "64609ad2ef6a1ee79675fc213d3850b3963f59a77a7d892b08944de279766dff"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT nodes_json FROM multi_app_pipelines WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "nodes_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "94a83566632b30a0b1935a4cfb8d29c5bba9553ea5a171d92ac0e6e6e5dee8ed"
+}

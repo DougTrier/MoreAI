@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n             id as \"id!\",\n             name as \"name!\",\n             description, context_length,\n             has_vision as \"has_vision!: bool\",\n             has_video  as \"has_video!: bool\",\n             pricing_prompt, pricing_completion, provider,\n             last_synced_at as \"last_synced_at!\"\n           FROM openrouter_catalog\n           WHERE lower(name) LIKE ? OR lower(id) LIKE ? OR lower(COALESCE(provider,'')) LIKE ?\n           ORDER BY provider, name\n           LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "name!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "context_length",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "has_vision!: bool",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "has_video!: bool",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "pricing_prompt",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "pricing_completion",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_synced_at!",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f7c8a57de4837c5d21ac02552218710af55327738b735c3213023f34919a7bca"
+}

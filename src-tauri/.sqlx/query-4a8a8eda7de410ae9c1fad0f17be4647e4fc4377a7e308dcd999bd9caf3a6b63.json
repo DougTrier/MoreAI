@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE execution_metrics\n                         SET end_ts = ?, latency_ms = ?, status = ?, error_code = ?, output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END\n                         WHERE session_id = ? AND model_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "4a8a8eda7de410ae9c1fad0f17be4647e4fc4377a7e308dcd999bd9caf3a6b63"
+}

@@ -1,0 +1,131 @@
+/* VideoResponsePanel.css */
+
+.vrp-panel {
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 0.25rem;
+  background: var(--bg-surface, #1a1a2e);
+  border: 1px solid var(--border, #2a2a3e);
+}
+
+/* ── Generating ── */
+
+.vrp-panel--generating {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.vrp-status {
+  font-size: 0.85rem;
+  color: var(--text-muted, #8888aa);
+}
+
+.vrp-progress-wrap {
+  position: relative;
+  height: 8px;
+  background: var(--bg-hover, #252540);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.vrp-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #7c3aed, #a855f7);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+
+.vrp-progress-pct {
+  position: absolute;
+  right: 0;
+  top: -18px;
+  font-size: 0.72rem;
+  color: var(--text-muted, #8888aa);
+}
+
+.vrp-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border, #2a2a3e);
+  border-top-color: #7c3aed;
+  border-radius: 50%;
+  animation: vrp-spin 0.8s linear infinite;
+}
+
+@keyframes vrp-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Done ── */
+
+.vrp-panel--done {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.vrp-done-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.vrp-done-label {
+  font-size: 0.8rem;
+  color: #10b981;
+}
+
+.vrp-download-btn {
+  font-size: 0.78rem;
+  color: #10b981;
+  border: 1px solid #10b981;
+  border-radius: 4px;
+  padding: 2px 8px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.vrp-download-btn:hover {
+  background: #10b98120;
+}
+
+.vrp-video {
+  width: 100%;
+  max-height: 400px;
+  border-radius: 6px;
+  background: #000;
+}
+
+.vrp-prompt-caption {
+  font-size: 0.75rem;
+  color: var(--text-muted, #8888aa);
+  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Error ── */
+
+.vrp-panel--error {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  border-color: #ef4444;
+}
+
+.vrp-error-icon {
+  color: #ef4444;
+  font-weight: bold;
+  flex-shrink: 0;
+}
+
+.vrp-error-text {
+  font-size: 0.85rem;
+  color: #fca5a5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

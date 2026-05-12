@@ -1,0 +1,189 @@
+.optimization-panel-container {
+  position: relative;
+  display: inline-block;
+}
+
+.notification-toggle {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  position: relative;
+  padding: 8px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s;
+}
+
+.notification-toggle:hover {
+  background-color: var(--color-bg-tertiary);
+}
+
+.notification-toggle .icon {
+  font-size: 1.2rem;
+  opacity: 0.7;
+}
+
+.notification-toggle.has-notifications .icon {
+  opacity: 1;
+  color: #fbbf24;
+}
+
+.notification-toggle .badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background-color: #ef4444;
+  color: white;
+  font-size: 0.6rem;
+  font-weight: bold;
+  padding: 2px 6px;
+  border-radius: 10px;
+  border: 2px solid var(--color-bg-primary);
+}
+
+.optimization-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  width: 320px;
+  background-color: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.dropdown-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-bg-secondary);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.dropdown-header h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--color-text-primary);
+}
+
+.btn-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 1.2rem;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.btn-close:hover {
+  color: var(--color-text-primary);
+}
+
+.dropdown-body {
+  padding: var(--spacing-md);
+  max-height: 400px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.empty-msg {
+  margin: 0;
+  color: var(--color-text-dim);
+  font-size: 0.9rem;
+  text-align: center;
+  padding: var(--spacing-md) 0;
+}
+
+.proposal-card {
+  background-color: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.proposal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.type-badge {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  font-weight: bold;
+  background-color: rgba(99, 179, 237, 0.2);
+  color: #63b3ed;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.pct-badge {
+  font-size: 0.8rem;
+  font-weight: bold;
+  color: #68d391;
+}
+
+.proposal-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.proposal-actions {
+  display: flex;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-xs);
+}
+
+.proposal-actions button {
+  flex: 1;
+  border: none;
+  border-radius: 4px;
+  padding: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-accept {
+  background-color: var(--color-accent);
+  color: white;
+}
+
+.btn-accept:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.btn-try {
+  background-color: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+}
+
+.btn-try:hover {
+  background-color: var(--color-bg-elevated);
+}
+
+.btn-decline {
+  background-color: transparent;
+  color: var(--color-text-dim);
+}
+
+.btn-decline:hover {
+  color: #fc8181;
+}

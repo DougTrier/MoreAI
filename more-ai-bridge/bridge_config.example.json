@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "host": "0.0.0.0",
+  "port": 8443,
+  "api_key": "sk-your-secure-bridge-key",
+  "upstream_url": "http://127.0.0.1:11434/v1/chat/completions",
+  "allowed_models": ["llama3", "mistral"],
+  "shareable": false,
+  "cost_tier": "free",
+  "limits": {
+    "requests_per_minute": 10,
+    "max_tokens_per_request": 8192,
+    "daily_tokens_cap": 100000
+  }
+}

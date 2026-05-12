@@ -1,0 +1,468 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.social-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 24px;
+  max-width: 800px;
+}
+
+/* ── Header ── */
+.social-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.social-panel-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 0 0 4px;
+}
+
+.social-panel-sub {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin: 0;
+  line-height: 1.5;
+  max-width: 480px;
+}
+
+.social-active-badge {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: var(--radius-md);
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+
+/* ── Error Banner ── */
+.social-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  border-radius: var(--radius-md);
+  color: var(--color-error);
+  font-size: 13px;
+  padding: 10px 14px;
+}
+
+.social-error button {
+  background: transparent;
+  border: none;
+  color: var(--color-error);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+/* ── Section ── */
+.social-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.social-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.social-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0;
+}
+
+/* ── Empty State ── */
+.social-empty {
+  font-size: 13px;
+  color: var(--color-text-dim);
+  padding: 20px 0;
+  text-align: center;
+}
+
+/* ── Account List ── */
+.social-account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.social-account-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--glass-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  transition: border-color 0.15s;
+}
+
+.social-account-row:hover {
+  border-color: var(--color-border-active);
+}
+
+.social-account-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.social-account-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+}
+
+.social-account-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.social-account-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.social-account-handle {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.social-account-meta {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.social-sync-result {
+  font-size: 11px;
+  color: var(--color-success, #4ade80);
+  margin-top: 2px;
+}
+
+.social-sync-result--error {
+  color: var(--color-error);
+}
+
+.social-account-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ── Buttons ── */
+.social-btn {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--glass-bg);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.social-btn:hover:not(:disabled) {
+  background: var(--glass-bg-hover);
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+.social-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.social-btn--add {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.social-btn--add:hover {
+  background: rgba(99, 102, 241, 0.1);
+  color: var(--color-accent-hover);
+}
+
+.social-btn--primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.social-btn--primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+.social-btn--sync {
+  min-width: 64px;
+  text-align: center;
+}
+
+.social-btn--remove {
+  color: var(--color-error);
+  border-color: transparent;
+  background: transparent;
+}
+
+.social-btn--remove:hover {
+  background: rgba(248, 113, 113, 0.08);
+  border-color: rgba(248, 113, 113, 0.25);
+  color: var(--color-error);
+}
+
+.social-btn--sm {
+  font-size: 11px;
+  padding: 3px 9px;
+}
+
+.social-btn--danger {
+  color: var(--color-error);
+  border-color: transparent;
+}
+
+.social-btn--danger:hover {
+  background: rgba(248, 113, 113, 0.08);
+  border-color: rgba(248, 113, 113, 0.25);
+  color: var(--color-error);
+}
+
+/* ── Manual Paste Modal ── */
+.social-paste-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.7);
+  backdrop-filter: blur(4px);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.social-paste-modal {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.social-paste-modal h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.social-paste-modal p {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.social-paste-textarea {
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 10px 12px;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s;
+  line-height: 1.6;
+}
+
+.social-paste-textarea:focus {
+  border-color: var(--color-accent);
+}
+
+.social-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ── Style Profile Builder ── */
+.social-build-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.social-profile-name-input {
+  flex: 1;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 7px 12px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.social-profile-name-input:focus {
+  border-color: var(--color-accent);
+}
+
+.social-build-hint {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ── Profile List ── */
+.social-profile-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.social-profile-row {
+  background: var(--glass-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s;
+}
+
+.social-profile-row--active {
+  border-color: rgba(99, 102, 241, 0.4);
+  background: rgba(99, 102, 241, 0.05);
+}
+
+.social-profile-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.social-profile-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.social-profile-active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.social-profile-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.social-profile-version {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: rgba(99, 102, 241, 0.1);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
+.social-profile-date {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+}
+
+.social-profile-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.social-profile-json {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.social-profile-notes {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  margin: 0;
+  line-height: 1.5;
+  font-style: italic;
+}
+
+/* ── Read-only Notice ── */
+.social-readonly-notice {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  text-align: center;
+  padding: 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+}
+

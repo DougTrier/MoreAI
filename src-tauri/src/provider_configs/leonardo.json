@@ -1,0 +1,68 @@
+{
+  "id": "leonardo",
+  "display_name": "Leonardo.AI",
+  "homepage": "https://leonardo.ai",
+  "docs_url": "https://docs.leonardo.ai/reference",
+  "signup_url": "https://app.leonardo.ai/api-access",
+  "key_format": "Bearer token",
+  "auth_header": "Authorization",
+  "auth_scheme": "Bearer",
+  "endpoint_base": "https://cloud.leonardo.ai/api/rest/v1",
+  "auth_probe_path": "/me",
+  "free_tier": "150 daily tokens (about 30 free generations per day)",
+  "billing_url": "https://app.leonardo.ai/settings/api",
+  "pricing_summary": "From $10/mo for 8500 API tokens; per-image cost roughly $0.005–0.02",
+  "capabilities": ["image-gen", "image-edit", "sprite-gen", "texture-gen"],
+  "wizard_steps": [
+    {
+      "title": "Create a Leonardo account",
+      "body": "Sign up at https://leonardo.ai. The API is on the API Access plan — Production tier or above."
+    },
+    {
+      "title": "Generate an API key",
+      "body": "Go to App Settings → API Access → Create New Key. Copy the bearer token (starts with a long random string)."
+    },
+    {
+      "title": "Paste the key",
+      "body": "Paste the token below. We will probe GET /me to verify access — your daily token allowance is NOT consumed."
+    }
+  ],
+  "models": [
+    {
+      "id": "phoenix",
+      "display_name": "Leonardo Phoenix",
+      "capabilities": ["image-gen", "sprite-gen", "texture-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.012", "output": null, "unit": "image" },
+      "quality_strengths": "Strongest prompt adherence in the Leonardo family",
+      "speed_tier": "balanced"
+    },
+    {
+      "id": "lucid-realism",
+      "display_name": "Lucid Realism",
+      "capabilities": ["image-gen", "texture-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.014", "output": null, "unit": "image" },
+      "quality_strengths": "Photorealistic textures and lighting",
+      "speed_tier": "quality"
+    },
+    {
+      "id": "albedobase-xl",
+      "display_name": "AlbedoBase XL",
+      "capabilities": ["image-gen", "sprite-gen", "texture-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.008", "output": null, "unit": "image" },
+      "quality_strengths": "General-purpose SDXL workhorse, fast and cheap",
+      "speed_tier": "fast"
+    },
+    {
+      "id": "kino-xl",
+      "display_name": "Kino XL",
+      "capabilities": ["image-gen"],
+      "context_window": null,
+      "pricing": { "input": "0.010", "output": null, "unit": "image" },
+      "quality_strengths": "Cinematic stills and key art",
+      "speed_tier": "balanced"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT em.model_id,\n                  CAST(AVG(COALESCE(em.retry_count, 0)) AS REAL) as avg_retries,\n                  COUNT(*) as n\n           FROM execution_metrics em\n           WHERE em.start_ts > datetime('now', '-14 days')\n           GROUP BY em.model_id\n           HAVING COUNT(*) >= 5 AND AVG(COALESCE(em.retry_count, 0)) > 1.5\n           LIMIT 5",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "avg_retries",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "n",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a60572b825036fd37073eebf59720d33849ef10fe848cb8fa484235163034070"
+}

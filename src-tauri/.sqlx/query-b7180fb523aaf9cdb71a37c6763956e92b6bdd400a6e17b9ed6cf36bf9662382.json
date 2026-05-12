@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source_class FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_class",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b7180fb523aaf9cdb71a37c6763956e92b6bdd400a6e17b9ed6cf36bf9662382"
+}

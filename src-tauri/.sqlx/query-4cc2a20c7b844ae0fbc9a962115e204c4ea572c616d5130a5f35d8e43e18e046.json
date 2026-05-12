@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, type, title, description, estimated_savings_label, action_command_json, dismissed, snoozed_until, created_at FROM coach_recommendations WHERE dismissed = 0 ORDER BY created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "title",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "estimated_savings_label",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "action_command_json",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "dismissed",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "snoozed_until",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "4cc2a20c7b844ae0fbc9a962115e204c4ea572c616d5130a5f35d8e43e18e046"
+}

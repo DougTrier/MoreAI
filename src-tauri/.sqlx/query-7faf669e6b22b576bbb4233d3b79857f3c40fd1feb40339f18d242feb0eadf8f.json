@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tool_call_hashes (session_id, call_hash, tool_name, args_json) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7faf669e6b22b576bbb4233d3b79857f3c40fd1feb40339f18d242feb0eadf8f"
+}

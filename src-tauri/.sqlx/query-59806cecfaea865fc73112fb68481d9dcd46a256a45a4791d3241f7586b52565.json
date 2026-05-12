@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, sequence_hash, step_count, occurrence_count, last_seen_at, suggested_pipeline_json FROM session_patterns ORDER BY last_seen_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "sequence_hash",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "step_count",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "occurrence_count",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "suggested_pipeline_json",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "59806cecfaea865fc73112fb68481d9dcd46a256a45a4791d3241f7586b52565"
+}

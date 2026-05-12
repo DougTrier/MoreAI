@@ -1,0 +1,293 @@
+/* ExecutionIntelligenceWorkspace.css — Phase 24 */
+
+.exec-intel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #0f1117;
+  color: #e2e8f0;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+}
+
+/* ── Header ── */
+.exec-intel__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+.exec-intel__header h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  margin: 0;
+}
+.exec-intel__icon {
+  width: 28px;
+  height: 28px;
+  color: #a78bfa;
+}
+
+/* ── Tabs ── */
+.exec-intel__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 20px 0;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+.exec-intel__tab {
+  padding: 6px 16px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s, border-color 0.15s;
+}
+.exec-intel__tab:hover { color: #e2e8f0; }
+.exec-intel__tab--active {
+  color: #a78bfa;
+  border-bottom-color: #a78bfa;
+}
+
+/* ── Body ── */
+.exec-intel__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+/* ── Panels ── */
+.exec-panel {
+  background: #161b27;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+.exec-panel h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #a78bfa;
+  margin: 0 0 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* ── Form ── */
+.exec-form-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.exec-input {
+  flex: 1;
+  min-width: 160px;
+  background: #0f1117;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #e2e8f0;
+  padding: 7px 10px;
+  font-size: 0.83rem;
+}
+.exec-input:focus {
+  outline: none;
+  border-color: #a78bfa;
+}
+.exec-btn {
+  padding: 7px 18px;
+  border: none;
+  border-radius: 6px;
+  background: #7c3aed;
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+.exec-btn:hover { background: #6d28d9; }
+.exec-btn:disabled { background: #374151; color: #6b7280; cursor: default; }
+.exec-btn--sm {
+  padding: 4px 12px;
+  font-size: 0.78rem;
+}
+.exec-btn--outline {
+  background: transparent;
+  border: 1px solid #7c3aed;
+  color: #a78bfa;
+}
+.exec-btn--outline:hover { background: #1e1b3a; }
+
+/* ── Table ── */
+.exec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.exec-table th {
+  text-align: left;
+  color: #64748b;
+  font-weight: 500;
+  padding: 6px 8px;
+  border-bottom: 1px solid #1e293b;
+}
+.exec-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #1a2133;
+  color: #cbd5e1;
+  vertical-align: top;
+}
+.exec-table tr:last-child td { border-bottom: none; }
+
+/* ── Diff cells ── */
+.diff-changed td:first-child { color: #f59e0b; }
+.diff-changed .diff-val { color: #f59e0b; }
+.diff-same .diff-val { color: #64748b; }
+.diff-only-a { color: #f87171; }
+.diff-only-b { color: #4ade80; }
+.diff-both { color: #94a3b8; }
+
+/* ── Badges ── */
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.badge--green  { background: #14532d; color: #4ade80; }
+.badge--red    { background: #450a0a; color: #f87171; }
+.badge--yellow { background: #422006; color: #fbbf24; }
+.badge--purple { background: #2e1065; color: #c4b5fd; }
+.badge--gray   { background: #1e293b; color: #94a3b8; }
+
+/* ── Confidence score gauge ── */
+.conf-gauge-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.conf-gauge {
+  flex: 1;
+  height: 10px;
+  background: #1e293b;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.conf-gauge__fill {
+  height: 100%;
+  border-radius: 10px;
+  transition: width 0.5s ease;
+}
+.conf-score-num {
+  font-size: 1.6rem;
+  font-weight: 700;
+  width: 56px;
+  text-align: right;
+}
+.conf-hash {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.7rem;
+  color: #475569;
+  word-break: break-all;
+  margin-top: 8px;
+}
+
+/* ── Provenance tree ── */
+.prov-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+.prov-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #0f1117;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+}
+.prov-node__indent {
+  flex-shrink: 0;
+  width: 24px;
+  height: 2px;
+  background: #334155;
+  margin-top: 9px;
+  border-radius: 2px;
+}
+.prov-node__type {
+  font-size: 0.68rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1e2a3a;
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+.prov-node__label { color: #e2e8f0; flex: 1; }
+.prov-node__model { color: #94a3b8; font-size: 0.75rem; }
+.prov-node__hash  { color: #475569; font-family: monospace; font-size: 0.7rem; }
+
+/* ── Simulation result ── */
+.sim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.sim-card {
+  background: #0f1117;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 12px;
+}
+.sim-card__label { font-size: 0.72rem; color: #64748b; margin-bottom: 4px; }
+.sim-card__value { font-size: 1.15rem; font-weight: 600; color: #e2e8f0; }
+.sim-violations { list-style: none; padding: 0; margin: 0; }
+.sim-violations li {
+  padding: 6px 10px;
+  background: #450a0a22;
+  border-left: 3px solid #f87171;
+  border-radius: 4px;
+  color: #f87171;
+  font-size: 0.8rem;
+  margin-bottom: 6px;
+}
+
+/* ── Empty state ── */
+.exec-empty {
+  text-align: center;
+  color: #475569;
+  padding: 40px 20px;
+  font-size: 0.85rem;
+}
+
+/* ── Run list ── */
+.run-list { display: flex; flex-direction: column; gap: 6px; }
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #0f1117;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+  font-size: 0.8rem;
+}
+.run-row:hover { border-color: #a78bfa55; }
+.run-row--selected { border-color: #a78bfa; }
+.run-row__id { font-family: monospace; color: #64748b; font-size: 0.72rem; flex-shrink: 0; }
+.run-row__skill { flex: 1; color: #e2e8f0; }
+.run-row__date { color: #475569; font-size: 0.72rem; }

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CAST(AVG(token_estimate_in + token_estimate_out) AS REAL)\n           FROM execution_metrics\n           WHERE start_ts > datetime('now', '-7 days')\n             AND (token_estimate_in + token_estimate_out) > 0",
+  "describe": {
+    "columns": [
+      {
+        "name": "CAST(AVG(token_estimate_in + token_estimate_out) AS REAL)",
+        "ordinal": 0,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8650e2011fd4b6925f6c01b7c8d9140a0949d7532c4f466d59fd90e434e97589"
+}

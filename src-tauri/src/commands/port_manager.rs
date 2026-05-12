@@ -1,0 +1,226 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! port_manager.rs — Service port health monitoring and cleanup
+//! =============================================================
+//! Scans known app-owned ports, reports occupying PIDs, and allows
+//! one-shot force-kill of zombie processes without touching the app itself.
+//!
+//! DESIGN: zero visible CMD windows
+//! ---------------------------------
+//! Port-in-use detection uses `TcpListener::bind` — no subprocess, no CMD flash.
+//! PID lookup runs ONE hidden `netstat -ano` (CREATE_NO_WINDOW) only when at least
+//! one port is occupied and only when the PID is actually needed.
+//! `taskkill` also runs hidden via CREATE_NO_WINDOW.
+
+use std::collections::HashMap;
+use serde::Serialize;
+use tauri::Emitter;
+
+/// Ports the application manages. Label is shown in the Services panel.
+/// Port 1420 (Vite dev server) is intentionally excluded — it is the app itself
+/// in dev mode and would always trigger a false positive zombie alert.
+const APP_PORTS: &[(u16, &str, &str)] = &[
+    (7861,  "Music Engine",     "MusicGen server — auto-started when you create a song"),
+    (7862,  "Video Engine",     "CogVideoX/Wan/LTX server — auto-started when you generate a video"),
+    (7864,  "Voice Server",     "Coqui XTTS Voice Cloning server"),
+    (7865,  "Voice Changer",    "Low-latency real-time voice changer pipeline"),
+    (7866,  "Sound FX Engine",  "AI Sound Effect Generator server"),
+    (7867,  "3D Studio",        "Local 3D mesh generation server (TRELLIS/Hunyuan3D)"),
+    (7868,  "Translation",      "Argostranslate offline translation server — auto-started on first use"),
+    (7869,  "Game Asset Studio","Stable Diffusion game asset server — auto-started on first use"),
+    (7870,  "Avatar Studio",   "AI talking avatar + motion capture server (SadTalker / MediaPipe)"),
+    (7871,  "Bridge Agent",    "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute"),
+    (7872,  "Doc Extractor",   "Document-to-Excel extraction server — auto-started when running an extraction job"),
+    (7873,  "DMARC Server",    "Email Reputation server — local DMARC analysis"),
+    (11434, "Ollama AI",        "Local AI server — managed via the Start/Stop button in the header"),
+];
+
+#[derive(Serialize, Clone)]
+pub struct PortStatus {
+    pub port:    u16,
+    pub label:   String,
+    pub desc:    String,
+    pub in_use:  bool,
+    pub pid:     Option<u32>,
+}
+
+// ── Fast in-use check (no subprocess) ────────────────────────────────────────
+
+/// Returns true if something is already listening on `port`.
+/// Uses TcpListener::bind — instant, zero subprocess, no CMD window.
+fn port_in_use(port: u16) -> bool {
+    use std::net::{TcpListener, SocketAddr, IpAddr, Ipv4Addr};
+    TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)).is_err()
+}
+
+// ── PID lookup — ONE hidden subprocess, only when needed ─────────────────────
+
+/// Runs one hidden `netstat -ano` / `lsof` and returns a map of port → PID
+/// for all APP_PORTS that are currently in use. Called at most once per
+/// `check_all_ports` invocation, and only when at least one port is occupied.
+fn get_occupied_pids() -> HashMap<u16, u32> {
+    let mut map = HashMap::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let Ok(out) = std::process::Command::new("netstat")
+            .args(["-ano"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return map;
+        };
+
+        let watched: std::collections::HashSet<u16> =
+            APP_PORTS.iter().map(|(p, _, _)| *p).collect();
+        let text = String::from_utf8_lossy(&out.stdout);
+
+        for line in text.lines() {
+            if !line.to_uppercase().contains("LISTENING") {
+                continue;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 5 {
+                continue;
+            }
+            // Format: "  TCP  0.0.0.0:7867  0.0.0.0:0  LISTENING  43488"
+            let Some(port_str) = parts[1].rsplit(':').next() else { continue };
+            let Ok(port) = port_str.parse::<u16>() else { continue };
+            if !watched.contains(&port) {
+                continue;
+            }
+            let Some(&pid_str) = parts.last() else { continue };
+            if let Ok(pid) = pid_str.parse::<u32>() {
+                if pid != 0 {
+                    map.insert(port, pid);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // On Unix there are no visible CMD windows, so per-port lsof is fine.
+        // Only query ports that are actually in use.
+        for (port, _, _) in APP_PORTS {
+            if !port_in_use(*port) {
+                continue;
+            }
+            let Ok(out) = std::process::Command::new("lsof")
+                .args(["-ti", &format!(":{port}")])
+                .output()
+            else {
+                continue;
+            };
+            if let Ok(pid) = String::from_utf8_lossy(&out.stdout).trim().parse::<u32>() {
+                map.insert(*port, pid);
+            }
+        }
+    }
+
+    map
+}
+
+// ── Process kill (hidden) ─────────────────────────────────────────────────────
+
+fn kill_pid(pid: u32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+// ── Bulk kill (startup cleanup + window-close teardown) ───────────────────────
+
+/// Kill every app-owned server process currently holding a port.
+/// Called at startup (to evict stale processes from a crashed previous run)
+/// and at window close (to ensure nothing is left running after exit).
+/// Returns the count of PIDs successfully killed.
+pub fn kill_all_app_ports() -> usize {
+    let pids = get_occupied_pids();
+    let mut killed = 0;
+    for (port, pid) in &pids {
+        if kill_pid(*pid) {
+            println!("[More AI] Killed PID {pid} on port {port}");
+            killed += 1;
+        } else {
+            eprintln!("[More AI] Failed to kill PID {pid} on port {port}");
+        }
+    }
+    killed
+}
+
+// ── Tauri commands ────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn kill_all_servers(app: tauri::AppHandle) -> usize {
+    let n = kill_all_app_ports();
+    let _ = app.emit("services:log", serde_json::json!({
+        "msg": format!("Killed {n} server process(es) — all app ports cleared.")
+    }));
+    n
+}
+
+#[tauri::command]
+pub fn check_all_ports() -> Vec<PortStatus> {
+    // Step 1: instant bind-check for every port — zero subprocesses
+    let in_use_flags: Vec<bool> = APP_PORTS.iter().map(|(p, _, _)| port_in_use(*p)).collect();
+
+    // Step 2: if any port is occupied, run ONE hidden netstat to resolve PIDs
+    let pids: HashMap<u16, u32> = if in_use_flags.iter().any(|&b| b) {
+        get_occupied_pids()
+    } else {
+        HashMap::new()
+    };
+
+    APP_PORTS
+        .iter()
+        .zip(in_use_flags.iter())
+        .map(|((port, label, desc), &in_use)| PortStatus {
+            port:   *port,
+            label:  label.to_string(),
+            desc:   desc.to_string(),
+            in_use,
+            pid:    pids.get(port).copied(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn kill_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
+    // Run a fresh hidden netstat just for this one port
+    let pid = get_occupied_pids()
+        .remove(&port)
+        .ok_or_else(|| format!("Nothing is running on port {port}"))?;
+
+    let _ = app.emit("services:log", serde_json::json!({
+        "msg": format!("Killing PID {pid} on port {port}…")
+    }));
+
+    if kill_pid(pid) {
+        let _ = app.emit("services:log", serde_json::json!({
+            "msg": format!("Port {port} cleared successfully.")
+        }));
+        Ok(())
+    } else {
+        Err(format!("Failed to kill PID {pid} — try running the app as administrator"))
+    }
+}

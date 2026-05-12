@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT models_json FROM user_model_profiles WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "models_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c18a4456267960e3e233ee247260095f88ca13d919283cca35aab056b88a6a20"
+}

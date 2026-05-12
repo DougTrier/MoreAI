@@ -1,0 +1,750 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+
+/**
+ * App.tsx — More AI by Trier OS — Root Application Component
+ * ===========================================================
+ * Renders the top-level app shell: header with logo, About button,
+ * and Top-Level Tabs (Chat | IDE | AI | Settings).
+ *
+ * -- COMPONENTS --
+ *   ChatWorkspace — streaming prompt execution
+ *   ModelRegistry — centralized model administration (AI tab)
+ *   AboutModal    — creator info and donation links
+ */
+
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import logo from './assets/logo.png';
+import ModelRegistry from './components/ModelRegistry';
+import ModelPerformancePanel from './components/ModelPerformancePanel';
+import ChatWorkspace from './components/ChatWorkspace';
+import IdeWorkspace from './components/IdeWorkspace';
+import SettingsWorkspace from './components/SettingsWorkspace';
+import MetricsWorkspace from './components/MetricsWorkspace';
+import MusicWorkspace from './components/MusicWorkspace';
+import VoiceWorkspace from './components/VoiceWorkspace';
+import AboutModal from './components/AboutModal';
+import ManualWorkspace from './components/ManualWorkspace';
+import BrainPanel from './components/BrainPanel';
+import OpenRouterWorkspace from './components/OpenRouterWorkspace';
+import SkillBuilderWorkspace from './components/SkillBuilderWorkspace';
+import GrowthWorkspace from './components/GrowthWorkspace';
+import KnowledgeWorkspace from './components/KnowledgeWorkspace';
+import TranslationWorkspace from './components/TranslationWorkspace';
+import BridgeWorkspace from './components/BridgeWorkspace';
+import McpWorkspace from './components/McpWorkspace';
+import OrchestraModeWorkspace from './components/OrchestraModeWorkspace';
+import SwarmModeWorkspace from './components/SwarmModeWorkspace';
+import ExecutionIntelligenceWorkspace from './components/ExecutionIntelligenceWorkspace';
+import SchedulerWorkspace from './components/SchedulerWorkspace';
+import UnifiedAgentBar from './components/UnifiedAgentBar';
+import UnifiedAgentWorkspace from './components/UnifiedAgentWorkspace';
+import ExternalAppsWorkspace from './components/ExternalAppsWorkspace';
+import MultiAppPipelineWorkspace from './components/MultiAppPipelineWorkspace';
+import { FolderWatcherWorkspace } from './components/FolderWatcherWorkspace';
+import OnboardingWorkspace from './components/OnboardingWorkspace';
+import OptimizationNotificationPanel from './components/OptimizationNotificationPanel';
+import { getRoleById, type RoleId } from './lib/roles';
+import { BrainProvider, useBrainAction } from './lib/brainContext';
+import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, SHOW_OLLAMA_TOGGLE, type UIContextId } from './lib/uiContext';
+import AdversaryWorkspace from './components/AdversaryWorkspace';
+import PlaybooksWorkspace from './components/PlaybooksWorkspace';
+import DocExtractorWorkspace from './components/DocExtractorWorkspace';
+import EmailReputationWorkspace from './components/EmailReputationWorkspace';
+import NegotiationOverlay from './components/NegotiationPanel';
+import TokenNegotiationModal from './components/TokenNegotiationModal';
+import { useGuidedMode } from './lib/guidedMode';
+import GoalEntryScreen from './components/GoalEntryScreen';
+import WorkflowPrefsPanel from './components/WorkflowPrefsPanel';
+import DailyBriefingWorkspace from './components/DailyBriefingWorkspace';
+import LiveTokenMeters from './components/LiveTokenMeters';
+import ThinkingTimeline from './components/ThinkingTimeline';
+import ProfileBrowser from './components/ProfileBrowser';
+import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
+import { useTranslation } from './i18n';
+import WorkflowCoachPanel from './components/WorkflowCoachPanel';
+import './App.css';
+
+type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks';
+type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
+type CategoryId = 'create' | 'build' | 'grow' | 'platform';
+
+interface NavTab { id: TabId; label: string; sub: string; title: string; }
+interface NavCategory { id: CategoryId; label: string; tabs: NavTab[]; }
+
+// NAV_CATS is built inside AppInner so it reacts to language changes via t()
+
+function getCatForTab(tab: TabId, navCats: NavCategory[]): CategoryId | null {
+  for (const cat of navCats) {
+    if (cat.tabs.some(tc => tc.id === tab)) return cat.id;
+  }
+  return null;
+}
+
+const PORT_LABELS: Record<number, string> = {
+  7861:  'Music Engine',
+  11434: 'Ollama AI',
+};
+const portLabel = (port: number) => PORT_LABELS[port] ?? `Port ${port}`;
+
+function AppInner() {
+  const { uiContext, setUIContext } = useUIContext();
+  const { t, lang, setLang, LANGUAGES } = useTranslation();
+  const cycleLang = () => {
+    const idx = LANGUAGES.findIndex(l => l.code === lang);
+    const next = LANGUAGES[(idx + 1) % LANGUAGES.length];
+    setLang(next.code);
+  };
+
+  const NAV_CATS: NavCategory[] = useMemo(() => [
+    {
+      id: 'create', label: t('app.cat.create', 'Create'),
+      tabs: [
+        { id: 'music',       label: t('app.tab.music', 'Music'),             sub: t('app.tab.musicSub', 'Music Studio'),       title: 'Generate AI music and audio using local or cloud models'               },
+        { id: 'voice',       label: t('app.tab.voice', 'Voice'),             sub: t('app.tab.voiceSub', 'Voice Studio'),       title: 'Clone voices, generate speech, and manage voice profiles'               },
+{ id: 'docextractor',  label: t('app.tab.docextractor', 'Doc Extractor'),  sub: t('app.tab.docextractorSub', 'Folder → Excel'),   title: 'Extract structured data from documents into Excel spreadsheets'          },
+      ],
+    },
+    {
+      id: 'build', label: t('app.cat.build', 'Build'),
+      tabs: [
+{ id: 'ide',        label: t('app.tab.ide', 'Write Code'),       sub: t('app.tab.ideSub', 'AI IDE'),                    title: 'AI-assisted code editor with file explorer, terminal, and multi-model coding assistant' },
+        { id: 'skills',     label: t('app.tab.skills', 'Build a Skill'), sub: t('app.tab.skillsSub', 'Skill Builder'),          title: 'Build, validate, compile, and run reusable AI Skill programs'             },
+{ id: 'orchestra',  label: t('app.tab.orchestra', 'Orchestra'),  sub: t('app.tab.orchestraSub', 'Sequential Roles'),   title: 'Four specialised agents — Researcher, Writer, Critic, Publisher — run sequentially, each building on the last' },
+        { id: 'swarm',      label: t('app.tab.swarm', 'Swarm Mode'),     sub: t('app.tab.swarmSub', '20+ Parallel'),           title: 'Decompose a goal into 2–20+ parallel agent branches; Conductor merges; Verifier scores' },
+        { id: 'execution',  label: t('app.tab.execution', 'Run Intel'),  sub: t('app.tab.executionSub', 'Diff · Sim · Prove'), title: 'Diff runs, simulate before dispatch, trace provenance, and compute deterministic confidence scores' },
+        { id: 'scheduler',  label: t('app.tab.scheduler', 'Scheduler'),  sub: t('app.tab.schedulerSub', 'Calendar & Cron'),   title: 'Schedule workflows on a recurring cron expression; model-update policy, approval gates, circuit breaker' },
+        { id: 'agent',      label: t('app.tab.agent', 'Unified Agent'),  sub: t('app.tab.agentSub', 'Tell it what you want'), title: 'Orchestrate all internal workers from a single natural-language command' },
+        { id: 'multiapp',   label: t('app.tab.multiapp', 'Multi-App'),   sub: t('app.tab.multiappSub', 'Pipeline Engine'),    title: 'Chain internal workers and external apps into governed, SHA-256-hashed workflows (Phase 31)' },
+        { id: 'adversary',  label: t('app.tab.adversary', 'Red Team'),   sub: t('app.tab.adversarySub', 'Security Swarm'),    title: 'Adversarial Security Swarm — deterministic injection/CVE/credential scan before any output executes (Phase 34)' },
+        { id: 'folderwatchers', label: 'Folder Watchers', sub: 'Automated Drops', title: 'Automated pipelines from local file system drops' },
+        { id: 'playbooks',     label: t('app.tab.playbooks', 'Playbooks'),       sub: t('app.tab.playbooksSub', 'YAML Smart Contracts'), title: 'Self-optimizing YAML playbooks — compile, analyze, and auto-parallelize execution plans (Phase 6)' },
+      ],
+    },
+    {
+      id: 'grow', label: t('app.cat.grow', 'Grow'),
+      tabs: [
+        { id: 'p2p',         label: 'P2P Discover',  sub: 'Learn from Peers',    title: 'Discover and import pipeline optimizations from peers on your LAN' },
+        { id: 'journal',     label: 'Journal',       sub: 'Archaeology',         title: 'Decision Journal & Thinking Timeline' },
+        { id: 'briefing',    label: 'Briefing',      sub: 'Morning Digest',      title: 'Proactive Daily Briefing of system changes and workflow recommendations' },
+        { id: 'knowledge',   label: t('app.tab.knowledge', 'Knowledge Base'), sub: t('app.tab.knowledgeSub', 'RAG · Search'),      title: 'Index documents, chat with your files, semantic search, research reports' },
+        { id: 'translation', label: t('app.tab.translation', 'Translate'),    sub: t('app.tab.translationSub', 'AI Translation'),  title: 'Offline AI translation, 100+ language pairs, document translation'       },
+        { id: 'growth',      label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),        title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
+        { id: 'emailrep',    label: t('app.tab.emailrep', 'Email Reputation'), sub: t('app.tab.emailrepSub', 'DMARC Monitor'), title: 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis. Free and built in.' },
+      ],
+    },
+    {
+      id: 'platform', label: t('app.cat.platform', 'Platform'),
+      tabs: [
+        { id: 'apps',       label: t('app.tab.apps', 'Ext. Apps'),         sub: t('app.tab.appsSub', 'App Registry'),        title: 'Authorize external desktop apps as governed workers (Phase 30)'         },
+        { id: 'ai',         label: t('app.tab.ai', 'Connect AI'),          sub: t('app.tab.aiSub', 'Model Registry'),        title: 'Configure cloud and API model connections'                               },
+        { id: 'bridge',     label: t('app.tab.bridge', 'Bridge Agent'),    sub: t('app.tab.bridgeSub', 'Distributed'),       title: 'Run a local relay node or connect to remote bridge nodes across your LAN' },
+        { id: 'mcp',        label: t('app.tab.mcp', 'MCP Servers'),        sub: t('app.tab.mcpSub', 'Tool Integrations'),    title: 'Connect agents to external MCP tools: databases, APIs, GitHub, Slack, web search' },
+        { id: 'openrouter', label: t('app.tab.openrouter', 'Browse Models'), sub: t('app.tab.openrouterSub', 'OpenRouter'), title: 'Browse 200+ AI models, add to Chat, manage your OpenRouter API key'     },
+        { id: 'metrics',    label: t('app.tab.metrics', 'Usage & Cost'),   sub: t('app.tab.metricsSub', 'Metrics'),          title: 'View token usage, latency, cost estimates, and model performance'        },
+        { id: 'settings',   label: t('app.tab.settings', 'Settings'),      sub: '',                                          title: 'Manage API keys, local models, services, and application preferences'    },
+        { id: 'manual',     label: t('app.tab.manual', 'Manual'),          sub: '',                                          title: 'User manual and documentation'                                           },
+      ],
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [t]);
+  const { guidedMode, setGuidedMode } = useGuidedMode();
+  const [activeRole, setActiveRole] = useState<RoleId>(() => {
+    try { return (localStorage.getItem('more_ai_role') as RoleId) ?? 'everything'; } catch { return 'everything'; }
+  });
+
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(true);
+
+  const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
+  const [coachBadgeCount, setCoachBadgeCount] = useState(0);
+  const [coachOpen, setCoachOpen] = useState(false);
+
+  const [goalScreenOpen, setGoalScreenOpen] = useState<boolean>(() => {
+    try {
+      const hasRole = localStorage.getItem('more_ai_role') !== null;
+      const dismissed = localStorage.getItem('more_ai_goal_screen_dismissed') === 'true';
+      return !hasRole && !dismissed;
+    } catch { return true; }
+  });
+  // Default landing tab is briefing
+  const [activeTab, setActiveTab] = useState<TabId>('chat');
+  // Tracks which tabs have ever been visited so we can lazy-mount heavy servers.
+  // Tabs in this set are rendered (but may be hidden); tabs not in it are never mounted.
+  const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['chat']));
+  const [_activeTabContext, _setActiveTabContext] = useState<TabId | null>(null);
+  const [aiSubTab, setAiSubTab] = useState<'registry' | 'performance'>('registry');
+  const [expandedCat, setExpandedCat] = useState<CategoryId | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('governance');
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [brainOpen, setBrainOpen] = useState(false);
+  const [workflowPrefsOpen, setWorkflowPrefsOpen] = useState(false);
+
+  // ── Global Workflow Preferences (lifted from ChatWorkspace) ──
+  const [routingMode,   setRoutingMode]   = useState<RoutingMode>('auto');
+  const [taskIntent,    setTaskIntent]    = useState<TaskIntent>(null);
+  const [taskPriority,  setTaskPriority]  = useState<TaskPriority>('balanced');
+  const [activeModules, setActiveModules] = useState<Set<string>>(new Set());
+
+  const handleModuleToggle = (id: string) => {
+    setActiveModules(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  // Role-based tab filtering
+  const roleObj = getRoleById(activeRole);
+  const allowedTabSet = roleObj.tabs.length > 0 ? new Set(roleObj.tabs) : null;
+  const filteredNAV_CATS = NAV_CATS.map(cat => ({
+    ...cat,
+    tabs: allowedTabSet ? cat.tabs.filter(t => allowedTabSet.has(t.id)) : cat.tabs,
+  })).filter(cat => cat.tabs.length > 0);
+
+  useEffect(() => {
+    if (!allowedTabSet) return;
+    if (!allowedTabSet.has(activeTab)) setActiveTab(roleObj.defaultTab as TabId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRole]);
+
+  // Brain navigation actions
+  useBrainAction(action => {
+    if (action.type === 'navigate') setActiveTab(action.tab as TabId);
+  });
+
+  // Global navigate:tab event (used by TurnIntoSkillButton and ExecutionSummaryPanel)
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const tab = (e as CustomEvent<string>).detail as TabId;
+      if (tab) setActiveTab(tab);
+    };
+    window.addEventListener('navigate:tab', handler);
+    return () => window.removeEventListener('navigate:tab', handler);
+  }, []);
+  const [ollamaRunning, setOllamaRunning] = useState<boolean>(false);
+  const [ollamaToggling, setOllamaToggling] = useState(false);
+  const [zombieAlert, setZombieAlert] = useState<number[]>([]);
+
+  const previousTabRef = useRef<TabId>(activeTab);
+
+  useEffect(() => {
+    if (activeTab !== 'manual') {
+      previousTabRef.current = activeTab;
+    }
+    setUIContext(activeTab as UIContextId);
+    setMountedTabs(prev => prev.has(activeTab) ? prev : new Set([...prev, activeTab]));
+  }, [activeTab, setUIContext]);
+
+  const goToSettings = (section: SettingsSection = 'governance') => {
+    setSettingsSection(section);
+    setActiveTab('settings');
+  };
+
+  const showWorkflowPrefs = SHOW_WORKFLOW_PREFS.includes(uiContext);
+  const showOllamaToggle  = SHOW_OLLAMA_TOGGLE.includes(uiContext);
+
+  // Poll Ollama status and listen for status change events
+  useEffect(() => {
+    const poll = () =>
+      invoke<boolean>('check_ollama_status').then(setOllamaRunning).catch(() => setOllamaRunning(false));
+
+    poll();
+    const interval = setInterval(poll, 6000);
+
+    const unl = listen<{ running: boolean }>('ollama:status', e => {
+      setOllamaRunning(e.payload.running);
+      setOllamaToggling(false);
+    });
+
+    const unlZombie = listen<{ ports: number[] }>('services:zombie_alert', e => {
+      setZombieAlert(e.payload.ports);
+    });
+
+    return () => {
+      clearInterval(interval);
+      unl.then(f => f());
+      unlZombie.then(f => f());
+    };
+  }, []);
+
+  const [ollamaNumParallel, setOllamaNumParallel] = useState(1);
+
+  const handleToggleOllama = async () => {
+    setOllamaToggling(true);
+    try {
+      if (ollamaRunning) {
+        await invoke('stop_ollama_server');
+      } else {
+        await invoke('start_ollama_server', { numParallel: ollamaNumParallel });
+      }
+    } catch {
+      setOllamaToggling(false);
+    }
+  };
+
+  if (onboardingCompleted === false) {
+    return <OnboardingWorkspace onComplete={() => setOnboardingCompleted(true)} />;
+  }
+
+  return (
+    <div className="app-shell">
+
+      {/* Phase 36 — Negotiated Autonomy overlay (polls for pending proposals) */}
+      <NegotiationOverlay />
+      {/* Phase 6 Task 3 — Token Budget Negotiation modal */}
+      <TokenNegotiationModal />
+
+      {/* ── Header ── */}
+      <header className="app-header">
+        {/* ── Brand column (left) ── */}
+        <div className="app-header-brand" data-tauri-drag-region>
+          <img src={logo} alt="More AI by Trier OS" className="app-header-logo" />
+          <span className="app-header-wordmark">More AI</span>
+          <span className="app-header-tagline">
+            By Trier OS <span className="app-header-copyright">©</span><span className="app-header-trademark">™</span>
+          </span>
+        </div>
+
+        {/* ── Right column: nav-row + toolbar ── */}
+        <div className="app-header-right">
+          <div className="app-header-nav-row" data-tauri-drag-region>
+
+        <nav className="app-nav">
+          {/* ── Row 1: Chat pill + Category pills ── */}
+          <div className="app-nav-cats">
+            <button
+              className={`app-cat-pill${activeTab === 'chat' ? ' app-cat-pill--active' : ''}`}
+              onClick={() => { setActiveTab('chat'); setExpandedCat(null); }}
+              title="Chat — send prompts to one or more AI models simultaneously"
+            >
+              {t('app.chat', 'Chat')}
+            </button>
+            <div className="app-nav-cats-divider" />
+            {filteredNAV_CATS.map(cat => {
+              const isActive = getCatForTab(activeTab, NAV_CATS) === cat.id;
+              const isOpen   = expandedCat === cat.id || (expandedCat === null && isActive);
+              return (
+                <button
+                  key={cat.id}
+                  className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
+                  onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                >
+                  {cat.label}
+                  <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* ── Row 2: Sub-tabs for expanded / active category (always rendered for stable height) ── */}
+          {(() => {
+            const shownCatId = expandedCat ?? getCatForTab(activeTab, NAV_CATS);
+            const shownCat   = shownCatId ? filteredNAV_CATS.find(c => c.id === shownCatId) : null;
+            const subTabs: NavTab[] = shownCat?.tabs ?? ([
+              { id: 'chat', label: t('app.chat', 'Chat'), sub: t('app.chatSub', 'Multi-Model AI'), title: t('app.chatTitle', 'Send prompts to one or more AI models simultaneously') },
+            ] as NavTab[]);
+            return (
+              <div className="app-nav-tabs">
+                {subTabs.map(t => (
+                  <button
+                    key={t.id}
+                    className={`app-nav-tab${activeTab === t.id ? ' app-nav-tab--active' : ''}`}
+                    onClick={() => { setActiveTab(t.id); setExpandedCat(null); }}
+                    title={t.title}
+                  >
+                    <span className="app-nav-tab-label">{t.label}</span>
+                    {t.sub && <span className="app-nav-tab-sub">{t.sub}</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+        </nav>
+
+          <LiveTokenMeters />
+
+          <div className="app-header-support">
+            <button
+              className="btn-support btn-support--coffee"
+              onClick={() => openUrl("https://buymeacoffee.com/dougtrier")}
+              title="Buy Me a Coffee — support development"
+            >
+              ☕ Buy Me a Coffee
+            </button>
+            <button
+              className="btn-support btn-support--github"
+              onClick={() => openUrl("https://github.com/sponsors/DougTrier")}
+              title="GitHub Sponsors — support development"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true" style={{flexShrink:0}}><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+              GitHub Sponsors
+            </button>
+          </div>
+          </div>{/* end nav-row */}
+
+        {/* ── Toolbar row ── */}
+        <div className="app-header-toolbar">
+          <button
+            className="btn-todays-brief"
+            onClick={() => setActiveTab('briefing')}
+            title="Today's Brief — AI-curated morning briefing"
+          >
+            ☀ Today's Brief
+          </button>
+          {uiContext === 'chat' && (
+            <button
+              className={`btn-guided-mode${guidedMode ? ' btn-guided-mode--active' : ''}`}
+              onClick={() => setGuidedMode(v => !v)}
+              title={guidedMode ? 'Exit Guided Mode' : 'Switch to Guided Mode — simplified step-by-step experience'}
+            >
+              {guidedMode ? t('app.guidedModeActive', '⚡ Guided') : t('app.guidedMode', '⚡ Guided Mode')}
+            </button>
+          )}
+          {showWorkflowPrefs && (
+            <button
+              className={`btn-workflow-prefs${workflowPrefsOpen ? ' btn-workflow-prefs--active' : ''}`}
+              onClick={() => { setWorkflowPrefsOpen(v => !v); setBrainOpen(false); }}
+              title="Workflow Preferences — configure routing mode, intent, priority, and modules"
+            >
+              {t('app.workflowPrefs', '⚙️ Workflow Prefs')}
+            </button>
+          )}
+          <OptimizationNotificationPanel onBadgeCountChange={_setOptimizationBadgeCount} />
+          <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
+          <button
+            className="btn-about"
+            onClick={() => setGoalScreenOpen(true)}
+            title={`Switch Role — currently: ${roleObj.label}`}
+            style={{ fontSize: '0.78rem' }}
+          >
+            {roleObj.icon} {roleObj.label}
+          </button>
+          <button
+            className={`btn-brain${brainOpen ? ' btn-brain--active' : ''}`}
+            onClick={() => { setBrainOpen(v => !v); setWorkflowPrefsOpen(false); }}
+            title="Central Brain — orchestrate across all tabs"
+          >
+            {t('app.brain', '🧠 Brain')}
+          </button>
+          {zombieAlert.length > 0 && (
+            <button
+              className="btn-zombie-alert"
+              onClick={() => { goToSettings('services'); setZombieAlert([]); }}
+              title={`A previous session left ${zombieAlert.length > 1 ? 'services' : 'a service'} running. Click to review and restart in one click.`}
+            >
+              ⚠ {zombieAlert.length > 1 ? `${zombieAlert.length} services` : portLabel(zombieAlert[0])} still running — click to fix
+            </button>
+          )}
+          {showOllamaToggle && (
+            <div className="ollama-start-group">
+              {!ollamaRunning && (
+                <div className="ollama-parallel-stepper" title="Concurrent model slots (OLLAMA_NUM_PARALLEL)">
+                  <button
+                    className="ollama-step-btn"
+                    onClick={() => setOllamaNumParallel(n => Math.max(1, n - 1))}
+                    disabled={ollamaNumParallel <= 1}
+                  >−</button>
+                  <span className="ollama-step-val">{ollamaNumParallel}</span>
+                  <button
+                    className="ollama-step-btn"
+                    onClick={() => setOllamaNumParallel(n => Math.min(8, n + 1))}
+                    disabled={ollamaNumParallel >= 8}
+                  >+</button>
+                </div>
+              )}
+              <button
+                className={`btn-ollama-toggle ${ollamaRunning ? 'btn-ollama--running' : 'btn-ollama--stopped'}`}
+                onClick={handleToggleOllama}
+                disabled={ollamaToggling}
+                title={ollamaRunning
+                  ? 'Stop Ollama Server'
+                  : `Start Ollama with ${ollamaNumParallel} concurrent slot${ollamaNumParallel !== 1 ? 's' : ''}`}
+              >
+                <span className="ollama-dot" />
+                {ollamaToggling ? '…' : ollamaRunning ? t('app.stopLocalServer', 'Stop Local Server') : t('app.startLocalServer', 'Start Local Server')}
+              </button>
+            </div>
+          )}
+          {/* ── Global Language Cycle Button ── */}
+          <button
+            className="btn-about btn-lang-picker"
+            onClick={cycleLang}
+            title={`${t('common.language', 'Language')}: ${LANGUAGES.find(l => l.code === lang)?.label ?? lang} — click to cycle`}
+            aria-label="Cycle language"
+          >
+            {LANGUAGES.find(l => l.code === lang)?.flag ?? '🌐'}{' '}
+            <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>{lang.toUpperCase()}</span>
+          </button>
+
+          <button
+            id="btn-manual"
+            className="btn-about"
+            onClick={() => setActiveTab('manual')}
+            aria-label="Manual"
+            title="Manual — step-by-step feature documentation"
+            style={{ marginRight: '0.5rem' }}
+          >
+            {t('app.manual', 'Manual')}
+          </button>
+          <button
+            id="btn-about"
+            className="btn-about"
+            onClick={() => setAboutOpen(true)}
+            aria-label="About More AI by Trier OS"
+            title="About More AI by Trier OS — version info and credits"
+          >
+            {t('app.about', 'About')}
+          </button>
+          
+          <button
+            className="btn-about"
+            onClick={() => setCoachOpen(prev => !prev)}
+            title={t('app.coachTitle', 'AI Workflow Coach')}
+            style={{ position: 'relative' }}
+          >
+            {t('app.coach', 'Coach')} 💡
+            {coachBadgeCount > 0 && (
+              <span className="coach-badge">{coachBadgeCount}</span>
+            )}
+          </button>
+
+        </div>{/* end toolbar */}
+        </div>{/* end app-header-right */}
+      </header>
+
+      {/* ── Body ── */}
+      <div className="app-body">
+        <div style={{ display: activeTab === 'journal' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <ThinkingTimeline />
+        </div>
+
+        <div style={{ display: activeTab === 'p2p' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <ProfileBrowser />
+        </div>
+
+        <div style={{ display: activeTab === 'briefing' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <DailyBriefingWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'chat' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <ChatWorkspace
+            onNavigateToSettings={() => goToSettings('models')}
+            routingMode={routingMode}
+            taskIntent={taskIntent}
+            taskPriority={taskPriority}
+            activeModules={activeModules}
+            guidedMode={guidedMode}
+            onExitGuidedMode={() => setGuidedMode(false)}
+          />
+        </div>
+
+        <div style={{ display: activeTab === 'ide' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <IdeWorkspace onNavigateToSettings={() => goToSettings('models')} />
+        </div>
+
+        <div style={{ display: activeTab === 'ai' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }} className="app-ai-tab-container">
+          <div style={{ display: 'flex', gap: 2, padding: '8px 16px 0', borderBottom: '1px solid var(--color-border, #334155)', flexShrink: 0 }}>
+            {(['registry', 'performance'] as const).map(sub => (
+              <button key={sub}
+                onClick={() => setAiSubTab(sub)}
+                style={{
+                  padding: '6px 16px', fontSize: 13, fontWeight: 500, cursor: 'pointer',
+                  background: aiSubTab === sub ? 'rgba(99,102,241,0.15)' : 'transparent',
+                  color: aiSubTab === sub ? '#a5b4fc' : 'var(--color-text-secondary, #94a3b8)',
+                  border: 'none', borderBottom: aiSubTab === sub ? '2px solid #6366f1' : '2px solid transparent',
+                  borderRadius: '4px 4px 0 0', transition: 'all 0.15s',
+                }}>
+                {sub === 'registry' ? 'Model Registry' : 'Model Performance'}
+              </button>
+            ))}
+          </div>
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            {aiSubTab === 'registry' ? <ModelRegistry /> : <ModelPerformancePanel />}
+          </div>
+        </div>
+
+        <div style={{ display: activeTab === 'music' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <MusicWorkspace isActive={activeTab === 'music'} />
+        </div>
+
+        <div style={{ display: activeTab === 'voice' ? 'block' : 'none', width: '100%', height: '100%' }}>
+          <VoiceWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'skills' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <SkillBuilderWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'growth' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <GrowthWorkspace />
+        </div>
+
+        {mountedTabs.has('emailrep') && (
+          <div style={{ display: activeTab === 'emailrep' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+            <EmailReputationWorkspace />
+          </div>
+        )}
+
+
+        <div style={{ display: activeTab === 'knowledge' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <KnowledgeWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'translation' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <TranslationWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'bridge' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <BridgeWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'mcp' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <McpWorkspace />
+        </div>
+
+        {activeTab === 'metrics' && (
+          <div style={{ width: '100%', height: '100%' }}>
+            <MetricsWorkspace />
+          </div>
+        )}
+
+        {activeTab === 'openrouter' && (
+          <div style={{ width: '100%', height: '100%' }}>
+            <OpenRouterWorkspace />
+          </div>
+        )}
+
+        {activeTab === 'settings' && (
+          <div style={{ width: '100%', height: '100%' }}>
+            <SettingsWorkspace
+              initialSection={settingsSection}
+              onNavigate={(tab) => setActiveTab(tab as TabId)}
+            />
+          </div>
+        )}
+
+        <div style={{ display: activeTab === 'orchestra' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <OrchestraModeWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'swarm' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <SwarmModeWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'execution' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <ExecutionIntelligenceWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'scheduler' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <SchedulerWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'agent' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <UnifiedAgentWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />
+        </div>
+
+        <div style={{ display: activeTab === 'apps' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <ExternalAppsWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'multiapp' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <MultiAppPipelineWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'adversary' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <AdversaryWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'folderwatchers' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <FolderWatcherWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'playbooks' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <PlaybooksWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'docextractor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <DocExtractorWorkspace />
+        </div>
+
+        <div data-manual-tab style={{ display: activeTab === 'manual' ? 'flex' : 'none', width: '100%', height: '100%' }}>
+          <ManualWorkspace 
+            activeTabContext={previousTabRef.current}
+            onNavigate={(tab, section) => {
+              if (section) { goToSettings(section as SettingsSection); }
+              else { setActiveTab(tab as TabId); }
+            }} 
+          />
+        </div>
+        
+        {coachOpen && (
+          <WorkflowCoachPanel 
+            onClose={() => setCoachOpen(false)}
+            onRecommendationUpdate={setCoachBadgeCount}
+          />
+        )}
+      </div>
+
+      {/* ── About modal ── */}
+      <AboutModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      {/* ── Goal Entry Screen (UX-8) ── */}
+      {goalScreenOpen && (
+        <GoalEntryScreen
+          onSelect={(tab, roleId) => {
+            setActiveRole(roleId);
+            try { localStorage.setItem('more_ai_role', roleId); } catch {}
+            setGoalScreenOpen(false);
+            setActiveTab(tab as TabId);
+          }}
+          onDismiss={(permanent) => {
+            setGoalScreenOpen(false);
+            if (permanent) {
+              try {
+                localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
+                if (!localStorage.getItem('more_ai_role')) {
+                  setActiveRole('everything');
+                  localStorage.setItem('more_ai_role', 'everything');
+                }
+              } catch {}
+            }
+          }}
+        />
+      )}
+
+      {/* ── Workflow Preferences (persists across all tabs) ── */}
+      <WorkflowPrefsPanel
+        isOpen={workflowPrefsOpen}
+        onClose={() => setWorkflowPrefsOpen(false)}
+        routingMode={routingMode}
+        onRoutingModeChange={setRoutingMode}
+        taskIntent={taskIntent}
+        onTaskIntentChange={setTaskIntent}
+        taskPriority={taskPriority}
+        onTaskPriorityChange={setTaskPriority}
+        activeModules={activeModules}
+        onModuleToggle={handleModuleToggle}
+      />
+
+      {/* ── Central Brain (persists across all tabs) ── */}
+      <BrainPanel
+        isOpen={brainOpen}
+        onClose={() => setBrainOpen(false)}
+        onNavigate={tab => { setActiveTab(tab as TabId); setBrainOpen(false); }}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <UIContextProvider>
+      <BrainProvider>
+        <AppInner />
+      </BrainProvider>
+    </UIContextProvider>
+  );
+}
+

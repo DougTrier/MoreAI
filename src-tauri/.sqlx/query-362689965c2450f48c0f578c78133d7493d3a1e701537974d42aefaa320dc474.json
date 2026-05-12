@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO logic_registry (logic_id, domain, name, version, status, canonical_ir)\n             VALUES (?, ?, ?, 'v1', 'draft', ?)\n             ON CONFLICT(logic_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "362689965c2450f48c0f578c78133d7493d3a1e701537974d42aefaa320dc474"
+}

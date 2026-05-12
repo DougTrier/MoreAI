@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO optimization_proposals\n               (id, proposal_type, title, description, current_value, proposed_value,\n                expected_improvement, confidence, status, created_at)\n               VALUES (?, 'reliability', ?, ?, ?, 'reduce_timeout_or_switch', ?, ?, 'pending', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "59ca8e1a76c10967703392c5cb539d0f03e0e378c48851051214806752884ed3"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO logic_test_cases (logic_id, label, input_json, expected_output)\n                     VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "57845ac5454c1ffc98017d11f638c2dd22b69ad8de7bd7176f936a89c455cac5"
+}

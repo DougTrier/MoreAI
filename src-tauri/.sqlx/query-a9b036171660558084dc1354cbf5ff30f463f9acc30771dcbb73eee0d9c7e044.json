@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO campaigns\n           (campaign_id, objective, plan_json, status, created_at, started_at)\n           VALUES (?, ?, ?, 'running', ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "a9b036171660558084dc1354cbf5ff30f463f9acc30771dcbb73eee0d9c7e044"
+}

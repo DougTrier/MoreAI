@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO pipeline_optimization_proposals (id, pipeline_id, proposal_type, description, estimated_improvement_pct, new_pipeline_config_json, old_pipeline_config_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "19193af038ada10067962b1cb1791dfcf352ebfa2ccda836524cd025a46b198d"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_scores (id, session_id, content_hash, relevance_score, tier)\n           VALUES (?, ?, ?, ?, 'hot')\n           ON CONFLICT(session_id, content_hash) DO UPDATE SET\n               access_frequency = access_frequency + 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "8ec07f74f65a401c983c1e3b5d8b37c51b06b14470a979b911e67b6baf75f223"
+}

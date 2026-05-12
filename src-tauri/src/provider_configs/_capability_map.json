@@ -1,0 +1,46 @@
+{
+  "version": "2026.05.06",
+  "_doc": "Maps fine-grained capability strings to the four user-facing vertical buckets. Used by catalog_refresh to auto-classify newly-discovered models. Adding a capability is a single-line edit.",
+  "buckets": {
+    "chat": [
+      "chat",
+      "code",
+      "code_generation",
+      "code_explanation",
+      "debug",
+      "refactor",
+      "general_chat",
+      "summarization",
+      "extraction",
+      "creative_writing",
+      "translation",
+      "math_reasoning",
+      "planning",
+      "embedding"
+    ],
+    "pictures": [
+      "image-gen",
+      "image-edit",
+      "vision",
+      "sprite-gen",
+      "texture-gen",
+      "face-gen",
+      "face-swap",
+      "text-to-3d",
+      "image-to-3d",
+      "photo-to-3d"
+    ],
+    "audio": [
+      "music-gen",
+      "tts",
+      "stt",
+      "voice-clone",
+      "sfx"
+    ],
+    "video": [
+      "video-gen",
+      "talking-head",
+      "motion-gen"
+    ]
+  }
+}

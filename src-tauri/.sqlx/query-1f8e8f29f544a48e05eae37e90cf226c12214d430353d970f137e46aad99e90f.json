@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM federated_execution_metrics WHERE peer_node_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1f8e8f29f544a48e05eae37e90cf226c12214d430353d970f137e46aad99e90f"
+}

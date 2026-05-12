@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO failure_memory (logic_id, language, failure_type, failure_detail)\n         VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6b22da31ed909254985112df3202379b2bd9fa8d83945c2e1613a01389635679"
+}

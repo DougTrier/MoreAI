@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT suggested_pipeline_json FROM session_patterns WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "suggested_pipeline_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d50b7916d76628ed5ac3f5b4e54750dc74b1c6b11001c7d347e6a609cdea1454"
+}

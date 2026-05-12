@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE optimization_proposals SET status = 'accepted', resolved_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7d1f93d6fd005bca872ea1b7fafc556ae3c7fc845eca0eed6494418dd2f23cf9"
+}

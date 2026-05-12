@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO agent_traces (id, agent_id, session_id, action_type, latency_ms, tokens_in, tokens_out, output_quality_score)\n           VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "11fcd73bb2dea076b48f950f941c7e19309df45f80acc6ed78781d5f45aba10d"
+}

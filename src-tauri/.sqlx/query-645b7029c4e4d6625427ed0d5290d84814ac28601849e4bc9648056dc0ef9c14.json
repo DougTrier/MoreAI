@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO session_patterns (id, sequence_hash, step_count, occurrence_count, last_seen_at, suggested_pipeline_json) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "645b7029c4e4d6625427ed0d5290d84814ac28601849e4bc9648056dc0ef9c14"
+}

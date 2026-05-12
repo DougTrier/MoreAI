@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            COALESCE(SUM(token_estimate_in), 0)  AS \"tokens_in!: i64\",\n            COALESCE(SUM(token_estimate_out), 0) AS \"tokens_out!: i64\",\n            COALESCE(SUM(\n                CASE WHEN cost_tier NOT IN ('local', 'free')\n                THEN (token_estimate_in + token_estimate_out) * 0.000002\n                ELSE 0.0 END\n            ), 0.0)                               AS \"cost_usd!: f64\",\n            COUNT(DISTINCT session_id)            AS \"session_count!: i64\"\n        FROM execution_metrics\n        WHERE date(start_ts) = date('now')\n    ",
+  "describe": {
+    "columns": [
+      {
+        "name": "tokens_in!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tokens_out!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cost_usd!: f64",
+        "ordinal": 2,
+        "type_info": "Float"
+      },
+      {
+        "name": "session_count!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5a5e22bf204808319fdbeb2b1540c4fe56388752099064b4f270eed237e85dbe"
+}

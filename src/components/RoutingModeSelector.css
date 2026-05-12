@@ -1,0 +1,50 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.routing-mode-selector {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface-1, #1a1a1a);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.routing-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #aaa);
+  cursor: pointer;
+  font-size: 12px;
+  transition: background 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+
+.routing-btn:hover {
+  background: var(--surface-2, #2a2a2a);
+  color: var(--text-primary, #eee);
+}
+
+.routing-btn.active {
+  background: var(--accent, #5c7cfa);
+  color: #fff;
+}
+
+.routing-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.routing-label {
+  font-weight: 500;
+}
+
+.routing-mode-selector.compact .routing-btn {
+  padding: 4px 6px;
+}
+

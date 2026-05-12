@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE context_scores SET tier = 'cold'\n         WHERE session_id = ? AND id NOT IN (\n            SELECT id FROM context_scores WHERE session_id = ? ORDER BY created_at DESC LIMIT ?\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "dc65605926fe1db4494d624117a0704c48a4b05f569cb83913ee68b5652bf790"
+}

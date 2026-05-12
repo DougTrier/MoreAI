@@ -1,0 +1,154 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.failure-card {
+  margin-top: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.08);
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* Category colour overrides */
+.failure-card--timeout,
+.failure-card--server_error {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.07);
+}
+
+.failure-card--network {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.09);
+}
+
+.failure-card--auth,
+.failure-card--not_found {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.failure-card--rate_limit {
+  border-color: rgba(192, 132, 252, 0.35);
+  background: rgba(192, 132, 252, 0.07);
+}
+
+.failure-card--cancelled {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* ── Header ── */
+.failure-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.failure-card-icon {
+  font-size: 11px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(248, 113, 113, 0.25);
+  color: var(--color-error);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+.failure-card--timeout .failure-card-icon,
+.failure-card--network .failure-card-icon,
+.failure-card--server_error .failure-card-icon {
+  background: rgba(251, 191, 36, 0.2);
+  color: var(--color-warning);
+}
+
+.failure-card--rate_limit .failure-card-icon {
+  background: rgba(192, 132, 252, 0.2);
+  color: var(--color-purple);
+}
+
+.failure-card--cancelled .failure-card-icon {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text-secondary);
+}
+
+.failure-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  flex: 1;
+}
+
+.failure-card-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  line-height: 1;
+  transition: color 0.15s;
+}
+
+.failure-card-close:hover {
+  color: var(--color-text-secondary);
+}
+
+/* ── Body ── */
+.failure-card-model {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.failure-card-detail {
+  font-size: 12px;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.failure-card-suggestion {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: var(--space-2);
+}
+
+/* ── Actions ── */
+.failure-card-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.failure-btn {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+}
+
+.failure-btn--retry {
+  background: rgba(99, 102, 241, 0.15);
+  border-color: rgba(99, 102, 241, 0.4);
+  color: var(--color-accent-hover);
+}
+
+.failure-btn--retry:hover {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+

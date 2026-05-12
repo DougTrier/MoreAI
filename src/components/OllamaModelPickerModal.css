@@ -1,0 +1,230 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.omp-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+  animation: omp-fade 0.12s ease;
+}
+
+@keyframes omp-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.omp-dialog {
+  background: rgba(12, 18, 32, 0.96);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  width: 100%;
+  max-width: 520px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  animation: omp-slide 0.15s ease;
+}
+
+@keyframes omp-slide {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.omp-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+
+.omp-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin-bottom: 4px;
+}
+
+.omp-subtitle {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.omp-close {
+  background: none;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 2px 6px;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+.omp-close:hover { color: var(--color-text-primary); }
+
+.omp-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 0;
+  min-height: 0;
+}
+
+.omp-offline {
+  padding: 24px 22px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  font-style: italic;
+  text-align: center;
+}
+
+.omp-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.omp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  gap: 12px;
+  transition: background 0.12s ease;
+}
+
+.omp-row:last-child { border-bottom: none; }
+.omp-row:hover { background: rgba(255, 255, 255, 0.03); }
+.omp-row.registered { background: rgba(52, 211, 153, 0.03); }
+
+.omp-row-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.omp-row-family {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.omp-row-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(var(--color-accent-rgb), 0.12);
+  border: 1px solid rgba(var(--color-accent-rgb), 0.3);
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.omp-row-size {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+}
+
+.omp-row-added {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-success);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.omp-row-removed {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  font-style: italic;
+  flex-shrink: 0;
+}
+
+/* Container for "✓ In More AI" + Remove button side by side */
+.omp-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.omp-remove-btn {
+  background: rgba(248, 113, 113, 0.10);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: var(--radius-md);
+  color: #f87171;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.omp-remove-btn:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.20);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+.omp-remove-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.omp-add-btn {
+  background: linear-gradient(135deg, var(--color-accent) 0%, #8b5cf6 100%);
+  border: none;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease;
+}
+
+.omp-add-btn:hover:not(:disabled) { opacity: 0.85; }
+.omp-add-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.omp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+
+.omp-footer-note {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  line-height: 1.4;
+}
+
+.omp-close-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  padding: 7px 20px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.omp-close-btn:hover { background: rgba(255,255,255,0.1); color: var(--color-text-primary); }
+

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE logic_registry SET status = 'approved', approved_at = datetime('now'), approved_by = ?\n         WHERE logic_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "341724543297ad1ece0486bb03cdc6d5bd61382d2ae58748205b703cbf8854aa"
+}

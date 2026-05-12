@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO multi_app_pipelines (id, name, description, trigger_type, nodes_json, edges_json, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "7d438b490d99674c4e2530f41ba8162aeeb29050a837f57948467e1962c7fc52"
+}

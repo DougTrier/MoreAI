@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO language_implementations (logic_id, language, source_code, hash)\n         VALUES (?, ?, ?, ?)\n         ON CONFLICT(logic_id, language) DO UPDATE SET\n           source_code = excluded.source_code,\n           hash = excluded.hash,\n           created_at = datetime('now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a6daea73c4294f834821d6bec5977b6e0afee01610db6099470360d4028725a7"
+}

@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n             campaign_id as \"campaign_id!\",\n             objective   as \"objective!\",\n             status      as \"status!\",\n             created_at  as \"created_at!\",\n             started_at,\n             completed_at,\n             cost_cents_actual\n           FROM campaigns\n           WHERE campaign_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "campaign_id!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "objective!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "status!",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "completed_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_cents_actual",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "2eb33f54f9a3458961a69583a738f5797536f890117b0936a25652ef900bbb0c"
+}

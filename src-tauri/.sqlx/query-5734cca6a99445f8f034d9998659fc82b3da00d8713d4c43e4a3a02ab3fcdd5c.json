@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, source_system, message_type, content, relevance_tags,\n                  session_id, ttl_hours, created_at\n           FROM context_bus_messages\n           WHERE created_at > ?\n             AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n           ORDER BY created_at DESC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_system",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "message_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "content",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "relevance_tags",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "ttl_hours",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "5734cca6a99445f8f034d9998659fc82b3da00d8713d4c43e4a3a02ab3fcdd5c"
+}

@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, session_id, intent_summary, pipeline_id, models_used_json, outcome_metrics_json, user_annotation, output_sample_refs_json, created_at FROM journal_entries ORDER BY created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "intent_summary",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "pipeline_id",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "models_used_json",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "outcome_metrics_json",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_annotation",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "output_sample_refs_json",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "2311c67a2dda29a24ba7d18f7f2f850a57aebd24818266520b6cd5b2fa9a0fb9"
+}

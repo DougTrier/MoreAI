@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM kg_edges WHERE from_node_id = ? OR to_node_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "479b3d8c41de68ad5f024e4ec9a23a2d08ab474b63919a261b2ffd3093487ab2"
+}

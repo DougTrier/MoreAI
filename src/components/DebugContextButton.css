@@ -1,0 +1,187 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+
+.dbg-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ── Trigger button ── */
+
+.dbg-btn {
+  background: none;
+  border: 1px solid var(--border, rgba(255,255,255,0.1));
+  border-radius: 6px;
+  color: var(--text-secondary, #888);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px 8px;
+  position: relative;
+  transition: background 0.15s, border-color 0.15s;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  line-height: 1;
+}
+
+.dbg-btn:hover {
+  background: rgba(255,255,255,0.05);
+  color: var(--text-primary, #e0e0e0);
+}
+
+.dbg-btn--has-errors {
+  border-color: rgba(220, 53, 69, 0.4);
+  color: #f08080;
+}
+
+.dbg-btn--has-warnings {
+  border-color: rgba(240, 160, 60, 0.4);
+  color: #f0a060;
+}
+
+/* ── Badge ── */
+
+.dbg-badge {
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 0 4px;
+  line-height: 14px;
+  min-width: 14px;
+  text-align: center;
+}
+
+.dbg-badge--error {
+  background: rgba(220, 53, 69, 0.2);
+  color: #f08080;
+  border: 1px solid rgba(220, 53, 69, 0.35);
+}
+
+.dbg-badge--warn {
+  background: rgba(240, 160, 60, 0.2);
+  color: #f0a060;
+  border: 1px solid rgba(240, 160, 60, 0.35);
+}
+
+/* ── Popover ── */
+
+.dbg-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: 240px;
+  background: var(--bg-secondary, #1e1e2e);
+  border: 1px solid var(--border, rgba(255,255,255,0.1));
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  padding: 12px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dbg-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary, #e0e0e0);
+}
+
+.dbg-popover-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dbg-stat {
+  font-size: 11px;
+  color: var(--text-secondary, #888);
+  background: var(--bg-tertiary, rgba(255,255,255,0.04));
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+
+.dbg-stat--error {
+  color: #f08080;
+  background: rgba(220, 53, 69, 0.1);
+}
+
+.dbg-stat--warn {
+  color: #f0a060;
+  background: rgba(240, 160, 60, 0.1);
+}
+
+.dbg-popover-desc {
+  font-size: 11px;
+  color: var(--text-secondary, #888);
+  line-height: 1.4;
+  margin: 0;
+}
+
+.dbg-popover-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.dbg-action {
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 10px;
+  transition: background 0.15s;
+}
+
+.dbg-action--primary {
+  background: var(--primary, #7c6af7);
+  color: #fff;
+  flex: 1;
+}
+
+.dbg-action--primary:hover {
+  background: var(--primary-hover, #6a59e0);
+}
+
+.dbg-action--ghost {
+  background: var(--bg-tertiary, rgba(255,255,255,0.07));
+  color: var(--text-secondary, #aaa);
+  border: 1px solid var(--border, rgba(255,255,255,0.1));
+}
+
+.dbg-action--ghost:hover {
+  background: rgba(255,255,255,0.1);
+}
+
+/* ── Attached state ── */
+
+.dbg-attached {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(80, 200, 120, 0.08);
+  border: 1px solid rgba(80, 200, 120, 0.25);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.dbg-attached-label {
+  font-size: 11px;
+  color: #7de0a0;
+  font-weight: 500;
+}
+
+.dbg-detach {
+  background: none;
+  border: none;
+  color: rgba(125, 224, 160, 0.6);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.dbg-detach:hover {
+  color: #f08080;
+}
+

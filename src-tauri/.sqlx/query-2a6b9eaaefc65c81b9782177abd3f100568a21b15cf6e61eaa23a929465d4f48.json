@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE logic_registry SET status = 'deprecated', deprecated_by = ? WHERE logic_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2a6b9eaaefc65c81b9782177abd3f100568a21b15cf6e61eaa23a929465d4f48"
+}

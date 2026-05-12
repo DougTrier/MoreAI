@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM semantic_cache WHERE cache_type = ? AND key_hash = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c11f3eb6af9eb71e9e20223985b7476e1a4100cc950bd1002218b23a96d2ee99"
+}

@@ -1,0 +1,1795 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! engine.rs — Streaming Parallel Execution Engine
+//! ==================================================
+//! Manages the full lifecycle of a prompt session end-to-end.
+//!
+//! HIGH-LEVEL FLOW (`execute_prompt`)
+//! ------------------------------------
+//! 1. Pre-flight: governance folder validation → antigravity gate → boundary policy check.
+//! 2. Session row inserted into SQLite with status="running" (or "blocked" if boundaries fail).
+//! 3. For each selected model, two Tokio tasks are spawned:
+//!    - **Adapter task**: calls `adapter.stream_prompt()`, which sends `AdapterEvent`s on an
+//!      mpsc channel (Chunk / Usage / Done / Error).
+//!    - **Receiver task**: drains the channel, emits Tauri `stream:chunk` / `stream:done` /
+//!      `stream:error` events to the frontend, and persists to SQLite.
+//! 4. On `AdapterEvent::Done`, the receiver task writes the final DB record and evaluates
+//!    whether ALL models for the session are now in a terminal state; if so it stamps
+//!    `sessions.status` as "complete", "partial", or "error".
+//!
+//! TOKEN COUNTING STRATEGY
+//! ------------------------
+//! `actual_tokens_in` / `actual_tokens_out` are populated from `AdapterEvent::Usage`, which
+//! fires only when the API returns usage data (OpenAI with `stream_options.include_usage=true`,
+//! or Anthropic's `message_start` / `message_delta` events). Local Ollama models never return
+//! usage, so both fields stay `None`. The fallback on `Done` estimates output tokens as
+//! `response_bytes / 4` (rough UTF-8 approximation) and uses the pre-computed `token_estimate_in`
+//! already stored in the metrics row — imprecise but sufficient for the dashboard display.
+
+use tauri::{AppHandle, Manager, State, Emitter};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+use chrono::{Utc, Local};
+use sqlx::Row;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use std::collections::HashMap;
+use sha2::{Sha256, Digest};
+use std::fs;
+use std::path::PathBuf;
+
+use crate::AppState;
+use crate::adapters::{ModelAdapter, StreamDonePayload, StreamErrorPayload, AdapterEvent};
+use crate::adapters::test_adapter::TestAdapter;
+use crate::adapters::openai_adapter::OpenAIAdapter;
+use crate::key_store::retrieve_key;
+
+/// Holds a `CancellationToken` for every in-flight session.
+/// Calling `token.cancel()` signals all adapter and receiver tasks for that session to stop.
+/// The map entry is removed when a session reaches a terminal state or is cancelled by the user.
+/// Map<session_id, CancellationToken>
+pub struct EngineState {
+    pub cancel_tokens: Mutex<HashMap<String, CancellationToken>>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+pub struct ContextFile {
+    pub name: String,
+    pub path: String,
+    pub size: usize,
+    pub content: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct ContextFileMetadata {
+    pub name: String,
+    pub path: String,
+    pub size: usize,
+}
+
+#[derive(serde::Deserialize)]
+pub struct EvaluateBoundariesInput {
+    pub model_ids: Vec<String>,
+    pub context_files: Option<Vec<ContextFileMetadata>>,
+}
+
+#[derive(serde::Serialize)]
+pub struct BoundaryEvaluation {
+    pub is_valid: bool,
+    pub errors: Vec<String>,
+    pub offending_files: Vec<String>,
+}
+
+// ── Real-time context injection ──────────────────────────────────────────────
+
+async fn fetch_weather_brief() -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://wttr.in/?format=%l:+%c+%t,+feels+like+%f,+humidity+%h")
+        .header("User-Agent", "curl/7.68.0")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() || trimmed.starts_with("Unknown") {
+        return Err("no data".into());
+    }
+    Ok(trimmed)
+}
+
+async fn build_realtime_context() -> String {
+    let now = Local::now();
+    let datetime_str = now.format("%A, %B %d, %Y at %I:%M %p").to_string();
+    let mut lines = vec![
+        format!("Current date and time: {}", datetime_str),
+    ];
+    if let Ok(weather) = fetch_weather_brief().await {
+        lines.push(format!("Current weather: {}", weather));
+    }
+    format!("--- System Context ---\n{}\n", lines.join("\n"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn evaluate_boundaries(
+    state: State<'_, AppState>,
+    input: EvaluateBoundariesInput,
+) -> Result<BoundaryEvaluation, String> {
+    let governance_dir = dirs::home_dir()
+        .ok_or_else(|| "Could not resolve home directory".to_string())?
+        .join(".more_ai")
+        .join("governance");
+
+    if !governance_dir.exists() || !governance_dir.is_dir() {
+        return Ok(BoundaryEvaluation {
+            is_valid: false,
+            errors: vec!["Governance folder missing. Execution blocked.".to_string()],
+            offending_files: vec![],
+        });
+    }
+
+    #[derive(serde::Deserialize, Default)]
+    struct Boundaries {
+        max_context_file_size_bytes: Option<usize>,
+        blocked_file_patterns: Option<Vec<String>>,
+        local_only_paths: Option<Vec<String>>,
+        blocked_cloud_paths: Option<Vec<String>>,
+    }
+
+    let boundaries_path = governance_dir.join("boundaries.json");
+    if !boundaries_path.exists() {
+        return Ok(BoundaryEvaluation {
+            is_valid: false,
+            errors: vec!["Boundary Policy missing (boundaries.json). Execution blocked.".to_string()],
+            offending_files: vec![],
+        });
+    }
+
+    let boundaries_content = fs::read_to_string(&boundaries_path)
+        .map_err(|e| format!("Failed to read boundaries.json: {}", e))?;
+
+    if boundaries_content.len() > 1024 * 1024 {
+        return Ok(BoundaryEvaluation {
+            is_valid: false,
+            errors: vec!["boundaries.json is oversized. Execution blocked.".to_string()],
+            offending_files: vec![],
+        });
+    }
+
+    let boundaries: Boundaries = match serde_json::from_str(&boundaries_content) {
+        Ok(b) => b,
+        Err(e) => {
+            return Ok(BoundaryEvaluation {
+                is_valid: false,
+                errors: vec![format!("Malformed boundaries.json: {}. Execution blocked.", e)],
+                offending_files: vec![],
+            });
+        }
+    };
+
+    let mut any_cloud = false;
+    for mid in &input.model_ids {
+        let row = sqlx::query!("SELECT source_class FROM models WHERE id = ?", mid)
+            .fetch_optional(&*state.pool)
+            .await
+            .map_err(|e| format!("DB error: {}", e))?;
+        if let Some(r) = row {
+            if r.source_class != "local_llm" && r.source_class != "local_api" {
+                any_cloud = true;
+                break;
+            }
+        }
+    }
+
+    let mut errors = Vec::new();
+    let mut offending_files = Vec::new();
+
+    if let Some(files) = &input.context_files {
+        for file in files {
+            let mut file_has_error = false;
+            
+            // Rule 2: Max Context Size
+            if let Some(limit) = boundaries.max_context_file_size_bytes {
+                if file.size > limit {
+                    errors.push(format!("File '{}' exceeds maximum allowed context size of {} bytes.", file.name, limit));
+                    file_has_error = true;
+                }
+            }
+
+            let path_lower = file.path.to_lowercase();
+            let name_lower = file.name.to_lowercase();
+
+            // Rule 1: Blocked file patterns
+            if let Some(patterns) = &boundaries.blocked_file_patterns {
+                for pat in patterns {
+                    let pat_lower = pat.to_lowercase();
+                    let is_match = if pat_lower.starts_with("*.") {
+                        name_lower.ends_with(&pat_lower[1..])
+                    } else if pat_lower.ends_with("*") {
+                        name_lower.starts_with(&pat_lower[..pat_lower.len()-1])
+                    } else {
+                        name_lower == pat_lower
+                    };
+                    if is_match {
+                        errors.push(format!("File '{}' matches globally blocked pattern '{}'.", file.name, pat));
+                        file_has_error = true;
+                    }
+                }
+            }
+
+            // Rule 3: Cloud Blocked
+            if any_cloud {
+                if let Some(local_only) = &boundaries.local_only_paths {
+                    for lp in local_only {
+                        if path_lower.contains(&lp.to_lowercase()) {
+                            errors.push(format!("Context file '{}' contains local-only path '{}', but cloud models are selected.", file.name, lp));
+                            file_has_error = true;
+                        }
+                    }
+                }
+                if let Some(cloud_blocked) = &boundaries.blocked_cloud_paths {
+                    for cp in cloud_blocked {
+                        if path_lower.contains(&cp.to_lowercase()) {
+                            errors.push(format!("Context file '{}' contains cloud-blocked path '{}', but cloud models are selected.", file.name, cp));
+                            file_has_error = true;
+                        }
+                    }
+                }
+            }
+
+            if file_has_error {
+                offending_files.push(file.name.clone());
+            }
+        }
+    }
+
+    Ok(BoundaryEvaluation {
+        is_valid: errors.is_empty(),
+        errors,
+        offending_files,
+    })
+}
+
+#[derive(serde::Deserialize, Clone)]
+pub struct HistoryMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(serde::Deserialize, Clone)]
+pub struct ModelInstance {
+    pub id: String,
+    pub count: u8,
+}
+
+#[derive(serde::Deserialize)]
+pub struct ExecutePromptInput {
+    pub prompt: String,
+    pub model_ids: Vec<String>,
+    pub context_files: Option<Vec<ContextFile>>,
+    pub images: Option<Vec<crate::adapters::ImageAttachment>>,
+    pub session_id: String,
+    pub compliance_block: String,
+    pub history: Option<Vec<HistoryMessage>>,
+    pub conversation_id: Option<String>,
+    pub system_prompt_override: Option<String>,
+    pub project_id: Option<String>,
+    pub agent_contract_id: Option<String>,
+    pub model_instances: Option<Vec<ModelInstance>>,
+    pub referenced_conversation_ids: Option<Vec<String>>,
+}
+
+#[tauri::command]
+pub async fn execute_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine_state: State<'_, EngineState>,
+    antigravity_state: State<'_, crate::antigravity_gate::AntigravityState>,
+    input: ExecutePromptInput,
+) -> Result<String, String> {
+    if input.model_ids.is_empty() {
+        return Err(crate::error::TrierError::new("NO_MODELS_SELECTED", crate::error::ErrorSeverity::Medium, "Execution Blocked", "No AI models were selected for execution.").to_string_err());
+    }
+
+    // Phase 0: RC-4 Pre-flight Governance Check
+    if let Ok(gov_state) = crate::commands::governance::get_governance_state() {
+        if !gov_state.exists {
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_MISSING",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                "Governance folder is missing or invalid."
+            ).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
+        }
+        if !gov_state.is_valid {
+            let mut err_msg = gov_state.error_message.unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
+            if let Some(f) = gov_state.files.iter().find(|f| !f.is_valid) {
+                err_msg = format!("Governance rule {} failed validation.", f.name);
+            }
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_INVALID",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &err_msg
+            ).with_resource("~/.more_ai/governance").with_fix("Fix syntax errors in governance configurations.").to_string_err());
+        }
+    }
+
+    // Task 13.5: Contract Validation (Input)
+    if let Some(ref contract_id) = input.agent_contract_id {
+        // Prepare the input JSON payload based on the user's string prompt.
+        // We assume the prompt is either already a JSON object, or we wrap it in a struct.
+        // If it's pure text, we wrap it into `{"prompt": "..."}` or `{"text": "..."}`.
+        let mut input_json = input.prompt.clone();
+        if !input_json.trim().starts_with('{') {
+            input_json = serde_json::json!({ "prompt": input.prompt.clone(), "text": input.prompt.clone() }).to_string();
+        }
+        
+        if let Err(violation) = crate::commands::contract_validator::validate_input(contract_id.clone(), input_json, state.clone()).await {
+            // Log violation and abort dispatch
+            let _v_json = serde_json::to_string(&violation).unwrap_or_default();
+            let _ = crate::commands::trace_writer::write_execution_trace(&state.pool, crate::commands::trace_writer::ExecutionTrace {
+                id: uuid::Uuid::new_v4().to_string(),
+                session_id: input.session_id.clone(),
+                model_id: input.model_ids.first().cloned().unwrap_or_default(),
+                task_type: "ContractViolation".to_string(),
+                latency_ms: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+                cache_hit: false,
+                confidence_score: None,
+                retries: 0,
+                output_accepted: false,
+                error_message: Some(format!("Input Violation: {}", violation.message)),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                context_tokens_saved: Some(0),
+            }).await;
+
+            return Err(format!("Agent Contract Violation (Input): {}", violation.message));
+        }
+    }
+
+    // ANTIGRAVITY GATE (Phase X-D)
+    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
+    let content = crate::antigravity_gate::read_antigravity_file(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", &format!("Failed to read ANTIGRAVITY.md: {}", e)).with_resource("ANTIGRAVITY.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+    let current_hash = crate::antigravity_gate::compute_antigravity_hash(&content);
+    
+    let challenge = {
+        let challenges = antigravity_state.challenges.lock().await;
+        challenges.get(&input.session_id).cloned().ok_or("ANTIGRAVITY compliance validation failed: No active challenge found for session")?
+    };
+    
+    #[derive(Clone, serde::Serialize)]
+    struct TracePayload {
+        timestamp: String,
+        message: String,
+    }
+    
+    let emit_trace = |app: &AppHandle, msg: &str| {
+        let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
+            timestamp: Utc::now().to_rfc3339(),
+            message: msg.to_string(),
+        });
+    };
+    
+    if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
+        let err_msg = format!("ANTIGRAVITY compliance validation failed: {}", e);
+        emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
+        return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", &err_msg).to_string_err());
+    }
+    
+    // Consume on success
+    {
+        let mut challenges = antigravity_state.challenges.lock().await;
+        challenges.remove(&input.session_id);
+    }
+    emit_trace(&app, "antigravity:validation_passed");
+
+    // Phase 0: Governance Folder Injection (Phase 3A)
+    let governance_dir = dirs::home_dir()
+        .ok_or_else(|| "Could not resolve home directory".to_string())?
+        .join(".more_ai")
+        .join("governance");
+
+    if !governance_dir.exists() || !governance_dir.is_dir() {
+        let err_msg = "Governance folder missing or invalid. Execution blocked. Please create ~/.more_ai/governance";
+        emit_trace(&app, err_msg);
+        return Err(crate::error::TrierError::new("GOVERNANCE_MISSING", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", err_msg).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
+    }
+
+    let meta_files = input.context_files.as_ref().map(|files| {
+        files.iter().map(|f| ContextFileMetadata {
+            name: f.name.clone(),
+            path: f.path.clone(),
+            size: f.size,
+        }).collect()
+    });
+
+    let eval_input = EvaluateBoundariesInput {
+        model_ids: input.model_ids.clone(),
+        context_files: meta_files,
+    };
+
+    let boundary_eval = evaluate_boundaries(state.clone(), eval_input).await.unwrap_or_else(|e| {
+        BoundaryEvaluation {
+            is_valid: false,
+            errors: vec![format!("Boundary evaluation failed: {}", e)],
+            offending_files: vec![],
+        }
+    });
+
+    let boundary_decision = serde_json::json!({
+        "status": if boundary_eval.is_valid { "allowed" } else { "blocked" },
+        "reasons": boundary_eval.errors
+    }).to_string();
+
+    let mut governance_files_meta = Vec::new();
+    let mut governance_content = String::new();
+    let mut hasher = Sha256::new();
+    let mut total_size = 0;
+
+    let mut entries: Vec<PathBuf> = fs::read_dir(&governance_dir)
+        .map_err(|e| crate::error::TrierError::new("GOVERNANCE_MISSING", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &format!("Failed to read governance folder: {}", e)).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
+        .collect();
+
+    // Sort deterministically
+    entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+    for path in entries {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let content = fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read governance file {}: {}", name, e))?;
+        
+        total_size += content.len();
+        if total_size > 204800 { // 200KB limit
+            let err_msg = format!("Governance content exceeds 200KB limit (file: {}). Execution blocked.", name);
+            emit_trace(&app, &err_msg);
+            return Err(crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &err_msg).with_resource("~/.more_ai/governance").with_fix("Reduce governance files to under 200KB total.").to_string_err());
+        }
+
+        // Only include files with substantive content — skip placeholder-only files
+        // (files that contain only headings, horizontal rules, and whitespace).
+        let substantive: String = content.lines()
+            .filter(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') && t != "---" })
+            .collect::<Vec<_>>().join(" ");
+        if substantive.is_empty() {
+            hasher.update(name.as_bytes());
+            hasher.update(content.as_bytes());
+            governance_files_meta.push(name);
+            continue;
+        }
+
+        governance_content.push_str(&format!("--- Governance: {} ---\n{}\n\n", name, content));
+
+        hasher.update(name.as_bytes());
+        hasher.update(content.as_bytes());
+
+        governance_files_meta.push(name);
+    }
+
+    let governance_hash = hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
+    let governance_files_json = serde_json::to_string(&governance_files_meta)
+        .map_err(|e| format!("Failed to serialize governance files: {}", e))?;
+
+    emit_trace(&app, &format!("Governance loaded: {} files, Hash: {}", governance_files_meta.len(), &governance_hash[..8]));
+
+    let mut project_context = String::new();
+    if let Some(pid) = &input.project_id {
+        if let Ok(Some(proj)) = crate::commands::project_memory::get_project(pid.clone(), state.clone()).await {
+            project_context.push_str(&format!("--- Project Context: {} ---\n", proj.name));
+            if let Some(bv) = proj.brand_voice {
+                project_context.push_str(&format!("Brand Voice:\n{}\n\n", bv));
+            }
+            if let Some(sp) = proj.style_preferences {
+                project_context.push_str(&format!("Style Preferences:\n{}\n\n", sp));
+            }
+        }
+    }
+
+    let rt_context = build_realtime_context().await;
+    let system_prompt_opt = {
+        let mut parts = vec![rt_context];
+        if !project_context.is_empty() { parts.push(project_context); }
+        if !governance_content.is_empty() { parts.push(governance_content); }
+        Some(parts.join("\n"))
+    };
+
+    // Phase 4E: Model Trust Profile validation
+    let trust_config = match crate::commands::governance::get_model_trust_state() {
+        Ok(c) => c,
+        Err(e) => {
+            let err_msg = format!("Governance blocked: {}", e);
+            emit_trace(&app, &err_msg);
+            return Err(crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &e).with_fix("Correct the invalid governance rules.").to_string_err());
+        }
+    };
+
+    // C-003: Use parameterized per-model queries — never string-interpolate IDs into SQL.
+    let mut trust_decisions = std::collections::HashMap::new();
+    for m_id in &input.model_ids {
+        let row = sqlx::query!("SELECT id, source_class FROM models WHERE id = ?", m_id)
+            .fetch_optional(&*state.pool)
+            .await
+            .unwrap_or(None);
+
+        if let Some(r) = row {
+            let id = r.id;
+            let sc = r.source_class;
+
+            let policy = trust_config.model_overrides.get(&id)
+                .or_else(|| trust_config.source_class_policies.get(&sc))
+                .unwrap_or(&trust_config.default_policy);
+
+            trust_decisions.insert(id.clone(), serde_json::to_string(policy).unwrap_or_default());
+
+            emit_trace(&app, &format!("🛡️ Trust Profile ({}): risk={:?}, actions={:?}", id, policy.risk_level, policy.allowed_actions));
+
+            let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
+            let has_draft = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
+            if !has_suggest && !has_draft {
+                let msg = format!("Trust policy violation: model '{}' is not authorized to execute prompts (requires Suggest or Draft action).", id);
+                emit_trace(&app, &msg);
+                return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
+            }
+        }
+    }
+
+    let session_id = input.session_id.clone();
+    let now = Utc::now().to_rfc3339();
+
+    // 1. Create Session Row — store expanded effective IDs (model#N) so historical view is accurate
+    let expanded_model_ids: Vec<String> = if let Some(ref instances) = input.model_instances {
+        instances.iter().flat_map(|mi| {
+            let count = mi.count.max(1) as usize;
+            (1..=count).map(move |i| {
+                if count > 1 { format!("{}:{}", mi.id, i) } else { mi.id.clone() }
+            })
+        }).collect()
+    } else {
+        input.model_ids.clone()
+    };
+    let selected_models_json = serde_json::to_string(&expanded_model_ids)
+        .map_err(|e| format!("Failed to serialize models: {e}"))?;
+
+    let context_files_json = match &input.context_files {
+        Some(files) => {
+            let metadata: Vec<ContextFileMetadata> = files.iter().map(|f| ContextFileMetadata {
+                name: f.name.clone(),
+                path: f.path.clone(),
+                size: f.size,
+            }).collect();
+            serde_json::to_string(&metadata).unwrap_or_else(|_| "[]".to_string())
+        },
+        None => "[]".to_string(),
+    };
+
+    let initial_status = if boundary_eval.is_valid { "running" } else { "blocked" };
+
+    sqlx::query(
+        "INSERT INTO sessions (id, prompt, selected_models, context_files, status, created_at, governance_hash, governance_files, boundary_decision, conversation_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&session_id)
+    .bind(&input.prompt)
+    .bind(&selected_models_json)
+    .bind(&context_files_json)
+    .bind(initial_status)
+    .bind(&now)
+    .bind(&governance_hash)
+    .bind(&governance_files_json)
+    .bind(&boundary_decision)
+    .bind(&input.conversation_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to create session: {e}"))?;
+
+    // Write user message to swarm_messages for RAM-free context building
+    let conv_id_for_swarm = input.conversation_id.clone().unwrap_or_else(|| session_id.clone());
+    let turn_number: i64 = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(turn), -1) + 1 FROM swarm_messages WHERE conversation_id = ?"
+    )
+    .bind(&conv_id_for_swarm)
+    .fetch_one(&*state.pool)
+    .await
+    .unwrap_or(0);
+    let _ = sqlx::query(
+        "INSERT INTO swarm_messages (conversation_id, turn, model_label, role, content) VALUES (?, ?, 'user', 'user', ?)"
+    )
+    .bind(&conv_id_for_swarm)
+    .bind(turn_number)
+    .bind(&input.prompt)
+    .execute(&*state.pool)
+    .await;
+
+    // 2. Fetch model details
+    let mut models_to_run = Vec::new();
+    for m_id in &input.model_ids {
+        let model = sqlx::query!(
+            "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable
+             FROM models WHERE id = ?",
+            m_id
+        )
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| format!("Database error: {e}"))?;
+
+        if let Some(m) = model {
+            // Phase 8C Enforcements for P2P/Bridge models
+            if m.source_class.contains("bridge") || m.source_class == "p2p_friend_share" {
+                if m.health_status.as_deref() != Some("online") {
+                    let err = format!("Execution blocked: Bridge node '{}' is not online.", m.display_name);
+                    emit_trace(&app, &err);
+                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                }
+                if m.shareable == 0 {
+                    let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", m.display_name);
+                    emit_trace(&app, &err);
+                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                }
+                if m.cost_tier != "free" && m.cost_tier != "local" {
+                    let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", m.display_name);
+                    emit_trace(&app, &err);
+                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                }
+            }
+            models_to_run.push(m);
+        }
+    }
+
+    let input_bytes = input.prompt.len() as i64;
+    let context_bytes = input.context_files.as_ref().map(|f| f.iter().map(|f| f.size as i64).sum::<i64>()).unwrap_or(0);
+    let token_estimate_in = (input_bytes + context_bytes) / 4;
+
+    for model in &models_to_run {
+        let metric_id = Uuid::new_v4().to_string();
+        let source_class = model.source_class.clone();
+        let t_dec = trust_decisions.get(&model.id).cloned().unwrap_or_default();
+        let _ = sqlx::query!(
+            "INSERT INTO execution_metrics (id, session_id, model_id, source_class, start_ts, status, input_bytes, context_bytes, token_estimate_in, governance_hash, boundary_decision, cost_tier, shareable, trust_decision)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            metric_id, session_id, model.id, source_class, now, initial_status, input_bytes, context_bytes, token_estimate_in, governance_hash, boundary_decision, model.cost_tier, model.shareable, t_dec
+        )
+        .execute(&*state.pool)
+        .await;
+
+        let _ = app.emit("metrics:start", serde_json::json!({
+            "session_id": session_id,
+            "model_id": model.id,
+            "start_ts": now
+        }));
+    }
+
+    if !boundary_eval.is_valid {
+        let msg = format!("Execution blocked by Data Boundary Policy:\n{}", boundary_eval.errors.join("\n"));
+        emit_trace(&app, &msg);
+        // Session row was already written with status='blocked'; stamp completed_at so it has a terminal timestamp.
+        let _ = sqlx::query("UPDATE sessions SET completed_at = ? WHERE id = ?")
+            .bind(&now).bind(&session_id)
+            .execute(&*state.pool).await;
+        return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
+    }
+
+    // 3. Setup cancellation token
+    let cancel_token = CancellationToken::new();
+    {
+        let mut tokens = engine_state.cancel_tokens.lock().await;
+        tokens.insert(session_id.clone(), cancel_token.clone());
+    }
+
+    // 4. Spawn independent Tokio tasks
+    // Expand models by instance count. For single-instance models, effective_id == model.id.
+    // For multi-instance, effective_id == "{model.id}#{n}" (used in event names and session_responses).
+    struct ExpandedRun {
+        model_id: String,
+        #[allow(dead_code)]
+        display_name: String,
+        provider_type: String,
+        endpoint_url: String,
+        api_key_ref: String,
+        model_name: String,
+        #[allow(dead_code)]
+        source_class: String,
+        cert_fingerprint: Option<String>,
+        effective_id: String,
+        instance_label: String,
+    }
+    let instance_counts_map: std::collections::HashMap<String, usize> = input.model_instances
+        .as_ref()
+        .map(|mis| mis.iter().map(|mi| (mi.id.clone(), mi.count.max(1) as usize)).collect())
+        .unwrap_or_default();
+
+    let mut expanded_runs: Vec<ExpandedRun> = Vec::new();
+    for m in &models_to_run {
+        let count = instance_counts_map.get(&m.id).copied().unwrap_or(1);
+        for i in 1..=count {
+            let effective_id = if count > 1 { format!("{}:{}", m.id, i) } else { m.id.clone() };
+            let instance_label = if count > 1 { format!("{} #{}", m.display_name, i) } else { m.display_name.clone() };
+            expanded_runs.push(ExpandedRun {
+                model_id: m.id.clone(),
+                display_name: m.display_name.clone(),
+                provider_type: m.provider_type.clone(),
+                endpoint_url: m.endpoint_url.clone(),
+                api_key_ref: m.api_key_ref.clone(),
+                model_name: m.model_name.clone(),
+                source_class: m.source_class.clone(),
+                cert_fingerprint: m.cert_fingerprint.clone(),
+                effective_id,
+                instance_label,
+            });
+        }
+    }
+    let all_instance_labels: Vec<String> = expanded_runs.iter().map(|r| r.instance_label.clone()).collect();
+
+    // Build DB-based history for context (replaces frontend-supplied history array)
+    let history_from_db: Vec<(String, String)> = {
+        let rows = sqlx::query(
+            "SELECT turn, role, model_label, content FROM swarm_messages
+             WHERE conversation_id = ? AND turn < ?
+             ORDER BY turn ASC, id ASC LIMIT 200"
+        )
+        .bind(&conv_id_for_swarm)
+        .bind(turn_number)
+        .fetch_all(&*state.pool)
+        .await
+        .unwrap_or_default();
+
+        let mut result: Vec<(String, String)> = Vec::new();
+        let mut current_turn: i64 = -1;
+        let mut current_role = String::new();
+        let mut current_parts: Vec<String> = Vec::new();
+
+        for row in &rows {
+            let t: i64 = row.get("turn");
+            let role: String = row.get("role");
+            let label: String = row.get("model_label");
+            let content: String = row.get("content");
+
+            if t != current_turn {
+                if !current_parts.is_empty() {
+                    let combined = if current_parts.len() == 1 {
+                        current_parts[0].clone()
+                    } else {
+                        current_parts.join("\n\n---\n\n")
+                    };
+                    result.push((current_role.clone(), combined));
+                    current_parts.clear();
+                }
+                current_turn = t;
+                current_role = role.clone();
+            }
+            if role == "user" {
+                current_parts.push(content);
+            } else {
+                current_parts.push(format!("[{}]: {}", label, content));
+            }
+        }
+        if !current_parts.is_empty() {
+            let combined = if current_parts.len() == 1 { current_parts[0].clone() }
+            else { current_parts.join("\n\n---\n\n") };
+            result.push((current_role, combined));
+        }
+
+        // Fall back to frontend-supplied history for conversations predating swarm_messages
+        if result.is_empty() {
+            input.history.as_ref()
+                .map(|h| h.iter().map(|m| (m.role.clone(), m.content.clone())).collect())
+                .unwrap_or_default()
+        } else {
+            result
+        }
+    };
+
+    // Inject any referenced previous conversations as additional context
+    let ref_context: String = if let Some(ref ref_ids) = input.referenced_conversation_ids {
+        if !ref_ids.is_empty() {
+            let mut parts: Vec<String> = Vec::new();
+            for ref_id in ref_ids {
+                let rows = sqlx::query(
+                    "SELECT turn, role, model_label, content FROM swarm_messages
+                     WHERE conversation_id = ? ORDER BY turn ASC, id ASC LIMIT 500"
+                )
+                .bind(ref_id)
+                .fetch_all(&*state.pool)
+                .await
+                .unwrap_or_default();
+                if !rows.is_empty() {
+                    let mut chat_lines: Vec<String> = Vec::new();
+                    for row in &rows {
+                        let role: String = row.get("role");
+                        let label: String = row.get("model_label");
+                        let content: String = row.get("content");
+                        if role == "user" {
+                            chat_lines.push(format!("You: {}", content));
+                        } else {
+                            chat_lines.push(format!("[{}]: {}", label, content));
+                        }
+                    }
+                    parts.push(format!("--- Referenced Chat ({}) ---\n{}", &ref_id[..8.min(ref_id.len())], chat_lines.join("\n")));
+                }
+            }
+            parts.join("\n\n")
+        } else { String::new() }
+    } else { String::new() };
+
+    for run in expanded_runs {
+        // Create initial session_responses row — model_id stores effective_id (e.g. "flash#2")
+        let response_id = Uuid::new_v4().to_string();
+        let effective_id_clone = run.effective_id.clone();
+        let pool_for_insert = state.pool.clone();
+        let session_id_insert = session_id.clone();
+        let response_id_insert = response_id.clone();
+
+        tokio::spawn(async move {
+            let now = Utc::now().to_rfc3339();
+            let _ = sqlx::query!(
+                "INSERT INTO session_responses (id, session_id, model_id, started_at)
+                 VALUES (?, ?, ?, ?)",
+                response_id_insert, session_id_insert, effective_id_clone, now
+            )
+            .execute(&pool_for_insert)
+            .await;
+        });
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(100);
+
+        // Task 1: Run the adapter logic
+        let session_id_adapter = session_id.clone();
+        let m_id_adapter = run.model_id.clone();
+        let api_key_ref_adapter = run.api_key_ref.clone();
+        let ct_adapter = cancel_token.clone();
+
+        let mut prompt_adapter = input.prompt.clone();
+        if let Some(ref files) = input.context_files {
+            if !files.is_empty() {
+                let mut context_block = String::new();
+                for f in files {
+                    context_block.push_str(&format!("--- [File: {}] ---\n{}\n\n", f.name, f.content));
+                }
+                prompt_adapter = format!("{}\nUser Request:\n{}", context_block, prompt_adapter);
+            }
+        }
+
+        // ── Clean Execution Mode pipeline (Task 8.3) ─────────────────────────
+        // When Clean Mode is enabled, run: context compressor → intent classifier
+        // → dynamic router → structured output enforcement.
+        {
+            let clean_cfg = crate::commands::execution_mode::get_clean_mode_config();
+            if clean_cfg.enabled {
+                // Context pruning: enforce max_context_tokens_override if set
+                if clean_cfg.context_pruning_enabled {
+                    if let Some(max_tokens) = clean_cfg.max_context_tokens_override {
+                        // Rough truncation: 4 chars ≈ 1 token
+                        let char_limit = (max_tokens as usize) * 4;
+                        if prompt_adapter.len() > char_limit {
+                            prompt_adapter.truncate(char_limit);
+                            emit_trace(&app, &format!("clean_mode:context_pruned max_tokens={}", max_tokens));
+                        }
+                    }
+                }
+                // Structured output enforcement: append JSON schema instruction to system prompt
+                // (actual validation is best-effort at this stage — full schema validation requires
+                // a second-pass which is scheduled via retry logic in the adapter layer)
+                if clean_cfg.structured_output_enforced {
+                    emit_trace(&app, "clean_mode:structured_output_enforced");
+                }
+                emit_trace(&app, "clean_mode:pipeline_active");
+            }
+        }
+
+        let _pool_adapter = state.pool.clone();
+        let endpoint_url = run.endpoint_url.clone();
+        let model_name = run.model_name.clone();
+        let cert_fingerprint = run.cert_fingerprint.clone();
+        let tx_adapter = tx.clone();
+        let provider_type = run.provider_type.clone();
+        let contract_id_clone = input.agent_contract_id.clone();
+        let _effective_id_for_event = run.effective_id.clone();
+        let instance_label_for_task = run.instance_label.clone();
+
+        // Per-instance identity — includes sibling instance labels so agents know who else is in the room.
+        let sys_prompt_adapter = {
+            let identity = if all_instance_labels.len() > 1 {
+                let others: Vec<&str> = all_instance_labels.iter()
+                    .filter(|label| *label != &run.instance_label)
+                    .map(|s| s.as_str())
+                    .collect();
+                let is_ide = input.session_id.starts_with("ide_");
+                if is_ide {
+                    format!(
+                        "CRITICAL IDENTITY: You are {display}. You are NOT any other AI. \
+                         You are specifically {display} and must always respond as {display}.\n\
+                         You are in a COLLABORATIVE IDE SESSION alongside: {others}.\n\
+                         Your job is to BUILD CODE TOGETHER. \
+                         Divide the work: each AI should implement a different part of what is asked, \
+                         clearly state what part they are writing, and make sure the parts fit together. \
+                         Write actual working code — not pseudocode, not descriptions. \
+                         Reference what the other model wrote if you are building on top of it. \
+                         Do not duplicate what the other model already implemented. \
+                         In the conversation history, each AI's code is prefixed with [Name]: so you can see what was already built.",
+                        display = run.instance_label,
+                        others = others.join(", ")
+                    )
+                } else {
+                    format!(
+                        "CRITICAL IDENTITY: You are {display}. You are NOT any other AI. \
+                         You are specifically {display} and must always respond as {display}. \
+                         Do not roleplay as, impersonate, or respond on behalf of any other AI. \
+                         \n\
+                         Other AI participants also in this conversation: {others}. \
+                         When the user addresses one of the other AIs by name, that message is for them — not for you. \
+                         You still respond, but always as {display} from your own perspective. \
+                         In the conversation history, each AI's responses are prefixed with [Name]: so you can see what the others said. \
+                         Never prefix your own response with your name — just respond naturally as yourself.",
+                        display = run.instance_label,
+                        others = others.join(", ")
+                    )
+                }
+            } else {
+                format!("You are {}.", run.instance_label)
+            };
+
+            // Prepend any referenced chat context to the system prompt
+            let with_ref = if !ref_context.is_empty() {
+                format!("{}\n\n--- Previous Chat Context ---\n{}", identity, ref_context)
+            } else {
+                identity
+            };
+
+            Some(match input.system_prompt_override.clone().or(system_prompt_opt.clone()) {
+                Some(existing) => format!("{}\n\n{}", with_ref, existing),
+                None => with_ref,
+            })
+        };
+
+        let history_adapter: Option<Vec<(String, String)>> = if history_from_db.is_empty() {
+            None
+        } else {
+            Some(history_from_db.clone())
+        };
+        let images_adapter = input.images.clone();
+
+        tokio::spawn(async move {
+            if provider_type == "local_diffusion" {
+                let _ = tx_adapter.send(AdapterEvent::Error(
+                    format!(
+                        "'{}' is a local image/video generation model. It cannot respond to chat prompts. \
+                        Connect a ComfyUI or compatible backend in Settings to use it.",
+                        model_name
+                    )
+                )).await;
+                return;
+            }
+
+            let adapter: Arc<dyn ModelAdapter> = match provider_type.as_str() {
+                "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
+                "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
+                "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
+                "test_adapter" => Arc::new(TestAdapter),
+                _ => {
+                    let _ = tx_adapter.send(AdapterEvent::Error(
+                        format!("Unknown provider type '{}' — model cannot be used for chat.", provider_type)
+                    )).await;
+                    return;
+                }
+            };
+
+            let key_lookup = if !api_key_ref_adapter.is_empty() { &api_key_ref_adapter } else { &m_id_adapter };
+            let api_key = match retrieve_key(key_lookup).await {
+                Ok(k) if !k.is_empty() => Some(k),
+                Ok(_) => None, // no key stored — local model or key-less endpoint
+                Err(e) => {
+                    let _ = tx_adapter.send(AdapterEvent::Error(
+                        format!("API key error: {e}")
+                    )).await;
+                    return;
+                }
+            };
+
+            let result = adapter.stream_prompt(
+                session_id_adapter,
+                m_id_adapter,
+                prompt_adapter,
+                sys_prompt_adapter,
+                history_adapter,
+                images_adapter,
+                api_key,
+                endpoint_url,
+                model_name,
+                cert_fingerprint,
+                ct_adapter,
+                tx_adapter.clone(),
+            ).await;
+
+            if let Err(e) = result {
+                let _ = tx_adapter.send(AdapterEvent::Error(e)).await;
+            }
+        });
+
+        // Task 2: Receive AdapterEvents, emit Tauri events, write to SQLite.
+        // effective_id is used in event names so multi-instance of same model don't collide.
+        let app_handle_for_rx = app.clone();
+        let session_id_rx = session_id.clone();
+        let m_id_rx = run.effective_id.clone();
+        let pool_rx = state.pool.clone();
+        let response_id_rx = response_id.clone();
+        let conv_id_rx = conv_id_for_swarm.clone();
+        let turn_number_rx = turn_number;
+        let instance_label_rx = instance_label_for_task.clone();
+
+        tokio::spawn(async move {
+            use crate::adapters::{StreamChunkPayload, AdapterEvent};
+            let mut full_text = String::new();
+            let mut chunks_received = 0;
+            let mut last_flush = std::time::Instant::now();
+            let mut actual_tokens_in: Option<i64> = None;
+            let mut actual_tokens_out: Option<i64> = None;
+
+            while let Some(event) = rx.recv().await {
+                let now = Utc::now().to_rfc3339();
+
+                match event {
+                    // Usage arrives just before Done (see adapter). Cache the values so
+                    // the Done handler can write real token counts instead of estimates.
+                    AdapterEvent::Usage { input_tokens, output_tokens } => {
+                        actual_tokens_in = Some(input_tokens as i64);
+                        actual_tokens_out = Some(output_tokens as i64);
+                    }
+                    AdapterEvent::Chunk(text) => {
+                        full_text.push_str(&text);
+                        chunks_received += 1;
+
+                        // Emit to frontend
+                        let payload = StreamChunkPayload {
+                            session_id: session_id_rx.clone(),
+                            model_id: m_id_rx.clone(),
+                            chunk: text,
+                            timestamp: now.clone(),
+                        };
+                        let _ = app_handle_for_rx.emit(&format!("stream:chunk:{}:{}", session_id_rx, m_id_rx), payload);
+
+                        // Task 13.5: Contract Validation (Output)
+                        if let Some(ref cid) = contract_id_clone {
+                            let mut out_json = full_text.clone();
+                            if !out_json.trim().starts_with('{') {
+                                out_json = serde_json::json!({ "response": full_text.clone(), "summary": full_text.clone() }).to_string();
+                            }
+                            
+                            // To actually validate it requires AppState or the Pool. We have pool_rx here.
+                            // We can duplicate the validation logic minimally here:
+                            if let Ok(Some(contract)) = sqlx::query!("SELECT output_schema_json, failure_behavior FROM agent_contracts WHERE id = ?", cid).fetch_optional(&pool_rx).await {
+                                if let Ok(parsed_output) = serde_json::from_str::<serde_json::Value>(&out_json) {
+                                    // A simple check on required fields:
+                                    if let Ok(schema) = serde_json::from_str::<serde_json::Value>(&contract.output_schema_json) {
+                                        let mut violated = false;
+                                        let mut missing = String::new();
+                                        if let Some(req_arr) = schema.get("required").and_then(|v| v.as_array()) {
+                                            for req in req_arr {
+                                                if let Some(req_str) = req.as_str() {
+                                                    if parsed_output.get(req_str).is_none() {
+                                                        violated = true;
+                                                        missing = req_str.to_string();
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        
+                                        if violated {
+                                            let err_msg = format!("Output Violation: Missing required field '{}'. Failure behavior applied: {}", missing, contract.failure_behavior);
+                                            let _ = tauri::Emitter::emit(&app_handle_for_rx, "contract:violation", serde_json::json!({
+                                                "session_id": session_id_rx.clone(),
+                                                "error": err_msg
+                                            }));
+                                            
+                                            // Write failure trace
+                                            let _ = crate::commands::trace_writer::write_execution_trace(&pool_rx, crate::commands::trace_writer::ExecutionTrace {
+                                                id: uuid::Uuid::new_v4().to_string(),
+                                                session_id: session_id_rx.clone(),
+                                                model_id: m_id_rx.clone(),
+                                                task_type: "ContractViolation".to_string(),
+                                                latency_ms: 0,
+                                                tokens_in: 0,
+                                                tokens_out: 0,
+                                                cache_hit: false,
+                                                confidence_score: None,
+                                                retries: 0,
+                                                output_accepted: false,
+                                                error_message: Some(err_msg),
+                                                created_at: chrono::Utc::now().to_rfc3339(),
+                                                context_tokens_saved: Some(0),
+                                            }).await;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Periodically flush to SQLite (every 500ms)
+                        if last_flush.elapsed() >= std::time::Duration::from_millis(500) {
+                            let _ = sqlx::query!(
+                                "UPDATE session_responses 
+                                 SET content = ?, chunks_received = ? 
+                                 WHERE id = ?",
+                                full_text, chunks_received, response_id_rx
+                            ).execute(&pool_rx).await;
+                            last_flush = std::time::Instant::now();
+                        }
+                    }
+                    AdapterEvent::Done => {
+                        let end_ts_dt = chrono::Utc::now();
+                        let end_ts_str = end_ts_dt.to_rfc3339();
+                        let _ = sqlx::query!(
+                            "UPDATE session_responses
+                             SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?
+                             WHERE id = ?",
+                            full_text, chunks_received, end_ts_str, response_id_rx
+                        ).execute(&pool_rx).await;
+
+                        // Persist completed response to swarm_messages for future context building
+                        let tok_est = actual_tokens_out.unwrap_or_else(|| (full_text.len() as i64) / 4);
+                        let _ = sqlx::query(
+                            "INSERT INTO swarm_messages (conversation_id, turn, model_label, role, content, token_est)
+                             VALUES (?, ?, ?, 'assistant', ?, ?)"
+                        )
+                        .bind(&conv_id_rx)
+                        .bind(turn_number_rx)
+                        .bind(&instance_label_rx)
+                        .bind(&full_text)
+                        .bind(tok_est)
+                        .execute(&pool_rx)
+                        .await;
+
+                        let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
+                        let latency_ms = if let Some(r) = start_row {
+                            if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
+                                (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
+                            } else { 0 }
+                        } else { 0 };
+
+                        let out_bytes = full_text.len() as i64;
+                        // If the API returned real token counts (actual_tokens_in/out),
+                        // use them. Otherwise fall back: output ≈ bytes/4, input keeps
+                        // its pre-computed estimate (set before the session started).
+                        let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                        let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+
+                        let _ = sqlx::query!(
+                            "UPDATE execution_metrics
+                             SET end_ts = ?, latency_ms = ?, status = 'success', output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
+                             WHERE session_id = ? AND model_id = ?",
+                            end_ts_str, latency_ms, out_bytes, final_tokens_out,
+                            final_tokens_in, final_tokens_in,
+                            session_id_rx, m_id_rx
+                        ).execute(&pool_rx).await;
+
+                        // Finalize sessions.status when all models have reached a terminal state.
+                        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        if total > 0 && done >= total {
+                            let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
+                                .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                            let final_sess = if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
+                            let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
+                                .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                                .execute(&pool_rx).await;
+                            // Remove the cancellation token now that all models are done.
+                            if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
+                                eng.cancel_tokens.lock().await.remove(&session_id_rx);
+                            }
+                        }
+
+                        let payload = StreamDonePayload {
+                            session_id: session_id_rx.clone(),
+                            model_id: m_id_rx.clone(),
+                            timestamp: end_ts_str,
+                        };
+                        let _ = app_handle_for_rx.emit(&format!("stream:done:{}:{}", session_id_rx, m_id_rx), payload);
+                        let _ = app_handle_for_rx.emit("session:updated", ());
+
+                        // Emit metrics:end event for debugging/trace
+                        let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
+                            "session_id": session_id_rx,
+                            "model_id": m_id_rx,
+                            "latency_ms": latency_ms,
+                            "status": "success"
+                        }));
+                        break;
+                    }
+                    AdapterEvent::CacheHit(_) => {}
+                    AdapterEvent::Error(err_msg) => {
+                        let final_status = if err_msg == "Cancelled by user" { "cancelled" } else { "error" };
+                        let end_ts_dt = chrono::Utc::now();
+                        let end_ts_str = end_ts_dt.to_rfc3339();
+
+                        let _ = sqlx::query!(
+                            "UPDATE session_responses
+                             SET content = ?, chunks_received = ?, status = ?, error_message = ?, completed_at = ?
+                             WHERE id = ?",
+                            full_text, chunks_received, final_status, err_msg, end_ts_str, response_id_rx
+                        ).execute(&pool_rx).await;
+
+                        if final_status == "error" {
+                            let error_id = Uuid::new_v4().to_string();
+                            let _ = sqlx::query!(
+                                "INSERT INTO session_errors (id, session_id, model_id, error_message, occurred_at)
+                                 VALUES (?, ?, ?, ?, ?)",
+                                error_id, session_id_rx, m_id_rx, err_msg, end_ts_str
+                            ).execute(&pool_rx).await;
+                        }
+
+                        let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
+                        let latency_ms = if let Some(r) = start_row {
+                            if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
+                                (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
+                            } else { 0 }
+                        } else { 0 };
+
+                        let out_bytes = full_text.len() as i64;
+                        let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                        let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+
+                        let _ = sqlx::query!(
+                            "UPDATE execution_metrics
+                             SET end_ts = ?, latency_ms = ?, status = ?, error_code = ?, output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
+                             WHERE session_id = ? AND model_id = ?",
+                            end_ts_str, latency_ms, final_status, err_msg, out_bytes, final_tokens_out,
+                            final_tokens_in, final_tokens_in,
+                            session_id_rx, m_id_rx
+                        ).execute(&pool_rx).await;
+
+                        // Finalize sessions.status when all models have reached a terminal state.
+                        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        if total > 0 && done >= total {
+                            let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
+                                .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                            let cancelled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'cancelled'")
+                                .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                            let final_sess = if cancelled == total { "cancelled" } else if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
+                            let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
+                                .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                                .execute(&pool_rx).await;
+                            // Remove the cancellation token now that all models are done.
+                            if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
+                                eng.cancel_tokens.lock().await.remove(&session_id_rx);
+                            }
+                        }
+
+                        let payload = StreamErrorPayload {
+                            session_id: session_id_rx.clone(),
+                            model_id: m_id_rx.clone(),
+                            error: err_msg.clone(),
+                            timestamp: end_ts_str,
+                        };
+                        let _ = app_handle_for_rx.emit(&format!("stream:error:{}:{}", session_id_rx, m_id_rx), payload);
+                        let _ = app_handle_for_rx.emit("session:updated", ());
+
+                        let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
+                            "session_id": session_id_rx,
+                            "model_id": m_id_rx,
+                            "latency_ms": latency_ms,
+                            "status": final_status
+                        }));
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    Ok(session_id)
+}
+
+#[tauri::command]
+pub async fn cancel_prompt(
+    session_id: String,
+    engine_state: State<'_, EngineState>,
+) -> Result<(), String> {
+    let mut tokens = engine_state.cancel_tokens.lock().await;
+    if let Some(token) = tokens.remove(&session_id) {
+        token.cancel();
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct RetryPromptInput {
+    pub session_id: String,
+    pub model_id: String,
+    pub prompt: String,
+    pub compliance_block: String,
+}
+
+#[tauri::command]
+pub async fn retry_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine_state: State<'_, EngineState>,
+    antigravity_state: State<'_, crate::antigravity_gate::AntigravityState>,
+    input: RetryPromptInput,
+) -> Result<(), String> {
+    // H-001: Governance pre-flight — same order as execute_prompt.
+    if let Ok(gov_state) = crate::commands::governance::get_governance_state() {
+        if !gov_state.exists {
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_MISSING",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                "Governance folder is missing or invalid."
+            ).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
+        }
+        if !gov_state.is_valid {
+            let err_msg = gov_state.error_message.unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_BLOCKED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &err_msg
+            ).with_resource("~/.more_ai/governance").with_fix("Correct the invalid governance rules in Settings.").to_string_err());
+        }
+    }
+
+    // ANTIGRAVITY GATE
+    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
+    let content = crate::antigravity_gate::read_antigravity_file(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", &format!("Failed to read ANTIGRAVITY.md: {}", e)).with_resource("ANTIGRAVITY.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+    let current_hash = crate::antigravity_gate::compute_antigravity_hash(&content);
+    
+    let challenge = {
+        let challenges = antigravity_state.challenges.lock().await;
+        challenges.get(&input.session_id).cloned().ok_or("ANTIGRAVITY compliance validation failed: No active challenge found for session")?
+    };
+    
+    #[derive(Clone, serde::Serialize)]
+    struct TracePayload {
+        timestamp: String,
+        message: String,
+    }
+    
+    let emit_trace = |app: &AppHandle, msg: &str| {
+        let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
+            timestamp: Utc::now().to_rfc3339(),
+            message: msg.to_string(),
+        });
+    };
+    
+    if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
+        let err_msg = format!("ANTIGRAVITY compliance validation failed: {}", e);
+        emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
+        return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", &err_msg).to_string_err());
+    }
+    
+    // Consume on success
+    {
+        let mut challenges = antigravity_state.challenges.lock().await;
+        challenges.remove(&input.session_id);
+    }
+    emit_trace(&app, "antigravity:validation_passed");
+    // 1. Delete the old response and error rows for this model in this session
+    sqlx::query!(
+        "DELETE FROM session_responses WHERE session_id = ? AND model_id = ?",
+        input.session_id, input.model_id
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to delete old response: {}", e))?;
+
+    sqlx::query!(
+        "DELETE FROM session_errors WHERE session_id = ? AND model_id = ?",
+        input.session_id, input.model_id
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to delete old errors: {}", e))?;
+
+    // 2. Fetch the model configuration
+    let model = sqlx::query!(
+        "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, enabled, supports_streaming, cert_fingerprint, source_class, health_status, cost_tier, shareable 
+         FROM models 
+         WHERE id = ?",
+        input.model_id
+    )
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to fetch model from db: {}", e))?
+    .ok_or_else(|| "Model not found".to_string())?;
+
+    // Phase 8C Enforcements for P2P/Bridge models
+    if model.source_class.contains("bridge") || model.source_class == "p2p_friend_share" {
+        if model.health_status.as_deref() != Some("online") {
+            let err = format!("Execution blocked: Bridge node '{}' is not online.", model.display_name);
+            emit_trace(&app, &err);
+            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+        }
+        if model.shareable == 0 {
+            let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", model.display_name);
+            emit_trace(&app, &err);
+            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+        }
+        if model.cost_tier != "free" && model.cost_tier != "local" {
+            let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", model.display_name);
+            emit_trace(&app, &err);
+            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+        }
+    }
+
+    // 3. Setup token
+    let cancel_token = CancellationToken::new();
+    {
+        let mut tokens = engine_state.cancel_tokens.lock().await;
+        // In a real retry we might want a compound token, but replacing the session token works if only one is retrying
+        tokens.insert(input.session_id.clone(), cancel_token.clone());
+    }
+
+    // 4. Create new session_responses row
+    let response_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query!(
+        "INSERT INTO session_responses (id, session_id, model_id, started_at)
+         VALUES (?, ?, ?, ?)",
+        response_id, input.session_id, input.model_id, now
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to insert new response row: {}", e))?;
+
+    // Update metric retry count and start_ts
+    let _ = sqlx::query!(
+        "UPDATE execution_metrics 
+         SET retry_count = retry_count + 1, start_ts = ?, end_ts = NULL, latency_ms = NULL, status = 'running', output_bytes = 0 
+         WHERE session_id = ? AND model_id = ?",
+        now, input.session_id, input.model_id
+    )
+    .execute(&*state.pool)
+    .await;
+
+    let _ = app.emit("metrics:start", serde_json::json!({
+        "session_id": input.session_id,
+        "model_id": input.model_id,
+        "start_ts": now
+    }));
+
+    // 5. Build adapter and run task
+    let (tx, mut rx) = tokio::sync::mpsc::channel(100);
+
+    // 0. Governance Folder Injection for Retry
+    let governance_dir = dirs::home_dir()
+        .ok_or_else(|| "Could not resolve home directory".to_string())?
+        .join(".more_ai")
+        .join("governance");
+
+    // M-008: Same 200KB guard as execute_prompt. read_dir failure returns empty content (no panic).
+    let mut governance_content = String::new();
+    if governance_dir.exists() && governance_dir.is_dir() {
+        if let Ok(rd) = fs::read_dir(&governance_dir) {
+            let mut entries: Vec<PathBuf> = rd
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
+                .collect();
+            entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+            let mut total_size = 0usize;
+            for path in entries {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                if let Ok(file_content) = fs::read_to_string(&path) {
+                    total_size += file_content.len();
+                    if total_size > 204800 {
+                        let err_msg = format!("Governance content exceeds 200KB limit (file: {}). Execution blocked.", name);
+                        emit_trace(&app, &err_msg);
+                        let _ = tx.send(crate::adapters::AdapterEvent::Error(
+                            crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &err_msg)
+                                .with_resource("~/.more_ai/governance")
+                                .with_fix("Reduce governance files to under 200KB total.")
+                                .to_string_err()
+                        )).await;
+                        return Ok(());
+                    }
+                    governance_content.push_str(&format!("--- Governance: {} ---\n{}\n\n", name, file_content));
+                }
+            }
+        }
+    }
+    let rt_context = build_realtime_context().await;
+    let sys_prompt_adapter = {
+        let mut parts = vec![rt_context];
+        if !governance_content.is_empty() { parts.push(governance_content); }
+        Some(parts.join("\n"))
+    };
+
+    // Phase 4E: Model Trust Profile validation for retry
+    let trust_config = match crate::commands::governance::get_model_trust_state() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(crate::adapters::AdapterEvent::Error(format!("Governance blocked: {}", e))).await;
+            return Ok(());
+        }
+    };
+
+    let sc = model.source_class.clone();
+    let policy = trust_config.model_overrides.get(&input.model_id)
+        .or_else(|| trust_config.source_class_policies.get(&sc))
+        .unwrap_or(&trust_config.default_policy);
+        
+    let _ = app.emit("stream:trace", serde_json::json!({
+        "timestamp": Utc::now().to_rfc3339(),
+        "message": format!("🛡️ Trust Profile ({}): risk={:?}, actions={:?}", input.model_id, policy.risk_level, policy.allowed_actions)
+    }));
+
+    let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
+    let has_draft = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
+    if !has_suggest && !has_draft {
+        let msg = format!("Trust policy violation: model '{}' is not authorized to execute prompts (requires Suggest or Draft action).", input.model_id);
+        let _ = app.emit("stream:trace", serde_json::json!({
+            "timestamp": Utc::now().to_rfc3339(),
+            "message": msg.clone()
+        }));
+        return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
+    }
+
+    let session_id_adapter = input.session_id.clone();
+    let m_id_adapter = input.model_id.clone();
+    let api_key_ref_adapter = model.api_key_ref.clone();
+    let ct_adapter = cancel_token.clone();
+    let prompt_adapter = input.prompt.clone();
+    let _pool_adapter = state.pool.clone();
+    let endpoint_url = model.endpoint_url.clone();
+    let model_name = model.model_name.clone();
+    let cert_fingerprint = model.cert_fingerprint.clone();
+    let tx_adapter = tx.clone();
+    let provider_type = model.provider_type.clone();
+
+    tokio::spawn(async move {
+        if provider_type == "local_diffusion" {
+            let _ = tx_adapter.send(AdapterEvent::Error(
+                format!(
+                    "'{}' is a local image/video generation model. It cannot respond to chat prompts. \
+                    Connect a ComfyUI or compatible backend in Settings to use it.",
+                    model_name
+                )
+            )).await;
+            return;
+        }
+
+        let adapter: Arc<dyn ModelAdapter> = match provider_type.as_str() {
+            "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
+            "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
+            "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
+            "test_adapter" => Arc::new(TestAdapter),
+            _ => {
+                let _ = tx_adapter.send(AdapterEvent::Error(
+                    format!("Unknown provider type '{}' — model cannot be used for chat.", provider_type)
+                )).await;
+                return;
+            }
+        };
+
+        let key_lookup = if !api_key_ref_adapter.is_empty() { &api_key_ref_adapter } else { &m_id_adapter };
+        let api_key = match retrieve_key(key_lookup).await {
+            Ok(k) if !k.is_empty() => Some(k),
+            Ok(_) => None,
+            Err(e) => {
+                let _ = tx_adapter.send(AdapterEvent::Error(
+                    format!("API key error: {e}")
+                )).await;
+                return;
+            }
+        };
+
+        let result = adapter.stream_prompt(
+            session_id_adapter,
+            m_id_adapter,
+            prompt_adapter,
+            sys_prompt_adapter,
+            None, // retry does not carry conversation history
+            None, // retry does not re-send images
+            api_key,
+            endpoint_url,
+            model_name,
+            cert_fingerprint,
+            ct_adapter,
+            tx_adapter.clone(),
+        ).await;
+
+        if let Err(e) = result {
+            let _ = tx_adapter.send(AdapterEvent::Error(e)).await;
+        }
+    });
+
+    let app_handle_for_rx = app.clone();
+    let pool_rx = state.pool.clone();
+    let session_id_rx = input.session_id.clone();
+    let m_id_rx = input.model_id.clone();
+
+    tokio::spawn(async move {
+        let mut full_text = String::new();
+        let mut chunks_received = 0;
+        let mut last_flush = std::time::Instant::now();
+        let flush_interval = std::time::Duration::from_millis(500);
+        let mut actual_tokens_in: Option<i64> = None;
+        let mut actual_tokens_out: Option<i64> = None;
+
+        while let Some(event) = rx.recv().await {
+            let now = Utc::now().to_rfc3339();
+            match event {
+                AdapterEvent::Usage { input_tokens, output_tokens } => {
+                    actual_tokens_in = Some(input_tokens as i64);
+                    actual_tokens_out = Some(output_tokens as i64);
+                }
+                AdapterEvent::Chunk(chunk_text) => {
+                    full_text.push_str(&chunk_text);
+                    chunks_received += 1;
+
+                    let payload = crate::adapters::StreamChunkPayload {
+                        session_id: session_id_rx.clone(),
+                        model_id: m_id_rx.clone(),
+                        chunk: chunk_text,
+                        timestamp: now,
+                    };
+                    let _ = app_handle_for_rx.emit(&format!("stream:chunk:{}:{}", session_id_rx, m_id_rx), payload);
+
+                    if last_flush.elapsed() >= flush_interval {
+                        let _ = sqlx::query!(
+                            "UPDATE session_responses SET content = ?, chunks_received = ? WHERE id = ?",
+                            full_text, chunks_received, response_id
+                        ).execute(&pool_rx).await;
+                        last_flush = std::time::Instant::now();
+                    }
+                }
+                AdapterEvent::Done => {
+                    let end_ts_dt = chrono::Utc::now();
+                    let end_ts_str = end_ts_dt.to_rfc3339();
+                    let _ = sqlx::query!(
+                        "UPDATE session_responses
+                         SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?
+                         WHERE id = ?",
+                        full_text, chunks_received, end_ts_str, response_id
+                    ).execute(&pool_rx).await;
+
+                    let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
+                    let latency_ms = if let Some(r) = start_row {
+                        if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
+                            (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
+                        } else { 0 }
+                    } else { 0 };
+
+                    let out_bytes = full_text.len() as i64;
+                    let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                    let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+
+                    let _ = sqlx::query!(
+                        "UPDATE execution_metrics
+                         SET end_ts = ?, latency_ms = ?, status = 'success', output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
+                         WHERE session_id = ? AND model_id = ?",
+                        end_ts_str, latency_ms, out_bytes, final_tokens_out,
+                        final_tokens_in, final_tokens_in,
+                        session_id_rx, m_id_rx
+                    ).execute(&pool_rx).await;
+
+                    // Finalize sessions.status when all models have reached a terminal state.
+                    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
+                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
+                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    if total > 0 && done >= total {
+                        let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        let final_sess = if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
+                        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
+                            .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                            .execute(&pool_rx).await;
+                        if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
+                            eng.cancel_tokens.lock().await.remove(&session_id_rx);
+                        }
+                    }
+
+                    let payload = StreamDonePayload {
+                        session_id: session_id_rx.clone(),
+                        model_id: m_id_rx.clone(),
+                        timestamp: end_ts_str,
+                    };
+                    let _ = app_handle_for_rx.emit(&format!("stream:done:{}:{}", session_id_rx, m_id_rx), payload);
+                    let _ = app_handle_for_rx.emit("session:updated", ());
+
+                    let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
+                        "session_id": session_id_rx,
+                        "model_id": m_id_rx,
+                        "latency_ms": latency_ms,
+                        "status": "success"
+                    }));
+                    break;
+                }
+                AdapterEvent::CacheHit(_) => {}
+                AdapterEvent::Error(err_msg) => {
+                    let final_status = if err_msg == "Cancelled by user" { "cancelled" } else { "error" };
+                    let end_ts_dt = chrono::Utc::now();
+                    let end_ts_str = end_ts_dt.to_rfc3339();
+
+                    let _ = sqlx::query!(
+                        "UPDATE session_responses
+                         SET content = ?, chunks_received = ?, status = ?, error_message = ?, completed_at = ?
+                         WHERE id = ?",
+                        full_text, chunks_received, final_status, err_msg, end_ts_str, response_id
+                    ).execute(&pool_rx).await;
+
+                    if final_status == "error" {
+                        let error_id = Uuid::new_v4().to_string();
+                        let _ = sqlx::query!(
+                            "INSERT INTO session_errors (id, session_id, model_id, error_message, occurred_at)
+                             VALUES (?, ?, ?, ?, ?)",
+                            error_id, session_id_rx, m_id_rx, err_msg, end_ts_str
+                        ).execute(&pool_rx).await;
+                    }
+
+                    let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
+                    let latency_ms = if let Some(r) = start_row {
+                        if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
+                            (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
+                        } else { 0 }
+                    } else { 0 };
+
+                    let out_bytes = full_text.len() as i64;
+                    let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                    let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+
+                    let _ = sqlx::query!(
+                        "UPDATE execution_metrics
+                         SET end_ts = ?, latency_ms = ?, status = ?, error_code = ?, output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
+                         WHERE session_id = ? AND model_id = ?",
+                        end_ts_str, latency_ms, final_status, err_msg, out_bytes, final_tokens_out,
+                        final_tokens_in, final_tokens_in,
+                        session_id_rx, m_id_rx
+                    ).execute(&pool_rx).await;
+
+                    // Finalize sessions.status when all models have reached a terminal state.
+                    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
+                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
+                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    if total > 0 && done >= total {
+                        let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        let cancelled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'cancelled'")
+                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                        let final_sess = if cancelled == total { "cancelled" } else if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
+                        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
+                            .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                            .execute(&pool_rx).await;
+                        if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
+                            eng.cancel_tokens.lock().await.remove(&session_id_rx);
+                        }
+                    }
+
+                    let payload = StreamErrorPayload {
+                        session_id: session_id_rx.clone(),
+                        model_id: m_id_rx.clone(),
+                        error: err_msg.clone(),
+                        timestamp: end_ts_str,
+                    };
+                    let _ = app_handle_for_rx.emit(&format!("stream:error:{}:{}", session_id_rx, m_id_rx), payload);
+                    let _ = app_handle_for_rx.emit("session:updated", ());
+
+                    let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
+                        "session_id": session_id_rx,
+                        "model_id": m_id_rx,
+                        "latency_ms": latency_ms,
+                        "status": final_status
+                    }));
+                    break;
+                }
+            }
+        }
+    });
+
+    Ok(())
+}

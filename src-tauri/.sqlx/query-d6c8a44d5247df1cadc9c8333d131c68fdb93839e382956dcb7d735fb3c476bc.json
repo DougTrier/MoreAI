@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO semantic_cache (id, cache_type, key_hash, value, model_id, expires_at)\n           VALUES (?, 'synthesis', ?, ?, ?, ?)\n           ON CONFLICT(cache_type, key_hash) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d6c8a44d5247df1cadc9c8333d131c68fdb93839e382956dcb7d735fb3c476bc"
+}

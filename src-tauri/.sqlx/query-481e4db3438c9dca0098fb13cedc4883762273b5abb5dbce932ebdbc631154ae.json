@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT inbox_path FROM folder_watchers WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "inbox_path",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "481e4db3438c9dca0098fb13cedc4883762273b5abb5dbce932ebdbc631154ae"
+}

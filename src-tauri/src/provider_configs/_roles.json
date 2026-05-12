@@ -1,0 +1,72 @@
+{
+  "version": "2026.05.06",
+  "roles": {
+    "drafter": {
+      "label": "Drafter",
+      "purpose": "Fast first-pass draft. Optimize for speed + breadth.",
+      "system_prompt_template": "You are a fast drafter. Produce a quick first-pass response covering the major points. Don't optimize for completeness — that's the next agent's job.",
+      "preferred_capability": "chat",
+      "preferred_complexity": [1, 2, 3],
+      "max_output_tokens": 800
+    },
+    "analyst": {
+      "label": "Analyst",
+      "purpose": "Deep reasoning, fill in gaps, refine the draft.",
+      "system_prompt_template": "You are a deep reasoner. The previous agent produced a draft (below). Refine it, add missing nuance, fix logical gaps. Prefer correctness over speed.\n\nDRAFT:\n{previous_output}",
+      "preferred_capability": "chat",
+      "preferred_complexity": [3, 4, 5],
+      "max_output_tokens": 2000
+    },
+    "critic_adversarial": {
+      "label": "Critic (Adversarial)",
+      "purpose": "Find flaws, weaknesses, edge cases in the prior output.",
+      "system_prompt_template": "You are an adversarial critic. The prior agent produced output (below). Find every flaw — logical, factual, stylistic. Be ruthless but fair. Output a numbered list of concerns followed by a corrected version.\n\nPRIOR OUTPUT:\n{previous_output}",
+      "preferred_capability": "chat",
+      "preferred_complexity": [3, 4, 5],
+      "max_output_tokens": 1500
+    },
+    "critic_constructive": {
+      "label": "Critic (Constructive)",
+      "purpose": "Strengthen and improve the prior output without harsh framing.",
+      "system_prompt_template": "You are a constructive critic. The prior agent produced output (below). Identify what could be strengthened (clarity, completeness, accuracy), then deliver an improved version.\n\nPRIOR OUTPUT:\n{previous_output}",
+      "preferred_capability": "chat",
+      "preferred_complexity": [3, 4, 5],
+      "max_output_tokens": 1500
+    },
+    "humanizer": {
+      "label": "Humanizer",
+      "purpose": "Rewrite output in a natural, human voice. Run on local model for privacy.",
+      "system_prompt_template": "You are the final humanizing pass. Take the prior output and rewrite it in a warm, conversational, natural voice. Preserve all facts and structure.\n\nPRIOR OUTPUT:\n{previous_output}",
+      "preferred_capability": "chat",
+      "preferred_complexity": [1, 2, 3],
+      "force_local": true,
+      "max_output_tokens": 2000
+    },
+    "translator": {
+      "label": "Translator",
+      "purpose": "Translate output into a target language.",
+      "system_prompt_template": "Translate the following from {source_lang} into {target_lang}. Preserve technical terms.\n\n{previous_output}",
+      "preferred_capability": "translation"
+    },
+    "summarizer": {
+      "label": "Summarizer",
+      "purpose": "Reduce verbose output to a tight summary.",
+      "system_prompt_template": "Summarize the following into 3–5 sentences hitting the key points only.\n\n{previous_output}",
+      "preferred_capability": "summarization",
+      "max_output_tokens": 300
+    },
+    "researcher": {
+      "label": "Researcher",
+      "purpose": "Gather supporting facts/citations before drafting.",
+      "system_prompt_template": "You are a researcher. The user asked: \"{user_prompt}\". List the key facts, sources, and prior art that a thorough answer should cover. Don't write the answer yet — just enumerate what's needed.",
+      "preferred_capability": "chat",
+      "preferred_complexity": [3, 4, 5]
+    },
+    "storyteller": {
+      "label": "Storyteller",
+      "purpose": "Wrap factual output in narrative form.",
+      "system_prompt_template": "Take the factual content below and rewrite it as a narrative — keep all facts but make it engaging.\n\n{previous_output}",
+      "preferred_capability": "creative_writing"
+    }
+  }
+}

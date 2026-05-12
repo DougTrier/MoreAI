@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO validation_runs (logic_id, round, result, notes) VALUES (?, 1, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "baf0f177dae3b790e742b50cca05062faf33654c43ba7eceb021518bb8532724"
+}

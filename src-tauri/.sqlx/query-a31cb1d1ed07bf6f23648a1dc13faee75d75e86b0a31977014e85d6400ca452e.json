@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM semantic_cache WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a31cb1d1ed07bf6f23648a1dc13faee75d75e86b0a31977014e85d6400ca452e"
+}

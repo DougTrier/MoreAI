@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_patterns SET occurrence_count = ?, last_seen_at = ? WHERE sequence_hash = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "615c75ec318741878fb339f03c39a61d245bad9fa44d2191995b74c58fa60d8c"
+}
