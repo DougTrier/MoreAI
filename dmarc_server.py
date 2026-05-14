@@ -232,25 +232,218 @@ class SummarizeRequest(BaseModel):
     records_json: list
     ai_model_config: dict
 
-@app.post("/summarize")
-def summarize(req: SummarizeRequest):
-    total_records = len(req.records_json)
-    passed = sum(1 for r in req.records_json if r.get('dmarc_pass') == True)
-    failed = total_records - passed
-    pass_rate = (passed / total_records * 100) if total_records > 0 else 0
+class AnalyzeRequest(BaseModel):
+    domain: str
+    records: list   # dmarc_records rows: {source_ip, count, dmarc_pass, spf_result, dkim_result}
+    sources: list   # dmarc_sources rows: {source_ip, vendor_name, is_authorized, total_count, pass_count, fail_count}
+    dns: dict       # latest dmarc_dns_snapshots: {spf_record, dmarc_record, dkim_selectors, spf_lookup_depth}
+
+
+def _parse_dmarc_tags(dmarc_record: str) -> dict:
+    """Parse tag=value pairs from a DMARC TXT record string."""
+    tags = {}
+    if not dmarc_record:
+        return tags
+    for part in dmarc_record.split(';'):
+        part = part.strip()
+        if '=' in part:
+            k, _, v = part.partition('=')
+            tags[k.strip().lower()] = v.strip()
+    return tags
+
+
+def _run_analysis(domain: str, records: list, sources: list, dns: dict) -> dict:
+    findings = []
+    summary_lines = []
+
+    dmarc_record = dns.get('dmarc_record') or ''
+    spf_record = dns.get('spf_record') or ''
+    dkim_selectors = dns.get('dkim_selectors') or []
+    spf_lookup_depth = dns.get('spf_lookup_depth') or 0
+
+    dmarc_tags = _parse_dmarc_tags(dmarc_record)
+    current_policy = dmarc_tags.get('p', 'none') if dmarc_record else 'none'
+    current_pct = int(dmarc_tags.get('pct', '100') or '100')
+    has_rua = 'rua' in dmarc_tags
+
+    # --- Message volume metrics ---
+    total_messages = sum(r.get('count', 1) for r in records)
+    passed_messages = sum(r.get('count', 1) for r in records if r.get('dmarc_pass') == True)
+    pass_rate = (passed_messages / total_messages * 100) if total_messages > 0 else 0.0
+
+    # --- Rule 1: No DMARC record ---
+    if not dmarc_record:
+        issue = f"No DMARC record found for {domain}. Your domain is completely unprotected."
+        fix = f"Add a TXT record at _dmarc.{domain}: v=DMARC1; p=none; rua=mailto:dmarc@{domain};"
+        findings.append({"severity": "critical", "issue": issue, "fix": fix})
+        summary_lines.append(f"[CRITICAL] {issue}\n  → {fix}")
+
+    # --- Rule 2: No SPF record ---
+    if not spf_record:
+        issue = f"No SPF record found for {domain}."
+        fix = f"Add a TXT record at {domain}: v=spf1 include:_spf.google.com ~all (adjust includes for your mail providers)"
+        findings.append({"severity": "critical", "issue": issue, "fix": fix})
+        summary_lines.append(f"[CRITICAL] {issue}\n  → {fix}")
+
+    # --- Rule 3: SPF lookup depth > 10 (RFC permerror) ---
+    if spf_lookup_depth > 10:
+        issue = f"SPF lookup depth is {spf_lookup_depth}, which exceeds the RFC 7208 limit of 10 (permerror)."
+        fix = "Flatten SPF includes using a service like dmarcian or manually replace include: chains with direct IP ranges."
+        findings.append({"severity": "critical", "issue": issue, "fix": fix})
+        summary_lines.append(f"[CRITICAL] {issue}\n  → {fix}")
+
+    # --- Rule 4: SPF lookup depth 8-10 (warning) ---
+    elif 8 <= spf_lookup_depth <= 10:
+        issue = f"SPF lookup depth is {spf_lookup_depth} (limit is 10). You are close to the RFC permerror threshold."
+        fix = "Remove or merge unnecessary include: directives before you add any more mail providers."
+        findings.append({"severity": "warning", "issue": issue, "fix": fix})
+        summary_lines.append(f"[WARNING] {issue}\n  → {fix}")
+
+    # --- Rule 5: No DKIM selectors ---
+    if not dkim_selectors:
+        issue = "No DKIM selectors found for this domain."
+        fix = "Enable DKIM signing in your mail provider's admin console and publish the selector TXT record under <selector>._domainkey." + domain
+        findings.append({"severity": "high", "issue": issue, "fix": fix})
+        summary_lines.append(f"[HIGH] {issue}\n  → {fix}")
+
+    # --- Rule 6: DMARC missing rua= ---
+    if dmarc_record and not has_rua:
+        issue = "Your DMARC record is missing the rua= reporting address. You will not receive aggregate reports."
+        fix = f"Add rua=mailto:dmarc@{domain} to your DMARC record so receivers send you aggregate reports."
+        findings.append({"severity": "warning", "issue": issue, "fix": fix})
+        summary_lines.append(f"[WARNING] {issue}\n  → {fix}")
+
+    # --- Rules 7-8: Pass rate ---
+    if total_messages > 0:
+        if pass_rate < 70:
+            failing_ips = sorted(
+                [r for r in records if not r.get('dmarc_pass')],
+                key=lambda r: r.get('count', 1),
+                reverse=True
+            )[:5]
+            ip_list = ', '.join(r.get('source_ip', '?') for r in failing_ips if r.get('source_ip'))
+            issue = f"DMARC pass rate is critically low at {pass_rate:.1f}% ({passed_messages}/{total_messages} messages). Top failing IPs: {ip_list or 'n/a'}."
+            fix = "Investigate and authorize all legitimate senders before advancing policy. Do NOT move to p=quarantine/reject yet."
+            findings.append({"severity": "critical", "issue": issue, "fix": fix})
+            summary_lines.append(f"[CRITICAL] {issue}\n  → {fix}")
+        elif pass_rate < 95:
+            issue = f"DMARC pass rate is {pass_rate:.1f}% ({passed_messages}/{total_messages} messages). Target is ≥95% before advancing policy."
+            fix = "Identify and fix remaining failing senders (check the Senders tab). Keep monitoring before moving to p=quarantine."
+            findings.append({"severity": "high", "issue": issue, "fix": fix})
+            summary_lines.append(f"[HIGH] {issue}\n  → {fix}")
+
+    # --- Rule 9: Unauthorized sources ---
+    unauthorized = [s for s in sources if not s.get('is_authorized') and (s.get('total_count') or 0) > 0]
+    if unauthorized:
+        top5 = unauthorized[:5]
+        ip_list = ', '.join(s.get('source_ip', '?') for s in top5)
+        issue = f"{len(unauthorized)} unauthorized sender(s) detected sending mail from your domain: {ip_list}."
+        fix = "Review each IP in the Senders tab. Authorize legitimate ones; block or investigate unknown ones."
+        findings.append({"severity": "high", "issue": issue, "fix": fix})
+        summary_lines.append(f"[HIGH] {issue}\n  → {fix}")
+
+    # --- Rule 10: Active spoofing (supersedes rule 9 for bad actors) ---
+    spoofers = [s for s in sources if not s.get('is_authorized') and (s.get('total_count') or 0) >= 50 and (s.get('pass_count') or 0) == 0]
+    if spoofers:
+        ip_list = ', '.join(s.get('source_ip', '?') for s in spoofers[:5])
+        issue = f"Active spoofing detected from {len(spoofers)} source(s) with ≥50 messages and 0 passes: {ip_list}."
+        fix = "Move to p=quarantine immediately to protect recipients. These IPs are likely spoofing your domain."
+        findings.append({"severity": "critical", "issue": issue, "fix": fix})
+        summary_lines.append(f"[CRITICAL] {issue}\n  → {fix}")
+
+    # --- Rule 11: Forwarding pattern ---
+    forwarding = [r for r in records if r.get('spf_result') == 'fail' and r.get('dkim_result') == 'pass']
+    if forwarding:
+        fwd_volume = sum(r.get('count', 1) for r in forwarding)
+        issue = f"Forwarding pattern detected: {fwd_volume} message(s) where SPF fails but DKIM passes. These are likely legitimate forwarded emails."
+        fix = "Do not advance to p=reject until DKIM is verified on all key senders. Forwarded mail will fail SPF by design."
+        findings.append({"severity": "info", "issue": issue, "fix": fix})
+        summary_lines.append(f"[INFO] {issue}\n  → {fix}")
+
+    # --- Rule 12: No records yet (new config) ---
+    if total_messages == 0 and dmarc_record:
+        issue = "No DMARC aggregate records received yet. This is normal for a new configuration."
+        fix = "Wait 24-48 hours for receivers to start sending reports. Ensure rua= is set correctly in your DMARC record."
+        findings.append({"severity": "info", "issue": issue, "fix": fix})
+        summary_lines.append(f"[INFO] {issue}\n  → {fix}")
+
+    # Determine if there are any critical/high issues
+    critical_or_high = any(f['severity'] in ('critical', 'high') for f in findings)
+    ready_to_advance = False
+
+    # --- Rules 13-16: Advancement readiness ---
+    if not critical_or_high and total_messages > 0:
+        if current_policy == 'none' and pass_rate >= 95:
+            next_record = f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}; pct=10;"
+            issue = f"Ready to advance from p=none to p=quarantine. Pass rate is {pass_rate:.1f}% with no critical issues."
+            fix = f"Update your _dmarc.{domain} TXT record to: {next_record}"
+            findings.append({"severity": "ready", "issue": issue, "fix": fix})
+            summary_lines.append(f"[READY] {issue}\n  → {fix}")
+            ready_to_advance = True
+
+        elif current_policy == 'quarantine' and current_pct < 100 and pass_rate >= 95:
+            new_pct = min(current_pct * 2, 100)
+            next_record = f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}; pct={new_pct};"
+            issue = f"Ready to increase quarantine pct from {current_pct}% to {new_pct}%. Pass rate is {pass_rate:.1f}%."
+            fix = f"Update your _dmarc.{domain} TXT record to: {next_record}"
+            findings.append({"severity": "ready", "issue": issue, "fix": fix})
+            summary_lines.append(f"[READY] {issue}\n  → {fix}")
+            ready_to_advance = True
+
+        elif current_policy == 'quarantine' and current_pct == 100 and pass_rate >= 98:
+            next_record = f"v=DMARC1; p=reject; rua=mailto:dmarc@{domain}; pct=100;"
+            issue = f"Ready to advance from p=quarantine (pct=100) to p=reject. Pass rate is {pass_rate:.1f}%."
+            fix = f"Update your _dmarc.{domain} TXT record to: {next_record}"
+            findings.append({"severity": "ready", "issue": issue, "fix": fix})
+            summary_lines.append(f"[READY] {issue}\n  → {fix}")
+            ready_to_advance = True
+
+        elif current_policy == 'reject' and pass_rate >= 99:
+            issue = f"Fully protected. Policy is p=reject with a {pass_rate:.1f}% pass rate. No action needed."
+            fix = "Continue monitoring aggregate reports for new senders or DNS changes."
+            findings.append({"severity": "info", "issue": issue, "fix": fix})
+            summary_lines.append(f"[INFO] {issue}\n  → {fix}")
+
+    if not findings:
+        summary_lines.append("[INFO] No issues detected. Continue monitoring your DMARC reports regularly.")
 
     return {
-        "executive_summary": f"DMARC analysis complete. Evaluated {total_records} records with a {pass_rate:.1f}% pass rate.",
-        "technical_summary": f"Of {total_records} sources, {failed} failed DMARC alignment. Monitor closely before enforcing p=reject.",
-        "top_issues": [
-            "Forwarded emails failing SPF alignment" if failed > 0 else "None"
-        ],
-        "recommendations": [
-            "Wait 14 days before moving to p=quarantine" if pass_rate >= 95 else "Investigate failing sources before policy change",
-            "Ensure all valid senders have DKIM configured"
-        ],
-        "suggested_dns_records": []
+        "summary_text": "\n".join(summary_lines),
+        "findings": findings,
+        "pass_rate": round(pass_rate, 2),
+        "total_messages": total_messages,
+        "current_policy": current_policy,
+        "current_pct": current_pct,
+        "ready_to_advance": ready_to_advance,
     }
+
+
+@app.post("/analyze")
+def analyze(req: AnalyzeRequest):
+    return _run_analysis(req.domain, req.records, req.sources, req.dns)
+
+
+@app.post("/summarize")
+def summarize(req: SummarizeRequest):
+    # Delegate to the new analyze logic for backward compatibility.
+    # Reconstruct a minimal records/sources/dns shape from the old request.
+    records = []
+    for r in req.records_json:
+        records.append({
+            "source_ip": r.get("source_ip"),
+            "count": r.get("count", 1),
+            "dmarc_pass": r.get("dmarc_pass", False),
+            "spf_result": r.get("spf_result", ""),
+            "dkim_result": r.get("dkim_result", ""),
+        })
+    result = _run_analysis(domain="unknown", records=records, sources=[], dns={})
+    # Also return the old field names so any callers using the old shape still work.
+    result["executive_summary"] = result["summary_text"].split("\n")[0] if result["summary_text"] else ""
+    result["technical_summary"] = f"Pass rate: {result['pass_rate']:.1f}% over {result['total_messages']} messages."
+    result["top_issues"] = [f["issue"] for f in result["findings"] if f["severity"] in ("critical", "high")]
+    result["recommendations"] = [f["fix"] for f in result["findings"]]
+    result["suggested_dns_records"] = []
+    return result
 
 class GenerateDnsRecordRequest(BaseModel):
     domain: str
