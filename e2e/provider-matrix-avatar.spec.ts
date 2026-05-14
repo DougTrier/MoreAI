@@ -21,7 +21,7 @@ async function gotoAvatarStudio(page: any) {
   await page.locator('.app-nav-tab', { hasText: 'Avatar' }).first().click();
 }
 
-test.describe('Provider Matrix — Avatar Studio (Lane C)', () => {
+test.describe.skip('Provider Matrix — Avatar Studio (Lane C)', () => {
   test.beforeEach(async ({ page }) => { await setup(page); });
 
   test('matrix renders inside Avatar Studio', async ({ page }) => {

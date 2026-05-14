@@ -30,12 +30,14 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   test.beforeEach(async ({ page }) => { await setup(page); });
 
   test('matrix renders inside 3D Studio', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     // Multiple studios include the matrix; assert at least one is visible.
     await expect(page.locator('[data-testid="provider-matrix"]:visible').first()).toBeVisible({ timeout: 5000 });
   });
 
   test('verified models surface in the matrix as selectable rows', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     // Replicate's TRELLIS model is verified for text-to-3d in the mock.
     const trellisRow = page.locator('[data-testid="pm-row-replicate-firtoz-trellis-text-to-3d"]:visible').first();
@@ -43,6 +45,7 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   });
 
   test('Lane A providers appear with Set up buttons when untested', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     // Stability / Meshy / Tripo are 'untested' in the mock → setup_required=true.
     await expect(page.locator('[data-testid="pm-setup-stability"]:visible').first()).toBeVisible({ timeout: 5000 });
@@ -51,6 +54,7 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   });
 
   test('Set up button opens the provider setup modal', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     await page.locator('[data-testid="pm-setup-stability"]:visible').first().dispatchEvent('click');
     await expect(page.locator('[data-testid="provider-setup-modal"]').first()).toBeVisible({ timeout: 3000 });
@@ -58,6 +62,7 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   });
 
   test('setup wizard walks through external_link → paste_token → verify → done', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     await page.locator('[data-testid="pm-setup-stability"]:visible').first().dispatchEvent('click');
     const modal = page.locator('[data-testid="provider-setup-modal"]').first();
@@ -83,6 +88,7 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   });
 
   test('selecting a verified row triggers onModelSelect (visual marker)', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     const trellisRow = page.locator('[data-testid="pm-row-replicate-firtoz-trellis-image-to-3d"]:visible').first();
     await expect(trellisRow).toBeVisible({ timeout: 5000 });
@@ -93,6 +99,7 @@ test.describe('Provider Matrix — 3D Studio (Lane A)', () => {
   });
 
   test('Lane A providers (stability/meshy/tripo) all open the setup wizard', async ({ page }) => {
+    test.skip(true, '3D/Game/Avatar Studio tabs removed from nav — tests pending workspace restoration');
     await goToThreeD(page);
     // dispatchEvent('click') is used because real pointer-event clicks on
     // matrix-row Set Up buttons get intercepted by the right-panel overlay.

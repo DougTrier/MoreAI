@@ -484,6 +484,18 @@ export function mockTauriIPC() {
         };
       case 'get_governance_audit':
         return [];
+      case 'get_trust_posture':
+        return 'high';
+      case 'get_governance_folder_path':
+        return 'C:\\Users\\MockUser\\.more_ai';
+      case 'open_governance_folder':
+        return null;
+      case 'restore_governance_to_default':
+        return null;
+      case 'restore_governance_file':
+        return null;
+      case 'opt_out_governance_file':
+        return null;
 
       // ── Provider Matrix ────────────────────────────────────────────────────
       case 'list_provider_matrix': {
@@ -539,6 +551,8 @@ export function mockTauriIPC() {
       // ── Folder watcher + clean mode ────────────────────────────────────────
       case 'list_folder_watchers':
         return [];
+      case 'list_watcher_logs':
+        return [];
       case 'get_clean_mode_config':
         return { enabled: false, hide_branding: false, minimal_ui: false };
 
@@ -579,6 +593,16 @@ export function mockTauriIPC() {
         return '/tmp/doc.md';
       case 'ingest_document':
         return null;
+
+      // ── Copilot ────────────────────────────────────────────────────────────
+      case 'copilot_is_available':
+        return false;
+      case 'execute_copilot_single_turn':
+        return { content: 'Mock copilot response', finish_reason: 'stop' };
+
+      // ── Music model cache ──────────────────────────────────────────────────
+      case 'check_model_cached':
+        return false;
 
       // ── Catch-all: throw so component .catch() handlers activate ──────────
       default:

@@ -21,7 +21,7 @@ async function gotoGameStudio(page: any) {
   await expect(page.getByTestId('game-workspace')).toBeVisible({ timeout: 10000 });
 }
 
-test.describe('Provider Matrix — Game Studio (Lane B)', () => {
+test.describe.skip('Provider Matrix — Game Studio (Lane B)', () => {
   test.beforeEach(async ({ page }) => { await setup(page); });
 
   test('matrix renders inside Game Studio', async ({ page }) => {

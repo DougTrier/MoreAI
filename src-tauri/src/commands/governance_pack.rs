@@ -71,21 +71,30 @@ struct HashesJson {
     files: HashMap<String, String>,
 }
 
-fn governance_dir(app: &tauri::AppHandle) -> PathBuf {
-    // Look in the project root first (development); then in resource path (release).
+/// The user-facing governance directory where all pack files live.
+/// Always ~/.more_ai/ — files are deployed here on first install so
+/// users can read, edit, and understand every governance rule.
+fn governance_dir(_app: &tauri::AppHandle) -> PathBuf {
+    dirs::home_dir()
+        .map(|h| h.join(".more_ai"))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+}
+
+/// Resolves the bundle source directory for governance files.
+/// Dev layout: cwd/governance/   Production: Tauri resource dir/governance/
+fn bundle_governance_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let dev_path = cwd.join("governance");
     if dev_path.exists() {
-        return dev_path;
+        return Some(dev_path);
     }
-    // Tauri resource path for production builds
     if let Ok(resource_dir) = app.path().resource_dir() {
         let prod_path = resource_dir.join("governance");
         if prod_path.exists() {
-            return prod_path;
+            return Some(prod_path);
         }
     }
-    dev_path
+    None
 }
 
 fn read_hashes_json(dir: &std::path::Path) -> Result<HashesJson, String> {
@@ -427,43 +436,55 @@ pub fn open_governance_folder() -> Result<(), String> {
     Ok(())
 }
 
-/// Copies the bundled MoreAI Governance.md to ~/.more_ai/ if not already present.
-/// Called once at app startup to ensure governance is active on first install.
+/// All files that belong in ~/.more_ai/ — deployed on first install and on restore.
+/// HASHES.json and PACK_VERSION are included so verification works from the user folder.
+const ALL_GOVERNANCE_FILES: &[&str] = &[
+    "MoreAI Governance.md",
+    "SECURITY.md",
+    "STANDARDS.md",
+    "DETERMINISM.md",
+    "GATES.md",
+    "LICENSING.md",
+    "PRIVACY.md",
+    "INCIDENT.md",
+    "HASHES.json",
+    "PACK_VERSION",
+];
+
+/// Deploys all governance files to ~/.more_ai/ on first install.
+/// Skips any file that is already present — preserves user edits.
+/// Called once at app startup.
 pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
     let dest_dir = match dirs::home_dir() {
         Some(h) => h.join(".more_ai"),
         None => return,
     };
 
-    let dest_file = dest_dir.join("MoreAI Governance.md");
-    if dest_file.exists() {
-        return; // Already deployed — user may have customised it, do not overwrite
-    }
-
     if let Err(e) = std::fs::create_dir_all(&dest_dir) {
         eprintln!("governance: failed to create ~/.more_ai: {e}");
         return;
     }
 
-    // Try the governance/ sub-folder first (development layout)
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let dev_src = cwd.join("governance").join("MoreAI Governance.md");
-    if dev_src.exists() {
-        let _ = std::fs::copy(&dev_src, &dest_file);
-        return;
-    }
+    let src_dir = bundle_governance_dir(app);
 
-    // Production: read from Tauri resource directory
-    if let Ok(res_dir) = app.path().resource_dir() {
-        let prod_src = res_dir.join("governance").join("MoreAI Governance.md");
-        if prod_src.exists() {
-            let _ = std::fs::copy(&prod_src, &dest_file);
-            return;
+    for fname in ALL_GOVERNANCE_FILES {
+        let dest = dest_dir.join(fname);
+        if dest.exists() {
+            continue; // Already present — do not overwrite user edits
+        }
+        // Try bundle source first
+        if let Some(ref src) = src_dir {
+            let src_file = src.join(fname);
+            if src_file.exists() {
+                let _ = std::fs::copy(&src_file, &dest);
+                continue;
+            }
+        }
+        // Binary const fallback for the main governance file only
+        if *fname == "MoreAI Governance.md" {
+            let _ = std::fs::write(&dest, DEFAULT_GOVERNANCE_CONTENT);
         }
     }
-
-    // Last resort: write the binary-embedded const
-    let _ = std::fs::write(&dest_file, DEFAULT_GOVERNANCE_CONTENT);
 }
 
 /// Saves the default governance content to the DB backup table.
@@ -493,8 +514,9 @@ pub async fn get_default_content_from_db(pool: &sqlx::SqlitePool) -> String {
     row.unwrap_or_else(|| DEFAULT_GOVERNANCE_CONTENT.to_string())
 }
 
-/// Wipes all files in ~/.more_ai/ and redeploys the full governance bundle
-/// (or binary const fallback). Called by the "Restore Default Governance" button.
+/// Restores all governance files in ~/.more_ai/ to their shipped defaults.
+/// Only removes governance-related files — leaves database, bridge config, etc. untouched.
+/// Called by the "Restore Default Governance" button.
 #[tauri::command]
 pub async fn restore_governance_to_default(
     app: tauri::AppHandle,
@@ -504,48 +526,31 @@ pub async fn restore_governance_to_default(
         .map(|h| h.join(".more_ai"))
         .ok_or_else(|| "Cannot resolve home directory".to_string())?;
 
-    // Remove all files in ~/.more_ai/ (keep the directory itself)
-    if dest_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&dest_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = std::fs::remove_file(&path);
-                }
-                // Leave subdirectories alone
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Failed to create ~/.more_ai: {e}"))?;
+
+    let src_dir = bundle_governance_dir(&app);
+
+    // Remove and redeploy only the known governance files — do not touch other app data
+    for fname in ALL_GOVERNANCE_FILES {
+        let dest = dest_dir.join(fname);
+        let _ = std::fs::remove_file(&dest); // ignore error if file doesn't exist
+
+        let mut deployed = false;
+
+        // Bundle source (dev or production)
+        if let Some(ref src) = src_dir {
+            let src_file = src.join(fname);
+            if src_file.exists() {
+                deployed = std::fs::copy(&src_file, &dest).is_ok();
             }
         }
-    } else {
-        std::fs::create_dir_all(&dest_dir)
-            .map_err(|e| format!("Failed to create ~/.more_ai: {e}"))?;
-    }
 
-    // Redeploy MoreAI Governance.md from bundle, then DB, then binary const
-    let main_dest = dest_dir.join("MoreAI Governance.md");
-    let mut deployed = false;
-
-    // Try dev layout
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let dev_src = cwd.join("governance").join("MoreAI Governance.md");
-    if dev_src.exists() {
-        deployed = std::fs::copy(&dev_src, &main_dest).is_ok();
-    }
-
-    // Try production bundle
-    if !deployed {
-        if let Ok(res_dir) = app.path().resource_dir() {
-            let prod_src = res_dir.join("governance").join("MoreAI Governance.md");
-            if prod_src.exists() {
-                deployed = std::fs::copy(&prod_src, &main_dest).is_ok();
-            }
+        // DB / binary const fallback for main governance file
+        if !deployed && *fname == "MoreAI Governance.md" {
+            let content = get_default_content_from_db(&state.pool).await;
+            let _ = std::fs::write(&dest, &content);
         }
-    }
-
-    // DB backup fallback
-    if !deployed {
-        let content = get_default_content_from_db(&state.pool).await;
-        std::fs::write(&main_dest, &content)
-            .map_err(|e| format!("Failed to write restored governance file: {e}"))?;
     }
 
     // Log the restore to audit
@@ -554,15 +559,16 @@ pub async fn restore_governance_to_default(
     let _ = sqlx::query(
         r#"INSERT INTO governance_audit
            (id, file_name, event_kind, new_status, actor, occurred_at, detail)
-           VALUES (?, 'MoreAI Governance.md', 'restored_to_default', 'verified', 'user:restore', ?, 'Full restore — all files cleared and redeployed from bundle')"#,
+           VALUES (?, 'all', 'restored_to_default', 'verified', 'user:restore', ?,
+                   'Full restore — all 8 governance files redeployed from bundle')"#,
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(&now)
     .execute(pool)
     .await;
 
-    // Clear stale governance_state so next verify is fresh
-    let _ = sqlx::query("DELETE FROM governance_state WHERE file_name = 'MoreAI Governance.md'")
+    // Clear stale governance_state so next verify re-reads all files fresh
+    let _ = sqlx::query("DELETE FROM governance_state")
         .execute(pool)
         .await;
 

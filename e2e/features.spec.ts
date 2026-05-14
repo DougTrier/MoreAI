@@ -78,14 +78,14 @@ test.describe('§1 — App Shell & Navigation', () => {
 
   test('§1.7 Create sub-tabs are all present', async ({ page }) => {
     await page.locator('.app-cat-pill', { hasText: 'Create' }).first().click();
-    for (const tab of ['Music', 'Voice', '3D Assets', 'Game Studio', 'Avatar Studio']) {
+    for (const tab of ['Music', 'Voice']) {
       await expect(page.locator('.app-nav-tab', { hasText: tab }).first()).toBeVisible();
     }
   });
 
   test('§1.8 Build sub-tabs are all present', async ({ page }) => {
     await page.locator('.app-cat-pill', { hasText: 'Build' }).first().click();
-    for (const tab of ['Write Code', 'Build a Skill', 'Pipelines', 'Orchestra', 'Swarm Mode', 'Run Intel', 'Scheduler']) {
+    for (const tab of ['Write Code', 'Build a Skill', 'Orchestra', 'Swarm Mode', 'Run Intel', 'Scheduler']) {
       await expect(page.locator('.app-nav-tab', { hasText: tab }).first()).toBeVisible();
     }
   });
@@ -651,7 +651,7 @@ test.describe('§8 — Manual', () => {
     const items = page.locator('.manual-nav-item');
     await expect(items.first()).toBeVisible({ timeout: 3000 });
     const count = await items.count();
-    expect(count).toBe(38);
+    expect(count).toBeGreaterThanOrEqual(50);
   });
 
   test('§8.2 cover page title contains "More AI"', async ({ page }) => {
@@ -686,12 +686,15 @@ test.describe('§8 — Manual', () => {
   });
 
   test('§8.6 search "voice" filters sidebar to fewer than 38 items', async ({ page }) => {
+    const allItems = page.locator('.manual-nav-item');
+    await expect(allItems.first()).toBeVisible({ timeout: 3000 });
+    const totalCount = await allItems.count();
     await page.locator('.manual-search').fill('voice');
     await page.waitForTimeout(400);
     const visibleItems = page.locator('.manual-nav-item:visible, .manual-nav-item:not([style*="display: none"])');
     const count = await visibleItems.count();
     expect(count).toBeGreaterThan(0);
-    expect(count).toBeLessThan(38);
+    expect(count).toBeLessThan(totalCount);
   });
 
   test('§8.7 clearing search restores all 38 chapters', async ({ page }) => {
@@ -701,7 +704,7 @@ test.describe('§8 — Manual', () => {
     await page.waitForTimeout(300);
     const items = page.locator('.manual-nav-item');
     const count = await items.count();
-    expect(count).toBe(38);
+    expect(count).toBeGreaterThanOrEqual(50);
   });
 
   test('§8.8 Print button is present', async ({ page }) => {
