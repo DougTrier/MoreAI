@@ -55,10 +55,14 @@
         "compression": "lzma",
         "displayLanguageSelector": false,
         "languages": ["English"],
-        "startMenuFolder": "More AI by Trier OS"
+        "startMenuFolder": "More AI by Trier OS",
+        "headerImage": "installer-assets/nsis_header.bmp",
+        "sidebarImage": "installer-assets/nsis_sidebar.bmp"
       },
       "wix": {
-        "language": "en-US"
+        "language": "en-US",
+        "bannerPath": "installer-assets/wix_banner.bmp",
+        "dialogImagePath": "installer-assets/wix_dialog.bmp"
       }
     }
   }
