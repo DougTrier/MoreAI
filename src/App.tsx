@@ -248,7 +248,7 @@ function AppInner() {
   // Poll Ollama status and listen for status change events
   useEffect(() => {
     const poll = () =>
-      invoke<boolean>('check_ollama_status').then(setOllamaRunning).catch(() => setOllamaRunning(false));
+      invoke<string>('check_ollama_status').then(s => setOllamaRunning(s === 'running')).catch(() => setOllamaRunning(false));
 
     poll();
     const interval = setInterval(poll, 6000);

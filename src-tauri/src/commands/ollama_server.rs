@@ -141,10 +141,9 @@ pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(pid) = pid {
         kill_pid(pid);
         *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    } else {
-        // No tracked PID — kill any running ollama process
-        kill_by_name();
     }
+    // Always sweep for any remaining ollama process (tray app or externally-started server).
+    kill_by_name();
 
     emit_log(&app, "[More AI] Ollama server stopped.");
     emit_status(&app, false);
