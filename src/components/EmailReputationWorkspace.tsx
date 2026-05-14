@@ -3,8 +3,6 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
-import { type ModelRecord } from '../types/models';
-import ModelSelect from './ModelSelect';
 import { BarChart, Bar, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid, XAxis, YAxis } from 'recharts';
 import './EmailReputationWorkspace.css';
 
@@ -61,18 +59,11 @@ export default function EmailReputationWorkspace() {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [generatedDnsRecord, setGeneratedDnsRecord] = useState<string>('');
   const [showInfoPanel, setShowInfoPanel] = useState(false);
-  const [models, setModels] = useState<ModelRecord[]>([]);
-  const [analysisModelId, setAnalysisModelId] = useState('');
 
   useEffect(() => {
     // Ensure server is running when tab opens
     invoke('ensure_dmarc_server').catch(console.error);
     fetchDomains();
-    invoke<ModelRecord[]>('list_models').catch(() => []).then(all => {
-      const chat = all.filter(m => m.enabled && !['local_image','local_video'].includes(m.source_class));
-      setModels(chat);
-      if (chat.length > 0) setAnalysisModelId(chat[0].id);
-    });
     
     return () => {
       // Optional: stop server on unmount if we wanted
@@ -318,8 +309,8 @@ export default function EmailReputationWorkspace() {
                 The <strong>Senders</strong> tab shows every IP that has sent email claiming to be from your domain. Authorize your known senders (Google Workspace, SendGrid, etc.) and investigate any unknown or suspicious IPs before moving to a stricter policy.
               </li>
               <li>
-                <strong>Generate an AI summary</strong><br/>
-                Go to <strong>Recommendations</strong> → click <strong>Generate New Summary</strong>. The AI will analyze your records and produce an executive summary and ordered remediation plan.
+                <strong>Generate an analysis</strong><br/>
+                Go to <strong>Recommendations</strong> → click <strong>Run Analysis</strong>. The analyzer will inspect your records and produce an executive summary and ordered remediation plan.
               </li>
               <li>
                 <strong>Follow the Enforcement Planner</strong><br/>
@@ -861,7 +852,7 @@ export default function EmailReputationWorkspace() {
                     <div className="dmarc-panel" style={{ borderLeft: '4px solid var(--accent-color)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                         <div>
-                          <h3>{t('dmarc.aiRemediationPlan', 'AI-Generated Remediation Plan')}</h3>
+                          <h3>{t('dmarc.aiRemediationPlan', 'Remediation Plan')}</h3>
                           {summary ? (
                             <ol style={{ paddingLeft: '1.5rem', color: 'var(--text-primary)', lineHeight: '1.6', fontSize: '0.9rem' }}>
                               {(summary.ai_summary || '').split('\n').map((line: string, i: number) => line.trim() && <li key={i}>{line.replace(/^\d+\.\s*/, '')}</li>)}
@@ -871,14 +862,7 @@ export default function EmailReputationWorkspace() {
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: '0.5rem', flexDirection: 'column', minWidth: 220 }}>
-                          <ModelSelect
-                            models={models}
-                            value={analysisModelId}
-                            onChange={setAnalysisModelId}
-                            filterKinds={['chat', 'reasoning']}
-                            placeholder="Select AI model…"
-                          />
-                          <button className="btn-primary" disabled={!analysisModelId} onClick={async () => {
+                          <button className="btn-primary" onClick={async () => {
                             try {
                               const now = new Date();
                               const past = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -886,11 +870,11 @@ export default function EmailReputationWorkspace() {
                                 domainId: activeDomainId,
                                 periodStart: past.toISOString().split('T')[0],
                                 periodEnd: now.toISOString().split('T')[0],
-                                modelConfig: { model_id: analysisModelId },
+                                modelConfig: {},
                               });
                               fetchDomainData(activeDomainId);
                             } catch(e) { alert(e); }
-                          }}>{t('dmarc.generateSummary', 'Generate New Summary')}</button>
+                          }}>{t('dmarc.generateSummary', 'Run Analysis')}</button>
                           {summary && (
                             <button className="btn-secondary" onClick={async () => {
                               try {

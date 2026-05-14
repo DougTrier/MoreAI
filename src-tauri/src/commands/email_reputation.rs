@@ -709,49 +709,112 @@ pub async fn get_domain_summaries(
 
 #[tauri::command]
 pub async fn generate_domain_summary(
-    app_handle: AppHandle, 
-    domain_id: String, 
-    period_start: String, 
-    period_end: String, 
-    model_config: serde_json::Value
+    app_handle: AppHandle,
+    domain_id: String,
+    period_start: String,
+    period_end: String,
+    _model_config: serde_json::Value
 ) -> Result<serde_json::Value, String> {
     let state: State<'_, crate::AppState> = app_handle.state();
     let pool = &*state.pool;
-    
-    // Fetch records to summarize
+
+    // Fetch domain name
+    let domain_row = sqlx::query(
+        "SELECT domain FROM dmarc_domains WHERE id = ?"
+    )
+    .bind(&domain_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let domain_name = domain_row
+        .as_ref()
+        .and_then(|r| r.try_get::<Option<String>, _>("domain").ok().flatten())
+        .unwrap_or_default();
+
+    // Fetch records with spf_result and dkim_result
     let records = sqlx::query(
-        "SELECT * FROM dmarc_records WHERE domain_id = ?"
+        "SELECT source_ip, count, dmarc_pass, spf_result, dkim_result FROM dmarc_records WHERE domain_id = ?"
     )
     .bind(&domain_id)
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
-    
+
     let mut records_json = Vec::new();
     for row in records {
         let mut obj = serde_json::Map::new();
         obj.insert("source_ip".to_string(), serde_json::json!(row.try_get::<Option<String>, _>("source_ip").unwrap_or_default()));
         obj.insert("count".to_string(), serde_json::json!(row.try_get::<i64, _>("count").unwrap_or_default()));
         obj.insert("dmarc_pass".to_string(), serde_json::json!(row.try_get::<bool, _>("dmarc_pass").unwrap_or_default()));
+        obj.insert("spf_result".to_string(), serde_json::json!(row.try_get::<Option<String>, _>("spf_result").unwrap_or_default()));
+        obj.insert("dkim_result".to_string(), serde_json::json!(row.try_get::<Option<String>, _>("dkim_result").unwrap_or_default()));
         records_json.push(serde_json::Value::Object(obj));
     }
 
+    // Fetch sources
+    let sources = sqlx::query(
+        "SELECT source_ip, vendor_name, is_authorized, total_count, pass_count, fail_count FROM dmarc_sources WHERE domain_id = ?"
+    )
+    .bind(&domain_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut sources_json = Vec::new();
+    for row in sources {
+        let mut obj = serde_json::Map::new();
+        obj.insert("source_ip".to_string(), serde_json::json!(row.try_get::<Option<String>, _>("source_ip").unwrap_or_default()));
+        obj.insert("vendor_name".to_string(), serde_json::json!(row.try_get::<Option<String>, _>("vendor_name").unwrap_or_default()));
+        obj.insert("is_authorized".to_string(), serde_json::json!(row.try_get::<bool, _>("is_authorized").unwrap_or_default()));
+        obj.insert("total_count".to_string(), serde_json::json!(row.try_get::<i64, _>("total_count").unwrap_or_default()));
+        obj.insert("pass_count".to_string(), serde_json::json!(row.try_get::<i64, _>("pass_count").unwrap_or_default()));
+        obj.insert("fail_count".to_string(), serde_json::json!(row.try_get::<i64, _>("fail_count").unwrap_or_default()));
+        sources_json.push(serde_json::Value::Object(obj));
+    }
+
+    // Fetch latest DNS snapshot
+    let dns_row = sqlx::query(
+        "SELECT spf_record, dmarc_record, dkim_selectors_json, spf_lookup_depth FROM dmarc_dns_snapshots WHERE domain_id = ? ORDER BY snapshot_at DESC LIMIT 1"
+    )
+    .bind(&domain_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut dns_json = serde_json::Map::new();
+    if let Some(dns_row) = dns_row {
+        dns_json.insert("spf_record".to_string(), serde_json::json!(dns_row.try_get::<Option<String>, _>("spf_record").unwrap_or_default()));
+        dns_json.insert("dmarc_record".to_string(), serde_json::json!(dns_row.try_get::<Option<String>, _>("dmarc_record").unwrap_or_default()));
+        dns_json.insert("spf_lookup_depth".to_string(), serde_json::json!(dns_row.try_get::<i64, _>("spf_lookup_depth").unwrap_or_default()));
+        // Parse dkim_selectors_json array
+        let selectors_raw = dns_row.try_get::<Option<String>, _>("dkim_selectors_json").unwrap_or_default().unwrap_or_default();
+        let selectors: serde_json::Value = serde_json::from_str(&selectors_raw).unwrap_or(serde_json::json!([]));
+        dns_json.insert("dkim_selectors".to_string(), selectors);
+    } else {
+        dns_json.insert("spf_record".to_string(), serde_json::json!(null));
+        dns_json.insert("dmarc_record".to_string(), serde_json::json!(null));
+        dns_json.insert("spf_lookup_depth".to_string(), serde_json::json!(0));
+        dns_json.insert("dkim_selectors".to_string(), serde_json::json!([]));
+    }
+
     let client = reqwest::Client::new();
-    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/summarize"))
-        .json(&serde_json::json!({ 
-            "records_json": records_json,
-            "ai_model_config": model_config
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/analyze"))
+        .json(&serde_json::json!({
+            "domain": domain_name,
+            "records": records_json,
+            "sources": sources_json,
+            "dns": dns_json,
         }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
-        
+
     let summary_data: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
-    
+
     let id = uuid::Uuid::new_v4().to_string();
-    let ai_summary = summary_data.get("executive_summary").and_then(|v| v.as_str()).unwrap_or("");
-    let ai_recommendations = summary_data.get("recommendations").map(|v| v.to_string()).unwrap_or("[]".to_string());
-    
+    let ai_summary = summary_data.get("summary_text").and_then(|v| v.as_str()).unwrap_or("");
+    let ai_recommendations = summary_data.get("findings").map(|v| v.to_string()).unwrap_or("[]".to_string());
+
     sqlx::query(
         "INSERT INTO dmarc_summaries (id, domain_id, period_start, period_end, ai_summary, ai_recommendations) VALUES (?, ?, ?, ?, ?, ?)"
     )
@@ -764,7 +827,7 @@ pub async fn generate_domain_summary(
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
-    
+
     Ok(summary_data)
 }
 
