@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import './UnifiedAgentBar.css';
@@ -102,7 +103,7 @@ export default function UnifiedAgentBar({ onNavigate }: Props) {
         <span className="intent-trigger__kbd">⌃⇧G</span>
       </button>
 
-      {open && (
+      {open && createPortal(
         <div className="intent-overlay" onClick={e => { if (e.target === e.currentTarget) setOpen(false); }}>
           <div className="intent-panel">
             <div className="intent-panel__header">
@@ -181,7 +182,8 @@ export default function UnifiedAgentBar({ onNavigate }: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
