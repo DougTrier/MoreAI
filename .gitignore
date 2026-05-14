@@ -51,6 +51,9 @@ shap_e_model_cache/
 *.pt
 *.pth
 
+# Local Cargo config — contains machine-specific paths (e.g. target-dir)
+src-tauri/.cargo/config.toml
+
 # Claude Code internal files
 .claude/worktrees/
 .claude/settings.local.json
