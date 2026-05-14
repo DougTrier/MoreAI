@@ -103,8 +103,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # Install TTS (Coqui - voice cloning)
+# --prefer-binary avoids compiling C extensions (Python embeddable has no .h headers)
 Write-Host "      Installing TTS (voice cloning)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet TTS
+& $PyExe -m pip install --quiet --prefer-binary TTS
 if ($LASTEXITCODE -ne 0) {
     Write-Host "WARNING: TTS install failed - voice cloning may not work" -ForegroundColor Yellow
 }
@@ -134,11 +135,12 @@ Write-Host "      python_env.zip created ($SizeMB MB)" -ForegroundColor Green
 
 # -- Step 5: Run Tauri build with python_env.zip injected via --config -------
 # tauri.conf.json does NOT reference python_env.zip (so dev mode never needs it).
-# We inject it here so it is only bundled in release installers.
+# Write config to a temp file - PowerShell strips quotes from inline JSON args.
 Write-Host "[5/5] Running tauri build (injecting python_env.zip resource)..." -ForegroundColor Cyan
 Set-Location $Root
-$ExtraConfig = '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip"}}}'
-npx tauri build --config $ExtraConfig
+$TempConfig = "$env:TEMP\tauri-release-config.json"
+[System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip"}}}')
+npx tauri build --config $TempConfig
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Tauri build failed" -ForegroundColor Red; exit 1
 }
