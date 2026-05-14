@@ -140,11 +140,17 @@ pub async fn index_repo(root_path: String, state: State<'_, AppState>) -> Result
 fn start_watcher(root: String, pool: SqlitePool) {
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut watcher = notify::recommended_watcher(tx).unwrap();
-        watcher.watch(Path::new(&root), RecursiveMode::Recursive).unwrap();
-        
-        // Use a basic tokio runtime for DB updates in thread
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut watcher = match notify::recommended_watcher(tx) {
+            Ok(w) => w,
+            Err(e) => { eprintln!("[repo_index] Failed to create watcher: {e}"); return; }
+        };
+        if let Err(e) = watcher.watch(Path::new(&root), RecursiveMode::Recursive) {
+            eprintln!("[repo_index] Failed to watch path {root}: {e}"); return;
+        }
+        let rt = match tokio::runtime::Runtime::new() {
+            Ok(r) => r,
+            Err(e) => { eprintln!("[repo_index] Failed to create runtime: {e}"); return; }
+        };
         
         for res in rx {
             match res {
@@ -199,11 +205,13 @@ async fn index_file(path: &Path, pool: &SqlitePool) -> Result<(), String> {
     
     if ext == "rs" {
         let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
-        let tree = parser.parse(&content, None).unwrap();
-        
+        parser.set_language(&tree_sitter_rust::LANGUAGE.into())
+            .map_err(|e| format!("Parser init: {e}"))?;
+        let tree = parser.parse(&content, None)
+            .ok_or_else(|| "tree-sitter parse returned None".to_string())?;
+
         // Regex for tauri::command (tree-sitter can do this but regex is faster for specifically #[tauri::command])
-        let re = Regex::new(r"#\[tauri::command\]\s*(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)").unwrap();
+        let re = Regex::new(r"#\[tauri::command\]\s*(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)").expect("invalid regex literal");
         for (line_idx, line) in content.lines().enumerate() {
             if let Some(caps) = re.captures(line) {
                 if let Some(name) = caps.get(1) {
@@ -246,8 +254,10 @@ async fn index_file(path: &Path, pool: &SqlitePool) -> Result<(), String> {
         }
     } else if ext == "ts" || ext == "tsx" {
         let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&tree_sitter_typescript::LANGUAGE_TSX.into()).unwrap();
-        let tree = parser.parse(&content, None).unwrap();
+        parser.set_language(&tree_sitter_typescript::LANGUAGE_TSX.into())
+            .map_err(|e| format!("Parser init: {e}"))?;
+        let tree = parser.parse(&content, None)
+            .ok_or_else(|| "tree-sitter parse returned None".to_string())?;
         
         let mut cursor = tree.walk();
         let mut reached_root = false;

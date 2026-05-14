@@ -148,7 +148,7 @@ fn extract_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
     let child = no_window_cmd(&py.to_string_lossy()).arg(script).spawn()
         .map_err(|e| format!("Cannot start avatar server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     std::mem::forget(child);
     Ok(())
 }

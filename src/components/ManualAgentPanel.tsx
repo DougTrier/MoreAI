@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -21,12 +21,13 @@ interface AgentMessage {
 interface Props {
   onNavigate: (tab: string, section?: string) => void;
   activeTabContext?: string; // e.g., the last non-manual tab they were on
+  isActive?: boolean;
 }
 
 let _mid = 0;
 const nextMsgId = () => String(++_mid);
 
-export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manual' }: Props) {
+export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manual', isActive = false }: Props) {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [input, setInput] = useState('');
@@ -37,25 +38,23 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  // Register listener exactly once — no re-registration on context changes
   useEffect(() => {
     const unl = listen<{ tab: string; suggestion: string }>('manual:suggestion', e => {
       setMessages(prev => [
         ...prev,
-        {
-          id: nextMsgId(),
-          role: 'agent',
-          text: e.payload.suggestion,
-        }
+        { id: nextMsgId(), role: 'agent', text: e.payload.suggestion },
       ]);
     });
+    return () => { unl.then(f => f()); };
+  }, []);
 
-    // Proactively request a suggestion based on the context the user came from
-    invoke('emit_proactive_suggestion', { tabId: activeTabContext });
-
-    return () => {
-      unl.then(f => f());
-    };
-  }, [activeTabContext]);
+  // Send proactive greeting only when the panel becomes visible — clears stale messages each open
+  useEffect(() => {
+    if (!isActive) return;
+    setMessages([]);
+    invoke('emit_proactive_suggestion', { tabId: activeTabContext }).catch(console.error);
+  }, [isActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSend = async () => {
     if (!input.trim()) return;

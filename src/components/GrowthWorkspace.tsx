@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // GrowthWorkspace.tsx — Phase 13: Growth & Distribution Engine
 
 import { useState, useEffect, useCallback } from 'react';
@@ -644,7 +644,7 @@ Format: Subject line on line 1, then the newsletter body (400-600 words), then a
                   <div className="grw-export-card__actions">
                     <button
                       className="grw-btn grw-btn--primary"
-                      onClick={() => invoke('open_export_folder', { path: exportPath })}
+                      onClick={() => invoke('open_export_folder', { path: exportPath }).catch(console.error)}
                     >
                       {t('growth.openFolder', 'Open Folder')}
                     </button>
@@ -652,11 +652,11 @@ Format: Subject line on line 1, then the newsletter body (400-600 words), then a
                       <div className="grw-feedback-row">
                         <span className="grw-feedback-label">{t('growth.howDidItPerform', 'How did it perform?')}</span>
                         <button className="grw-btn grw-btn--feedback grw-btn--pos"
-                          onClick={() => invoke('add_growth_feedback', { runId: activeRunId, signal: 'positive', notes: null })}>
+                          onClick={() => invoke('add_growth_feedback', { runId: activeRunId, signal: 'positive', notes: null }).catch(console.error)}>
                           👍 {t('growth.feedbackGood', 'Good')}
                         </button>
                         <button className="grw-btn grw-btn--feedback grw-btn--neg"
-                          onClick={() => invoke('add_growth_feedback', { runId: activeRunId, signal: 'negative', notes: null })}>
+                          onClick={() => invoke('add_growth_feedback', { runId: activeRunId, signal: 'negative', notes: null }).catch(console.error)}>
                           👎 {t('growth.feedbackNeedsWork', 'Needs work')}
                         </button>
                       </div>
@@ -710,7 +710,7 @@ Format: Subject line on line 1, then the newsletter body (400-600 words), then a
                       <div className="grw-history-card__actions">
                         <button
                           className="grw-btn grw-btn--ghost grw-btn--sm"
-                          onClick={() => invoke('open_export_folder', { path: run.export_path! })}
+                          onClick={() => invoke('open_export_folder', { path: run.export_path! }).catch(console.error)}
                         >
                           {t('growth.openExport', 'Open Export →')}
                         </button>

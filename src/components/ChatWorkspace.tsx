@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * ChatWorkspace.tsx — Main Chat Engine UI
@@ -1455,9 +1455,13 @@ export default function ChatWorkspace({
     } else {
       content = buildConversationMd();
     }
-    await invoke('save_text_file', { path: filePath, content });
-    setSavedConversation(true);
-    setTimeout(() => setSavedConversation(false), 2000);
+    try {
+      await invoke('save_text_file', { path: filePath, content });
+      setSavedConversation(true);
+      setTimeout(() => setSavedConversation(false), 2000);
+    } catch (e) {
+      console.error('save_text_file failed:', e);
+    }
   };
 
   const saveConversationAsPdf = () => {
@@ -1545,7 +1549,7 @@ export default function ChatWorkspace({
         onDrop={!isHistorical && !isExecuting ? handleDrop : undefined}
       >
         {isDragging && (
-          <div className="chat-workspace-drop-overlay">Drop files here</div>
+          <div className="chat-workspace-drop-overlay">{t('chat.dropFilesHere', 'Drop files here')}</div>
         )}
 
         {guidedMode && (
@@ -1612,19 +1616,19 @@ export default function ChatWorkspace({
                 className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
                 onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
               >
-                Local{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
+                {t('chat.localBtn', 'Local')}{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
               </button>
               {localPopoverOpen && createPortal(
                 <div ref={localPopoverRef} className="chat-model-centered-popup">
                   <div className="chat-online-popover-header">
-                    <span>Local Models</span>
+                    <span>{t('chat.localModels', 'Local Models')}</span>
                     <button className="model-select-panel-close" onClick={() => setLocalPopoverOpen(false)}>✕</button>
                   </div>
                   {localModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
-                      No local models installed.{' '}
+                      {t('chat.noLocalModels', 'No local models installed.')}{' '}
                       <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setLocalPopoverOpen(false); }}>
-                        Go to Settings
+                        {t('chat.goToSettings', 'Go to Settings')}
                       </button>
                     </div>
                   ) : (
@@ -1637,15 +1641,15 @@ export default function ChatWorkspace({
                         </colgroup>
                         <thead>
                           <tr>
-                            <th className="chat-online-th">Model</th>
-                            <th className="chat-online-th">Type</th>
-                            <th className="chat-online-th chat-online-th--c">Active</th>
+                            <th className="chat-online-th">{t('chat.colModel', 'Model')}</th>
+                            <th className="chat-online-th">{t('chat.colType', 'Type')}</th>
+                            <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
                           </tr>
                         </thead>
                         <tbody>
                           {localModels.map(m => {
                             const active = selectedLocalIds.has(m.id);
-                            const typeLabel = m.source_class === 'local_image' ? 'Image' : m.source_class === 'local_video' ? 'Video' : 'LLM';
+                            const typeLabel = m.source_class === 'local_image' ? t('chat.typeImage', 'Image') : m.source_class === 'local_video' ? t('chat.typeVideo', 'Video') : t('chat.typeLlm', 'LLM');
                             return (
                               <tr
                                 key={m.id}
@@ -1661,7 +1665,7 @@ export default function ChatWorkspace({
                                 </td>
                                 <td className="chat-online-td chat-online-td--c">
                                   <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
-                                    {active ? 'On' : 'Off'}
+                                    {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
                                   </span>
                                 </td>
                               </tr>
@@ -1705,14 +1709,14 @@ export default function ChatWorkspace({
                   </div>
                   <div className="chat-online-tabs">
                     <span className="chat-online-tab chat-online-tab--active">
-                      APIs{totalOnlineCount > 0 && <span className="chat-online-tab-count">{totalOnlineCount}</span>}
+                      {t('chat.apisTab', 'APIs')}{totalOnlineCount > 0 && <span className="chat-online-tab-count">{totalOnlineCount}</span>}
                     </span>
                   </div>
                   {visibleOnlineModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
-                      No API models configured. Go to Settings → Models to add some.{' '}
+                      {t('chat.noApiModels', 'No API models configured. Go to Settings → Models to add some.')}{' '}
                       <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setOnlinePopoverOpen(false); }}>
-                        Go to Settings
+                        {t('chat.goToSettings', 'Go to Settings')}
                       </button>
                     </div>
                   ) : (
@@ -1729,19 +1733,19 @@ export default function ChatWorkspace({
                         <thead>
                           <tr>
                             <th className="chat-online-th" onClick={() => handleChatOnlineSort('name')}>
-                              Model{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                              {t('chat.colModel', 'Model')}{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
                             </th>
                             <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('context')}>
-                              Context{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                              {t('chat.colContext', 'Context')}{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
                             </th>
                             <th className="chat-online-th chat-online-th--c" onClick={() => handleChatOnlineSort('cost')}>
-                              Cost /1M tok{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                              {t('chat.colCostPerMtok', 'Cost /1M tok')}{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
                             </th>
                             <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('latency')}>
-                              Latency{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                              {t('chat.colLatency', 'Latency')}{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
                             </th>
-                            <th className="chat-online-th chat-online-th--c">Test</th>
-                            <th className="chat-online-th chat-online-th--c">Active</th>
+                            <th className="chat-online-th chat-online-th--c">{t('chat.colTest', 'Test')}</th>
+                            <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1788,14 +1792,14 @@ export default function ChatWorkspace({
                                     className={`chat-test-key-btn${testStatus === 'ok' ? ' chat-test-key-btn--ok' : testStatus === 'fail' ? ' chat-test-key-btn--fail' : ''}`}
                                     onClick={e => handleTestModelKey(m.id, e)}
                                     disabled={testStatus === 'testing'}
-                                    title="Test API key for this model"
+                                    title={t('chat.testApiKeyTitle', 'Test API key for this model')}
                                   >
-                                    {testStatus === 'testing' ? '...' : testStatus === 'ok' ? 'OK' : testStatus === 'fail' ? 'Fail' : 'Test'}
+                                    {testStatus === 'testing' ? '...' : testStatus === 'ok' ? t('chat.testOk', 'OK') : testStatus === 'fail' ? t('chat.testFail', 'Fail') : t('chat.colTest', 'Test')}
                                   </button>
                                 </td>
                                 <td className="chat-online-td chat-online-td--c">
                                   <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
-                                    {active ? 'On' : 'Off'}
+                                    {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
                                   </span>
                                 </td>
                               </tr>
@@ -2303,11 +2307,11 @@ export default function ChatWorkspace({
                     }}
                     disabled={isExecuting}
                   >
-                    Prior Chats{referencedChatIds.length > 0 ? ` (${referencedChatIds.length})` : ''}
+                    {t('chat.priorChats', 'Prior Chats')}{referencedChatIds.length > 0 ? ` (${referencedChatIds.length})` : ''}
                   </button>
                   {showPriorChatsMenu && (
                     <div className="prior-chats-menu" style={{ position: 'absolute', bottom: '110%', left: 0, background: '#1a1a2e', border: '1px solid #333', borderRadius: 6, padding: 8, minWidth: 280, maxHeight: 300, overflowY: 'auto', zIndex: 999 }}>
-                      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Select chats to attach as context:</div>
+                      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>{t('chat.attachContextLabel', 'Select chats to attach as context:')}</div>
                       {priorChatsPreview.map(c => (
                         <label key={c.conversation_id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>
                           <input
@@ -2322,9 +2326,9 @@ export default function ChatWorkspace({
                           <span style={{ color: '#ccc', lineClamp: 2, overflow: 'hidden' }}>{c.first_prompt?.slice(0, 80) || c.conversation_id.slice(0, 12)}</span>
                         </label>
                       ))}
-                      {priorChatsPreview.length === 0 && <div style={{ color: '#666', fontSize: 12 }}>No previous chats found</div>}
+                      {priorChatsPreview.length === 0 && <div style={{ color: '#666', fontSize: 12 }}>{t('chat.noPrevChats', 'No previous chats found')}</div>}
                       {referencedChatIds.length > 0 && (
-                        <button style={{ marginTop: 6, fontSize: 11, color: '#f66', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setReferencedChatIds([])}>Clear all</button>
+                        <button style={{ marginTop: 6, fontSize: 11, color: '#f66', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setReferencedChatIds([])}>{t('chat.clearAllRefs', 'Clear all')}</button>
                       )}
                     </div>
                   )}
@@ -2335,7 +2339,7 @@ export default function ChatWorkspace({
                   title="Have the models formally debate each other"
                   disabled={!isLastTurnMultiModel}
                 >
-                  Debate →
+                  {t('chat.debate', 'Debate →')}
                 </button>
                 <button
                   className="btn-chat-action btn-synthesize"
@@ -2343,7 +2347,7 @@ export default function ChatWorkspace({
                   title="Synthesize answers into a judge consensus"
                   disabled={!isLastTurnMultiModel || isSynthesizing || isExecuting}
                 >
-                  {isSynthesizing ? 'Synthesizing...' : 'Synthesize'}
+                  {isSynthesizing ? t('chat.synthesizing', 'Synthesizing...') : t('chat.synthesize', 'Synthesize')}
                 </button>
                 <button
                   className="btn-chat-action btn-continue"
@@ -2360,7 +2364,7 @@ export default function ChatWorkspace({
                   disabled={!isLastTurnMultiModel && !autoContinue}
                 >
                   <span className={`btn-auto-dot${autoContinue ? ' btn-auto-dot--on' : ''}`} />
-                  Auto {autoContinue ? 'ON' : 'OFF'}
+                  {t('chat.autoBtn', 'Auto')} {autoContinue ? t('chat.autoOn', 'ON') : t('chat.autoOff', 'OFF')}
                 </button>
                 <RiskAssessmentBadge
                   modelIds={[...activeModelIds]}

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import en from './en.json';

@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import { useTranslation } from '../i18n';
 import './ConfirmModal.css';
 

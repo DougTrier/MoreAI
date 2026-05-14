@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * GovernancePanel.tsx â€" Universal Trier OS Governance Pack
@@ -59,6 +59,7 @@ export default function GovernancePanel() {
   const [status, setStatus] = useState<GovernanceStatus | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [busy, setBusy] = useState(false);
+  const [governanceFolderPath, setGovernanceFolderPath] = useState<string>('');
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -75,6 +76,12 @@ export default function GovernancePanel() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  useEffect(() => {
+    invoke<string>('get_governance_folder_path')
+      .then(setGovernanceFolderPath)
+      .catch(() => {});
+  }, []);
 
   const handleOptOut = async (fileName: string) => {
     const reason = window.prompt(
@@ -98,6 +105,21 @@ export default function GovernancePanel() {
     try {
       await invoke('restore_governance_file', { fileName });
       await refresh();
+    } finally { setBusy(false); }
+  };
+
+  const handleRestoreToDefault = async () => {
+    const confirmed = window.confirm(
+      t('govpanel.restore_default_confirm',
+        'This will delete all files in your governance folder and restore the defaults that shipped with the application. Any custom changes will be lost. Continue?')
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await invoke('restore_governance_to_default');
+      await refresh();
+    } catch (e) {
+      console.error('[GovernancePanel] restore_governance_to_default', e);
     } finally { setBusy(false); }
   };
 
@@ -141,6 +163,41 @@ export default function GovernancePanel() {
         <span className="gov-panel__posture-dot" style={{ background: postureColor }} />
         <span><strong>{t('govpanel.trust_posture', 'Trust posture')}: {status.trust_posture}</strong></span>
         <span className="gov-panel__posture-label">— {postureLabel}</span>
+      </div>
+
+      <div className="gov-panel__governance-file-card">
+        <div className="gov-panel__governance-file-info">
+          <span className="gov-panel__governance-file-label">
+            {t('govpanel.governance_file_label', 'Active governance file')}
+          </span>
+          <code className="gov-panel__governance-file-path">
+            {governanceFolderPath
+              ? `${governanceFolderPath}${governanceFolderPath.includes('/') ? '/' : '\\'}MoreAI Governance.md`
+              : 'Loading…'}
+          </code>
+          <p className="gov-panel__governance-file-desc">
+            {t('govpanel.governance_file_desc',
+              'This file governs all AI execution in More AI. You can replace it with your own governance file. The folder is yours — open it to view, edit, or swap the file.'
+            )}
+          </p>
+        </div>
+        <div className="gov-panel__governance-file-actions">
+          <button
+            className="gov-panel__governance-file-open"
+            onClick={() => invoke('open_governance_folder').catch(e => console.error(e))}
+            title={t('govpanel.open_folder_title', 'Open governance folder in file explorer')}
+          >
+            {t('govpanel.open_folder', 'Open Governance Folder')}
+          </button>
+          <button
+            className="gov-panel__governance-file-restore"
+            onClick={handleRestoreToDefault}
+            disabled={busy}
+            title={t('govpanel.restore_default_title', 'Remove all files in your governance folder and restore the application defaults')}
+          >
+            {t('govpanel.restore_default', 'Restore Default Governance')}
+          </button>
+        </div>
       </div>
 
       <div className="gov-panel__files">

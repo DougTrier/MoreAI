@@ -162,7 +162,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
     // T3.4: Specialist dispatch
     if privacy == PrivacyLevel::High || privacy == PrivacyLevel::Medium {
         let cap_pattern = format!("%{}%", cap_str);
-        let specialist = sqlx::query!(
+        let _specialist = sqlx::query!(
             "SELECT id, model_name FROM models WHERE provider_type = 'local_lora' AND endpoint_url LIKE ?",
             cap_pattern
         )

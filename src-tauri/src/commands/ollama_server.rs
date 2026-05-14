@@ -21,7 +21,7 @@ static SERVER_PID:      Mutex<Option<u32>> = Mutex::new(None);
 // Remembered across restarts so the watchdog auto-recovery uses the same setting.
 static NUM_PARALLEL:    Mutex<u32>         = Mutex::new(1);
 
-const OLLAMA_BASE: &str = "http://localhost:11434";
+pub const OLLAMA_BASE: &str = "http://localhost:11434";
 
 fn emit_log(app: &tauri::AppHandle, line: impl Into<String>) {
     let _ = app.emit("ollama:log", serde_json::json!({ "line": line.into() }));
@@ -39,13 +39,13 @@ pub async fn start_ollama_server(
     app:          tauri::AppHandle,
     num_parallel: Option<u32>,
 ) -> Result<(), String> {
-    if SERVER_PID.lock().unwrap().is_some() {
+    if SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
         emit_log(&app, "[More AI] Ollama is already running.");
         return Ok(());
     }
 
     let parallel = num_parallel.unwrap_or(1).max(1);
-    *NUM_PARALLEL.lock().unwrap() = parallel;
+    *NUM_PARALLEL.lock().unwrap_or_else(|e| e.into_inner()) = parallel;
 
     emit_log(&app, format!("[More AI] Starting Ollama server (OLLAMA_NUM_PARALLEL={parallel})…"));
 
@@ -62,7 +62,7 @@ pub async fn start_ollama_server(
         })?;
 
     let pid = child.id().unwrap_or(0);
-    *SERVER_PID.lock().unwrap() = Some(pid);
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
     emit_log(&app, format!("[More AI] Ollama process launched (PID {pid}), waiting for health…"));
 
     // Stream stderr — Ollama writes most output here
@@ -91,7 +91,7 @@ pub async fn start_ollama_server(
     let app_exit = app.clone();
     tokio::spawn(async move {
         let status = child.wait().await;
-        *SERVER_PID.lock().unwrap() = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
         match status {
             Ok(s) => emit_log(&app_exit, format!("[More AI] Ollama stopped (exit: {s})")),
             Err(e) => emit_log(&app_exit, format!("[More AI] Ollama wait error: {e}")),
@@ -129,11 +129,11 @@ pub async fn start_ollama_server(
 pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
     emit_log(&app, "[More AI] Stopping Ollama server…");
 
-    let pid = *SERVER_PID.lock().unwrap();
+    let pid = *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner());
 
     if let Some(pid) = pid {
         kill_pid(pid);
-        *SERVER_PID.lock().unwrap() = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
     } else {
         // No tracked PID — kill any running ollama process
         kill_by_name();
@@ -146,7 +146,7 @@ pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_ollama_server_running() -> bool {
-    SERVER_PID.lock().unwrap().is_some()
+    SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 // ── Platform kill helpers ─────────────────────────────────────────────────────
@@ -189,12 +189,12 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     let _ = app.emit("ollama:recovering", ());
 
     kill_by_name();
-    *SERVER_PID.lock().unwrap() = None;
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
     emit_status(&app, false);
 
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
 
-    let parallel = *NUM_PARALLEL.lock().unwrap();
+    let parallel = *NUM_PARALLEL.lock().unwrap_or_else(|e| e.into_inner());
     let child = TokioCmd::new("ollama")
         .arg("serve")
         .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
@@ -204,14 +204,14 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
         .map_err(|e| format!("Could not start Ollama: {e}"))?;
 
     let pid = child.id().unwrap_or(0);
-    *SERVER_PID.lock().unwrap() = Some(pid);
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
 
     // Watch for unexpected exit
     let app2 = app.clone();
     tokio::spawn(async move {
         let mut c = child;
         let _ = c.wait().await;
-        *SERVER_PID.lock().unwrap() = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
         emit_status(&app2, false);
     });
 
@@ -246,13 +246,13 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(5))
             .build()
-            .unwrap();
+            .expect("valid reqwest client config");
 
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
 
             // Only watch processes we started
-            if SERVER_PID.lock().unwrap().is_none() {
+            if SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
                 continue;
             }
 
@@ -347,7 +347,7 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         let client2 = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
             .build()
-            .unwrap_or_default();
+            .map_err(|e| format!("HTTP client error: {e}"))?;
 
         for _ in 0..10 {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;

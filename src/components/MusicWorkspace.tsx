@@ -11,6 +11,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { MUSIC_SERVER_URL } from '../lib/constants';
 import { listen } from '@tauri-apps/api/event';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import SoundStyleWizard from './SoundStyleWizard';
@@ -141,7 +142,7 @@ function loadService(): AudioServiceConfig {
       ? rawQ as Quality
       : (qualityMap[rawQ] ?? 'balanced');
     return {
-      endpoint: b.endpoint ?? 'http://localhost:7861/generate',
+      endpoint: b.endpoint ?? `${MUSIC_SERVER_URL}/generate`,
       apiKey:   b.apiKey   ?? '',
       duration: (!b.duration || b.duration === 60) ? 240 : b.duration,
       quality,
@@ -149,7 +150,7 @@ function loadService(): AudioServiceConfig {
       modelId:  b.modelId  ?? 'ACE-Step/ACE-Step-v1-3.5B',
     };
   } catch {
-    return { endpoint: 'http://localhost:7861/generate', apiKey: '', duration: 240, quality: 'balanced', guidance: 5.0, modelId: 'ACE-Step/ACE-Step-v1-3.5B' };
+    return { endpoint: `${MUSIC_SERVER_URL}/generate`, apiKey: '', duration: 240, quality: 'balanced', guidance: 5.0, modelId: 'ACE-Step/ACE-Step-v1-3.5B' };
   }
 }
 function saveService(cfg: AudioServiceConfig) { localStorage.setItem(SERVICE_KEY, JSON.stringify(cfg)); }
@@ -241,19 +242,28 @@ const VRAM_TIERS: { label: string; min: number; max: number; models: string[] }[
 
 interface GpuVramDetail { name: string; dedicated_mb: number; source: string; }
 
-function VramGuide({ config, onModelChange }: {
+function VramGuide({ config, onModelChange, initialGpus }: {
   config: AudioServiceConfig;
   onModelChange: (id: string) => void;
+  initialGpus?: GpuVramDetail[];
 }) {
+  const { t } = useTranslation();
   const [gpus, setGpus] = useState<GpuVramDetail[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // If startup already detected GPUs, use that data immediately
+    if (initialGpus && initialGpus.length > 0) {
+      setGpus(initialGpus);
+      setLoading(false);
+      return;
+    }
+    // Otherwise fetch now (covers first render before startup fetch completes)
     invoke<GpuVramDetail[]>('get_vram_detail')
       .then(setGpus)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialGpus]);
 
   // Use the highest-VRAM GPU (dedicated first)
   const bestGpu = [...gpus].sort((a, b) => b.dedicated_mb - a.dedicated_mb)[0] ?? null;
@@ -266,20 +276,20 @@ function VramGuide({ config, onModelChange }: {
 
   // Which tier does the user fall into?
   const userTierIdx = userVramMb > 0
-    ? VRAM_TIERS.findIndex(t => userVramMb >= t.min && userVramMb <= t.max)
+    ? VRAM_TIERS.findIndex(tier => userVramMb >= tier.min && userVramMb <= tier.max)
     : -1;
 
   return (
     <div className="ms-vram-guide">
       {/* ── Header ── */}
       <div className="ms-vram-header">
-        <span className="ms-vram-header-title">Hardware Guide</span>
+        <span className="ms-vram-header-title">{t('music.vramGuideTitle', 'Hardware Guide')}</span>
         <span className="ms-vram-gpu-chip">
           {loading
-            ? 'Detecting GPU…'
+            ? t('music.detectingGpu', 'Detecting GPU…')
             : bestGpu
               ? <><span className="ms-vram-gpu-name">{bestGpu.name}</span><span className="ms-vram-gpu-mb">{userVramGb} GB VRAM</span>{bestGpu.source === 'wmi' && <span className="ms-vram-wmi-note" title="WMI caps at 4 GB — actual VRAM may be higher">est.</span>}</>
-              : 'GPU not detected'}
+              : t('music.gpuNotDetected', 'GPU not detected')}
         </span>
       </div>
 
@@ -294,11 +304,11 @@ function VramGuide({ config, onModelChange }: {
               <span className="ms-vram-tier-models">
                 {hasModels
                   ? tier.models.length === MUSIC_MODELS.length
-                    ? 'All models'
+                    ? t('music.allModels', 'All models')
                     : MUSIC_MODELS.filter(m => tier.models.includes(m.id)).map(m => m.label).join(', ')
-                  : 'Insufficient — upgrade GPU'}
+                  : t('music.insufficientVram', 'Insufficient — upgrade GPU')}
               </span>
-              {isUserTier && <span className="ms-vram-tier-you">◄ You</span>}
+              {isUserTier && <span className="ms-vram-tier-you">{t('music.youIndicator', '◄ You')}</span>}
             </div>
           );
         })}
@@ -306,7 +316,7 @@ function VramGuide({ config, onModelChange }: {
 
       {/* ── Model selector ── */}
       <div className="ms-vram-model-header">
-        <span className="ms-vram-model-title">Select Model</span>
+        <span className="ms-vram-model-title">{t('music.selectModel', 'Select Model')}</span>
         {selectedModelInfo && <span className="ms-vram-current-model">{selectedModelInfo.label}</span>}
       </div>
       <div className="ms-vram-model-grid">
@@ -334,7 +344,7 @@ function VramGuide({ config, onModelChange }: {
       {!isCompatible && userVramMb > 0 && (
         <div className="ms-vram-warning">
           ⚠ <strong>{selectedModelInfo?.label}</strong> needs ~{Math.round(requiredMb/1024)} GB VRAM but your GPU has ~{Math.round(userVramMb/1024)} GB.
-          Generation may fail with out-of-memory errors. Consider switching to a 2B model.
+          {t('music.vramWarning', 'Generation may fail with out-of-memory errors. Consider switching to a 2B model.')}
         </div>
       )}
     </div>
@@ -344,6 +354,7 @@ function VramGuide({ config, onModelChange }: {
 // ── Error Panel ───────────────────────────────────────────────────────────────
 
 function ErrorPanel({ error, onDismiss }: { error: string; onDismiss: () => void }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -356,15 +367,15 @@ function ErrorPanel({ error, onDismiss }: { error: string; onDismiss: () => void
   return (
     <div className="ms-error-panel">
       <div className="ms-error-panel-header">
-        <span className="ms-error-panel-title">Generation Error</span>
+        <span className="ms-error-panel-title">{t('music.generationError', 'Generation Error')}</span>
         <button className="ms-error-panel-dismiss" onClick={onDismiss} title="Dismiss">✕</button>
       </div>
       <pre className="ms-error-panel-body">{error}</pre>
       <div className="ms-error-panel-footer">
         <button className="ms-error-copy-btn" onClick={handleCopy}>
-          {copied ? '✓ Copied!' : 'Copy Error'}
+          {copied ? t('music.copiedLabel', '✓ Copied!') : t('music.copyError', 'Copy Error')}
         </button>
-        <span className="ms-error-panel-hint">Paste the copied text to share the full details.</span>
+        <span className="ms-error-panel-hint">{t('music.errorHint', 'Paste the copied text to share the full details.')}</span>
       </div>
     </div>
   );
@@ -377,6 +388,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
   onSave: (c: AudioServiceConfig) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [endpoint, setEndpoint] = useState(config.endpoint);
   const [apiKey, setApiKey] = useState(config.apiKey);
   const [duration, setDuration] = useState(config.duration);
@@ -393,7 +405,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
 
   const handleSave = () => {
     const c: AudioServiceConfig = {
-      endpoint: endpoint.trim() || 'http://localhost:7861/generate',
+      endpoint: endpoint.trim() || `${MUSIC_SERVER_URL}/generate`,
       apiKey:   apiKey.trim(),
       duration,
       quality:  config.quality,
@@ -434,19 +446,19 @@ function AudioServiceDialog({ config, onSave, onClose }: {
     <div className="ms-dialog-overlay" onClick={onClose}>
       <div className="ms-dialog" onClick={e => e.stopPropagation()}>
         <div className="ms-dialog-header">
-          <span className="ms-dialog-title">Audio Model Settings</span>
+          <span className="ms-dialog-title">{t('music.audioSettings', 'Audio Model Settings')}</span>
           <button className="ms-dialog-close" onClick={onClose}>✕</button>
         </div>
         <div className="ms-dialog-body">
           <div className="ms-dialog-hint">
             Run a local <strong>ACE-Step server</strong> for on-device vocal song generation (RTX recommended), or use a HuggingFace Inference API URL.
           </div>
-          <label className="ms-dialog-label">Server endpoint</label>
-          <input className="ms-dialog-input" value={endpoint} onChange={e => setEndpoint(e.target.value)} placeholder="http://localhost:7861/generate" />
-          <label className="ms-dialog-label">API key <span style={{ opacity: 0.5 }}>(leave blank for local server)</span></label>
-          <input className="ms-dialog-input" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="hf_…" />
+          <label className="ms-dialog-label">{t('music.serverEndpoint', 'Server endpoint')}</label>
+          <input className="ms-dialog-input" value={endpoint} onChange={e => setEndpoint(e.target.value)} placeholder={`${MUSIC_SERVER_URL}/generate`} />
+          <label className="ms-dialog-label">{t('music.apiKeyLabel', 'API key')} <span style={{ opacity: 0.5 }}>{t('music.apiKeyHint', '(leave blank for local server)')}</span></label>
+          <input className="ms-dialog-input" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={t('music.apiKeyPlaceholder', 'hf_…')} />
 
-          <label className="ms-dialog-label">Generation Model</label>
+          <label className="ms-dialog-label">{t('music.generationModel', 'Generation Model')}</label>
           <div className="ms-model-grid">
             {MUSIC_MODELS.map(m => (
               <button
@@ -461,11 +473,11 @@ function AudioServiceDialog({ config, onSave, onClose }: {
             ))}
           </div>
           <div className="ms-dialog-hint" style={{ marginTop: 4 }}>
-            Changing model restarts the engine. First run downloads weights from HuggingFace — see the Hardware Guide panel for your GPU's compatible models.
+            {t('music.modelChangeHint', 'Changing model restarts the engine. First run downloads weights from HuggingFace — see the Hardware Guide panel for your GPU\'s compatible models.')}
           </div>
 
           <label className="ms-dialog-label">
-            Song Length — seconds&nbsp;
+            {t('music.songLengthLabel', 'Song Length — seconds')}&nbsp;
             <span style={{ opacity: 0.55, fontWeight: 400 }}>
               ({Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')} — max 4:00)
             </span>
@@ -473,7 +485,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
           <input className="ms-dialog-input" type="number" min={30} max={240} value={duration}
             onChange={e => setDuration(Math.max(30, Math.min(240, Number(e.target.value))))} />
           <div className="ms-dialog-setup">
-            Local setup is automatic — More AI installs ACE-Step and launches the server on first use.
+            {t('music.setupHint', 'Local setup is automatic — More AI installs ACE-Step and launches the server on first use.')}
           </div>
           <div className="ms-dialog-restart-row">
             <button
@@ -481,7 +493,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
               onClick={handleRestart}
               disabled={restarting}
             >
-              {restarting ? <><span className="ms-create-spinner" /> Restarting…</> : '↺ Restart Audio Engine'}
+              {restarting ? <><span className="ms-create-spinner" /> {t('music.restarting', 'Restarting…')}</> : `↺ ${t('music.restartEngine', 'Restart Audio Engine')}`}
             </button>
             {restartMsg && (
               <div className={`ms-dialog-restart-msg ${restartOk === true ? 'ms-dialog-restart-ok' : restartOk === false ? 'ms-dialog-restart-err' : ''}`}>
@@ -491,8 +503,8 @@ function AudioServiceDialog({ config, onSave, onClose }: {
           </div>
         </div>
         <div className="ms-dialog-footer">
-          <button className="ms-dialog-cancel" onClick={onClose}>Cancel</button>
-          <button className="ms-dialog-save" onClick={handleSave}>Save</button>
+          <button className="ms-dialog-cancel" onClick={onClose}>{t('music.cancel', 'Cancel')}</button>
+          <button className="ms-dialog-save" onClick={handleSave}>{t('music.save', 'Save')}</button>
         </div>
       </div>
     </div>
@@ -501,7 +513,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
-export default function MusicWorkspace({ isActive = true }: { isActive?: boolean }) {
+export default function MusicWorkspace({ isActive = true, initialGpus }: { isActive?: boolean; initialGpus?: GpuVramDetail[] }) {
   const { t } = useTranslation();
 
   // AI chat
@@ -659,22 +671,17 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
   }, [serviceConfig.modelId]);
 
   // Probe Ollama on mount — auto-switch Lyrics AI if models are available.
-  // 2-second timeout prevents hanging if another service occupies port 11434.
   useEffect(() => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2000);
-    fetch('http://localhost:11434/api/tags', { signal: ctrl.signal })
-      .then(r => r.json())
-      .then((data: any) => {
-        const models: string[] = (data.models ?? []).map((m: any) => m.name as string);
+    invoke<{ name: string }[]>('list_local_ollama_models')
+      .then(data => {
+        const models = data.map(m => m.name);
         setOllamaModels(models);
         if (models.length > 0) {
           setSelectedOllamaModel(prev => prev || models[0]);
           setLyricsBackend('ollama');
         }
       })
-      .catch(() => { /* Ollama not running or timed out — stay on engine backend */ })
-      .finally(() => clearTimeout(timer));
+      .catch(() => { /* Ollama not running — stay on engine backend */ });
   }, []);
 
   const handleImportLora = async () => {
@@ -695,45 +702,25 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
 
   // ── AI chat ──────────────────────────────────────────────────────────────
 
-  const chatViaOllama = async (
+  const chatViaOllama = (
     prompt: string,
     onChunk: (text: string) => void,
   ): Promise<string> => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 60_000);
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-    try {
-      const resp = await fetch('http://localhost:11434/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: selectedOllamaModel, prompt, stream: true }),
-        signal: ctrl.signal,
+    const sessionId = crypto.randomUUID();
+    return new Promise<string>((resolve, reject) => {
+      const pChunk = listen<string>(`ollama:lyrics:chunk:${sessionId}`, evt => {
+        onChunk(evt.payload);
       });
-      if (!resp.ok) throw new Error(`Ollama error ${resp.status} — is Ollama running?`);
-      if (!resp.body) throw new Error('Ollama returned no response body');
-      reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let full = '';
-      let buf = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split('\n');
-        buf = parts.pop() ?? '';
-        for (const part of parts) {
-          if (!part.trim()) continue;
-          try {
-            const obj = JSON.parse(part);
-            if (obj.response) { full += obj.response; onChunk(full); }
-          } catch { /* skip malformed chunk */ }
-        }
-      }
-      return full;
-    } finally {
-      clearTimeout(timer);
-      reader?.cancel().catch(() => {});
-    }
+      const pDone = listen<string>(`ollama:lyrics:done:${sessionId}`, evt => {
+        Promise.all([pChunk, pDone]).then(([ul1, ul2]) => { ul1(); ul2(); });
+        resolve(evt.payload);
+      });
+      invoke('chat_ollama_model', { modelName: selectedOllamaModel, prompt, sessionId })
+        .catch(e => {
+          Promise.all([pChunk, pDone]).then(([ul1, ul2]) => { ul1(); ul2(); });
+          reject(e);
+        });
+    });
   };
 
   const buildAiPrompt = (raw: string): string => {
@@ -1032,9 +1019,9 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                     if (v === 'engine') { setLyricsBackend('engine'); }
                     else { setLyricsBackend('ollama'); setSelectedOllamaModel(v.slice(7)); }
                   }}
-                  title="Choose which AI model writes lyrics"
+                  title={t('music.aiModelPickerTitle', 'Choose which AI model writes lyrics')}
                 >
-                  <option value="engine">ACE-Step Qwen</option>
+                  <option value="engine">{t('music.aceStepQwen', 'ACE-Step Qwen')}</option>
                   {ollamaModels.map(m => (
                     <option key={m} value={`ollama:${m}`}>{m}</option>
                   ))}
@@ -1046,12 +1033,12 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
               {aiMessages.length === 0 && (
                 <div className="ms-chat-empty">
                   {lyricsBackend === 'ollama' && selectedOllamaModel
-                    ? <><strong>{selectedOllamaModel}</strong> ready — no engine download needed</>
+                    ? <><strong>{selectedOllamaModel}</strong> {t('music.ollamaReady', 'ready — no engine download needed')}</>
                     : engineStatus === 'ready'
-                      ? <>Music engine loaded — Qwen 2.5 ready for lyrics</>
+                      ? <>{t('music.engineReadyForLyrics', 'Music engine loaded — Qwen 2.5 ready for lyrics')}</>
                       : ollamaModels.length > 0
-                        ? <>Select an Ollama model above for instant lyrics, or load the engine below</>
-                        : <>Install <strong>Ollama</strong> for instant lyrics, or load the music engine below</>
+                        ? <>{t('music.selectOllamaHint', 'Select an Ollama model above for instant lyrics, or load the engine below')}</>
+                        : <>{t('music.installOllamaHint', 'Install')} <strong>Ollama</strong> {t('music.installOllamaHint2', 'for instant lyrics, or load the music engine below')}</>
                   }
                   <br />
                   <span style={{ fontSize: 11, opacity: 0.5 }}>{t('music.aiEmptyExample', 'e.g. "Write a sad song about leaving home"')}</span>
@@ -1154,42 +1141,42 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">♬</span>
-              <span>Music Details</span>
-              <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--color-text-dim)' }}>Optional</span>
+              <span>{t('music.musicDetails', 'Music Details')}</span>
+              <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--color-text-dim)' }}>{t('music.optional', 'Optional')}</span>
             </div>
             <div className="ms-details-row">
               <div className="ms-details-field">
-                <label className="ms-details-label">BPM</label>
+                <label className="ms-details-label">{t('music.bpmLabel', 'BPM')}</label>
                 <input
                   className="ms-details-input ms-details-input--bpm"
-                  type="number" min={60} max={200} placeholder="Auto"
+                  type="number" min={60} max={200} placeholder={t('music.autoPlaceholder', 'Auto')}
                   value={bpm}
                   onChange={e => setBpm(e.target.value)}
                 />
               </div>
               <div className="ms-details-field ms-details-field--grow">
-                <label className="ms-details-label">Key</label>
+                <label className="ms-details-label">{t('music.keyLabel', 'Key')}</label>
                 <select
                   className="ms-details-select"
                   value={songKey}
                   onChange={e => setSongKey(e.target.value)}
                 >
-                  <option value="">Auto</option>
-                  <optgroup label="Major">
+                  <option value="">{t('music.autoOption', 'Auto')}</option>
+                  <optgroup label={t('music.majorKey', 'Major')}>
                     {['C','G','D','A','E','B','F#','F','Bb','Eb','Ab','Db'].map(k => (
-                      <option key={k} value={`${k} major`}>{k} Major</option>
+                      <option key={k} value={`${k} major`}>{k} {t('music.majorKey', 'Major')}</option>
                     ))}
                   </optgroup>
-                  <optgroup label="Minor">
+                  <optgroup label={t('music.minorKey', 'Minor')}>
                     {['A','E','B','F#','C#','G#','D','G','C','F','Bb','Eb'].map(k => (
-                      <option key={k} value={`${k} minor`}>{k} Minor</option>
+                      <option key={k} value={`${k} minor`}>{k} {t('music.minorKey', 'Minor')}</option>
                     ))}
                   </optgroup>
                 </select>
               </div>
             </div>
             <div className="ms-details-vocal-row">
-              <span className="ms-details-label">Vocals</span>
+              <span className="ms-details-label">{t('music.vocalsLabel', 'Vocals')}</span>
               <div className="ms-vocal-btns">
                 {(['auto', 'vocals', 'instrumental'] as const).map(v => (
                   <button
@@ -1197,7 +1184,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                     className={`ms-vocal-btn ${vocalStyle === v ? 'ms-vocal-btn--active' : ''}`}
                     onClick={() => setVocalStyle(v)}
                   >
-                    {v === 'auto' ? 'Auto' : v === 'vocals' ? '♪ Vocals' : '♫ Instrumental'}
+                    {v === 'auto' ? t('music.vocalAuto', 'Auto') : v === 'vocals' ? `♪ ${t('music.vocalVocals', 'Vocals')}` : `♫ ${t('music.vocalInstrumental', 'Instrumental')}`}
                   </button>
                 ))}
               </div>
@@ -1208,8 +1195,8 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">◈</span>
-              <span>Genre</span>
-              <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--color-text-dim)' }}>Quick-fill</span>
+              <span>{t('music.genre', 'Genre')}</span>
+              <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--color-text-dim)' }}>{t('music.quickFill', 'Quick-fill')}</span>
             </div>
             <div className="ms-genre-chips">
               {GENRE_PRESETS.map(g => (
@@ -1229,7 +1216,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">◉</span>
-              <span>Output Quality</span>
+              <span>{t('music.outputQuality', 'Output Quality')}</span>
             </div>
             <div className="ms-quality-presets ms-quality-presets--4">
               {(Object.keys(QUALITY_CONFIG) as Quality[]).map(q => (
@@ -1241,14 +1228,14 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                   <span className="ms-quality-label">{QUALITY_CONFIG[q].label}</span>
                   <span className="ms-quality-time">{QUALITY_CONFIG[q].time}</span>
                   {q !== 'draft' && q !== 'balanced' && (
-                    <span className="ms-quality-candidates">{QUALITY_CONFIG[q].candidates}× takes</span>
+                    <span className="ms-quality-candidates">{QUALITY_CONFIG[q].candidates}{t('music.multipleAttempts', '× takes')}</span>
                   )}
                 </button>
               ))}
             </div>
             <div className="ms-guidance-row">
               <div className="ms-guidance-header">
-                <span className="ms-guidance-title">Vocal Strength</span>
+                <span className="ms-guidance-title">{t('music.vocalStrength', 'Vocal Strength')}</span>
                 <span className="ms-guidance-value">{serviceConfig.guidance.toFixed(1)}</span>
               </div>
               <input
@@ -1259,8 +1246,8 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                 onChange={e => { const c = { ...serviceConfig, guidance: Number(e.target.value) }; setServiceConfig(c); saveService(c); }}
               />
               <div className="ms-guidance-hints">
-                <span>Subtle / Natural</span>
-                <span>Strong / Precise</span>
+                <span>{t('music.subtleNatural', 'Subtle / Natural')}</span>
+                <span>{t('music.strongPrecise', 'Strong / Precise')}</span>
               </div>
             </div>
           </div>
@@ -1269,7 +1256,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">⏱</span>
-              <span>Duration</span>
+              <span>{t('music.duration', 'Duration')}</span>
               <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--color-accent)', fontVariantNumeric: 'tabular-nums' }}>
                 {Math.floor(serviceConfig.duration / 60)}:{String(serviceConfig.duration % 60).padStart(2, '0')}
               </span>
@@ -1292,12 +1279,12 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">✦</span>
-              <span>Sound Styles</span>
-              <span className="ms-lora-v15-badge">v1.5 only</span>
+              <span>{t('music.soundStyles', 'Sound Styles')}</span>
+              <span className="ms-lora-v15-badge">{t('music.v15Only', 'v1.5 only')}</span>
             </div>
             {!serviceConfig.modelId.includes('v15') ? (
               <div className="ms-lora-v1-notice">
-                Sound Styles require a v1.5 model — switch in the Hardware Guide below.
+                {t('music.v15Required', 'Sound Styles require a v1.5 model — switch in the Hardware Guide below.')}
               </div>
             ) : (
               <>
@@ -1308,7 +1295,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       className={`ms-lora-item ${!selectedStyleId && !loraPath ? 'ms-lora-item--active' : ''}`}
                       onClick={() => { setSelectedStyleId(null); setLoraPath(null); }}
                     >
-                      ✕ None
+                      ✕ {t('music.noStyle', 'None')}
                     </button>
                     {soundStyles.map(s => (
                       <div key={s.id} className="ms-lora-item-row">
@@ -1318,7 +1305,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                             if (selectedStyleId === s.id) { setSelectedStyleId(null); }
                             else { setSelectedStyleId(s.id); setLoraPath(null); }
                           }}
-                          title={s.status === 'training' ? 'Still training…' : s.lora_dir || s.name}
+                          title={s.status === 'training' ? t('music.stillTraining', 'Still training…') : s.lora_dir || s.name}
                           disabled={s.status === 'training' || !s.lora_dir}
                         >
                           <span>{s.name}</span>
@@ -1327,7 +1314,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                         </button>
                         <button
                           className="ms-lora-delete-btn"
-                          title="Delete style"
+                          title={t('music.deleteStyle', 'Delete style')}
                           onClick={async () => {
                             await invoke('delete_sound_style', { styleId: s.id });
                             if (selectedStyleId === s.id) setSelectedStyleId(null);
@@ -1341,7 +1328,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
 
                 {soundStyles.length === 0 && (
                   <div className="ms-lora-v1-notice" style={{ marginBottom: 0 }}>
-                    No Sound Styles yet. Create one from your own audio!
+                    {t('music.noSoundStyles', 'No Sound Styles yet. Create one from your own audio!')}
                   </div>
                 )}
 
@@ -1349,7 +1336,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                 {(selectedStyleId || loraPath) && (
                   <div className="ms-guidance-row" style={{ marginTop: 8 }}>
                     <div className="ms-guidance-header">
-                      <span className="ms-guidance-title">Style Strength</span>
+                      <span className="ms-guidance-title">{t('music.styleStrength', 'Style Strength')}</span>
                       <span className="ms-guidance-value">{Math.round(loraScale * 100)}%</span>
                     </div>
                     <input
@@ -1359,7 +1346,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       value={loraScale}
                       onChange={e => setLoraScale(Number(e.target.value))}
                     />
-                    <div className="ms-guidance-hints"><span>Subtle</span><span>Full style</span></div>
+                    <div className="ms-guidance-hints"><span>{t('music.subtleStrength', 'Subtle')}</span><span>{t('music.fullStyle', 'Full style')}</span></div>
                   </div>
                 )}
 
@@ -1369,17 +1356,17 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                   style={{ background: 'var(--color-accent)', color: '#fff', border: 'none' }}
                   onClick={() => setShowWizard(true)}
                 >
-                  ✦ Create Your Own Sound Style
+                  ✦ {t('music.createOwnStyle', 'Create Your Own Sound Style')}
                 </button>
 
                 {/* Raw LoRA import for advanced users */}
                 <details className="ms-lora-advanced">
-                  <summary className="ms-lora-advanced-toggle">Advanced: Raw LoRA files</summary>
+                  <summary className="ms-lora-advanced-toggle">{t('music.advancedLoRA', 'Advanced: Raw LoRA files')}</summary>
                   <div className="ms-lora-advanced-body">
                     <div className="ms-lora-list" style={{ marginBottom: 6 }}>
                       {loras.length === 0 && (
                         <div style={{ fontSize: 11, color: 'var(--color-text-dim)', padding: '4px 0' }}>
-                          No raw LoRA files imported
+                          {t('music.noLoRAsImported', 'No raw LoRA files imported')}
                         </div>
                       )}
                       {loras.map(l => (
@@ -1403,17 +1390,17 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       ))}
                     </div>
                     <button className="ms-lora-import-btn" onClick={handleImportLora} disabled={loraLoading}>
-                      {loraLoading ? <><span className="ms-create-spinner" /> Importing…</> : '+ Import .safetensors'}
+                      {loraLoading ? <><span className="ms-create-spinner" /> {t('music.importing', 'Importing…')}</> : t('music.importSafetensors', '+ Import .safetensors')}
                     </button>
                     <div className="ms-lora-sources">
-                      <div className="ms-lora-sources-title">HuggingFace LoRAs:</div>
+                      <div className="ms-lora-sources-title">{t('music.huggingfaceLoRAs', 'HuggingFace LoRAs:')}</div>
                       {KNOWN_LORAS.map(l => (
                         <div key={l.repo} className="ms-lora-source-item">
                           <span className="ms-lora-source-name">{l.name}</span>
                           <button
                             className="ms-lora-source-copy"
                             onClick={() => navigator.clipboard.writeText(`https://huggingface.co/${l.repo}`)}
-                          >Copy</button>
+                          >{t('music.copy', 'Copy')}</button>
                         </div>
                       ))}
                     </div>
@@ -1427,8 +1414,8 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">🎙</span>
-              <span>Voice Style</span>
-              <span style={{ fontSize: 10, color: 'var(--color-text-dim)', marginLeft: 'auto' }}>Optional</span>
+              <span>{t('music.voiceStyle', 'Voice Style')}</span>
+              <span style={{ fontSize: 10, color: 'var(--color-text-dim)', marginLeft: 'auto' }}>{t('music.optional', 'Optional')}</span>
             </div>
             <select
               className="ms-model-select"
@@ -1436,14 +1423,14 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
               value={selectedVoiceId ?? ''}
               onChange={e => setSelectedVoiceId(e.target.value || null)}
             >
-              <option value="">— None (default ACE-Step voice) —</option>
+              <option value="">{t('music.defaultVoice', '— None (default ACE-Step voice) —')}</option>
               {voiceProfiles.map(v => (
                 <option key={v.id} value={v.id}>{v.name}</option>
               ))}
             </select>
             {voiceProfiles.length === 0 && (
               <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2 }}>
-                Add voice profiles in the <strong style={{ color: 'var(--color-text-secondary)' }}>Voice</strong> tab
+                {t('music.addVoiceProfilesHint', 'Add voice profiles in the Voice tab')}
               </div>
             )}
           </div>
@@ -1452,12 +1439,12 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           <div className="ms-section">
             <div className="ms-section-header">
               <span className="ms-section-icon">♪</span>
-              <span>Song Title</span>
-              <span style={{ fontSize: 10, color: 'var(--color-text-dim)', marginLeft: 'auto' }}>Optional</span>
+              <span>{t('music.songTitle', 'Song Title')}</span>
+              <span style={{ fontSize: 10, color: 'var(--color-text-dim)', marginLeft: 'auto' }}>{t('music.optional', 'Optional')}</span>
             </div>
             <input
               className="ms-field-input"
-              placeholder="Untitled Song"
+              placeholder={t('music.untitledSong', 'Untitled Song')}
               value={songTitle}
               onChange={e => setSongTitle(e.target.value)}
             />
@@ -1474,7 +1461,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
               <div className="ms-create-phases">
                 <span className={`ms-phase ${createPhase === 'starting' || createPhase === 'lyrics' ? 'ms-phase--active' : createPhase === 'audio' ? 'ms-phase--done' : ''}`}>
                   {createPhase === 'audio' ? '✓' : (createPhase === 'starting' || createPhase === 'lyrics') ? <span className="ms-create-spinner" /> : '1'}
-                  {' '}{createPhase === 'lyrics' ? 'Writing lyrics…' : 'Starting model…'}
+                  {' '}{createPhase === 'lyrics' ? t('music.writingLyrics', 'Writing lyrics…') : t('music.startingModel', 'Starting model…')}
                 </span>
                 <span className="ms-phase-sep">→</span>
                 <span className={`ms-phase ${createPhase === 'audio' ? 'ms-phase--active' : ''}`}>
@@ -1487,14 +1474,14 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       <span className="ms-gen-progress-label">
                         {genPct < 100
                           ? `${genPct}%${genCandidate ? ` · Take ${genCandidate.n}/${genCandidate.of}` : ''}`
-                          : 'Mastering…'}
+                          : t('music.mastering', 'Mastering…')}
                       </span>
                     </span>
-                  ) : (audioStatus || 'Generating audio…')}
+                  ) : (audioStatus || t('music.generatingAudio', 'Generating audio…'))}
                 </span>
               </div>
               <button className="ms-create-btn ms-create-btn--cancel" onClick={handleCancelCreate}>
-                ✕ Cancel
+                ✕ {t('music.cancel', 'Cancel')}
               </button>
             </div>
           ) : (
@@ -1502,17 +1489,17 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
               className="ms-create-btn"
               onClick={handleCreate}
             >
-              <span>♫</span> Create Track
+              <span>♫</span> {t('music.createTrack', 'Create Track')}
             </button>
           )}
 
           {createError && <ErrorPanel error={createError} onDismiss={() => setCreateError(null)} />}
 
           <div className="ms-create-note">
-            <span title="Lyrics and audio are both generated by the music server">Lyrics + Audio: ACE-Step</span>
+            <span title="Lyrics and audio are both generated by the music server">{t('music.serviceCredit', 'Lyrics + Audio: ACE-Step')}</span>
             <span className="ms-create-note-sep">·</span>
             <button className="ms-service-link" onClick={() => setConnectOpen(true)}>
-              {serviceConfig.endpoint.includes('localhost') ? 'Server ⚙' : 'HuggingFace ⚙'}
+              {serviceConfig.endpoint.includes('localhost') ? t('music.serverConfig', 'Server ⚙') : t('music.hfConfig', 'HuggingFace ⚙')}
             </button>
           </div>
         </div>
@@ -1536,7 +1523,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                 {selectedSong.score != null && (
                   <div className="ms-detail-score" title="Audio quality score (0–1)">
                     <span className="ms-detail-score-bar" style={{ width: `${Math.round(selectedSong.score * 100)}%` }} />
-                    <span className="ms-detail-score-label">Quality {Math.round(selectedSong.score * 100)}%</span>
+                    <span className="ms-detail-score-label">{t('music.qualityLabel', 'Quality')} {Math.round(selectedSong.score * 100)}%</span>
                   </div>
                 )}
                 {selectedSong.modelId && (
@@ -1551,43 +1538,43 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                     className={`ms-detail-btn ${playingId === selectedSong.id && isPlaying ? 'ms-detail-btn--playing' : ''}`}
                     onClick={() => playSong(selectedSong)}
                   >
-                    {playingId === selectedSong.id && isPlaying ? '⏸ Pause' : '▶ Play'}
+                    {playingId === selectedSong.id && isPlaying ? `⏸ ${t('music.pause', 'Pause')}` : `▶ ${t('music.play', 'Play')}`}
                   </button>
                 )}
                 <button className="ms-detail-btn" onClick={() => copyLyrics(selectedSong)}>
-                  {copiedId === selectedSong.id ? '✓ Copied' : 'Copy Lyrics'}
+                  {copiedId === selectedSong.id ? `✓ ${t('music.copied', 'Copied')}` : t('music.copyLyrics', 'Copy Lyrics')}
                 </button>
                 {selectedSong.styles && (
                   <button className="ms-detail-btn" onClick={() => copyStyles(selectedSong)}>
-                    {copiedStylesId === selectedSong.id ? '✓ Copied' : 'Copy Styles'}
+                    {copiedStylesId === selectedSong.id ? `✓ ${t('music.copied', 'Copied')}` : t('music.copyStyles', 'Copy Styles')}
                   </button>
                 )}
                 {selectedSong.wavPath && (
                   <button
                     className="ms-detail-btn"
                     onClick={() => revealItemInDir(selectedSong.wavPath!).catch(e => console.error('reveal failed:', e))}
-                    title="Open folder — WAV + MP3 are saved here"
+                    title={t('music.wavFolderTitle', 'Open folder — WAV + MP3 are saved here')}
                   >
-                    WAV + Folder
+                    {t('music.wavFolder', 'WAV + Folder')}
                   </button>
                 )}
                 {!selectedSong.wavPath && selectedSong.audioPath && (
                   <button
                     className="ms-detail-btn"
                     onClick={() => revealItemInDir(selectedSong.audioPath!).catch(e => console.error('reveal failed:', e))}
-                    title="Open the folder containing this song"
+                    title={t('music.openFolderTitle', 'Open the folder containing this song')}
                   >
-                    Open Folder
+                    {t('music.openFolder', 'Open Folder')}
                   </button>
                 )}
                 <button
                   className="ms-detail-btn"
                   onClick={() => { setLyrics(selectedSong.lyrics); setStyles(selectedSong.styles); setSongTitle(selectedSong.title); }}
                 >
-                  Edit
+                  {t('music.edit', 'Edit')}
                 </button>
                 <button className="ms-detail-btn ms-detail-btn--back" onClick={() => setSelectedSongId(null)}>
-                  ← Library
+                  ← {t('music.library', 'Library')}
                 </button>
               </div>
             </div>
@@ -1646,7 +1633,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       {song.audioPath && (
                         <button
                           className={`ms-action-btn ${playingId === song.id && isPlaying ? 'ms-action-btn--active' : ''}`}
-                          title={playingId === song.id && isPlaying ? 'Pause' : 'Play'}
+                          title={playingId === song.id && isPlaying ? t('music.pause', 'Pause') : t('music.play', 'Play')}
                           onClick={() => playSong(song)}
                         >
                           {playingId === song.id && isPlaying ? '⏸' : '▶'}
@@ -1654,14 +1641,14 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
                       )}
                       <button
                         className="ms-action-btn"
-                        title="Copy lyrics"
+                        title={t('music.copyLyrics', 'Copy lyrics')}
                         onClick={() => copyLyrics(song)}
                       >
                         {copiedId === song.id ? '✓' : '⎘'}
                       </button>
                       <button
                         className="ms-action-btn ms-action-btn--delete"
-                        title="Remove"
+                        title={t('music.removeTitle', 'Remove')}
                         onClick={() => {
                           const updated = songs.filter(s => s.id !== song.id);
                           setSongs(updated);
@@ -1685,6 +1672,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
         {/* ── VRAM Guide + Model Selector ── */}
         <VramGuide
           config={serviceConfig}
+          initialGpus={initialGpus}
           onModelChange={(id) => {
             const c = { ...serviceConfig, modelId: id };
             setServiceConfig(c);
@@ -1728,7 +1716,7 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
               {isPlaying ? '⏸' : '▶'}
             </button>
             <div className="ms-player-info">
-              <span className="ms-player-title">{song?.title ?? 'Now Playing'}</span>
+              <span className="ms-player-title">{song?.title ?? t('music.nowPlaying', 'Now Playing')}</span>
               <div className="ms-player-progress-row">
                 <input
                   type="range"
@@ -1780,17 +1768,17 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
       <aside className="ms-engine-aside">
         <div className="ms-engine-aside-header">
           <span className="ms-engine-aside-icon">🎵</span>
-          <span className="ms-engine-aside-title">Music Engine</span>
-          {engineStatus === 'ready' && <span className="ms-engine-aside-badge ms-engine-aside-badge--ready">● Ready</span>}
-          {engineStatus === 'loading' && <span className="ms-engine-aside-badge ms-engine-aside-badge--loading">● Active</span>}
-          {engineStatus === 'error' && <span className="ms-engine-aside-badge ms-engine-aside-badge--error">● Error</span>}
-          {engineStatus === 'idle' && <span className="ms-engine-aside-badge ms-engine-aside-badge--idle">● Not loaded</span>}
+          <span className="ms-engine-aside-title">{t('music.engineTitle', 'Music Engine')}</span>
+          {engineStatus === 'ready' && <span className="ms-engine-aside-badge ms-engine-aside-badge--ready">● {t('music.engineReady', 'Ready')}</span>}
+          {engineStatus === 'loading' && <span className="ms-engine-aside-badge ms-engine-aside-badge--loading">● {t('music.engineActive', 'Active')}</span>}
+          {engineStatus === 'error' && <span className="ms-engine-aside-badge ms-engine-aside-badge--error">● {t('music.engineError', 'Error')}</span>}
+          {engineStatus === 'idle' && <span className="ms-engine-aside-badge ms-engine-aside-badge--idle">● {t('music.engineNotLoaded', 'Not loaded')}</span>}
         </div>
 
         <div className="ms-engine-aside-body">
           {/* Model info */}
           <div className="ms-engine-aside-model">
-            <span className="ms-engine-aside-model-label">Selected model</span>
+            <span className="ms-engine-aside-model-label">{t('music.selectedModel', 'Selected model')}</span>
             <span className="ms-engine-aside-model-name">
               {MUSIC_MODELS.find(m => m.id === serviceConfig.modelId)?.label ?? serviceConfig.modelId}
             </span>
@@ -1803,22 +1791,24 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
           {engineStatus === 'idle' && (
             <div className="ms-engine-aside-idle">
               {modelCached === null && (
-                <p className="ms-engine-aside-desc">Checking local cache...</p>
+                <p className="ms-engine-aside-desc">{t('music.checkingCache', 'Checking local cache...')}</p>
               )}
               {modelCached === true && (
                 <p className="ms-engine-aside-desc">
-                  Model weights are <strong>cached locally</strong> — engine will start in seconds, no download needed.
+                  {t('music.cachedLocally', 'Model weights are cached locally — engine will start in seconds, no download needed.')}
                 </p>
               )}
               {modelCached === false && (
                 <p className="ms-engine-aside-desc">
-                  <strong>First run:</strong> model weights (~{MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'} GB) will download from HuggingFace. Subsequent starts take seconds.
+                  {t('music.firstRunMsg', 'First run: model weights (~{{size}} GB) will download from HuggingFace. Subsequent starts take seconds.').replace('{{size}}', String(MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'))}
                 </p>
               )}
               <button className="ms-engine-aside-load-btn" onClick={() => handleLoadEngine()}>
-                {modelCached === false ? `⬇ Download & Load (~${MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'} GB)` : '▶ Load Engine'}
+                {modelCached === false
+                  ? t('music.downloadLoadBtn', '⬇ Download & Load (~{{size}} GB)').replace('{{size}}', String(MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'))
+                  : t('music.loadEngine', '▶ Load Engine')}
               </button>
-              <p className="ms-engine-aside-hint">Or just hit <strong>Create Track</strong> — it will load automatically.</p>
+              <p className="ms-engine-aside-hint">{t('music.autoLoadHint', 'Or just hit Create Track — it will load automatically.')}</p>
             </div>
           )}
 
@@ -1826,15 +1816,15 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
             <div className="ms-engine-aside-loading">
               <div className="ms-engine-aside-progress-row">
                 <span className="ms-engine-aside-spinner" />
-                <span className="ms-engine-aside-progress-msg">{engineMsg || 'Starting engine...'}</span>
+                <span className="ms-engine-aside-progress-msg">{engineMsg || t('music.startingEngine', 'Starting engine...')}</span>
               </div>
               <div className="ms-engine-aside-progress-bar">
                 <div className="ms-engine-aside-progress-bar-fill" />
               </div>
               <p className="ms-engine-aside-desc">
                 {engineMsg?.includes('HuggingFace') || engineMsg?.includes('Download') || engineMsg?.includes('download')
-                  ? 'Downloading model weights — this only happens once. Cached locally after first run.'
-                  : 'Loading model into VRAM — takes 15-60 seconds depending on model size.'}
+                  ? t('music.downloadingWeights', 'Downloading model weights — this only happens once. Cached locally after first run.')
+                  : t('music.loadingIntoVram', 'Loading model into VRAM — takes 15-60 seconds depending on model size.')}
               </p>
             </div>
           )}
@@ -1843,10 +1833,10 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
             <div className="ms-engine-aside-ready">
               <div className="ms-engine-aside-ready-row">
                 <span className="ms-engine-ready-dot" />
-                <span>Engine loaded and ready to generate.</span>
+                <span>{t('music.readyToGenerate', 'Engine loaded and ready to generate.')}</span>
               </div>
               <button className="ms-engine-aside-change-btn" onClick={() => { setEngineStatus('idle'); setEngineMsg(''); }}>
-                Switch model
+                {t('music.switchModel', 'Switch model')}
               </button>
             </div>
           )}
@@ -1855,10 +1845,10 @@ export default function MusicWorkspace({ isActive = true }: { isActive?: boolean
             <div className="ms-engine-aside-error">
               <p className="ms-engine-aside-error-msg">{engineMsg}</p>
               <p className="ms-engine-aside-desc">
-                Check your internet connection — model weights (~{MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'} GB) download from HuggingFace on first run.
+                {t('music.engineErrorDesc', 'Check your internet connection — model weights (~{{size}} GB) download from HuggingFace on first run.').replace('{{size}}', String(MODEL_SIZE_GB[serviceConfig.modelId] ?? '?'))}
               </p>
               <button className="ms-engine-aside-load-btn" onClick={() => handleLoadEngine()}>
-                ↺ Retry
+                {t('music.retry', '↺ Retry')}
               </button>
             </div>
           )}

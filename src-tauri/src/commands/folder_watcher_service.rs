@@ -163,7 +163,7 @@ pub fn start_watcher_for_folder(app: &AppHandle, watcher_id: String, path: Strin
     watcher.watch(std::path::Path::new(&path), RecursiveMode::Recursive).map_err(|e| e.to_string())?;
 
     if let Some(state) = app.try_state::<WatcherState>() {
-        let mut map = state.watchers.lock().unwrap();
+        let mut map = state.watchers.lock().unwrap_or_else(|e| e.into_inner());
         map.insert(watcher_id, watcher);
     }
     
@@ -172,7 +172,7 @@ pub fn start_watcher_for_folder(app: &AppHandle, watcher_id: String, path: Strin
 
 pub fn stop_watcher_for_folder(app: &AppHandle, watcher_id: &str) {
     if let Some(state) = app.try_state::<WatcherState>() {
-        let mut map = state.watchers.lock().unwrap();
+        let mut map = state.watchers.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(watcher_id);
     }
 }

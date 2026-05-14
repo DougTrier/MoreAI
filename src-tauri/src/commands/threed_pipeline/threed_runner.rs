@@ -3,6 +3,8 @@
  */
 
 use super::threed_job::{JobStatus, ThreeDJob};
+
+const SERVER_PORT: u16 = 7867;
 use super::threed_events::{emit_pipeline_progress, PipelineProgressEvent};
 use super::threed_cache::{cache_exists, save_step_cache, StepCacheMetadata};
 use tauri::{AppHandle, Manager, Emitter};
@@ -203,7 +205,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
         match step.id.as_str() {
             "validate_image" => {
                 if route == "single" {
-                    if let Ok(resp) = client.post("http://127.0.0.1:7867/validate_image")
+                    if let Ok(resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/validate_image"))
                         .json(&serde_json::json!({ "image_path": current_image_path }))
                         .send().await {
                         if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -218,7 +220,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                     }
                 } else {
                     for (i, path) in current_images_paths.iter().enumerate() {
-                        if let Ok(resp) = client.post("http://127.0.0.1:7867/validate_image")
+                        if let Ok(resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/validate_image"))
                             .json(&serde_json::json!({ "image_path": path }))
                             .send().await {
                             if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -237,7 +239,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
             }
             "remove_background" => {
                 if route == "single" {
-                    if let Ok(mut resp) = client.post("http://127.0.0.1:7867/remove_background")
+                    if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/remove_background"))
                         .json(&serde_json::json!({ "image_path": current_image_path, "job_id": job.id, "device": device_str }))
                         .send().await {
                         while let Ok(Some(chunk)) = resp.chunk().await {
@@ -283,7 +285,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                             output_path: None,
                         });
 
-                        if let Ok(mut resp) = client.post("http://127.0.0.1:7867/remove_background")
+                        if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/remove_background"))
                             .json(&serde_json::json!({ "image_path": path, "job_id": job.id.clone(), "device": device_str }))
                             .send().await {
                             while let Ok(Some(chunk)) = resp.chunk().await {
@@ -335,7 +337,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                 }
             }
             "estimate_camera_poses" => {
-                if let Ok(mut resp) = client.post("http://127.0.0.1:7867/estimate_camera_poses")
+                if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/estimate_camera_poses"))
                     .json(&serde_json::json!({ "image_paths": current_images_paths, "job_id": job.id, "device": device_str }))
                     .send().await {
                     while let Ok(Some(chunk)) = resp.chunk().await {
@@ -423,7 +425,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
 
                 loop {
                     let mut is_oom = false;
-                    if let Ok(mut resp) = client.post("http://127.0.0.1:7867/generate_image_to_3d")
+                    if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/generate_image_to_3d"))
                         .json(&serde_json::json!({
                             "image_path": current_image_path,
                             "mask_path": "",
@@ -526,7 +528,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                     });
                     return;
                 }
-                if let Ok(resp) = client.post("http://127.0.0.1:7867/repair_mesh")
+                if let Ok(resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/repair_mesh"))
                     .json(&serde_json::json!({ "mesh_path": current_mesh_path, "job_id": job.id }))
                     .send().await {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -546,7 +548,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                         .map(|(_, p)| p.clone())
                         .collect();
 
-                    let mut stream = match client.post("http://127.0.0.1:7867/run_colmap_sfm")
+                    let mut stream = match client.post(format!("http://127.0.0.1:{SERVER_PORT}/run_colmap_sfm"))
                         .json(&serde_json::json!({ "image_paths": filtered_paths, "job_id": job.id, "device": device_str }))
                         .send().await {
                         Ok(resp) => resp.bytes_stream(),
@@ -667,7 +669,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
             } // end loop
             }
             "unwrap_and_bake" => {
-                if let Ok(mut resp) = client.post("http://127.0.0.1:7867/unwrap_and_bake")
+                if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/unwrap_and_bake"))
                     .json(&serde_json::json!({ "mesh_path": current_mesh_path, "job_id": job.id }))
                     .send().await {
                     while let Ok(Some(chunk)) = resp.chunk().await {
@@ -699,7 +701,7 @@ async fn run_pipeline_inner(app: AppHandle, mut job: ThreeDJob) {
                 }
             }
             "generate_lods" => {
-                if let Ok(mut resp) = client.post("http://127.0.0.1:7867/generate_lods")
+                if let Ok(mut resp) = client.post(format!("http://127.0.0.1:{SERVER_PORT}/generate_lods"))
                     .json(&serde_json::json!({ "mesh_path": current_mesh_path, "job_id": job.id }))
                     .send().await {
                     while let Ok(Some(chunk)) = resp.chunk().await {

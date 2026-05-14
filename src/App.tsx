@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * App.tsx — More AI by Trier OS — Root Application Component
@@ -155,6 +155,7 @@ function AppInner() {
   });
 
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
+  const [gpuVram, setGpuVram] = useState<{ name: string; dedicated_mb: number; source: string }[] | null>(null);
 
   const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
   const [coachBadgeCount, setCoachBadgeCount] = useState(0);
@@ -270,8 +271,13 @@ function AppInner() {
 
   const [ollamaNumParallel, setOllamaNumParallel] = useState(1);
 
-  // First-run detection — navigate to Settings → Local LLM on first launch
+  // First-run detection — navigate to Settings → Local LLM on first launch.
+  // GPU detection runs in parallel so VRAM data is ready before the user opens any tab.
   useEffect(() => {
+    invoke<{ name: string; dedicated_mb: number; source: string }[]>('get_vram_detail')
+      .then(setGpuVram)
+      .catch(() => {});
+
     invoke<boolean>('is_onboarding_completed').then(done => {
       setOnboardingCompleted(done);
       if (!done) {
@@ -296,8 +302,12 @@ function AppInner() {
     }
   };
 
-  // While checking first-run status, render nothing (prevents flash)
-  if (onboardingCompleted === null) return null;
+  // While checking first-run status, show a minimal splash instead of blank white
+  if (onboardingCompleted === null) return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: '#0f0f0f', color: '#6366f1', fontSize: 13, fontFamily: 'system-ui, sans-serif', letterSpacing: '0.1em', fontWeight: 600 }}>
+      MORE AI
+    </div>
+  );
 
   return (
     <div className="app-shell">
@@ -577,7 +587,7 @@ function AppInner() {
         </div>
 
         <div style={{ display: activeTab === 'music' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <MusicWorkspace isActive={activeTab === 'music'} />
+          <MusicWorkspace isActive={activeTab === 'music'} initialGpus={gpuVram ?? undefined} />
         </div>
 
         <div style={{ display: activeTab === 'voice' ? 'block' : 'none', width: '100%', height: '100%' }}>
@@ -632,6 +642,7 @@ function AppInner() {
             <SettingsWorkspace
               initialSection={settingsSection}
               onNavigate={(tab) => setActiveTab(tab as TabId)}
+              gpuVram={gpuVram ?? []}
             />
           </div>
         )}
@@ -681,12 +692,13 @@ function AppInner() {
         </div>
 
         <div data-manual-tab style={{ display: activeTab === 'manual' ? 'flex' : 'none', width: '100%', height: '100%' }}>
-          <ManualWorkspace 
+          <ManualWorkspace
             activeTabContext={previousTabRef.current}
+            isActive={activeTab === 'manual'}
             onNavigate={(tab, section) => {
               if (section) { goToSettings(section as SettingsSection); }
               else { setActiveTab(tab as TabId); }
-            }} 
+            }}
           />
         </div>
         

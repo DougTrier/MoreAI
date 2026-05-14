@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 export interface ArbitrationPacket {
   userPrompt: string;
   llmResponse: string;

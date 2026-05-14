@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * VoiceWorkspace.tsx — Voice Studio
@@ -860,9 +860,9 @@ export default function VoiceWorkspace() {
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>🎵</span>
-              <div className="vs-panel-title">Extract Vocals from Music</div>
+              <div className="vs-panel-title">{t('voice.extractPanelTitle', 'Extract Vocals from Music')}</div>
               <div className="vs-panel-subtitle">
-                Isolates clean vocals using MDX-Net / RoFormer. Model downloads once, then works fully offline.
+                {t('voice.extractPanelSubtitle', 'Isolates clean vocals using MDX-Net / RoFormer. Model downloads once, then works fully offline.')}
               </div>
             </div>
 
@@ -870,7 +870,7 @@ export default function VoiceWorkspace() {
               <div className="vs-form">
 
                 <div className="vs-field">
-                  <label className="vs-label">Music File</label>
+                  <label className="vs-label">{t('voice.musicFileLabel', 'Music File')}</label>
                   <div
                     className={`vs-upload-zone ${extractInputPath ? 'vs-upload-zone--filled' : ''}`}
                     onClick={!extractRunning ? handlePickExtractInput : undefined}
@@ -878,7 +878,7 @@ export default function VoiceWorkspace() {
                   >
                     <div className="vs-upload-icon">🎸</div>
                     {!extractInputPath ? (
-                      <div className="vs-upload-hint">Click to select a music file (MP3, WAV, FLAC, M4A…)</div>
+                      <div className="vs-upload-hint">{t('voice.selectMusicFileHint', 'Click to select a music file (MP3, WAV, FLAC, M4A…)')}</div>
                     ) : (
                       <div className="vs-upload-filename">✓ {extractInputName}</div>
                     )}
@@ -887,7 +887,7 @@ export default function VoiceWorkspace() {
 
                 {!extractRunning && (
                   <div className="vs-field">
-                    <label className="vs-label">Separation Model</label>
+                    <label className="vs-label">{t('voice.modelLabel', 'Separation Model')}</label>
                     <div className="vs-model-picker">
                       <button
                         className="vs-model-selected"
@@ -907,7 +907,7 @@ export default function VoiceWorkspace() {
                                   {m.sdr.toFixed(2)} SDR
                                 </span>
                                 {cachedVocalModels.has(m.filename)
-                                  ? <span className="vs-model-ready-pill">Ready</span>
+                                  ? <span className="vs-model-ready-pill">{t('voice.modelReady', 'Ready')}</span>
                                   : <span className="vs-model-dl-pill">~{fmtSize(m.sizeMb)}</span>
                                 }
                                 <span className="vs-model-chevron">{modelPickerOpen ? '▲' : '▼'}</span>
@@ -959,14 +959,14 @@ export default function VoiceWorkspace() {
                 {extractInputPath && !extractRunning && !extractDone && (
                   <div className="vs-form-actions">
                     <button className="vs-btn-save" onClick={handleStartExtract}>
-                      Extract Vocals
+                      {t('voice.extractVocalsBtn', 'Extract Vocals')}
                     </button>
                     <button className="vs-btn-cancel" onClick={() => {
                       setExtractInputPath('');
                       setExtractInputName('');
                       setExtractProgress(null);
                     }}>
-                      Clear
+                      {t('voice.clearBtn', 'Clear')}
                     </button>
                   </div>
                 )}
@@ -976,7 +976,7 @@ export default function VoiceWorkspace() {
                     <div className="vs-extract-progress-header">
                       <span className="vs-extract-phase-label">{extractProgress?.message || 'Working…'}</span>
                       {extractRunning && (
-                        <button className="vs-btn-cancel-sm" onClick={handleCancelExtract}>Cancel</button>
+                        <button className="vs-btn-cancel-sm" onClick={handleCancelExtract}>{t('voice.cancelBtn', 'Cancel')}</button>
                       )}
                     </div>
                     <div className="vs-progress-track">
@@ -990,7 +990,7 @@ export default function VoiceWorkspace() {
                     {extractErr && (
                       <div className="vs-extract-log">
                         <div className="vs-extract-log-header">
-                          <span className="vs-extract-log-title">Error Log</span>
+                          <span className="vs-extract-log-title">{t('voice.errorLogTitle', 'Error Log')}</span>
                           <button
                             className="vs-extract-log-copy"
                             onClick={() => {
@@ -999,7 +999,7 @@ export default function VoiceWorkspace() {
                               navigator.clipboard.writeText(txt || 'no log');
                             }}
                           >
-                            Copy Log
+                            {t('voice.copyLogBtn', 'Copy Log')}
                           </button>
                         </div>
                         {extractProgress?.error && (
@@ -1009,14 +1009,14 @@ export default function VoiceWorkspace() {
                           <pre className="vs-extract-log-body vs-extract-log-body--stderr">{extractProgress.log}</pre>
                         )}
                         {!extractProgress?.error && !extractProgress?.log && (
-                          <pre className="vs-extract-log-body">Extraction failed — no details available.</pre>
+                          <pre className="vs-extract-log-body">{t('voice.extractionFailedMsg', 'Extraction failed — no details available.')}</pre>
                         )}
                       </div>
                     )}
 
                     {extractDone && extractProgress?.output_path && (
                       <div className="vs-extract-result">
-                        <div className="vs-extract-result-label">Vocals extracted</div>
+                        <div className="vs-extract-result-label">{t('voice.vocalsExtractedLabel', 'Vocals extracted')}</div>
                         <audio
                           src={convertFileSrc(extractProgress.output_path)}
                           controls
@@ -1027,14 +1027,14 @@ export default function VoiceWorkspace() {
                             className="vs-btn-save"
                             onClick={() => handleUseExtracted(extractProgress.output_path!)}
                           >
-                            Use as Voice Reference
+                            {t('voice.useAsRefBtn', 'Use as Voice Reference')}
                           </button>
                           <button className="vs-btn-cancel" onClick={() => {
                             setExtractInputPath('');
                             setExtractInputName('');
                             setExtractProgress(null);
                           }}>
-                            Extract Another
+                            {t('voice.extractAnotherBtn', 'Extract Another')}
                           </button>
                         </div>
                       </div>
@@ -1044,12 +1044,9 @@ export default function VoiceWorkspace() {
 
                 {!extractRunning && !extractDone && (
                   <div className="vs-info-box" style={{ marginTop: 24 }}>
-                    <div className="vs-info-box-title">How it works</div>
+                    <div className="vs-info-box-title">{t('voice.howItWorksTitle', 'How it works')}</div>
                     <div className="vs-info-box-body">
-                      RoFormer / MDX-Net splits audio into a vocals stem and instrumental stem using a
-                      neural network trained for music source separation. Only the vocals stem is kept.
-                      The first run downloads model weights (~200–450 MB) and caches them locally —
-                      subsequent runs are instant and fully offline.
+                      {t('voice.extractHowWorksText', 'RoFormer / MDX-Net splits audio into a vocals stem and instrumental stem using a neural network trained for music source separation. Only the vocals stem is kept. The first run downloads model weights (~200–450 MB) and caches them locally — subsequent runs are instant and fully offline.')}
                     </div>
                   </div>
                 )}
@@ -1064,9 +1061,9 @@ export default function VoiceWorkspace() {
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>🧠</span>
-              <div className="vs-panel-title">Build Voice Model</div>
+              <div className="vs-panel-title">{t('voice.trainPanelTitle', 'Build Voice Model')}</div>
               <div className="vs-panel-subtitle">
-                Extracts HuBERT speech features from your clips and builds a kNN search index for voice conversion.
+                {t('voice.trainPanelSubtitle', 'Extracts HuBERT speech features from your clips and builds a kNN search index for voice conversion.')}
               </div>
             </div>
 
@@ -1074,10 +1071,10 @@ export default function VoiceWorkspace() {
               <div className="vs-form">
 
                 <div className="vs-field">
-                  <label className="vs-label">Model Name</label>
+                  <label className="vs-label">{t('voice.modelNameLabel', 'Model Name')}</label>
                   <input
                     className="vs-input"
-                    placeholder="e.g. My Voice, Singer Name…"
+                    placeholder={t('voice.modelNamePlaceholder', 'e.g. My Voice, Singer Name…')}
                     value={trainName}
                     onChange={e => setTrainName(e.target.value)}
                     disabled={trainRunning}
@@ -1086,7 +1083,7 @@ export default function VoiceWorkspace() {
 
                 <div className="vs-field">
                   <label className="vs-label">
-                    Reference Audio Clips
+                    {t('voice.refAudioClipsLabel', 'Reference Audio Clips')}
                     {trainFiles.length > 0 && (
                       <span className="vs-file-count-badge">{trainFiles.length} file{trainFiles.length !== 1 ? 's' : ''}</span>
                     )}
@@ -1117,8 +1114,8 @@ export default function VoiceWorkspace() {
                       <div className="vs-upload-icon">➕</div>
                       <div className="vs-upload-hint">
                         {trainFiles.length === 0
-                          ? 'Click to select audio clips (WAV, MP3, FLAC…)'
-                          : 'Click to add more clips'}
+                          ? t('voice.selectAudioClipsHint', 'Click to select audio clips (WAV, MP3, FLAC…)')
+                          : t('voice.addMoreClipsHint', 'Click to add more clips')}
                       </div>
                     </button>
                   )}
@@ -1131,13 +1128,13 @@ export default function VoiceWorkspace() {
                       onClick={handleStartTrain}
                       disabled={!trainName.trim() || trainFiles.length === 0}
                     >
-                      Build Voice Model
+                      {t('voice.buildModelBtn', 'Build Voice Model')}
                     </button>
                     <button className="vs-btn-cancel" onClick={() => {
                       setTrainFiles([]);
                       setTrainProgress(null);
                     }}>
-                      Clear
+                      {t('voice.clearBtn', 'Clear')}
                     </button>
                   </div>
                 )}
@@ -1147,7 +1144,7 @@ export default function VoiceWorkspace() {
                     <div className="vs-extract-progress-header">
                       <span className="vs-extract-phase-label">{trainProgress?.message || 'Working…'}</span>
                       {trainRunning && (
-                        <button className="vs-btn-cancel-sm" onClick={handleCancelTrain}>Cancel</button>
+                        <button className="vs-btn-cancel-sm" onClick={handleCancelTrain}>{t('voice.cancelBtn', 'Cancel')}</button>
                       )}
                     </div>
                     <div className="vs-progress-track">
@@ -1161,7 +1158,7 @@ export default function VoiceWorkspace() {
                     {trainErr && (
                       <div className="vs-extract-log">
                         <div className="vs-extract-log-header">
-                          <span className="vs-extract-log-title">Error Log</span>
+                          <span className="vs-extract-log-title">{t('voice.errorLogTitle', 'Error Log')}</span>
                           <button
                             className="vs-extract-log-copy"
                             onClick={() => {
@@ -1170,7 +1167,7 @@ export default function VoiceWorkspace() {
                               navigator.clipboard.writeText(txt || 'no log');
                             }}
                           >
-                            Copy Log
+                            {t('voice.copyLogBtn', 'Copy Log')}
                           </button>
                         </div>
                         {trainProgress?.error && (
@@ -1185,7 +1182,7 @@ export default function VoiceWorkspace() {
                     {trainDone && (
                       <div className="vs-extract-result">
                         <div className="vs-extract-result-label">
-                          Voice model built successfully — ready for voice conversion (Gate 13.3).
+                          {t('voice.trainSuccessMsg', 'Voice model built successfully — ready for voice conversion (Gate 13.3).')}
                         </div>
                         <div className="vs-form-actions" style={{ marginTop: 12 }}>
                           <button className="vs-btn-save" onClick={() => {
@@ -1193,7 +1190,7 @@ export default function VoiceWorkspace() {
                             setTrainFiles([]);
                             setTrainProgress(null);
                           }}>
-                            Build Another
+                            {t('voice.buildAnotherBtn', 'Build Another')}
                           </button>
                         </div>
                       </div>
@@ -1203,18 +1200,9 @@ export default function VoiceWorkspace() {
 
                 {!trainRunning && !trainDone && (
                   <div className="vs-info-box" style={{ marginTop: 24 }}>
-                    <div className="vs-info-box-title">How it works</div>
+                    <div className="vs-info-box-title">{t('voice.howItWorksTitle', 'How it works')}</div>
                     <div className="vs-info-box-body">
-                      HuBERT (Hidden-Unit BERT) extracts self-supervised speech representations from your
-                      audio clips — the same feature space used by RVC v2, but without the fairseq
-                      dependency. A FAISS nearest-neighbor index maps any source audio's phonemes to the
-                      target voice's characteristics.
-                      <br /><br />
-                      <strong>First run:</strong> downloads HuBERT base model (~94 MB) from HuggingFace —
-                      cached offline for all future builds.
-                      <br /><br />
-                      <strong>Tips:</strong> Use 30–120 seconds of clean audio with minimal background
-                      noise. More clips and more total duration = better quality conversions in Gate 13.3.
+                      {t('voice.trainHowWorksText', 'HuBERT (Hidden-Unit BERT) extracts self-supervised speech representations from your audio clips — the same feature space used by RVC v2. A FAISS nearest-neighbor index maps any source audio\'s phonemes to the target voice\'s characteristics. First run: downloads HuBERT base model (~94 MB) from HuggingFace — cached offline for all future builds. Tips: Use 30–120 seconds of clean audio with minimal background noise.')}
                     </div>
                   </div>
                 )}
@@ -1296,34 +1284,34 @@ export default function VoiceWorkspace() {
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>✨</span>
-              <div className="vs-panel-title">Add Voice Profile</div>
-              <div className="vs-panel-subtitle">Upload 10–60 seconds of clean speech or extracted vocals</div>
+              <div className="vs-panel-title">{t('voice.addPanelTitle', 'Add Voice Profile')}</div>
+              <div className="vs-panel-subtitle">{t('voice.addPanelSubtitle', 'Upload 10–60 seconds of clean speech or extracted vocals')}</div>
             </div>
             <div className="vs-panel-body">
               <div className="vs-form">
 
                 <div className="vs-field">
-                  <label className="vs-label">Voice Name</label>
+                  <label className="vs-label">{t('voice.voiceNameLabel', 'Voice Name')}</label>
                   <input
                     className="vs-input"
-                    placeholder="e.g. Deep Male Baritone"
+                    placeholder={t('voice.voiceNamePlaceholder', 'e.g. Deep Male Baritone')}
                     value={formName}
                     onChange={e => setFormName(e.target.value)}
                   />
                 </div>
 
                 <div className="vs-field">
-                  <label className="vs-label">Description</label>
+                  <label className="vs-label">{t('voice.descriptionLabel', 'Description')}</label>
                   <textarea
                     className="vs-textarea"
-                    placeholder="Describe the voice style, tone, accent…"
+                    placeholder={t('voice.descriptionPlaceholder', 'Describe the voice style, tone, accent…')}
                     value={formDesc}
                     onChange={e => setFormDesc(e.target.value)}
                   />
                 </div>
 
                 <div className="vs-field">
-                  <label className="vs-label">Tags</label>
+                  <label className="vs-label">{t('voice.tagsLabel', 'Tags')}</label>
                   <div className="vs-tag-grid">
                     {VOICE_TAGS.map(tag => (
                       <button
@@ -1339,7 +1327,7 @@ export default function VoiceWorkspace() {
                 </div>
 
                 <div className="vs-field">
-                  <label className="vs-label">Reference Audio</label>
+                  <label className="vs-label">{t('voice.refAudioLabel', 'Reference Audio')}</label>
                   <div
                     className={`vs-upload-zone ${formAudioPath ? 'vs-upload-zone--filled' : ''}`}
                     onClick={handlePickAddAudio}
@@ -1347,9 +1335,9 @@ export default function VoiceWorkspace() {
                     <div className="vs-upload-icon">🎵</div>
                     {!formAudioPath ? (
                       <>
-                        <div className="vs-upload-hint">Click to select WAV, MP3, FLAC, or OGG</div>
+                        <div className="vs-upload-hint">{t('voice.selectAudioHint', 'Click to select WAV, MP3, FLAC, or OGG')}</div>
                         <div className="vs-upload-hint" style={{ marginTop: 4, fontSize: 11, opacity: 0.6 }}>
-                          Best results: 10–60 sec of clear speech, minimal background noise
+                          {t('voice.audioQualityTip', 'Best results: 10–60 sec of clear speech, minimal background noise')}
                         </div>
                       </>
                     ) : (
@@ -1371,10 +1359,10 @@ export default function VoiceWorkspace() {
 
                 <div className="vs-form-actions">
                   <button className="vs-btn-save" onClick={handleSave} disabled={saving}>
-                    {saving ? 'Saving…' : 'Save Voice Profile'}
+                    {saving ? t('voice.savingLabel', 'Saving…') : t('voice.saveProfileBtn', 'Save Voice Profile')}
                   </button>
                   <button className="vs-btn-cancel" onClick={() => setRightView('welcome')}>
-                    Cancel
+                    {t('voice.cancelBtn', 'Cancel')}
                   </button>
                 </div>
 
@@ -1398,7 +1386,7 @@ export default function VoiceWorkspace() {
                 <div className="vs-detail-avatar">{voiceEmoji(selected.tags)}</div>
                 <div className="vs-detail-info">
                   <h2>{selected.name}</h2>
-                  <p>{selected.description || 'No description provided.'}</p>
+                  <p>{selected.description || t('voice.noDescriptionMsg', 'No description provided.')}</p>
                 </div>
               </div>
 
@@ -1411,27 +1399,27 @@ export default function VoiceWorkspace() {
               )}
 
               <div className="vs-detail-player">
-                <div className="vs-detail-player-label">Reference Audio</div>
+                <div className="vs-detail-player-label">{t('voice.refAudioLabel', 'Reference Audio')}</div>
                 <audio src={convertFileSrc(selected.audio_path)} controls />
               </div>
 
               <div className="vs-detail-actions">
                 <button className="vs-btn-delete" onClick={() => handleDelete(selected.id)}>
-                  Delete Profile
+                  {t('voice.deleteProfileBtn', 'Delete Profile')}
                 </button>
               </div>
 
               {/* Text-to-Speech (Clone) Section */}
               <div className="vs-info-box" style={{ marginTop: 24, padding: 0, overflow: 'hidden' }}>
                 <div className="vs-info-box-title" style={{ padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                  <span style={{ marginRight: 8 }}>🗣️</span> Text-to-Speech (Voice Clone)
+                  <span style={{ marginRight: 8 }}>🗣️</span> {t('voice.cloneSection', 'Text-to-Speech (Voice Clone)')}
                 </div>
                 <div className="vs-form" style={{ padding: '20px' }}>
                   <div className="vs-field">
-                    <label className="vs-label">Text to Speak</label>
+                    <label className="vs-label">{t('voice.textToSpeakLabel', 'Text to Speak')}</label>
                     <textarea
                       className="vs-textarea"
-                      placeholder="Type something for this voice to say..."
+                      placeholder={t('voice.textToSpeakPlaceholder', 'Type something for this voice to say...')}
                       value={cloneText}
                       onChange={e => setCloneText(e.target.value)}
                       disabled={cloneRunning}
@@ -1441,7 +1429,7 @@ export default function VoiceWorkspace() {
 
                   <div className="vs-field" style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
                     <div style={{ flex: 1 }}>
-                      <label className="vs-label">Language</label>
+                      <label className="vs-label">{t('voice.languageLabel', 'Language')}</label>
                       <select 
                         className="vs-input" 
                         value={cloneLanguage} 
@@ -1468,21 +1456,21 @@ export default function VoiceWorkspace() {
                     </div>
                     <div style={{ flex: 1, display: 'flex', alignItems: 'flex-end', height: 60 }}>
                       {!cloneRunning ? (
-                        <button 
-                          className="vs-btn-save" 
+                        <button
+                          className="vs-btn-save"
                           onClick={handleStartClone}
                           disabled={!cloneText.trim()}
                           style={{ width: '100%', height: 38 }}
                         >
-                          Generate Speech
+                          {t('voice.generateSpeechBtn', 'Generate Speech')}
                         </button>
                       ) : (
-                        <button 
-                          className="vs-btn-cancel" 
+                        <button
+                          className="vs-btn-cancel"
                           onClick={handleStopClone}
                           style={{ width: '100%', height: 38 }}
                         >
-                          Stop
+                          {t('voice.stopBtn', 'Stop')}
                         </button>
                       )}
                     </div>
@@ -1506,7 +1494,7 @@ export default function VoiceWorkspace() {
                       {cloneProgress?.error && (
                         <div className="vs-extract-log" style={{ marginTop: 12 }}>
                           <div className="vs-extract-log-header">
-                            <span className="vs-extract-log-title" style={{ color: 'var(--color-error)' }}>Error</span>
+                            <span className="vs-extract-log-title" style={{ color: 'var(--color-error)' }}>{t('voice.errorLabel', 'Error')}</span>
                           </div>
                           <pre className="vs-extract-log-body">{cloneProgress.error}</pre>
                         </div>
@@ -1545,16 +1533,16 @@ export default function VoiceWorkspace() {
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>🎤</span>
-              <div className="vs-panel-title">Real-Time Voice Changer</div>
+              <div className="vs-panel-title">{t('voice.changerPanelTitle', 'Real-Time Voice Changer')}</div>
               <div className="vs-panel-subtitle">
-                Speak into your microphone and hear your voice converted in real-time.
+                {t('voice.changerPanelSubtitle', 'Speak into your microphone and hear your voice converted in real-time.')}
               </div>
             </div>
 
             <div className="vs-panel-body">
               <div className="vs-form">
                 <div className="vs-field">
-                  <label className="vs-label">Microphone (Input)</label>
+                  <label className="vs-label">{t('voice.microphoneLabel', 'Microphone (Input)')}</label>
                   <select 
                     className="vs-input" 
                     value={changerInputId} 
@@ -1565,12 +1553,12 @@ export default function VoiceWorkspace() {
                     {audioInputs.map(dev => (
                       <option key={dev.id} value={dev.id}>{dev.name}</option>
                     ))}
-                    {audioInputs.length === 0 && <option value="-1">Loading devices...</option>}
+                    {audioInputs.length === 0 && <option value="-1">{t('voice.loadingDevicesMsg', 'Loading devices...')}</option>}
                   </select>
                 </div>
 
                 <div className="vs-field">
-                  <label className="vs-label">Speaker/Headphones (Output)</label>
+                  <label className="vs-label">{t('voice.speakerLabel', 'Speaker/Headphones (Output)')}</label>
                   <select 
                     className="vs-input" 
                     value={changerOutputId} 
@@ -1581,28 +1569,28 @@ export default function VoiceWorkspace() {
                     {audioOutputs.map(dev => (
                       <option key={dev.id} value={dev.id}>{dev.name}</option>
                     ))}
-                    {audioOutputs.length === 0 && <option value="-1">Loading devices...</option>}
+                    {audioOutputs.length === 0 && <option value="-1">{t('voice.loadingDevicesMsg', 'Loading devices...')}</option>}
                   </select>
                 </div>
 
                 <div className="vs-field">
-                  <label className="vs-label">Target Voice</label>
-                  <select 
-                    className="vs-input" 
-                    value={changerVoice} 
+                  <label className="vs-label">{t('voice.targetVoiceLabel', 'Target Voice')}</label>
+                  <select
+                    className="vs-input"
+                    value={changerVoice}
                     onChange={e => setChangerVoice(e.target.value)}
                     disabled={changerRunning}
                     style={{ appearance: 'auto' }}
                   >
-                    <option value="">Select a voice...</option>
-                    <optgroup label="Presets">
-                      <option value="professional">Professional Broadcast</option>
-                      <option value="robotic">Robotic AI</option>
-                      <option value="deepened">Deepened Pitch</option>
-                      <option value="brightened">Brightened Pitch</option>
+                    <option value="">{t('voice.selectVoicePrompt', 'Select a voice...')}</option>
+                    <optgroup label={t('voice.presetsLabel', 'Presets')}>
+                      <option value="professional">{t('voice.presetBroadcast', 'Professional Broadcast')}</option>
+                      <option value="robotic">{t('voice.presetRobotic', 'Robotic AI')}</option>
+                      <option value="deepened">{t('voice.presetDeepened', 'Deepened Pitch')}</option>
+                      <option value="brightened">{t('voice.presetBrightened', 'Brightened Pitch')}</option>
                     </optgroup>
                     {profiles.length > 0 && (
-                      <optgroup label="Your Voice Profiles">
+                      <optgroup label={t('voice.yourProfilesLabel', 'Your Voice Profiles')}>
                         {profiles.map(p => (
                           <option key={p.id} value={p.id}>{p.name}</option>
                         ))}
@@ -1619,14 +1607,14 @@ export default function VoiceWorkspace() {
                       disabled={changerInputId < 0 || changerOutputId < 0}
                       style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
                     >
-                      <span style={{ marginRight: 8 }}>▶</span> Start Live Voice Conversion
+                      <span style={{ marginRight: 8 }}>▶</span> {t('voice.startConversionBtn', 'Start Live Voice Conversion')}
                     </button>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 16 }}>
                       <div className="vs-extract-progress" style={{ background: 'rgba(var(--color-success-rgb), 0.1)', borderColor: 'var(--color-success)', marginBottom: 0 }}>
                         <div className="vs-extract-progress-header">
                           <span className="vs-extract-phase-label" style={{ color: 'var(--color-success)' }}>
-                            ● Live conversion active
+                            {t('voice.conversionActiveMsg', '● Live conversion active')}
                           </span>
                         </div>
                         <div style={{ fontSize: 13, color: 'var(--color-text-dim)', marginTop: 8 }}>
@@ -1639,20 +1627,16 @@ export default function VoiceWorkspace() {
                         onClick={handleStopVoiceChanger}
                         style={{ border: '1px solid var(--color-error)', color: 'var(--color-error)' }}
                       >
-                        <span style={{ marginRight: 8 }}>■</span> Stop Conversion
+                        <span style={{ marginRight: 8 }}>■</span> {t('voice.stopConversionBtn', 'Stop Conversion')}
                       </button>
                     </div>
                   )}
                 </div>
 
                 <div className="vs-info-box" style={{ marginTop: 32 }}>
-                  <div className="vs-info-box-title">Latency Optimization</div>
+                  <div className="vs-info-box-title">{t('voice.latencyTitle', 'Latency Optimization')}</div>
                   <div className="vs-info-box-body">
-                    For the lowest possible latency (target &lt; 300ms), we bypass the browser and run the audio pipeline 
-                    directly in the local Python backend using PyAudio. This requires direct access to your microphone and speakers.
-                    <br/><br/>
-                    <strong>Note:</strong> To use this in other applications (Discord, Zoom), you will need a virtual audio cable 
-                    (like VB-Audio Cable on Windows) set as the "Output" here, and the virtual cable input set as your mic in the other app.
+                    {t('voice.latencyText', 'For the lowest possible latency (target < 300ms), audio runs directly in the local Python backend via PyAudio. To use in other apps (Discord, Zoom), use a virtual audio cable (VB-Audio Cable on Windows) set as the Output here, and set the virtual cable input as your mic in the other app.')}
                   </div>
                 </div>
 
@@ -1666,19 +1650,19 @@ export default function VoiceWorkspace() {
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>💥</span>
-              <div className="vs-panel-title">AI Sound FX Generator</div>
+              <div className="vs-panel-title">{t('voice.sfxPanelTitle', 'AI Sound FX Generator')}</div>
               <div className="vs-panel-subtitle">
-                Describe a sound in text to generate high-fidelity audio clips via AudioLDM 2.
+                {t('voice.sfxPanelSubtitle', 'Describe a sound in text to generate high-fidelity audio clips via AudioLDM 2.')}
               </div>
             </div>
 
             <div className="vs-panel-body">
               <div className="vs-form">
                 <div className="vs-field">
-                  <label className="vs-label">Sound Description Prompt</label>
+                  <label className="vs-label">{t('voice.sfxPromptLabel', 'Sound Description Prompt')}</label>
                   <textarea
                     className="vs-textarea"
-                    placeholder="e.g. Cinematic bass drop, heavy metal door slamming shut, alien spaceship taking off..."
+                    placeholder={t('voice.sfxPromptPlaceholder', 'e.g. Cinematic bass drop, heavy metal door slamming shut, alien spaceship taking off...')}
                     value={sfxPrompt}
                     onChange={e => setSfxPrompt(e.target.value)}
                     disabled={sfxRunning}
@@ -1688,7 +1672,7 @@ export default function VoiceWorkspace() {
 
                 <div className="vs-field" style={{ display: 'flex', gap: 16 }}>
                   <div style={{ flex: 1 }}>
-                    <label className="vs-label">Duration (Seconds)</label>
+                    <label className="vs-label">{t('voice.durationLabel', 'Duration (Seconds)')}</label>
                     <input
                       type="number"
                       className="vs-input"
@@ -1700,36 +1684,36 @@ export default function VoiceWorkspace() {
                     />
                   </div>
                   <div style={{ flex: 1 }}>
-                    <label className="vs-label">Variations</label>
-                    <select 
-                      className="vs-input" 
-                      value={sfxVariations} 
+                    <label className="vs-label">{t('voice.variationsLabel', 'Variations')}</label>
+                    <select
+                      className="vs-input"
+                      value={sfxVariations}
                       onChange={e => setSfxVariations(Number(e.target.value))}
                       disabled={sfxRunning}
                       style={{ appearance: 'auto' }}
                     >
-                      <option value="1">1 Clip</option>
-                      <option value="3">3 Clips (Batch)</option>
-                      <option value="5">5 Clips (Batch)</option>
+                      <option value="1">{t('voice.clip1', '1 Clip')}</option>
+                      <option value="3">{t('voice.clips3', '3 Clips (Batch)')}</option>
+                      <option value="5">{t('voice.clips5', '5 Clips (Batch)')}</option>
                     </select>
                   </div>
                 </div>
 
                 <div className="vs-form-actions" style={{ marginTop: 24 }}>
                   {!sfxRunning ? (
-                    <button 
-                      className="vs-btn-save" 
+                    <button
+                      className="vs-btn-save"
                       onClick={handleStartSfx}
                       disabled={!sfxPrompt.trim()}
                     >
-                      Generate Sound FX
+                      {t('voice.generateSfxBtn', 'Generate Sound FX')}
                     </button>
                   ) : (
-                    <button 
-                      className="vs-btn-cancel" 
+                    <button
+                      className="vs-btn-cancel"
                       onClick={handleStopSfx}
                     >
-                      Cancel Generation
+                      {t('voice.cancelGenerationBtn', 'Cancel Generation')}
                     </button>
                   )}
                 </div>
@@ -1752,7 +1736,7 @@ export default function VoiceWorkspace() {
                     {sfxProgress?.error && (
                       <div className="vs-extract-log" style={{ marginTop: 12 }}>
                         <div className="vs-extract-log-header">
-                          <span className="vs-extract-log-title" style={{ color: 'var(--color-error)' }}>Error</span>
+                          <span className="vs-extract-log-title" style={{ color: 'var(--color-error)' }}>{t('voice.errorLabel', 'Error')}</span>
                         </div>
                         <pre className="vs-extract-log-body">{sfxProgress.error}</pre>
                       </div>
@@ -1760,12 +1744,12 @@ export default function VoiceWorkspace() {
 
                     {sfxProgress?.output_paths && sfxProgress.output_paths.length > 0 && (
                       <div className="vs-extract-result" style={{ marginTop: 12 }}>
-                        <div className="vs-extract-result-label">Generated Sound FX:</div>
+                        <div className="vs-extract-result-label">{t('voice.generatedSfxLabel', 'Generated Sound FX:')}</div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
                           {sfxProgress.output_paths.map((path, idx) => (
                             <div key={idx} style={{ background: 'rgba(0,0,0,0.2)', padding: 12, borderRadius: 8 }}>
                               <div style={{ marginBottom: 8, fontSize: 13, color: 'var(--color-text-dim)' }}>
-                                Variation {idx + 1}
+                                {t('voice.variationLabel', 'Variation')} {idx + 1}
                               </div>
                               <audio
                                 src={convertFileSrc(path)}

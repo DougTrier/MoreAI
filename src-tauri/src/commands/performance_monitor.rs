@@ -8,6 +8,8 @@
 use serde::Serialize;
 use tauri::State;
 use crate::AppState;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 #[derive(Serialize)]
 pub struct SystemMetrics {
@@ -20,6 +22,7 @@ pub struct SystemMetrics {
     pub process_count:  usize,
     pub uptime_secs:    u64,
     pub load_avg_1m:    Option<f64>,
+    pub vram_percent:   f32,
 }
 
 #[tauri::command]
@@ -53,6 +56,25 @@ pub fn get_runtime_metrics() -> Result<SystemMetrics, String> {
     #[cfg(target_os = "windows")]
     let load_avg_1m: Option<f64> = None;
 
+    // VRAM utilization via nvidia-smi (NVIDIA only; returns 0.0 for other vendors)
+    let vram_percent = {
+        let mut cmd = std::process::Command::new("nvidia-smi");
+        cmd.args(["--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"]);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        if let Ok(out) = cmd.output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(line) = text.lines().next() {
+                let parts: Vec<&str> = line.split(',').collect();
+                if parts.len() == 2 {
+                    let used: f64 = parts[0].trim().parse().unwrap_or(0.0);
+                    let total: f64 = parts[1].trim().parse().unwrap_or(0.0);
+                    if total > 0.0 { (used / total * 100.0) as f32 } else { 0.0 }
+                } else { 0.0 }
+            } else { 0.0 }
+        } else { 0.0 }
+    };
+
     Ok(SystemMetrics {
         cpu_percent,
         ram_used_mb,
@@ -63,6 +85,7 @@ pub fn get_runtime_metrics() -> Result<SystemMetrics, String> {
         process_count,
         uptime_secs: System::uptime(),
         load_avg_1m,
+        vram_percent,
     })
 }
 

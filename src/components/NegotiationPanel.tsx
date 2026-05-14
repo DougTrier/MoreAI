@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Phase 36 — Negotiated Autonomy Protocol — Mid-run proposal modal
 
 import { useState, useEffect, useCallback } from 'react';

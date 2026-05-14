@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useRef, useEffect } from 'react';
 import { useProject } from '../lib/projectContext';

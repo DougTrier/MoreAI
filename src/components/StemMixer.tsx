@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import { useState, useRef, useEffect } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';

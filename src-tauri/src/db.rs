@@ -139,3 +139,167 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
 
     Ok(pool)
 }
+
+/// Initialize the operational memory database (separate from main DB and keys DB).
+/// Creates `operational_memory.db` in the app data directory with all memory tables.
+pub async fn init_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+
+    std::fs::create_dir_all(&app_data_dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+
+    let db_path = app_data_dir.join("operational_memory.db");
+
+    let connect_options = SqliteConnectOptions::from_str(
+        &format!("sqlite://{}", db_path.display())
+    )
+    .map_err(|e| format!("Invalid memory DB path: {e}"))?
+    .create_if_missing(true)
+    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+    .foreign_keys(false);
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(3)
+        .connect_with(connect_options)
+        .await
+        .map_err(|e| format!("Failed to open memory database: {e}"))?;
+
+    let ddl_statements = [
+        "CREATE TABLE IF NOT EXISTS personal_workflow_memory (
+            id TEXT PRIMARY KEY NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            reinforcement_count INTEGER NOT NULL DEFAULT 0,
+            last_reinforced_at TEXT,
+            decay_rate REAL NOT NULL DEFAULT 0.1,
+            provenance TEXT,
+            created_at TEXT,
+            updated_at TEXT,
+            locked INTEGER NOT NULL DEFAULT 0,
+            status TEXT,
+            success_count INTEGER NOT NULL DEFAULT 0,
+            total_uses INTEGER NOT NULL DEFAULT 0,
+            governance_alignment REAL NOT NULL DEFAULT 1.0,
+            frozen INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS project_memory (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_id TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            provenance TEXT,
+            locked INTEGER NOT NULL DEFAULT 0,
+            frozen INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            last_reinforced_at TEXT
+        )",
+        "CREATE TABLE IF NOT EXISTS runtime_memory (
+            id TEXT PRIMARY KEY NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            provenance TEXT,
+            locked INTEGER NOT NULL DEFAULT 0,
+            frozen INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS governance_memory (
+            id TEXT PRIMARY KEY NOT NULL,
+            tier TEXT NOT NULL,
+            rule_key TEXT NOT NULL,
+            rule_value TEXT NOT NULL,
+            locked INTEGER NOT NULL DEFAULT 0,
+            frozen INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS code_brain (
+            id TEXT PRIMARY KEY NOT NULL,
+            problem_fingerprint TEXT NOT NULL,
+            solution TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            locked INTEGER NOT NULL DEFAULT 0,
+            frozen INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS asset_memory (
+            id TEXT PRIMARY KEY NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            provenance TEXT,
+            locked INTEGER NOT NULL DEFAULT 0,
+            frozen INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            last_reinforced_at TEXT
+        )",
+        "CREATE TABLE IF NOT EXISTS memory_audit_log (
+            id TEXT PRIMARY KEY NOT NULL,
+            operation TEXT NOT NULL,
+            memory_table TEXT NOT NULL,
+            memory_id TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            previous_value TEXT,
+            new_value TEXT,
+            timestamp TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS memory_confidence_history (
+            id TEXT PRIMARY KEY NOT NULL,
+            memory_id TEXT NOT NULL,
+            memory_table TEXT NOT NULL,
+            confidence_before REAL NOT NULL,
+            confidence_after REAL NOT NULL,
+            reason TEXT,
+            timestamp TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS extracted_patterns (
+            id TEXT PRIMARY KEY NOT NULL,
+            pattern_type TEXT NOT NULL,
+            description TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            trigger_events TEXT,
+            acknowledged INTEGER NOT NULL DEFAULT 0,
+            rejected INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT,
+            updated_at TEXT
+        )",
+        "CREATE TABLE IF NOT EXISTS event_buffer (
+            id TEXT PRIMARY KEY NOT NULL,
+            surface TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            payload TEXT,
+            timestamp TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS rejected_patterns (
+            id TEXT PRIMARY KEY NOT NULL,
+            pattern_key TEXT NOT NULL,
+            pattern_value TEXT NOT NULL,
+            rejection_reason TEXT,
+            rejected_by TEXT NOT NULL,
+            rejection_context TEXT,
+            conditions_at_rejection TEXT,
+            reconsider_after INTEGER,
+            reaccepted_at INTEGER,
+            created_at INTEGER NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS memory_session_narratives (
+            id TEXT PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL,
+            narrative TEXT NOT NULL,
+            viewed INTEGER NOT NULL DEFAULT 0,
+            timestamp TEXT NOT NULL
+        )",
+    ];
+
+    for ddl in &ddl_statements {
+        sqlx::query(ddl)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("Failed to create memory table: {e}"))?;
+    }
+
+    Ok(pool)
+}

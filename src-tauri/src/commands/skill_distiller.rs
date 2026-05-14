@@ -3,10 +3,11 @@
 use crate::AppState;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
-use tauri::{AppHandle, State, Emitter};
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 use reqwest;
+
+const SERVER_PORT: u16 = 7872;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SkillCompilationStatus {
@@ -26,7 +27,7 @@ pub async fn start_skill_compilation(
     teacher_models: Vec<String>,
     samples_target: u32,
     state: State<'_, AppState>,
-    app_handle: AppHandle,
+    _app_handle: AppHandle,
 ) -> Result<String, String> {
     let pool = &*state.pool;
     let compilation_id = Uuid::new_v4().to_string();
@@ -56,7 +57,7 @@ pub async fn start_skill_compilation(
         });
 
         // Inform python server
-        let res = client.post("http://127.0.0.1:7872/generate_pairs")
+        let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/generate_pairs"))
             .json(&payload)
             .send()
             .await;
@@ -110,7 +111,7 @@ pub async fn cancel_skill_compilation(
     .map_err(|e| e.to_string())?;
 
     let client = reqwest::Client::new();
-    let _ = client.post("http://127.0.0.1:7872/cancel")
+    let _ = client.post(format!("http://127.0.0.1:{SERVER_PORT}/cancel"))
         .json(&serde_json::json!({ "compilation_id": compilation_id }))
         .send()
         .await;

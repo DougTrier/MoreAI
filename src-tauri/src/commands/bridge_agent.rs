@@ -144,7 +144,7 @@ async fn write_bridge_config(
         }
     });
 
-    tokio::fs::write(dir.join("bridge_config.json"), serde_json::to_string_pretty(&cfg).unwrap())
+    tokio::fs::write(dir.join("bridge_config.json"), serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".to_string()))
         .await.map_err(|e| e.to_string())
 }
 
@@ -352,12 +352,12 @@ pub async fn start_local_bridge(
         validate_bridge_url(&upstream_url)?;
     }
     // Stop any existing bridge process first
-    let existing = { *BRIDGE_PID.lock().unwrap() };
+    let existing = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
     if let Some(pid) = existing {
         kill_process(pid);
-        *BRIDGE_PID.lock().unwrap()     = None;
-        *BRIDGE_PORT.lock().unwrap()    = None;
-        *BRIDGE_API_KEY.lock().unwrap() = None;
+        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
+        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
+        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
     }
 
     let effective_key = if api_key.trim().is_empty() {
@@ -372,8 +372,8 @@ pub async fn start_local_bridge(
 
     write_bridge_config(port, &effective_key, &upstream_url, &allowed_models).await?;
 
-    *BRIDGE_PORT.lock().unwrap()    = Some(port);
-    *BRIDGE_API_KEY.lock().unwrap() = Some(effective_key.clone());
+    *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = Some(port);
+    *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = Some(effective_key.clone());
 
     let child = std::process::Command::new(&binary)
         .stdout(std::process::Stdio::null())
@@ -382,15 +382,15 @@ pub async fn start_local_bridge(
         .map_err(|e| format!("Failed to launch more-ai-bridge: {e}"))?;
 
     let pid = child.id();
-    *BRIDGE_PID.lock().unwrap() = Some(pid);
+    *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? = Some(pid);
     std::mem::forget(child);
 
     let ready = wait_for_bridge(port).await;
     if !ready {
         kill_process(pid);
-        *BRIDGE_PID.lock().unwrap()     = None;
-        *BRIDGE_PORT.lock().unwrap()    = None;
-        *BRIDGE_API_KEY.lock().unwrap() = None;
+        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
+        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
+        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
         return Err("Bridge server did not respond within 15 seconds".to_string());
     }
 
@@ -405,21 +405,21 @@ pub async fn start_local_bridge(
 
 #[tauri::command]
 pub async fn stop_local_bridge() -> Result<(), String> {
-    let pid = { *BRIDGE_PID.lock().unwrap() };
+    let pid = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
     if let Some(p) = pid {
         kill_process(p);
-        *BRIDGE_PID.lock().unwrap()     = None;
-        *BRIDGE_PORT.lock().unwrap()    = None;
-        *BRIDGE_API_KEY.lock().unwrap() = None;
+        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
+        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
+        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn get_local_bridge_status() -> Result<LocalBridgeStatus, String> {
-    let pid_opt  = { *BRIDGE_PID.lock().unwrap() };
-    let port_opt = { *BRIDGE_PORT.lock().unwrap() };
-    let key_opt  = { BRIDGE_API_KEY.lock().unwrap().clone() };
+    let pid_opt  = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
+    let port_opt = { *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))? };
+    let key_opt  = { BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))?.clone() };
 
     let Some(pid) = pid_opt else {
         return Ok(LocalBridgeStatus {
@@ -430,9 +430,9 @@ pub async fn get_local_bridge_status() -> Result<LocalBridgeStatus, String> {
     };
 
     if !is_process_alive(pid) {
-        *BRIDGE_PID.lock().unwrap()     = None;
-        *BRIDGE_PORT.lock().unwrap()    = None;
-        *BRIDGE_API_KEY.lock().unwrap() = None;
+        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
+        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
+        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
         return Ok(LocalBridgeStatus {
             running: false, port: None, pid: None,
             api_key: key_opt.unwrap_or_default(),

@@ -24,7 +24,7 @@ test.describe('Universal Trier OS Governance Pack', () => {
 
     const panel = page.getByTestId('gov-panel');
     await expect(panel).toBeVisible({ timeout: 5000 });
-    for (const f of ['ANTIGRAVITY.md','SECURITY.md','STANDARDS.md','DETERMINISM.md','GATES.md','LICENSING.md','PRIVACY.md','INCIDENT.md']) {
+    for (const f of ['MoreAI Governance.md','SECURITY.md','STANDARDS.md','DETERMINISM.md','GATES.md','LICENSING.md','PRIVACY.md','INCIDENT.md']) {
       await expect(page.getByTestId(`gov-file-${f}`)).toBeVisible();
     }
   });

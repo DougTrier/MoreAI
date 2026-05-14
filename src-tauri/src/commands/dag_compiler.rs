@@ -32,7 +32,7 @@ pub struct CompiledStep {
     pub fused_with: Option<String>,  // If fused into a prior step
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CompiledExecutionPlan {
     pub plan_id: String,
     pub steps: Vec<CompiledStep>,

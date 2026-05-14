@@ -136,7 +136,7 @@ fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
         .arg(script)
         .spawn()
         .map_err(|e| format!("Cannot start translation server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     std::mem::forget(child);
     Ok(())
 }

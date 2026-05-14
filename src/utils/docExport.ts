@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // docExport.ts — Save AI responses as TXT, MD, PDF, or DOCX
 
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';

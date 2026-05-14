@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { useTranslation } from '../i18n';
@@ -321,7 +321,7 @@ export default function MemoryDashboardWorkspace() {
       entries.find(e => e.id === id);
       const rc = 0; // Mock reinforcement count
       if (rc < 5) {
-        alert(`Minimum Signal Threshold not met. This pattern has ${rc}/5 confirming events required for activation.`);
+        alert(t('memory.minSignalThreshold', 'Minimum Signal Threshold not met. This pattern has {{rc}}/5 confirming events required for activation.').replace('{{rc}}', String(rc)));
         return;
       }
       
@@ -368,7 +368,7 @@ export default function MemoryDashboardWorkspace() {
             className={`memory-tab-btn ${activeTab === 'active' ? 'active' : ''}`}
             onClick={() => setActiveTab('active')}
           >
-            Active Memory
+            {t('memory.activeMemory', 'Active Memory')}
           </button>
           <button 
             className={`memory-tab-btn ${activeTab === 'pending' ? 'active' : ''}`}
@@ -383,13 +383,13 @@ export default function MemoryDashboardWorkspace() {
             className={`memory-tab-btn ${activeTab === 'conflicts' ? 'active' : ''}`}
             onClick={() => setActiveTab('conflicts')}
           >
-            Conflicts {conflicts.length > 0 && <span className="memory-badge-count">{conflicts.length}</span>}
+            {t('memory.conflicts', 'Conflicts')} {conflicts.length > 0 && <span className="memory-badge-count">{conflicts.length}</span>}
           </button>
           <button 
             className={`memory-tab-btn ${activeTab === 'locks' ? 'active' : ''}`}
             onClick={() => setActiveTab('locks')}
           >
-            Governance Locks {locks.length > 0 && <span className="memory-badge-count">{locks.length}</span>}
+            {t('memory.governanceLocks', 'Governance Locks')} {locks.length > 0 && <span className="memory-badge-count">{locks.length}</span>}
           </button>
         </div>
       </div>
@@ -410,18 +410,18 @@ export default function MemoryDashboardWorkspace() {
                 <span>🧹</span> {t('omaif.risk.pollutionTitle', 'Pollution Sweep: Patterns with high failure rate')}
               </h4>
               <p>
-                These active patterns have failed or been overridden in over 30% of their recent applications.
+                {t('memory.pollutionDesc', 'These active patterns have failed or been overridden in over 30% of their recent applications.')}
               </p>
               <div className="memory-pollution-list">
                 {pollutionAlerts.map(alert => (
                   <div key={alert.id} className="memory-pollution-item">
                     <div className="memory-pollution-info">
                       <strong>{alert.key}</strong>
-                      <span className="memory-pollution-failure">Failure rate: {Math.round(alert.failure_rate * 100)}% ({alert.total_uses} uses)</span>
+                      <span className="memory-pollution-failure">{t('memory.failureRate', 'Failure rate:')} {Math.round(alert.failure_rate * 100)}% ({alert.total_uses} {t('memory.uses', 'uses')})</span>
                     </div>
                     <div className="memory-pollution-actions">
-                      <button className="btn-secondary btn-sm" onClick={() => setPollutionAlerts(prev => prev.filter(a => a.id !== alert.id))}>Keep Active</button>
-                      <button className="btn-secondary btn-sm" onClick={() => setPollutionAlerts(prev => prev.filter(a => a.id !== alert.id))}>Archive</button>
+                      <button className="btn-secondary btn-sm" onClick={() => setPollutionAlerts(prev => prev.filter(a => a.id !== alert.id))}>{t('memory.keepActive', 'Keep Active')}</button>
+                      <button className="btn-secondary btn-sm" onClick={() => setPollutionAlerts(prev => prev.filter(a => a.id !== alert.id))}>{t('memory.archive', 'Archive')}</button>
                     </div>
                   </div>
                 ))}
@@ -498,7 +498,7 @@ export default function MemoryDashboardWorkspace() {
                     </div>
                   ) : entry.annotation && editingId !== entry.id ? (
                     <div className="memory-annotation">
-                      <strong>Note:</strong> {entry.annotation}
+                      <strong>{t('common.note', 'Note')}:</strong> {entry.annotation}
                     </div>
                   ) : null}
                 </div>
@@ -522,14 +522,14 @@ export default function MemoryDashboardWorkspace() {
                     >
                       {entry.locked ? '🔒' : '🔓'}
                     </button>
-                    <button className="memory-btn" title="Edit" onClick={() => { setEditingId(entry.id); setEditValue(entry.value); }}>✏️</button>
-                    <button className="memory-btn" title="Annotate" onClick={() => { setAnnotatingId(entry.id); setAnnotateValue(entry.annotation || ''); }}>📝</button>
-                    <button className="memory-btn" title="Export JSON" onClick={() => handleExport(entry)}>⬇️</button>
-                    <button className="memory-btn" title="Rollback" onClick={() => handleRollback(entry.id)}>⏪</button>
-                    <button className="memory-btn" title="Delete / Archive" onClick={() => handleDelete(entry.id)}>🗑️</button>
-                    <button 
-                      className="memory-btn" 
-                      title="View Details, Graph & Provenance"
+                    <button className="memory-btn" title={t('common.edit', 'Edit')} onClick={() => { setEditingId(entry.id); setEditValue(entry.value); }}>✏️</button>
+                    <button className="memory-btn" title={t('memory.annotate', 'Annotate')} onClick={() => { setAnnotatingId(entry.id); setAnnotateValue(entry.annotation || ''); }}>📝</button>
+                    <button className="memory-btn" title={t('memory.exportJson', 'Export JSON')} onClick={() => handleExport(entry)}>⬇️</button>
+                    <button className="memory-btn" title={t('memory.rollback', 'Rollback')} onClick={() => handleRollback(entry.id)}>⏪</button>
+                    <button className="memory-btn" title={t('memory.deleteArchive', 'Delete / Archive')} onClick={() => handleDelete(entry.id)}>🗑️</button>
+                    <button
+                      className="memory-btn"
+                      title={t('memory.viewDetails', 'View Details, Graph & Provenance')}
                       onClick={() => fetchDetails(entry)}
                     >
                       📈
@@ -550,7 +550,7 @@ export default function MemoryDashboardWorkspace() {
             <div>
               <h3>{t('omaif.pipeline.title', 'Continuous Learning Pipeline')}</h3>
               <p>
-                Patterns automatically extracted from your workflow events. They remain inactive until you acknowledge them.
+                {t('memory.pipelineDesc', 'Patterns automatically extracted from your workflow events. They remain inactive until you acknowledge them.')}
               </p>
             </div>
             <button 
@@ -558,7 +558,7 @@ export default function MemoryDashboardWorkspace() {
               onClick={handleRunPipeline}
               disabled={runningPipeline}
             >
-              {runningPipeline ? 'Running Pipeline...' : t('omaif.pipeline.runNow', 'Run learning pipeline now')}
+              {runningPipeline ? t('memory.pipelineRunning', 'Running Pipeline...') : t('omaif.pipeline.runNow', 'Run learning pipeline now')}
             </button>
           </div>
 
@@ -566,48 +566,48 @@ export default function MemoryDashboardWorkspace() {
             <div className="memory-pipeline-report">
               <h4>{t('omaif.pipeline.reportTitle', 'Last Pipeline Run Report')}</h4>
               <ul>
-                <li>{learningReport.events_processed} events processed</li>
-                <li>{learningReport.candidates_extracted} candidates extracted</li>
-                <li>{learningReport.governance_blocked} blocked by governance</li>
-                <li>{learningReport.awaiting_review} new patterns awaiting review</li>
+                <li>{learningReport.events_processed} {t('memory.eventsProcessed', 'events processed')}</li>
+                <li>{learningReport.candidates_extracted} {t('memory.candidatesExtracted', 'candidates extracted')}</li>
+                <li>{learningReport.governance_blocked} {t('memory.governanceBlocked', 'blocked by governance')}</li>
+                <li>{learningReport.awaiting_review} {t('memory.awaitingReview', 'new patterns awaiting review')}</li>
               </ul>
             </div>
           )}
 
           {filteredEntries.length === 0 ? (
-            <div className="memory-no-data">No pending patterns awaiting your review.</div>
+            <div className="memory-no-data">{t('memory.noPending', 'No pending patterns awaiting your review.')}</div>
           ) : (
             <div className="memory-grid">
               {displayedEntries.map(entry => (
                 <div key={entry.id} className="memory-card memory-card--pending">
                   <div className="memory-card-header">
                     <div className="memory-card-title">{entry.key}</div>
-                    <div className="memory-layer-badge memory-layer-badge--pending">PENDING</div>
+                    <div className="memory-layer-badge memory-layer-badge--pending">{t('memory.pending', 'PENDING')}</div>
                   </div>
 
                   <div className="memory-card-body">
                     {entry.value}
                     {entry.explanation && (
                       <div className="memory-annotation memory-annotation--pending">
-                        <strong>Why this was extracted:</strong> {entry.explanation}
+                        <strong>{t('memory.whyExtracted', 'Why this was extracted')}:</strong> {entry.explanation}
                       </div>
                     )}
                   </div>
                   
                   <div className="memory-card-footer">
-                    <div className="memory-confidence" title={`Bootstrap Confidence: ${Math.round(entry.confidence * 100)}%`}>
+                    <div className="memory-confidence" title={`${t('memory.bootstrapConfidence', 'Bootstrap Confidence')}: ${Math.round(entry.confidence * 100)}%`}>
                       <div className="memory-confidence-bar">
                         <div 
                           className="memory-confidence-fill" 
                           style={{ width: `${Math.round(entry.confidence * 100)}%` }}
                         />
                       </div>
-                      {Math.round(entry.confidence * 100)}% (Bootstrap)
+                      {Math.round(entry.confidence * 100)}% ({t('memory.bootstrap', 'Bootstrap')})
                     </div>
                     
                     <div className="memory-actions">
-                      <button className="btn-primary btn-sm" onClick={() => handleAcknowledgePending(entry.id)}>Acknowledge</button>
-                      <button className="btn-secondary btn-sm" onClick={() => handleRejectPending(entry.id)}>Reject</button>
+                      <button className="btn-primary btn-sm" onClick={() => handleAcknowledgePending(entry.id)}>{t('memory.acknowledge', 'Acknowledge')}</button>
+                      <button className="btn-secondary btn-sm" onClick={() => handleRejectPending(entry.id)}>{t('memory.reject', 'Reject')}</button>
                     </div>
                   </div>
                 </div>
@@ -620,23 +620,23 @@ export default function MemoryDashboardWorkspace() {
       {activeTab === 'conflicts' && (
         <div className="memory-body">
           {conflicts.length === 0 ? (
-            <div className="memory-no-data">No active conflicts detected.</div>
+            <div className="memory-no-data">{t('memory.noConflicts', 'No active conflicts detected.')}</div>
           ) : (
             <div className="memory-list">
               {conflicts.map(c => (
                 <div key={c.id} className="memory-list-item memory-conflict-item">
                   <div className="memory-conflict-header">
                     <span className="memory-conflict-icon">⚠️</span>
-                    <strong>Conflict Warning</strong>
+                    <strong>{t('memory.conflictWarning', 'Conflict Warning')}</strong>
                   </div>
                   <p>{c.description}</p>
                   <div className="memory-conflict-keys">
                     <code>{c.entryAKey}</code> vs <code>{c.entryBKey}</code>
                   </div>
                   <div className="memory-conflict-actions">
-                    <button className="btn-primary memory-conflict-btn-gap">Keep A</button>
-                    <button className="btn-primary memory-conflict-btn-gap">Keep B</button>
-                    <button className="btn-secondary">Archive Both</button>
+                    <button className="btn-primary memory-conflict-btn-gap">{t('memory.keepA', 'Keep A')}</button>
+                    <button className="btn-primary memory-conflict-btn-gap">{t('memory.keepB', 'Keep B')}</button>
+                    <button className="btn-secondary">{t('memory.archiveBoth', 'Archive Both')}</button>
                   </div>
                 </div>
               ))}
@@ -648,7 +648,7 @@ export default function MemoryDashboardWorkspace() {
       {activeTab === 'locks' && (
         <div className="memory-body">
           {locks.length === 0 ? (
-            <div className="memory-no-data">No active governance locks.</div>
+            <div className="memory-no-data">{t('memory.noLocks', 'No active governance locks.')}</div>
           ) : (
             <div className="memory-list">
               {locks.map(l => (
@@ -659,11 +659,11 @@ export default function MemoryDashboardWorkspace() {
                       <span className="memory-layer-badge memory-layer-badge--offset">{l.tier}</span>
                     </div>
                     <div className="memory-lock-blocked">
-                      Blocked Agent Attempts: {l.blocked_attempts}
+                      {t('memory.blockedAttempts', 'Blocked Agent Attempts')}: {l.blocked_attempts}
                     </div>
                   </div>
                   <div className="memory-lock-meta">
-                    Last blocked: {new Date(l.last_blocked).toLocaleString()}
+                    {t('memory.lastBlocked', 'Last blocked')}: {new Date(l.last_blocked).toLocaleString()}
                   </div>
                 </div>
               ))}
@@ -677,13 +677,13 @@ export default function MemoryDashboardWorkspace() {
         <div className="memory-modal-overlay" onClick={() => setSelectedEntry(null)}>
           <div className="memory-modal" onClick={e => e.stopPropagation()}>
             <div className="memory-modal-header">
-              <h2>Memory Details: <code>{selectedEntry.key}</code></h2>
+              <h2>{t('memory.modalTitle', 'Memory Details')}: <code>{selectedEntry.key}</code></h2>
               <button className="memory-btn" onClick={() => setSelectedEntry(null)} aria-label="Close">✕</button>
             </div>
             
             <div className="memory-modal-body">
               <div className="memory-section">
-                <h3>Confidence Graph</h3>
+                <h3>{t('memory.confidenceGraph', 'Confidence Graph')}</h3>
                 <div className="memory-chart-container">
                   <ResponsiveContainer width="100%" height={200}>
                     <LineChart data={historyData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
@@ -701,7 +701,7 @@ export default function MemoryDashboardWorkspace() {
               </div>
 
               <div className="memory-section">
-                <h3>Provenance Chain</h3>
+                <h3>{t('memory.provenanceChain', 'Provenance Chain')}</h3>
                 <div className="memory-provenance-timeline">
                   {provenanceData.map((step, idx) => (
                     <div key={idx} className="memory-provenance-step">
@@ -709,7 +709,7 @@ export default function MemoryDashboardWorkspace() {
                       <div className="memory-provenance-content">
                         <div className="memory-provenance-date">{step.date}</div>
                         <div className="memory-provenance-action">{step.action}</div>
-                        <div className="memory-provenance-source">Source: {step.source}</div>
+                        <div className="memory-provenance-source">{t('memory.source', 'Source')}: {step.source}</div>
                       </div>
                     </div>
                   ))}

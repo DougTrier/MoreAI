@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import { useState, useEffect, useRef } from 'react';
 import './GlobalSearchModal.css';
 import { useTranslation } from '../i18n';

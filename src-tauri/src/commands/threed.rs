@@ -166,7 +166,7 @@ fn launch_server(script: &Path, py: &Path, log_path: Option<&Path>) -> Result<()
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let child = cmd.spawn().map_err(|e| format!("Cannot start server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     std::mem::forget(child);
     Ok(())
 }
@@ -411,7 +411,10 @@ pub async fn export_threed_asset(
         return Err("Export cancelled".to_string());
     };
     
-    let out_str = out_path.into_path().unwrap().to_string_lossy().to_string();
+    let out_str = out_path.into_path()
+        .map_err(|e| format!("Cannot resolve export path: {e}"))?
+        .to_string_lossy()
+        .to_string();
 
     let client = reqwest::Client::new();
     let body = serde_json::json!({

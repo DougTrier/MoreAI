@@ -5,7 +5,6 @@
 //! These commands are stubbed out to reserve API space and architectural
 //! paths for Phase 6 features without committing to full implementations.
 
-use tauri::State;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug)]

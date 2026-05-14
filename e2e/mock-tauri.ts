@@ -72,7 +72,7 @@ export function mockTauriIPC() {
 
       // ── Governance / Settings ──────────────────────────────────────────────
       case 'get_governance_state':
-        return { path: '/mock/gov', exists: true, is_valid: true, files: [{ name: 'ANTIGRAVITY.md', path: '/mock/gov/ANTIGRAVITY.md', size: 1024, content: 'mock' }], total_size: 1024, hash: 'mock-hash', error_message: null };
+        return { path: '/mock/gov', exists: true, is_valid: true, files: [{ name: 'MoreAI Governance.md', path: '/mock/gov/MoreAI Governance.md', size: 1024, content: 'mock' }], total_size: 1024, hash: 'mock-hash', error_message: null };
       case 'get_autonomy_profile':
         return { profile: 'standard', time_box_minutes: 15, require_approval: false };
       case 'list_autonomy_profiles':
@@ -471,7 +471,7 @@ export function mockTauriIPC() {
           pack_version: '1.0.0',
           trust_posture: 'high',
           files: [
-            { file_name: 'ANTIGRAVITY.md', status: 'verified', user_opted_out: false, expected_hash: 'abc', actual_hash: 'abc', last_checked_at: new Date().toISOString() },
+            { file_name: 'MoreAI Governance.md', status: 'verified', user_opted_out: false, expected_hash: 'abc', actual_hash: 'abc', last_checked_at: new Date().toISOString() },
             { file_name: 'SECURITY.md',    status: 'verified', user_opted_out: false, expected_hash: 'abc', actual_hash: 'abc', last_checked_at: new Date().toISOString() },
             { file_name: 'STANDARDS.md',   status: 'verified', user_opted_out: false, expected_hash: 'abc', actual_hash: 'abc', last_checked_at: new Date().toISOString() },
             { file_name: 'DETERMINISM.md', status: 'verified', user_opted_out: false, expected_hash: 'abc', actual_hash: 'abc', last_checked_at: new Date().toISOString() },

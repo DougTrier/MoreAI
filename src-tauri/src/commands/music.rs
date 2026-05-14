@@ -537,7 +537,7 @@ fn launch_server(script: &Path, py: &Path, model_id: &str) -> Result<(), String>
         .arg("--model").arg(model_id)
         .spawn()
         .map_err(|e| format!("Cannot start audio server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     std::mem::forget(child); // detached — stays alive across creates
     Ok(())
 }

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Central Brain context — shared state and action bus across all tabs.
 
 import { createContext, useContext, useRef, useCallback, useEffect, ReactNode } from 'react';

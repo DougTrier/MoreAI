@@ -1,4 +1,4 @@
-﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+﻿/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
 
 /*
  * AboutModal.css — About Modal Styles
@@ -100,7 +100,93 @@
   letter-spacing: -0.3px;
 }
 
-/* ── Description ── */
+/* ── Version badge ── */
+.about-version-badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--color-accent);
+  background: rgba(91, 110, 245, 0.12);
+  border: 1px solid rgba(91, 110, 245, 0.3);
+  border-radius: 20px;
+  padding: 3px 12px;
+  margin: 6px 0 0;
+}
+
+/* ── Tagline ── */
+.about-tagline {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  margin: 14px 0 0;
+  max-width: 340px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* ── Stats row ── */
+.about-stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin: 20px 0 0;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 14px 0;
+}
+.about-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+}
+.about-stat-value {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  letter-spacing: -0.3px;
+}
+.about-stat-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--color-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.about-stat-sep {
+  width: 1px;
+  height: 36px;
+  background: var(--color-border);
+  flex-shrink: 0;
+}
+
+/* ── Feature pills ── */
+.about-features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 16px 0 0;
+}
+.about-feature-pill {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+/* ── Description (legacy, kept for safety) ── */
 .about-description {
   font-family: var(--font-sans);
   font-size: 14px;
@@ -146,6 +232,12 @@
   font-size: 17px;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+.about-creator-sub {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--color-text-dim);
+  margin-top: 2px;
 }
 
 /* ── Support block ── */

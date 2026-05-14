@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // AI-1 compliance: server-side model capability profiles fetched from Rust.
 // Companion to model_profiler.rs — all inference logic lives there.
 

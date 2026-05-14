@@ -1,3 +1,5 @@
+﻿/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
 .gov-panel {
   background: var(--card-bg, #1a1a1f);
   border: 1px solid var(--card-border, #2a2a35);
@@ -119,4 +121,85 @@
   font-family: monospace;
   color: var(--fg-dim, #9a9aa8);
   font-size: 11px;
+}
+
+/* Governance file disclosure card */
+.gov-panel__governance-file-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  background: rgba(91, 110, 245, 0.06);
+  border: 1px solid rgba(91, 110, 245, 0.2);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.gov-panel__governance-file-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.gov-panel__governance-file-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-dim, #9a9aa8);
+}
+.gov-panel__governance-file-path {
+  font-family: monospace;
+  font-size: 12px;
+  background: rgba(0,0,0,0.3);
+  padding: 3px 8px;
+  border-radius: 4px;
+  word-break: break-all;
+  color: #a8b4ff;
+}
+.gov-panel__governance-file-desc {
+  margin: 4px 0 0 0;
+  font-size: 12px;
+  color: var(--fg-dim, #9a9aa8);
+  line-height: 1.5;
+}
+.gov-panel__governance-file-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.gov-panel__governance-file-open {
+  background: var(--accent, #6c5ce7);
+  border: 1px solid var(--accent, #6c5ce7);
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+.gov-panel__governance-file-open:hover { opacity: 0.85; }
+.gov-panel__governance-file-restore {
+  background: transparent;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #ef9999;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.gov-panel__governance-file-restore:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+.gov-panel__governance-file-restore:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }

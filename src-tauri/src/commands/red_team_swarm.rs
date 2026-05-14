@@ -227,7 +227,8 @@ pub async fn run_red_team_sweep(
                 sqlx::query(
                     "UPDATE vulnerability_patterns SET occurrence_count=occurrence_count+1, last_seen_at=? WHERE id=?",
                 )
-                .bind(&now).bind(&pid).execute(pool).await.ok();
+                .bind(&now).bind(&pid).execute(pool).await
+                .map_err(|e| format!("Failed to update vulnerability pattern: {e}"))?;
             } else {
                 let vid = uuid::Uuid::new_v4().to_string();
                 sqlx::query(
@@ -239,7 +240,8 @@ pub async fn run_red_team_sweep(
                 .bind(&vid).bind(&category).bind(&pattern_key)
                 .bind(&description).bind(&attack_vector).bind(&severity)
                 .bind(&now).bind(&now)
-                .execute(pool).await.ok();
+                .execute(pool).await
+                .map_err(|e| format!("Failed to insert vulnerability pattern: {e}"))?;
 
                 // Task 8.3: Log as KG node for downstream governance queries.
                 let kg_id = uuid::Uuid::new_v4().to_string();
@@ -384,7 +386,8 @@ pub async fn security_preflight_check(
         sqlx::query(
             "UPDATE vulnerability_patterns SET occurrence_count=occurrence_count+1, confirmed_attack=1, last_seen_at=? WHERE pattern_key=?",
         )
-        .bind(&now).bind(&pattern_key).execute(pool).await.ok();
+        .bind(&now).bind(&pattern_key).execute(pool).await
+        .map_err(|e| format!("Failed to update vulnerability pattern occurrence: {e}"))?;
 
         if severity == "critical" || severity == "error" {
             has_critical = true;

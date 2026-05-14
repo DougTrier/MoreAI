@@ -132,9 +132,11 @@ pub async fn validate_agent_token(
             if stored == token {
                 // Update last_used
                 let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-                let _ = sqlx::query("UPDATE agent_tokens SET last_used = ? WHERE id = ?")
+                if let Err(e) = sqlx::query("UPDATE agent_tokens SET last_used = ? WHERE id = ?")
                     .bind(&now).bind(&row.id)
-                    .execute(&*state.pool).await;
+                    .execute(&*state.pool).await {
+                    eprintln!("[agent_layer] Failed to update last_used for token {}: {e}", row.id);
+                }
                 return Ok(Some(row.clone()));
             }
         }

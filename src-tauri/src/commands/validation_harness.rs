@@ -54,10 +54,8 @@ fn timed<F: FnOnce() -> (bool, String, Option<String>)>(f: F) -> (bool, String, 
 fn port_reachable(port: u16) -> bool {
     use std::net::TcpStream;
     use std::time::Duration;
-    TcpStream::connect_timeout(
-        &format!("127.0.0.1:{port}").parse().unwrap(),
-        Duration::from_millis(300),
-    ).is_ok()
+    let Ok(addr) = format!("127.0.0.1:{port}").parse() else { return false; };
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
 fn governance_dir() -> std::path::PathBuf {

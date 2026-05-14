@@ -13,6 +13,8 @@ pub mod threed_nodes;
 pub mod threed_installer;
 
 use tauri::{AppHandle, State, command, Emitter};
+
+const SERVER_PORT: u16 = 7867;
 use serde::{Serialize, Deserialize};
 use threed_job::{ThreeDJob, ThreeDMode, QualityLevel, JobStatus, ExportFormat};
 use threed_runner::run_pipeline;
@@ -275,7 +277,7 @@ pub async fn validate_threed_image(app: AppHandle, image_path: String) -> Result
         return Err(e);
     }
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7867/validate_image")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/validate_image"))
         .json(&serde_json::json!({ "image_path": image_path }))
         .send().await.map_err(|e| e.to_string())?;
     

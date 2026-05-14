@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Mirrors the Rust infer_capabilities() function in src-tauri/src/commands/models.rs.
 // Keep both in sync when adding new providers or model families.
 

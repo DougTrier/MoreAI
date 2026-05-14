@@ -37,7 +37,7 @@
 //! validates an antigravity compliance proof. The frontend first calls
 //! `issue_antigravity_challenge` to obtain a nonce tied to the session, then
 //! embeds a signed `ANTIGRAVITY_COMPLIANCE` block in the execute request.
-//! The backend verifies the nonce matches, the ANTIGRAVITY.md hash is current,
+//! The backend verifies the nonce matches, the MoreAI Governance.md hash is current,
 //! and the challenge hasn't expired (60 s TTL). This rejects responses that
 //! would waste tokens without producing concrete artifacts — the mechanism
 //! forces the model to acknowledge the efficiency contract before each execution.
@@ -48,6 +48,7 @@
 
 pub mod adapters;
 pub mod commands;
+pub mod memory;
 pub mod error;
 mod db;
 mod key_store;
@@ -93,6 +94,8 @@ pub struct AppState {
     pub pool: PoolSlot,
     pub threed_model_manager: std::sync::Arc<tokio::sync::Mutex<commands::threed_pipeline::threed_model_manager::ModelManager>>,
     pub threed_pause_channels: std::sync::Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<commands::threed_pipeline::threed_job::ExpertApprovalResult>>>>,
+    pub memory_pool: PoolSlot,
+    pub memory_session_usage: std::sync::Arc<tokio::sync::Mutex<HashMap<String, u32>>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -132,12 +135,14 @@ pub fn run() {
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
             // the frontend takes 2+ s to mount, so the slot is always populated before
             // any command can be invoked).
-            app_handle.manage(AppState { 
+            app_handle.manage(AppState {
                 pool: PoolSlot::new(),
                 threed_model_manager: std::sync::Arc::new(tokio::sync::Mutex::new(
                     commands::threed_pipeline::threed_model_manager::ModelManager::new()
                 )),
                 threed_pause_channels: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                memory_pool: PoolSlot::new(),
+                memory_session_usage: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
 
             // IMPORTANT: DB init must NOT block the main thread via block_on.
@@ -155,6 +160,16 @@ pub fn run() {
                     }
                     Err(e) => {
                         eprintln!("[More AI] WARNING: Keys database initialization failed: {e}");
+                    }
+                }
+
+                match db::init_memory_db(&app_handle).await {
+                    Ok(mem_pool) => {
+                        app_handle.state::<AppState>().memory_pool.init(mem_pool);
+                        println!("[More AI] Memory database initialized successfully");
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] WARNING: Memory database initialization failed: {e}");
                     }
                 }
 
@@ -180,6 +195,11 @@ pub fn run() {
                                 let _ = commands::repo_index::run_index_repo_background(root, pool_for_index).await;
                             });
                         }
+                        commands::governance_pack::ensure_governance_file_deployed(&app_handle);
+                        let pool_for_gov = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            commands::governance_pack::save_governance_defaults_to_db(&pool_for_gov).await;
+                        });
                         commands::hardware_bridge::launch_hardware_monitor(app_handle.clone(), pool.clone());
                         // Startup cleanup — kill any stale server processes left from a previous
                         // crashed or force-killed run, so servers start clean on next use.
@@ -297,6 +317,7 @@ pub fn run() {
             commands::ollama::check_ollama_status,
             commands::ollama::launch_ollama,
             commands::ollama::list_local_ollama_models,
+            commands::ollama::chat_ollama_model,
             commands::ollama::get_ollama_ps,
             commands::ollama::open_ollama_models_folder,
             commands::ollama::get_ollama_models_path,
@@ -665,6 +686,7 @@ pub fn run() {
             commands::external_apps::log_app_execution,
             commands::external_apps::list_app_executions,
             commands::external_apps::list_all_app_executions,
+            commands::external_apps::scan_installed_apps,
             // Phase 31 — Multi-App Workflow Engine
             commands::multi_app_pipeline::create_pipeline_definition,
             commands::multi_app_pipeline::list_pipeline_definitions,
@@ -994,10 +1016,6 @@ pub fn run() {
             commands::risk_predictor::assess_pre_execution_risk,
             commands::risk_predictor::get_risk_history,
             commands::risk_predictor::record_risk_outcome,
-            // Manual Agent (Interactive Manual)
-            commands::manual_agent::get_current_tab_context,
-            commands::manual_agent::chat_with_manual,
-            commands::manual_agent::emit_proactive_suggestion,
             // Dynamic Router (Task 5)
             commands::dynamic_router::route_request,
             commands::dynamic_router::get_escalation_model,
@@ -1071,6 +1089,262 @@ pub fn run() {
             commands::catalog_refresh::list_catalog_for_bucket,
             commands::catalog_refresh::get_catalog_refresh_state,
             commands::catalog_refresh::list_deprecation_impact,
+            // Agent Router
+            commands::agent_router::route_and_execute,
+            commands::agent_router::record_user_rating,
+            commands::agent_router::save_agent,
+            commands::agent_router::list_saved_agents,
+            commands::agent_router::load_agent,
+            commands::agent_router::delete_saved_agent,
+            // Router Learning
+            commands::router_learning::aggregate_router_quality,
+            commands::router_learning::get_router_quality_matrix,
+            // Soft Budget Tracker
+            commands::soft_budget_tracker::get_budget_config,
+            commands::soft_budget_tracker::set_budget_config,
+            commands::soft_budget_tracker::check_session_budget,
+            commands::soft_budget_tracker::approve_budget_extension,
+            commands::soft_budget_tracker::deny_budget_extension,
+            commands::soft_budget_tracker::record_budget_checkpoint,
+            commands::soft_budget_tracker::get_budget_checkpoints,
+            commands::soft_budget_tracker::get_budget_negotiations,
+            // Skill Distiller
+            commands::skill_distiller::start_skill_compilation,
+            commands::skill_distiller::get_skill_compilation_status,
+            commands::skill_distiller::cancel_skill_compilation,
+            commands::skill_distiller::finalize_skill_compilation,
+            commands::skill_distiller::list_skill_compilations,
+            commands::skill_distiller::delete_skill_compilation,
+            // Playbook Parser
+            commands::playbook_parser::compile_playbook_yaml,
+            commands::playbook_parser::save_playbook,
+            commands::playbook_parser::list_playbooks,
+            commands::playbook_parser::get_playbook,
+            commands::playbook_parser::delete_playbook,
+            commands::playbook_parser::record_playbook_run,
+            commands::playbook_parser::analyze_playbook_for_optimization,
+            commands::playbook_parser::run_playbook_optimization_sweep,
+            commands::playbook_parser::get_playbook_runs,
+            // Code Brain
+            commands::code_brain::check_solution_cache,
+            commands::code_brain::save_solution_cache,
+            commands::code_brain::scan_project_dna,
+            commands::code_brain::update_solution_lifecycle,
+            commands::code_brain::trigger_dependency_obsolescence,
+            commands::code_brain::get_descriptive_solutions,
+            commands::code_brain::report_pattern_failure,
+            commands::code_brain::get_pattern_velocity,
+            commands::code_brain::local_ast_fingerprint,
+            commands::code_brain::get_contextual_failures,
+            commands::code_brain::code_brain_record_usage,
+            commands::code_brain::classify_failure_heuristic,
+            commands::code_brain::submit_community_classification,
+            commands::code_brain::get_classification_confidence,
+            commands::code_brain::get_domain_credibility,
+            commands::code_brain::update_domain_credibility,
+            commands::code_brain::run_adversarial_verification,
+            commands::code_brain::record_verification_verdict,
+            commands::code_brain::get_verification_status,
+            commands::code_brain::add_provenance_record,
+            commands::code_brain::get_pattern_provenance,
+            commands::code_brain::flag_provenance_dispute,
+            commands::code_brain::allocate_contribution_credit,
+            commands::code_brain::search_code_brain_bandit,
+            commands::code_brain::track_experimental_pattern,
+            commands::code_brain::create_justified_fork,
+            commands::code_brain::get_variant_chain,
+            commands::code_brain::record_deadline_mode_usage,
+            commands::code_brain::follow_pattern,
+            commands::code_brain::write_decision_log,
+            commands::code_brain::get_pattern_drift_status,
+            commands::code_brain::share_p2p_pattern_outcome,
+            commands::code_brain::get_orchestra_context,
+            commands::code_brain::code_brain_search,
+            commands::code_brain::code_brain_get_pattern,
+            commands::code_brain::code_brain_inject_context,
+            // Governance Pack
+            commands::governance_pack::verify_governance,
+            commands::governance_pack::get_trust_posture,
+            commands::governance_pack::opt_out_governance_file,
+            commands::governance_pack::restore_governance_file,
+            commands::governance_pack::get_governance_audit,
+            commands::governance_pack::get_governance_folder_path,
+            commands::governance_pack::open_governance_folder,
+            commands::governance_pack::restore_governance_to_default,
+            // Copilot
+            commands::copilot::execute_copilot_single_turn,
+            commands::copilot::copilot_is_available,
+            commands::copilot::ask_local_confidence,
+            commands::copilot::log_copilot_interaction,
+            commands::copilot::get_user_review_mode,
+            commands::copilot::set_user_review_mode,
+            commands::copilot::run_shadow_review,
+            commands::copilot::copilot_arbitrate,
+            // Memory Layer
+            memory::load_memory,
+            memory::query_memory,
+            memory::save_memory,
+            memory::reinforce_memory,
+            memory::decay_memory,
+            memory::toggle_memory_lock,
+            memory::toggle_memory_freeze,
+            memory::rollback_memory,
+            memory::get_scoped_layers,
+            memory::export_memory,
+            memory::import_memory,
+            memory::check_memory_drift,
+            memory::resolve_drift_event,
+            memory::annotate_drift_event,
+            memory::get_unread_session_narratives,
+            memory::record_rejected_pattern,
+            memory::get_eligible_reconsiderations,
+            memory::unreject_pattern,
+            memory::memory_db_size,
+            memory::get_memory_health_score,
+            memory::get_contradictions,
+            memory::resolve_contradiction,
+            memory::pipeline::run_learning_pipeline,
+            memory::pipeline::acknowledge_pending_memory,
+            memory::pipeline::reject_pending_memory,
+            memory::pipeline::scan_for_pollution,
+            // Agent Chatter
+            commands::agent_chatter::start_chatter_session,
+            commands::agent_chatter::get_chatter_session,
+            commands::agent_chatter::list_chatter_history,
+            commands::agent_chatter::cancel_chatter_session,
+            commands::agent_chatter::list_chatter_policies,
+            commands::agent_chatter::save_chatter_policy,
+            commands::agent_chatter::get_role_catalog,
+            // Audit Chain
+            commands::audit_chain::export_audit_chain,
+            // Causal Attribution
+            commands::causal_attribution::compute_attribution,
+            commands::causal_attribution::get_run_attribution,
+            commands::causal_attribution::run_ablation_test,
+            commands::causal_attribution::get_optimizer_attribution_feedback,
+            // Confidence Scorer
+            commands::confidence_scorer::run_confidence_decay_sweep,
+            commands::confidence_scorer::propagate_downstream_failure,
+            commands::confidence_scorer::propagate_replay_confidence,
+            commands::confidence_scorer::get_confidence_events,
+            commands::confidence_scorer::get_weighted_traces,
+            // Context Compressor
+            commands::context_compressor::roll_up_old_turns,
+            // Decision Ledger
+            commands::decision_ledger::get_decision_ledger,
+            // Execution Replay
+            commands::execution_replay::run_replay_sweep,
+            commands::execution_replay::get_replay_status,
+            commands::execution_replay::get_replay_step_results,
+            commands::execution_replay::list_replay_scenarios,
+            commands::execution_replay::list_nondeterministic_patterns,
+            commands::execution_replay::get_fragility_downweights,
+            commands::execution_replay::purge_old_replays,
+            // Explainability
+            commands::explainability::log_decision,
+            commands::explainability::get_explainability_log,
+            commands::explainability::comprehensibility_gate,
+            commands::explainability::get_governance_audit_dashboard,
+            // Federated Pool
+            commands::federated_pool::get_federated_pool_config,
+            commands::federated_pool::set_federated_pool_config,
+            commands::federated_pool::list_federated_patterns,
+            commands::federated_pool::submit_federated_pattern,
+            // Invariant Engine
+            commands::invariant_engine::list_invariant_rules,
+            commands::invariant_engine::add_invariant_rule,
+            commands::invariant_engine::toggle_invariant_rule,
+            commands::invariant_engine::verify_run_invariants,
+            commands::invariant_engine::get_verification_results,
+            commands::invariant_engine::get_verification_stats,
+            // Learned Execution Engine
+            commands::learned_execution_engine::get_learned_params,
+            commands::learned_execution_engine::run_learning_cycle,
+            // Local Sandbox
+            commands::local_sandbox::get_docker_status,
+            commands::local_sandbox::run_sandbox_command,
+            commands::local_sandbox::list_sandbox_runs,
+            // LSP Client
+            commands::lsp_client::start_lsp_client,
+            commands::lsp_client::stop_lsp_client,
+            commands::lsp_client::get_lsp_status,
+            commands::lsp_client::open_lsp_document,
+            commands::lsp_client::get_lsp_diagnostics,
+            commands::lsp_client::get_lsp_symbols,
+            commands::lsp_client::get_lsp_references,
+            commands::lsp_client::request_lsp_references,
+            commands::lsp_client::recall_kg_for_diagnostic,
+            commands::lsp_client::clear_lsp_file_data,
+            // Model Probe
+            commands::model_probe::probe_all_online_models,
+            // P2P
+            commands::p2p::generate_bridge_invite,
+            commands::p2p::parse_bridge_invite,
+            commands::p2p::import_bridge_invite,
+            commands::p2p::revoke_bridge_pairing,
+            // P2P Knowledge
+            commands::p2p_knowledge::export_optimization_profile,
+            commands::p2p_knowledge::import_optimization_profile,
+            commands::p2p_knowledge::share_profile_with_peer,
+            commands::p2p_knowledge::fetch_profiles_from_peer,
+            // Recursive Orchestration
+            commands::recursive_orchestration::execute_nested_swarm_stage,
+            // Red Team Swarm
+            commands::red_team_swarm::run_red_team_sweep,
+            commands::red_team_swarm::get_red_team_sweep_log,
+            commands::red_team_swarm::list_vulnerability_patterns,
+            commands::red_team_swarm::security_preflight_check,
+            // Resource Governor
+            commands::resource_governor::get_resource_quota,
+            commands::resource_governor::set_resource_quota,
+            commands::resource_governor::check_resource_headroom,
+            commands::resource_governor::sample_resource_snapshot,
+            commands::resource_governor::get_resource_history,
+            // Rigor
+            commands::rigor::get_rigor_level,
+            commands::rigor::set_rigor_level,
+            // 3D Pipeline
+            commands::threed_pipeline::threed_model_manager::check_3d_cpu_fallback,
+            // Trusted Peer
+            commands::trusted_peer::list_trusted_peers,
+            commands::trusted_peer::add_trusted_peer,
+            commands::trusted_peer::dispatch_to_peer,
+            commands::trusted_peer::record_peer_attestation,
+            commands::trusted_peer::get_peer_ledger_entries,
+            commands::trusted_peer::get_compute_ledger,
+            // Unified Asset Graph
+            commands::unified_asset_graph::list_entities,
+            commands::unified_asset_graph::create_entity,
+            commands::unified_asset_graph::get_entity_assets,
+            commands::unified_asset_graph::link_asset_to_entity,
+            // Memory — Events
+            memory::events::record_event,
+            memory::events::flush_event_buffer,
+            // Memory — Patterns
+            memory::patterns::extract_patterns,
+            memory::patterns::list_extracted_patterns,
+            memory::patterns::acknowledge_pattern,
+            memory::patterns::reject_pattern,
+            // Memory — Decay
+            memory::decay::trigger_decay_job,
+            memory::decay::contradict_memory,
+            // Memory — Router
+            memory::router::memory_router,
+            memory::router::get_memory_metrics,
+            // Memory — Audit Trail
+            memory::audit::query_audit,
+            memory::audit::export_audit,
+            memory::audit::get_governance_health_report,
+            memory::audit::rollback_governance_change,
+            // Memory — Phase 6 Stubs
+            memory::phase6_stubs::stub_counterfactual_memory,
+            memory::phase6_stubs::stub_memory_simulation,
+            memory::phase6_stubs::stub_predictive_orchestration,
+            memory::phase6_stubs::stub_adaptive_runtime_optimization,
+            memory::phase6_stubs::stub_cross_project_intelligence_transfer,
+            memory::phase6_stubs::stub_p2p_memory_exchange,
+            memory::phase6_stubs::stub_team_memory_sync,
+            memory::phase6_stubs::stub_workflow_synthesis,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

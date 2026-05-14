@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import { useState, useEffect } from 'react';
 import { useProject } from '../lib/projectContext';
 import { useTranslation } from '../i18n';

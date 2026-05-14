@@ -15,7 +15,7 @@
 - [ ] Feature tested manually in the app
 - [ ] No regressions in adjacent workspaces
 
-## ANTIGRAVITY Compliance
+## Governance Compliance
 
 - [ ] AI-1: No provider logic in React components
 - [ ] AI-2: All streaming uses Tauri events (no HTTP polling)

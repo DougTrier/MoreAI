@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // KnowledgeWorkspace.tsx — Phase 15: Personal Knowledge Base
 
 import { useState, useEffect, useCallback, useRef } from 'react';

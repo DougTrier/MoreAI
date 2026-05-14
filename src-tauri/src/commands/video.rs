@@ -166,7 +166,7 @@ fn launch_server(script: &Path, py: &Path, model_dir: &str, model_id: &str) -> R
         .arg("--model-id").arg(model_id)
         .spawn()
         .map_err(|e| format!("Cannot start video server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     std::mem::forget(child);
     Ok(())
 }

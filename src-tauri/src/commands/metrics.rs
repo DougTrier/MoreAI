@@ -162,7 +162,7 @@ pub async fn get_metrics_dashboard(
     let p50 = if latencies.is_empty() { 0.0 } else { latencies[(latencies.len() as f64 * 0.50) as usize] };
     let p95 = if latencies.is_empty() { 0.0 } else { latencies[(latencies.len() as f64 * 0.95) as usize] };
     let p99 = if latencies.is_empty() { 0.0 } else { latencies[(latencies.len() as f64 * 0.99) as usize] };
-    let max = if latencies.is_empty() { 0.0 } else { *latencies.last().unwrap() };
+    let max = latencies.last().copied().unwrap_or(0.0);
     
     // Decimate for chart (take up to 100 points)
     let step = if latencies.len() > 100 { latencies.len() / 100 } else { 1 };
@@ -358,7 +358,7 @@ pub async fn get_model_intelligence(
         
         // For bridge nodes, heavily weight the real-time health latency over historical avg
         let avg_latency = if source_class == "bridge_node" && last_latency_ms.is_some() {
-            let hl = last_latency_ms.unwrap() as f64;
+            let hl = last_latency_ms.unwrap_or(0) as f64;
             if al_i64.unwrap_or(0) > 0 {
                 (al_i64.unwrap_or(0) as f64 * 0.3) + (hl * 0.7) // 70% weight to current live ping
             } else {

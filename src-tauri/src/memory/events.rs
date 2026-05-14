@@ -1,4 +1,3 @@
-use sqlx::SqlitePool;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use crate::AppState;

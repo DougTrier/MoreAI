@@ -101,7 +101,7 @@ pub async fn generate_arce_manifest(
         updated_at: now.clone(),
     };
 
-    let steps_json = serde_json::to_string(&manifest.steps).unwrap();
+    let steps_json = serde_json::to_string(&manifest.steps).unwrap_or_default();
 
     sqlx::query!(
         "INSERT INTO content_pipelines (id, prompt, steps_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -160,7 +160,7 @@ pub async fn run_content_pipeline(
 
         // Finalize
         let now = Utc::now().to_rfc3339();
-        let final_steps_json = serde_json::to_string(&steps).unwrap();
+        let final_steps_json = serde_json::to_string(&steps).unwrap_or_default();
         let output_path_str = output_path.to_string_lossy().to_string();
         let _ = sqlx::query!(
             "UPDATE content_pipelines SET steps_json = ?, status = 'completed', final_output_path = ?, updated_at = ? WHERE id = ?",
@@ -233,7 +233,7 @@ pub async fn get_content_pipelines(state: State<'_, AppState>) -> Result<Vec<Con
 }
 
 async fn update_manifest_steps(pool: &sqlx::SqlitePool, id: &str, steps: &Vec<PipelineStep>, status: &str) -> Result<(), sqlx::Error> {
-    let steps_json = serde_json::to_string(steps).unwrap();
+    let steps_json = serde_json::to_string(steps).unwrap_or_default();
     let now = Utc::now().to_rfc3339();
     sqlx::query!(
         "UPDATE content_pipelines SET steps_json = ?, status = ?, updated_at = ? WHERE id = ?",

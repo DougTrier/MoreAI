@@ -124,7 +124,7 @@ pub async fn trigger_prewarming(
     _session_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let enabled = *PREWARM_ENABLED.lock().unwrap();
+    let enabled = *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner());
     if !enabled {
         return Ok(());
     }
@@ -140,7 +140,7 @@ pub async fn trigger_prewarming(
         last_prewarm_at: Some(now),
         enabled: true,
     };
-    *PREWARM_STATUS.lock().unwrap() = Some(status);
+    *PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
 
     // Keepalive ping for local Ollama models to keep them in VRAM
     for model_id in &prediction.predicted_models {
@@ -149,7 +149,7 @@ pub async fn trigger_prewarming(
             let _ = tokio::spawn(async move {
                 let client = reqwest::Client::new();
                 let _ = client
-                    .post("http://127.0.0.1:11434/api/generate")
+                    .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
                     .json(&serde_json::json!({
                         "model": model_name,
                         "prompt": "",
@@ -170,8 +170,8 @@ pub async fn trigger_prewarming(
 #[tauri::command]
 pub fn get_prewarming_status() -> PrewarmStatus {
     // Acquire locks independently to avoid ordering deadlock with trigger_prewarming.
-    let status = PREWARM_STATUS.lock().unwrap().clone();
-    let enabled = *PREWARM_ENABLED.lock().unwrap();
+    let status = PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let enabled = *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner());
     status.unwrap_or(PrewarmStatus {
         models_prewarmed: Vec::new(),
         kb_chunks_prefetched: 0,
@@ -184,5 +184,5 @@ pub fn get_prewarming_status() -> PrewarmStatus {
 /// Enables or disables predictive prewarming.
 #[tauri::command]
 pub fn set_prewarming_enabled(enabled: bool) {
-    *PREWARM_ENABLED.lock().unwrap() = enabled;
+    *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner()) = enabled;
 }

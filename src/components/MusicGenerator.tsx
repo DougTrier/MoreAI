@@ -1,8 +1,12 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import React, { useState } from 'react';
 // @ts-ignore
 import { MusicService, MusicGenerationProgress } from '../services/musicService';
+import { useTranslation } from '../i18n';
 
 export const MusicGenerator: React.FC = () => {
+  const { t } = useTranslation();
   const [prompt, setPrompt] = useState('');
   const [progress, setProgress] = useState<MusicGenerationProgress | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -14,8 +18,7 @@ export const MusicGenerator: React.FC = () => {
     setAudioUrl(null);
 
     try {
-      const path = await MusicService.generateLocalMusic(prompt, 15, (evt: any) => {
-        console.log("Generated path:", path);
+      await MusicService.generateLocalMusic(prompt, 15, (evt: any) => {
         setProgress(evt);
         if (evt.type === 'completed') {
           setAudioUrl(evt.output_path || null);
@@ -34,14 +37,14 @@ export const MusicGenerator: React.FC = () => {
         className="w-full p-2 border" 
         value={prompt} 
         onChange={(e) => setPrompt(e.target.value)}
-        placeholder="Describe the music..."
+        placeholder={t('musicGen.placeholder', 'Describe the music...')}
       />
       <button 
         onClick={handleGenerate} 
         disabled={loading}
         className="mt-2 bg-blue-500 text-white p-2 rounded"
       >
-        {loading ? 'Generating...' : 'Generate Track'}
+        {loading ? t('musicGen.generating', 'Generating...') : t('musicGen.generateTrack', 'Generate Track')}
       </button>
 
       {progress && (

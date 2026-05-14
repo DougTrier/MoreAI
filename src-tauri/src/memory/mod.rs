@@ -186,7 +186,7 @@ pub async fn load_memory(state: tauri::State<'_, crate::AppState>, scope: Memory
             if let Some((id, key, value, confidence, provenance, locked)) = row {
                 log_audit(pool, "read", scope.table_name(), &id, "user", None, None).await?;
                 return Ok(Some(MemoryEntry {
-                    id,
+                    id: id.to_string(),
                     key,
                     value,
                     confidence,
@@ -209,7 +209,7 @@ pub async fn load_memory(state: tauri::State<'_, crate::AppState>, scope: Memory
             if let Some((id, key, value, confidence, provenance, locked)) = row {
                 log_audit(pool, "read", scope.table_name(), &id, "user", None, None).await?;
                 return Ok(Some(MemoryEntry {
-                    id,
+                    id: id.to_string(),
                     key,
                     value,
                     confidence,
@@ -228,7 +228,7 @@ pub async fn load_memory(state: tauri::State<'_, crate::AppState>, scope: Memory
 }
 
 #[tauri::command]
-pub async fn query_memory(state: tauri::State<'_, crate::AppState>, scope: MemoryScope, query: MemoryQuery) -> Result<Vec<MemoryEntry>, String> {
+pub async fn query_memory(_state: tauri::State<'_, crate::AppState>, _scope: MemoryScope, _query: MemoryQuery) -> Result<Vec<MemoryEntry>, String> {
     // Stub implementation returning empty. In reality, dynamically builds WHERE clauses.
     Ok(vec![])
 }
@@ -527,11 +527,11 @@ pub async fn export_memory(state: tauri::State<'_, crate::AppState>, scope: Memo
 }
 
 #[tauri::command]
-pub async fn import_memory(state: tauri::State<'_, crate::AppState>, export: MemoryExport, conflict: ConflictStrategy) -> Result<ImportReport, String> {
+pub async fn import_memory(state: tauri::State<'_, crate::AppState>, export: MemoryExport, _conflict: ConflictStrategy) -> Result<ImportReport, String> {
     let pool = &*state.memory_pool;
     let mut total_imported = 0;
     let mut skipped = 0;
-    let mut overwritten = 0;
+    let overwritten = 0;
 
     // Load active hard constraints
     let hard_constraints = sqlx::query_as::<_, (String, String)>(

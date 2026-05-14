@@ -311,7 +311,10 @@ pub async fn run_extraction_job(
     let schema_fields2 = schema_fields.clone();
 
     tokio::spawn(async move {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
+        let client = match reqwest::Client::builder().timeout(Duration::from_secs(120)).build() {
+            Ok(c) => c,
+            Err(e) => { eprintln!("[DocExtractor] HTTP client build failed: {e}"); return; }
+        };
         let mut done = 0i64;
         let mut errors = 0i64;
 

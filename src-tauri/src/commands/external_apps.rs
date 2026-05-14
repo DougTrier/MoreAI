@@ -13,6 +13,9 @@ use uuid::Uuid;
 
 use crate::AppState;
 
+#[cfg(target_os = "windows")]
+use winreg::RegKey;
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -93,6 +96,16 @@ pub struct KnownAppTemplate {
     pub capabilities: Vec<CapabilityDef>,
     pub allowed_actions: Vec<String>,
     pub blocked_actions: Vec<String>,
+}
+
+/// An app discovered by scanning the Windows registry — not yet registered in the DB.
+#[derive(Serialize, Deserialize)]
+pub struct ScannedApp {
+    pub name: String,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+    pub install_location: Option<String>,
+    pub exe_path: Option<String>,
 }
 
 // ── Built-in capability contracts ─────────────────────────────────────────────
@@ -519,4 +532,76 @@ pub async fn list_all_app_executions(
         executed_at:    r.get("executed_at"),
         created_at:     r.get("created_at"),
     }).collect())
+}
+
+// ── Phase 30B: Windows registry scanner ──────────────────────────────────────
+
+#[tauri::command]
+pub async fn scan_installed_apps() -> Result<Vec<ScannedApp>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut apps: Vec<ScannedApp> = Vec::new();
+
+        let uninstall_paths = [
+            (winreg::enums::HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg::enums::HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg::enums::HKEY_CURRENT_USER,  r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ];
+
+        for (hive, path) in &uninstall_paths {
+            let root = RegKey::predef(*hive);
+            let Ok(uninstall_key) = root.open_subkey(path) else { continue };
+
+            for subkey_name in uninstall_key.enum_keys().flatten() {
+                let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else { continue };
+
+                let name: String = match subkey.get_value("DisplayName") {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+
+                let is_system: u32 = subkey.get_value("SystemComponent").unwrap_or(0);
+                if is_system != 0 { continue; }
+                if name.starts_with("Security Update") || name.starts_with("Update for")
+                    || name.starts_with("Hotfix") { continue; }
+
+                let version: Option<String> = subkey.get_value("DisplayVersion").ok();
+                let publisher: Option<String> = subkey.get_value("Publisher").ok();
+                let install_location: Option<String> = subkey.get_value("InstallLocation").ok()
+                    .filter(|s: &String| !s.is_empty());
+
+                let exe_path: Option<String> = {
+                    let icon: Option<String> = subkey.get_value("DisplayIcon").ok()
+                        .filter(|s: &String| s.to_lowercase().ends_with(".exe"));
+                    if icon.is_some() {
+                        icon
+                    } else if let Some(ref loc) = install_location {
+                        let loc_path = std::path::Path::new(loc.trim_end_matches('\\'));
+                        let stem = name.replace([' ', '-'], "").to_lowercase();
+                        let candidate = loc_path.join(format!("{}.exe", stem));
+                        if candidate.exists() { Some(candidate.to_string_lossy().into_owned()) } else { None }
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some(existing) = apps.iter_mut().find(|a| a.name == name) {
+                    if exe_path.is_some() && existing.exe_path.is_none() {
+                        existing.exe_path = exe_path;
+                    }
+                    continue;
+                }
+
+                apps.push(ScannedApp { name, version, publisher, install_location, exe_path });
+            }
+        }
+
+        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(apps)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(vec![])
+    }
 }

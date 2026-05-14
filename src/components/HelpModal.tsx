@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import { useEffect } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import './HelpModal.css';

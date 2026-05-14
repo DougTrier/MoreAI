@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * SoundStyleWizard.tsx — "Create Your Own Sound" 7-step wizard
@@ -11,6 +11,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import './SoundStyleWizard.css';
+import { MUSIC_SERVER_URL } from '../lib/constants';
 import { useTranslation } from '../i18n';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -128,12 +129,20 @@ function fmtDur(s: number) {
 
 // ── Step indicator ────────────────────────────────────────────────────────────
 
-const STEP_LABELS = ['Name', 'Audio', 'Details', 'Quality', 'Train', 'Test', 'Done'];
-
 function StepBar({ current }: { current: number }) {
+  const { t } = useTranslation();
+  const stepLabels = [
+    t('sound.stepName', 'Name'),
+    t('sound.stepAudio', 'Audio'),
+    t('sound.stepDetails', 'Details'),
+    t('sound.stepQuality', 'Quality'),
+    t('sound.stepTrain', 'Train'),
+    t('sound.stepTest', 'Test'),
+    t('sound.stepDone', 'Done'),
+  ];
   return (
     <div className="ssw-steps">
-      {STEP_LABELS.map((label, i) => {
+      {stepLabels.map((label, i) => {
         const n = i + 1;
         const done = n < current;
         const active = n === current;
@@ -141,7 +150,7 @@ function StepBar({ current }: { current: number }) {
           <div key={n} className={`ssw-step ${active ? 'ssw-step--active' : ''} ${done ? 'ssw-step--done' : ''}`}>
             <div className="ssw-step-circle">{done ? '✓' : n}</div>
             <div className="ssw-step-label">{label}</div>
-            {i < STEP_LABELS.length - 1 && <div className="ssw-step-line" />}
+            {i < stepLabels.length - 1 && <div className="ssw-step-line" />}
           </div>
         );
       })}
@@ -406,7 +415,7 @@ export default function SoundStyleWizard({ onClose }: Props) {
       const loraDir = await invoke<string>('get_style_lora_path', { styleId });
       await invoke('ensure_musicgen_server', { modelId: null });
       const result = await invoke<{ mp3: string }>('generate_music', {
-        endpoint:        'http://localhost:7861/generate',
+        endpoint:        `${MUSIC_SERVER_URL}/generate`,
         apiKey:          '',
         prompt:          genres.length ? genres.slice(0, 3).join(', ') : 'pop music',
         lyrics:          '',
@@ -820,7 +829,7 @@ export default function SoundStyleWizard({ onClose }: Props) {
           {progress && progress.phase !== 'env_error' && (
             <div className="ssw-progress-area">
               <div className="ssw-phase-label">
-                {PHASE_LABELS[progress.phase] ?? progress.phase}
+                {t(`sound.phase.${progress.phase}`, PHASE_LABELS[progress.phase] ?? progress.phase)}
               </div>
               <div className="ssw-progress-bar-wrap">
                 <div

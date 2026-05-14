@@ -6,7 +6,7 @@
 //! call the provider's list_models endpoint, diff against the existing
 //! model_catalogue, and write {added, deprecated, last_seen_at} updates.
 //!
-//! Constraints (per ANTIGRAVITY.md + PLAN_MODEL_CAPABILITY_CATALOG.md):
+//! Constraints (per MoreAI Governance.md + PLAN_MODEL_CAPABILITY_CATALOG.md):
 //! - Non-blocking: fired via tokio::spawn after window mounts
 //! - Cooldown: 1 hour between refreshes per provider
 //! - Concurrency: 4 parallel
@@ -293,7 +293,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
         if !existing_ids.contains(m.id.as_str()) {
             let bucket = capability_to_bucket(&m.capability).unwrap_or("chat");
             let category = category_for_capability(&m.capability);
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 r#"INSERT OR IGNORE INTO model_catalogue
                    (id, category, label, description, source, vertical_bucket, deprecation_status, auto_discovered, last_seen_at, last_refreshed)
                    VALUES (?, ?, ?, '', ?, ?, 'active', 1, ?, ?)"#,
@@ -306,7 +306,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
             .bind(&now)
             .bind(&now)
             .execute(&pool)
-            .await;
+            .await { eprintln!("[catalog] Failed to insert model {}: {e}", m.id); }
 
             added.push(CatalogChange {
                 model_id: m.id.clone(),
@@ -325,7 +325,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
     // ProviderAdapter implementations so refresh_one is never called for them).
     for (id, status) in &existing {
         if status == "active" && !returned_ids.contains(id.as_str()) {
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 "UPDATE model_catalogue SET deprecation_status = 'deprecated', deprecated_at = ?
                  WHERE id = ? AND source = ?",
             )
@@ -333,7 +333,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
             .bind(id)
             .bind(&provider)
             .execute(&pool)
-            .await;
+            .await { eprintln!("[catalog] Failed to deprecate model {id}: {e}"); }
 
             deprecated.push(CatalogChange {
                 model_id: id.clone(),
@@ -346,20 +346,20 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
 
     // Update last_seen_at for present models
     for m in &models {
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             "UPDATE model_catalogue SET last_seen_at = ? WHERE id = ? AND source = ?",
         )
         .bind(&now)
         .bind(&m.id)
         .bind(&provider)
         .execute(&pool)
-        .await;
+        .await { eprintln!("[catalog] Failed to update last_seen_at for {}: {e}", m.id); }
     }
 
     // Persist refresh state
     let duration_ms = started.elapsed().as_millis() as i64;
     let models_count = models.len() as i64;
-    let _ = sqlx::query(
+    if let Err(e) = sqlx::query(
         r#"INSERT INTO catalog_refresh_state (provider, last_refreshed_at, models_count, duration_ms)
            VALUES (?, ?, ?, ?)
            ON CONFLICT(provider) DO UPDATE SET
@@ -374,7 +374,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
     .bind(models_count)
     .bind(duration_ms)
     .execute(&pool)
-    .await;
+    .await { eprintln!("[catalog] Failed to persist refresh state for {provider}: {e}"); }
 
     if !added.is_empty() || !deprecated.is_empty() {
         let _ = app.emit(
@@ -400,7 +400,7 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
 }
 
 async fn persist_failure(pool: &sqlx::SqlitePool, provider: &str, now: &str, err: &str) {
-    let _ = sqlx::query(
+    if let Err(e) = sqlx::query(
         r#"INSERT INTO catalog_refresh_state (provider, last_check_failed_at, last_error_message)
            VALUES (?, ?, ?)
            ON CONFLICT(provider) DO UPDATE SET
@@ -411,7 +411,7 @@ async fn persist_failure(pool: &sqlx::SqlitePool, provider: &str, now: &str, err
     .bind(now)
     .bind(err)
     .execute(pool)
-    .await;
+    .await { eprintln!("[catalog] Failed to persist failure state for {provider}: {e}"); }
 }
 
 // ── Tauri commands ─────────────────────────────────────────────────────────
@@ -427,16 +427,18 @@ pub async fn refresh_model_catalog(
         // Single provider; bypass cooldown if forced
         if force {
             let pool = &*app.state::<AppState>().pool;
-            let _ = sqlx::query("DELETE FROM catalog_refresh_state WHERE provider = ?")
+            if let Err(e) = sqlx::query("DELETE FROM catalog_refresh_state WHERE provider = ?")
                 .bind(&p)
                 .execute(pool)
-                .await;
+                .await { eprintln!("[catalog] Failed to clear refresh state for {p}: {e}"); }
         }
         Ok(vec![refresh_one(app, p).await])
     } else {
         if force {
             let pool = &*app.state::<AppState>().pool;
-            let _ = sqlx::query("DELETE FROM catalog_refresh_state").execute(pool).await;
+            if let Err(e) = sqlx::query("DELETE FROM catalog_refresh_state").execute(pool).await {
+                eprintln!("[catalog] Failed to clear all refresh state: {e}");
+            }
         }
         refresh_all_due(&app).await
     }

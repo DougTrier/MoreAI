@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
