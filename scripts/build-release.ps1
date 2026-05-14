@@ -13,7 +13,7 @@
 # The resulting MSI/EXE installer is self-contained:
 # users need no internet after install except to download AI model weights.
 #
-# PyTorch CUDA upgrade happens at onboarding if NVIDIA GPU detected —
+# PyTorch CUDA upgrade happens at onboarding if NVIDIA GPU detected -
 # that's intentional (hardware-specific, 2GB+, not practical to bundle).
 # ============================================================
 
@@ -32,9 +32,9 @@ $PyEmbedZip  = "$Cache\python-embed.zip"
 $GetPipUrl   = "https://bootstrap.pypa.io/get-pip.py"
 $GetPipFile  = "$Cache\get-pip.py"
 
-# ── Packages to bundle (CPU torch; CUDA upgrade happens at onboarding) ──────
+# -- Packages to bundle (CPU torch; CUDA upgrade happens at onboarding) ------
 $Packages = @(
-    # PyTorch CPU — CUDA is offered during onboarding if NVIDIA GPU detected
+    # PyTorch CPU - CUDA is offered during onboarding if NVIDIA GPU detected
     "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cpu",
     # AceStep music generation (install separately due to GitHub source)
     "--no-deps", "git+https://github.com/ace-step/ACE-Step.git",
@@ -59,7 +59,7 @@ $Packages = @(
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
 
-# ── Step 1: Download Python embeddable ──────────────────────────────────────
+# -- Step 1: Download Python embeddable --------------------------------------
 if (-not (Test-Path "$PyEmbedDir\python.exe")) {
     Write-Host "[1/5] Downloading Python $PyVersion embeddable..." -ForegroundColor Cyan
     if (-not (Test-Path $PyEmbedZip)) {
@@ -82,7 +82,7 @@ if (-not (Test-Path "$PyEmbedDir\python.exe")) {
 
 $PyExe = "$PyEmbedDir\python.exe"
 
-# ── Step 2: Bootstrap pip ───────────────────────────────────────────────────
+# -- Step 2: Bootstrap pip ---------------------------------------------------
 $PipCheck = & $PyExe -m pip --version 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[2/5] Bootstrapping pip..." -ForegroundColor Cyan
@@ -96,7 +96,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "[2/5] pip already present." -ForegroundColor Green
 }
 
-# ── Step 3: Install all packages ────────────────────────────────────────────
+# -- Step 3: Install all packages --------------------------------------------
 Write-Host "[3/5] Installing Python packages (this takes a while on first run)..." -ForegroundColor Cyan
 Write-Host "      torch CPU, torchaudio, aceStep, TTS, transformers, fastapi, etc." -ForegroundColor Gray
 
@@ -108,7 +108,7 @@ if ($LASTEXITCODE -ne 0) { throw "PyTorch install failed" }
 # Install AceStep from GitHub
 Write-Host "      Installing AceStep..." -ForegroundColor Gray
 & $PyExe -m pip install --quiet "git+https://github.com/ace-step/ACE-Step.git"
-if ($LASTEXITCODE -ne 0) { Write-Warning "AceStep install failed — music generation may not work" }
+if ($LASTEXITCODE -ne 0) { Write-Warning "AceStep install failed - music generation may not work" }
 
 # Install all remaining packages
 Write-Host "      Installing remaining packages..." -ForegroundColor Gray
@@ -126,14 +126,14 @@ if ($LASTEXITCODE -ne 0) { throw "Package installation failed" }
 
 Write-Host "      All packages installed." -ForegroundColor Green
 
-# ── Step 4: Package python_embed into zip ───────────────────────────────────
+# -- Step 4: Package python_embed into zip -----------------------------------
 Write-Host "[4/5] Packaging python_env.zip (may be 500MB-1GB)..." -ForegroundColor Cyan
 if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Compress-Archive -Path "$PyEmbedDir\*" -DestinationPath $ZipOut -CompressionLevel Optimal
 $SizeMB = [math]::Round((Get-Item $ZipOut).Length / 1MB, 0)
 Write-Host "      python_env.zip created ($SizeMB MB)" -ForegroundColor Green
 
-# ── Step 5: Run Tauri build with python_env.zip injected via --config ────────
+# -- Step 5: Run Tauri build with python_env.zip injected via --config -------
 # tauri.conf.json does NOT reference python_env.zip (so dev mode never needs it).
 # We pass it here via --config so it's only bundled in release installers.
 Write-Host "[5/5] Running tauri build (injecting python_env.zip resource)..." -ForegroundColor Cyan
