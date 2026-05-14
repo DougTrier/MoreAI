@@ -13,6 +13,7 @@
 
 use std::process::Stdio;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as TokioCmd;
 use tauri::Emitter;
@@ -20,6 +21,9 @@ use tauri::Emitter;
 static SERVER_PID:      Mutex<Option<u32>> = Mutex::new(None);
 // Remembered across restarts so the watchdog auto-recovery uses the same setting.
 static NUM_PARALLEL:    Mutex<u32>         = Mutex::new(1);
+// Set to true when the user explicitly stops Ollama. Watchdog will not restart
+// while this is true. Cleared when the user explicitly starts Ollama.
+static USER_STOPPED:    AtomicBool         = AtomicBool::new(false);
 
 pub const OLLAMA_BASE: &str = "http://localhost:11434";
 
@@ -39,6 +43,8 @@ pub async fn start_ollama_server(
     app:          tauri::AppHandle,
     num_parallel: Option<u32>,
 ) -> Result<(), String> {
+    USER_STOPPED.store(false, Ordering::Relaxed);
+
     if SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
         emit_log(&app, "[More AI] Ollama is already running.");
         return Ok(());
@@ -127,6 +133,7 @@ pub async fn start_ollama_server(
 
 #[tauri::command]
 pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
+    USER_STOPPED.store(true, Ordering::Relaxed);
     emit_log(&app, "[More AI] Stopping Ollama server…");
 
     let pid = *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner());
@@ -185,6 +192,7 @@ fn kill_by_name() {
 // Emits ollama:recovering / ollama:recovered so the UI can show brief status.
 #[tauri::command]
 pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String> {
+    USER_STOPPED.store(false, Ordering::Relaxed);
     emit_log(&app, "[More AI] Auto-recovering Ollama…");
     let _ = app.emit("ollama:recovering", ());
 
@@ -251,7 +259,10 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
 
-            // Only watch processes we started
+            // Skip if user explicitly stopped, or if we never started it
+            if USER_STOPPED.load(Ordering::Relaxed) {
+                continue;
+            }
             if SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
                 continue;
             }
