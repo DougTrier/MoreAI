@@ -1,3 +1,5 @@
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
 export type RiskLevel = 'low' | 'medium' | 'high' | 'test';
 
 export type AllowedAction = 

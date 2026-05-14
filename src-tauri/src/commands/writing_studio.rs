@@ -275,7 +275,9 @@ pub async fn transcribe_audio(
     let api_key = key_store::retrieve_key(&api_key_ref).await
         .map_err(|e| e.to_string())?;
 
-    let file_bytes = std::fs::read(&file_path)
+    let canonical = std::fs::canonicalize(&file_path)
+        .map_err(|e| format!("Invalid file path: {e}"))?;
+    let file_bytes = std::fs::read(&canonical)
         .map_err(|e| format!("Cannot read file: {e}"))?;
 
     let file_name = std::path::Path::new(&file_path)

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * UnifiedAgentBar.tsx — Phase 29A: Global Intent Resolver

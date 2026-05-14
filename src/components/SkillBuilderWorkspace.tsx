@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * SkillBuilderWorkspace.tsx — Phase 12E: AI Skill Builder UI
@@ -368,8 +368,8 @@ const SkillBuilderWorkspace: React.FC = () => {
 
   // ── NL → Skill JSON ──
   const handleGenerate = async () => {
-    if (!description.trim()) { setDesignError('Describe what your skill should do first.'); return; }
-    if (!genModelId)         { setDesignError('Select a model to generate the plan.'); return; }
+    if (!description.trim()) { setDesignError(t('skillbuild.describeFirst', 'Describe what your skill should do first.')); return; }
+    if (!genModelId)         { setDesignError(t('skillbuild.selectModelFirst', 'Select a model to generate the plan.')); return; }
     setGenerating(true);
     setDesignError(null);
     setValidationReport(null);
@@ -390,7 +390,7 @@ const SkillBuilderWorkspace: React.FC = () => {
 
   // ── Design: validate ──
   const handleValidate = async () => {
-    if (!planJson.trim()) { setDesignError('Paste or generate a skill plan JSON first.'); return; }
+    if (!planJson.trim()) { setDesignError(t('skillbuild.pasteOrGenerateFirst', 'Paste or generate a skill plan JSON first.')); return; }
     setValidating(true);
     setDesignError(null);
     setValidationReport(null);
@@ -408,7 +408,7 @@ const SkillBuilderWorkspace: React.FC = () => {
 
   // ── Design: compile ──
   const handleCompile = async () => {
-    if (!planJson.trim()) { setDesignError('Paste or generate a skill plan JSON first.'); return; }
+    if (!planJson.trim()) { setDesignError(t('skillbuild.pasteOrGenerateFirst', 'Paste or generate a skill plan JSON first.')); return; }
     setCompiling(true);
     setDesignError(null);
     setCompiled(null);
@@ -612,14 +612,14 @@ const SkillBuilderWorkspace: React.FC = () => {
 
             {designError && (
               <div className="skb-error">
-                <strong>Error</strong>
+                <strong>{t('skillbuild.error', 'Error')}</strong>
                 <pre>{designError}</pre>
               </div>
             )}
 
             {registerSuccess && (
               <div className="skb-success">
-                Skill registered! ID: <code>{registerSuccess}</code>
+                {t('skillbuild.skillRegisteredPrefix', 'Skill registered! ID:')} <code>{registerSuccess}</code>
                 <button className="skb-btn skb-btn--ghost" style={{ marginLeft: '0.5rem' }} onClick={() => setActiveTab('library')}>
                   {t('skillbuild.viewInLibrary', 'View in Library →')}
                 </button>
@@ -650,7 +650,7 @@ const SkillBuilderWorkspace: React.FC = () => {
             {compiled && (
               <div className="skb-panel">
                 <div className="skb-panel__header">
-                  <span>Compiled — <code className="skb-hash">{compiled.compilation_hash.slice(0, 12)}…</code></span>
+                  <span>{t('skillbuild.compiledPrefix', 'Compiled')} — <code className="skb-hash">{compiled.compilation_hash.slice(0, 12)}…</code></span>
                 </div>
                 <div className="skb-compiled-info">
                   <div className="skb-info-row"><span>{t('skillbuild.name', 'Name')}</span><strong>{compiled.name}</strong></div>
@@ -740,7 +740,7 @@ const SkillBuilderWorkspace: React.FC = () => {
                       {t('skillbuild.history', 'History')}
                     </button>
                     <button className="skb-btn skb-btn--danger" onClick={() => {
-                      if (confirm(`Uninstall "${skill.name}"? This cannot be undone.`)) handleUninstall(skill.skill_id);
+                      if (confirm(`${t('skillbuild.uninstall', 'Uninstall')} "${skill.name}"? ${t('skillbuild.uninstallCannotBeUndone', 'This cannot be undone.')}`)) handleUninstall(skill.skill_id);
                     }}>
                       {t('skillbuild.uninstall', 'Uninstall')}
                     </button>
@@ -755,7 +755,7 @@ const SkillBuilderWorkspace: React.FC = () => {
             <div className="skb-modal-overlay" onClick={e => { if (e.target === e.currentTarget) setRunningSkill(null); }}>
               <div className="skb-modal">
                 <div className="skb-modal__header">
-                  <h3>Run: {runningSkill.name}</h3>
+                  <h3>{t('skillbuild.runPrefix', 'Run:')} {runningSkill.name}</h3>
                   <button className="skb-modal__close" onClick={() => setRunningSkill(null)}>✕</button>
                 </div>
                 <div className="skb-modal__body">
@@ -800,7 +800,7 @@ const SkillBuilderWorkspace: React.FC = () => {
             <div className="skb-modal-overlay" onClick={e => { if (e.target === e.currentTarget) setHistorySkill(null); }}>
               <div className="skb-modal skb-modal--wide">
                 <div className="skb-modal__header">
-                  <h3>Run History: {historySkill.name}</h3>
+                  <h3>{t('skillbuild.historyPrefix', 'Run History:')} {historySkill.name}</h3>
                   <button className="skb-modal__close" onClick={() => setHistorySkill(null)}>✕</button>
                 </div>
                 <div className="skb-modal__body">

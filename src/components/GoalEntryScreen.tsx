@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { ROLES, type RoleId } from '../lib/roles';
 import { useTranslation } from '../i18n';

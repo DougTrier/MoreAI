@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * BridgeWorkspace.tsx — Phase 19 Bridge Agent & Distributed Compute
@@ -11,6 +11,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './BridgeWorkspace.css';
 import { useTranslation } from '../i18n';
+import { OLLAMA_BASE_URL } from '../lib/constants';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ function LocalBridgePanel() {
   const [status, setStatus]           = useState<LocalBridgeStatus | null>(null);
   const [port, setPort]               = useState('7871');
   const [apiKey, setApiKey]           = useState('');
-  const [upstreamUrl, setUpstreamUrl] = useState('http://localhost:11434/v1/chat/completions');
+  const [upstreamUrl, setUpstreamUrl] = useState(`${OLLAMA_BASE_URL}/v1/chat/completions`);
   const [allowedModels, setAllowedModels] = useState('');
   const [isStarting, setIsStarting]   = useState(false);
   const [error, setError]             = useState<string | null>(null);

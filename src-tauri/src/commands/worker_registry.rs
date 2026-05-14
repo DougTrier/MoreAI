@@ -84,19 +84,19 @@ lazy_static! {
 
 /// Look up a single worker by its action key. Used by the skill compiler.
 pub fn lookup_worker(action: &str) -> Option<WorkerRegistration> {
-    let registry = WORKER_REGISTRY.lock().unwrap();
+    let registry = WORKER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry.get(action).cloned()
 }
 
 #[tauri::command]
 pub fn get_worker_registry() -> Vec<WorkerRegistration> {
-    let registry = WORKER_REGISTRY.lock().unwrap();
+    let registry = WORKER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry.values().cloned().collect()
 }
 
 #[tauri::command]
 pub fn register_worker(worker: WorkerRegistration) -> Result<(), String> {
-    let mut registry = WORKER_REGISTRY.lock().unwrap();
+    let mut registry = WORKER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry.insert(worker.id.clone(), worker);
     Ok(())
 }

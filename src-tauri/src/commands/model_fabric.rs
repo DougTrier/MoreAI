@@ -81,10 +81,9 @@ fn ping_node(hostname: &str, port: Option<i64>) -> bool {
     };
     use std::net::TcpStream;
     use std::time::Duration;
-    TcpStream::connect_timeout(
-        &target.parse().unwrap_or("127.0.0.1:11434".parse().unwrap()),
-        Duration::from_millis(400),
-    ).is_ok()
+    let addr = target.parse()
+        .unwrap_or_else(|_| "127.0.0.1:11434".parse().expect("fallback addr is valid"));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
 }
 
 // ─────────────────────────────────────────────

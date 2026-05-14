@@ -1,9 +1,7 @@
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use crate::AppState;
-use super::MemoryScope;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExtractedPattern {

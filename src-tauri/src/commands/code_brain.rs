@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{SqlitePool, Row};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -222,7 +221,7 @@ pub async fn update_solution_lifecycle(
 pub async fn trigger_dependency_obsolescence(
     state: tauri::State<'_, crate::AppState>,
     package_name: String,
-    new_version: String,
+    _new_version: String,
     is_patch_update: bool, // patch releases don't trigger decay
 ) -> Result<i64, String> {
     if is_patch_update {
@@ -1102,7 +1101,7 @@ pub async fn search_code_brain_bandit(
     fingerprint: String,
     explore_mode: bool, // true = UCB (explore), false = LCB (proven)
 ) -> Result<SearchResult, String> {
-    let pool = &*state.pool;
+    let _pool = &*state.pool;
     
     let mut solutions = get_descriptive_solutions(state, fingerprint, None).await?;
     if solutions.is_empty() {
@@ -1357,7 +1356,7 @@ pub async fn share_p2p_pattern_outcome(
 // 33. Orchestral Context Injection
 #[tauri::command]
 pub async fn get_orchestra_context(
-    state: tauri::State<'_, crate::AppState>,
+    _state: tauri::State<'_, crate::AppState>,
     task_description: String,
 ) -> Result<String, String> {
     // Queries code brain for relevant patterns based on task

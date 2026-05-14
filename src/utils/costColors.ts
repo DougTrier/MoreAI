@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 export const COST_COLORS: Record<number, { bg: string; color: string }> = {
   0: { bg: 'transparent',               color: 'transparent' },

@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * ModelRegistry.tsx — Model Registry Panel
@@ -271,10 +271,10 @@ export default function ModelRegistry() {
                 (model.health_status === 'offline' || model.health_status === 'cert_mismatch') ? 'var(--color-error)' :
                 'var(--color-warning, orange)'
               }}>
-                {model.health_status === 'online' ? '🟢 Online' :
-                 model.health_status === 'offline' ? '🔴 Offline' :
-                 model.health_status === 'auth_failed' ? '⚠️ Auth Failed' :
-                 model.health_status === 'cert_mismatch' ? '🔒 Cert Mismatch' :
+                {model.health_status === 'online' ? `🟢 ${t('models.online', 'Online')}` :
+                 model.health_status === 'offline' ? `🔴 ${t('models.offline', 'Offline')}` :
+                 model.health_status === 'auth_failed' ? `⚠️ ${t('models.authFailed', 'Auth Failed')}` :
+                 model.health_status === 'cert_mismatch' ? `🔒 ${t('models.certMismatch', 'Cert Mismatch')}` :
                  '🟡 ' + model.health_status}
                  {model.last_latency_ms ? ` (${model.last_latency_ms}ms)` : ''}
               </span>
@@ -470,7 +470,7 @@ export default function ModelRegistry() {
               padding: 0
             }}
           >
-            Performance
+            {t('models.performance', 'Performance')}
           </button>
         </div>
         <div style={{display: 'flex', gap: '0.5rem'}}>

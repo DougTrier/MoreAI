@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * AboutModal.tsx — About More AI by Trier OS
@@ -54,25 +54,44 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
         <h1 className="about-title">{t('about.title', 'More AI by Trier OS')}</h1>
 
-        <p className="about-description">
-          A local-first AI orchestration IDE created by Doug Trier.
+        <div className="about-version-badge">v1.0.3</div>
+
+        <p className="about-tagline">
+          {t('about.tagline', 'The governed AI execution platform for creators, builders, and enterprises.')}
         </p>
 
-        <p className="about-description">
-          More AI lets you send one prompt to multiple AI models at the same time —
-          cloud, local, and bridge-based — then compare responses side by side
-          in one workspace.
-        </p>
+        <div className="about-stats-row">
+          <div className="about-stat">
+            <span className="about-stat-value">28</span>
+            <span className="about-stat-label">{t('about.stat.workspaces', 'Workspaces')}</span>
+          </div>
+          <div className="about-stat-sep" />
+          <div className="about-stat">
+            <span className="about-stat-value">11</span>
+            <span className="about-stat-label">{t('about.stat.languages', 'Languages')}</span>
+          </div>
+          <div className="about-stat-sep" />
+          <div className="about-stat">
+            <span className="about-stat-value">{t('about.stat.localFirstValue', 'Local-first')}</span>
+            <span className="about-stat-label">{t('about.stat.localFirstLabel', 'No cloud required')}</span>
+          </div>
+        </div>
 
-        <p className="about-ecosystem">
-          Built as part of the Trier OS ecosystem.
-        </p>
+        <div className="about-features">
+          <span className="about-feature-pill">{t('about.feature.multiModel', 'Multi-model streaming')}</span>
+          <span className="about-feature-pill">{t('about.feature.governed', 'Governed execution')}</span>
+          <span className="about-feature-pill">{t('about.feature.localMedia', 'Local music & voice')}</span>
+          <span className="about-feature-pill">{t('about.feature.auditChain', 'Cryptographic audit chain')}</span>
+          <span className="about-feature-pill">{t('about.feature.swarm', 'Swarm & Orchestra modes')}</span>
+          <span className="about-feature-pill">{t('about.feature.bridge', 'P2P Bridge Agent')}</span>
+        </div>
 
         <div className="about-divider" />
 
         <div className="about-creator-block">
-          <span className="about-label">Creator</span>
-          <span className="about-creator-name">{t('about.builtBy', 'Doug Trier')}</span>
+          <span className="about-label">{t('about.creatorLabel', 'Creator')}</span>
+          <span className="about-creator-name">{t('about.builtBy', 'Doug Trier / Trier OS')}</span>
+          <span className="about-creator-sub">{t('about.copyright', 'Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.')}</span>
         </div>
 
         <div className="about-divider" />
@@ -97,14 +116,14 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
               onClick={() => openUrl("https://buymeacoffee.com/dougtrier")}
             >
               <span className="about-link-icon" aria-hidden="true">☕</span>
-              Buy Me a Coffee
+              {t('about.coffee', 'Buy Me a Coffee')}
             </button>
           </div>
         </div>
 
         <div className="about-divider" />
 
-        <p className="about-copyright">© 2026 Doug Trier · MIT License · v0.1.0</p>
+        <p className="about-copyright">{t('about.techStack', 'MIT License · Built with Tauri + Rust + React')}</p>
 
       </div>
     </div>

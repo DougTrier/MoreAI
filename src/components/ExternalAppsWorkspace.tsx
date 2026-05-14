@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -40,7 +40,15 @@ interface AppExecution {
   created_at: string;
 }
 
-type Tab = 'registry' | 'add' | 'executions';
+type Tab = 'registry' | 'add' | 'scan' | 'executions';
+
+interface ScannedApp {
+  name: string;
+  version: string | null;
+  publisher: string | null;
+  install_location: string | null;
+  exe_path: string | null;
+}
 
 // ── Styles ───────────────────────────────────────────────────────────────────
 
@@ -125,7 +133,7 @@ function fmtDate(iso: string | null) {
 
 // ── Registry Panel ──────────────────────────────────────────────────────────
 
-function RegistryPanel({ onEdit }: { onEdit: (id: string) => void }) {
+function RegistryPanel({ onEdit, onAdd }: { onEdit: (id: string) => void; onAdd: () => void }) {
   const { t } = useTranslation();
   const [apps, setApps] = useState<ExternalAppSummary[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -160,7 +168,12 @@ function RegistryPanel({ onEdit }: { onEdit: (id: string) => void }) {
     return (
       <div style={panel}>
         <p style={{ color: '#475569', fontSize: '0.85rem', textAlign: 'center', padding: '30px 0' }}>
-          {t('extapp.noApps', 'No apps registered yet. Click')} <strong style={{ color: '#c4b5fd' }}>{t('extapp.addApp', '+ Add App')}</strong> {t('extapp.noAppsTrail', 'to authorize an external application as a worker.')}
+          {t('extapp.noApps', 'No apps registered yet. Click')}{' '}
+          <button
+            onClick={onAdd}
+            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#c4b5fd', fontWeight: 700, fontSize: 'inherit', textDecoration: 'underline' }}
+          >{t('extapp.addApp', '+ Add App')}</button>{' '}
+          {t('extapp.noAppsTrail', 'to authorize an external application as a worker.')}
         </p>
       </div>
     );
@@ -242,11 +255,11 @@ function RegistryPanel({ onEdit }: { onEdit: (id: string) => void }) {
 
 // ── Add / Edit App Panel ────────────────────────────────────────────────────
 
-function AddAppPanel({ editId, onDone }: { editId: string | null; onDone: () => void }) {
+function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefill?: ScannedApp | null; onDone: () => void }) {
   const { t } = useTranslation();
   const [templates, setTemplates] = useState<KnownAppTemplate[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<KnownAppTemplate | null>(null);
-  const [step, setStep] = useState<'pick' | 'form'>(editId ? 'form' : 'pick');
+  const [step, setStep] = useState<'pick' | 'form'>(editId || prefill ? 'form' : 'pick');
 
   // Form fields
   const [appId,         setAppId]         = useState('');
@@ -281,8 +294,13 @@ function AddAppPanel({ editId, onDone }: { editId: string | null; onDone: () => 
         setAllowed(app.allowed_actions);
         setBlocked(app.blocked_actions);
       }).catch(() => {});
+    } else if (prefill) {
+      setDisplayName(prefill.name);
+      setExePath(prefill.exe_path ?? prefill.install_location ?? '');
+      setAppId(prefill.name.toLowerCase().replace(/[^a-z0-9]/g, '_'));
+      setNotes(prefill.publisher ? `Publisher: ${prefill.publisher}${prefill.version ? ` v${prefill.version}` : ''}` : '');
     }
-  }, [editId]);
+  }, [editId, prefill]);
 
   const pickTemplate = (t: KnownAppTemplate) => {
     setSelectedTemplate(t);
@@ -577,16 +595,119 @@ function ExecutionLogPanel() {
   );
 }
 
+// ── Scan Panel (Phase 30B) ──────────────────────────────────────────────────
+
+function ScanPanel({ onImport }: { onImport: (app: ScannedApp) => void }) {
+  const { t } = useTranslation();
+  const [scanning, setScanning]   = useState(false);
+  const [results,  setResults]    = useState<ScannedApp[]>([]);
+  const [filter,   setFilter]     = useState('');
+  const [scanned,  setScanned]    = useState(false);
+  const [err,      setErr]        = useState('');
+
+  const handleScan = async () => {
+    setScanning(true); setErr(''); setResults([]);
+    try {
+      const apps = await invoke<ScannedApp[]>('scan_installed_apps');
+      setResults(apps);
+      setScanned(true);
+    } catch (e) { setErr(String(e)); }
+    finally { setScanning(false); }
+  };
+
+  const visible = filter.trim()
+    ? results.filter(a => a.name.toLowerCase().includes(filter.toLowerCase())
+        || (a.publisher ?? '').toLowerCase().includes(filter.toLowerCase()))
+    : results;
+
+  return (
+    <div style={panel}>
+      <h3 style={{ fontSize: '0.85rem', fontWeight: 600, color: '#c4b5fd', margin: '0 0 4px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        {t('extapp.scanTitle', 'Scan Installed Applications')}
+      </h3>
+      <p style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 14 }}>
+        {t('extapp.scanDesc', 'Reads the Windows registry to find all installed apps. Click Import on any app to bring it into the registry and define its capability contract.')}
+      </p>
+
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 14 }}>
+        <button style={btnPrimary} onClick={handleScan} disabled={scanning}>
+          {scanning ? t('extapp.scanning', 'Scanning…') : t('extapp.scanNow', '🔍 Scan Installed Apps')}
+        </button>
+        {scanned && (
+          <input
+            style={{ ...input, width: 220, flex: 'none' }}
+            value={filter}
+            onChange={e => setFilter(e.target.value)}
+            placeholder={t('extapp.filterApps', 'Filter apps…')}
+          />
+        )}
+        {scanned && (
+          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+            {visible.length} {t('extapp.appsFound', 'apps')}
+          </span>
+        )}
+      </div>
+
+      {err && <p style={{ color: '#f87171', fontSize: '0.78rem', marginBottom: 10 }}>{err}</p>}
+
+      {!scanned && !scanning && (
+        <p style={{ color: '#475569', fontSize: '0.82rem', textAlign: 'center', padding: '28px 0' }}>
+          {t('extapp.scanHint', 'Click "Scan Installed Apps" to discover applications on this machine.')}
+        </p>
+      )}
+
+      {scanned && visible.length === 0 && (
+        <p style={{ color: '#475569', fontSize: '0.82rem', textAlign: 'center', padding: '20px 0' }}>
+          {t('extapp.noScanResults', 'No applications found matching your filter.')}
+        </p>
+      )}
+
+      {visible.length > 0 && (
+        <div style={{ overflowY: 'auto', maxHeight: 480 }}>
+          <table style={table}>
+            <thead>
+              <tr>
+                {[t('extapp.thApp', 'Application'), t('extapp.thVersion', 'Version'), t('extapp.thPublisher', 'Publisher'), t('extapp.thExePath', 'Exe Path'), ''].map((h, i) => (
+                  <th key={i} style={th}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((app, i) => (
+                <tr key={i}>
+                  <td style={{ ...td, fontWeight: 600, color: '#f1f5f9' }}>{app.name}</td>
+                  <td style={{ ...td, color: '#94a3b8', fontSize: '0.75rem' }}>{app.version ?? '—'}</td>
+                  <td style={{ ...td, color: '#64748b', fontSize: '0.75rem' }}>{app.publisher ?? '—'}</td>
+                  <td style={{ ...td, color: '#475569', fontSize: '0.72rem', fontFamily: 'monospace', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {app.exe_path ?? (app.install_location ?? '—')}
+                  </td>
+                  <td style={td}>
+                    <button style={btnSecondary} onClick={() => onImport(app)}>
+                      {t('extapp.importApp', '+ Import')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Root ─────────────────────────────────────────────────────────────────────
 
 export default function ExternalAppsWorkspace() {
   const { t } = useTranslation();
-  const [tab,    setTab]    = useState<Tab>('registry');
-  const [editId, setEditId] = useState<string | null>(null);
+  const [tab,          setTab]         = useState<Tab>('registry');
+  const [editId,       setEditId]      = useState<string | null>(null);
+  const [importedApp,  setImportedApp] = useState<ScannedApp | null>(null);
 
   const TABS: { id: Tab; label: string }[] = [
     { id: 'registry',   label: t('extapp.tabRegistry', 'Registry') },
     { id: 'add',        label: editId ? t('extapp.tabEditApp', 'Edit App') : t('extapp.addApp', '+ Add App') },
+    { id: 'scan',       label: t('extapp.tabScan', '🔍 Scan') },
     { id: 'executions', label: t('extapp.executionLog', 'Execution Log') },
   ];
 
@@ -595,8 +716,21 @@ export default function ExternalAppsWorkspace() {
     setTab('add');
   };
 
+  const handleAdd = () => {
+    setEditId(null);
+    setImportedApp(null);
+    setTab('add');
+  };
+
+  const handleImportFromScan = (app: ScannedApp) => {
+    setImportedApp(app);
+    setEditId(null);
+    setTab('add');
+  };
+
   const handleDone = () => {
     setEditId(null);
+    setImportedApp(null);
     setTab('registry');
   };
 
@@ -605,13 +739,13 @@ export default function ExternalAppsWorkspace() {
       <div style={header}>
         <AppWindow style={{ width: 28, height: 28, color: '#c4b5fd' }} />
         <h2 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#f1f5f9', margin: 0 }}>{t('extapp.headerTitle', 'External Applications')}</h2>
-        <span style={{ fontSize: '0.75rem', color: '#475569', marginLeft: 'auto' }}>Phase 30</span>
+        <span style={{ fontSize: '0.75rem', color: '#475569', marginLeft: 'auto' }}>Phase 30 / 30B</span>
       </div>
       <div style={tabBar}>
         {TABS.map(tabItem => (
           <button
             key={tabItem.id}
-            onClick={() => { setTab(tabItem.id); if (tabItem.id !== 'add') setEditId(null); }}
+            onClick={() => { setTab(tabItem.id); if (tabItem.id !== 'add') { setEditId(null); setImportedApp(null); } }}
             style={{
               padding: '6px 16px', border: 'none', background: 'transparent',
               color: tab === tabItem.id ? '#c4b5fd' : '#94a3b8',
@@ -625,8 +759,9 @@ export default function ExternalAppsWorkspace() {
         ))}
       </div>
       <div style={body}>
-        {tab === 'registry'   && <RegistryPanel onEdit={handleEdit} />}
-        {tab === 'add'        && <AddAppPanel editId={editId} onDone={handleDone} />}
+        {tab === 'registry'   && <RegistryPanel onEdit={handleEdit} onAdd={handleAdd} />}
+        {tab === 'add'        && <AddAppPanel editId={editId} prefill={importedApp} onDone={handleDone} />}
+        {tab === 'scan'       && <ScanPanel onImport={handleImportFromScan} />}
         {tab === 'executions' && <ExecutionLogPanel />}
       </div>
     </div>

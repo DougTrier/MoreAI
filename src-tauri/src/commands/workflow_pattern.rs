@@ -78,7 +78,8 @@ async fn detect_patterns_now(pool: &sqlx::SqlitePool) -> Result<(), String> {
         }
 
         let hash_result = hex::encode(hasher.finalize());
-        let suggested_json = serde_json::to_string(&pipeline_steps).unwrap();
+        let suggested_json = serde_json::to_string(&pipeline_steps)
+            .map_err(|e| format!("Failed to serialize pipeline steps: {e}"))?;
         let now = Utc::now().to_rfc3339();
 
         // Upsert the pattern

@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * KnowledgeGraphExplorer.tsx — Knowledge Graph Node & Edge Browser

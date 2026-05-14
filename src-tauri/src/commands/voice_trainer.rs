@@ -156,9 +156,9 @@ pub fn train_voice_model(
         .spawn()
         .map_err(|e| format!("Failed to start training process: {e}"))?;
 
-    *state.process.lock().unwrap()       = Some(child);
-    *state.progress_file.lock().unwrap() = Some(progress_file);
-    *state.cancel_file.lock().unwrap()   = Some(cancel_file);
+    *state.process.lock().unwrap_or_else(|e| e.into_inner())       = Some(child);
+    *state.progress_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress_file);
+    *state.cancel_file.lock().unwrap_or_else(|e| e.into_inner())   = Some(cancel_file);
 
     Ok(())
 }
@@ -168,7 +168,7 @@ pub fn train_voice_model(
 pub fn get_train_progress(
     state: tauri::State<'_, VoiceTrainerState>,
 ) -> TrainProgress {
-    let path = match state.progress_file.lock().unwrap().clone() {
+    let path = match state.progress_file.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         Some(p) => p,
         None => return TrainProgress {
             phase:   "idle".to_string(),

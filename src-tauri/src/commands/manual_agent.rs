@@ -24,18 +24,9 @@ pub struct AgentAction {
 
 #[tauri::command]
 pub async fn get_current_tab_context(tab_id: String) -> Result<TabContextSummary, String> {
-    // In a real implementation, this might read from app state or listen to UI events.
-    // For now, we return mock contextual state based on the tab.
-    let state = match tab_id.as_str() {
-        "contentpipeline" => "User is looking at the ARCE pipeline builder. No active pipeline running.",
-        "scheduler" => "User is viewing the cron job scheduler. 2 jobs active.",
-        "ide" => "User is writing code. Project: Trier OS.",
-        _ => "Standard operational state. All systems nominal.",
-    };
-
     Ok(TabContextSummary {
-        active_tab: tab_id,
-        relevant_state: state.to_string(),
+        active_tab: tab_id.clone(),
+        relevant_state: format!("User is viewing the {} section of More AI.", tab_id),
     })
 }
 
@@ -45,46 +36,56 @@ pub async fn chat_with_manual(
     tab_context: TabContextSummary,
     _state: State<'_, AppState>,
 ) -> Result<AgentResponse, String> {
-    // 9.2 Inject TabContextSummary
-    let _system_prompt = format!(
-        "You are the interactive manual agent. Current Tab: {}. Context: {}.",
+    let system_prompt = format!(
+        "You are the More AI manual assistant. The user is currently in the '{}' section. Context: {}. \
+         Answer questions about how to use the More AI application. Be concise and helpful. \
+         If you can suggest a next action (like opening a specific tab), include it.",
         tab_context.active_tab, tab_context.relevant_state
     );
 
-    // 9.8 Connect manual content retrieval to RAG
-    // For local-first offline verification (AI-13), we mock the deterministic response.
-    
-    let lower_query = query.to_lowercase();
-    #[allow(unused_assignments)]
-    let mut response_text = String::new();
-    let mut actions = Vec::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    if lower_query.contains("can more ai do") || lower_query.contains("pipeline") {
-        response_text = format!(
-            "Yes, More AI can orchestrate pipelines. I see you are currently in the '{}' tab. I can build a pipeline template for you right now.",
-            tab_context.active_tab
-        );
-        actions.push(AgentAction {
-            action_type: "BUILD_PIPELINE".to_string(),
-            payload: "{\"name\": \"Auto-Generated Pipeline\"}".to_string(),
-        });
-    } else if lower_query.contains("troubleshoot") || lower_query.contains("error") {
-        response_text = "It looks like you're trying to troubleshoot an error. Based on the logs in the knowledge base, this usually happens due to a timeout. Would you like me to open the Settings tab so you can adjust the timeout duration?".to_string();
-        actions.push(AgentAction {
-            action_type: "OPEN_TAB".to_string(),
-            payload: "settings".to_string(),
-        });
-    } else {
-        response_text = format!(
-            "Based on the manual, you are currently in the {} tab. How can I assist you with this specific area?",
-            tab_context.active_tab
-        );
+    // Pick whichever model Ollama has installed; fall back to llama3.2:latest if tags unreachable.
+    let model = async {
+        let resp = client.get(&format!("{}/api/tags", super::ollama_server::OLLAMA_BASE)).send().await.ok()?;
+        let v = resp.json::<serde_json::Value>().await.ok()?;
+        v["models"].as_array()?.first()?.get("name")?.as_str().map(String::from)
+    }
+    .await
+    .unwrap_or_else(|| "llama3.2:latest".to_string());
+
+    let payload = serde_json::json!({
+        "model": model,
+        "prompt": query,
+        "system": system_prompt,
+        "stream": false
+    });
+
+    let resp = client
+        .post(&format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Ollama unavailable — start Ollama to use the manual assistant: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Ollama returned status {}", resp.status()));
     }
 
-    Ok(AgentResponse {
-        text: response_text,
-        actions,
-    })
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse Ollama response: {e}"))?;
+
+    let text = body["response"]
+        .as_str()
+        .unwrap_or("No response from model.")
+        .to_string();
+
+    Ok(AgentResponse { text, actions: vec![] })
 }
 
 #[tauri::command]

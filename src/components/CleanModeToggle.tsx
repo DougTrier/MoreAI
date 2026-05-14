@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './CleanModeToggle.css';

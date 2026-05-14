@@ -778,7 +778,8 @@ pub async fn probe_models(
         let endpoint_url = endpoint_url.clone();
         let api_key      = api_key.clone();
         handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire_owned().await.unwrap();
+            let _permit = sem.acquire_owned().await
+                .map_err(|e| format!("Semaphore closed: {e}"));
             probe_one(client, endpoint_url, api_key, id).await
         }));
     }
@@ -913,7 +914,7 @@ pub async fn test_model_connection(
                     });
                 }
                 
-                let fp_opt = extracted_fingerprint.lock().unwrap().clone();
+                let fp_opt = extracted_fingerprint.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(fp) = fp_opt {
                     let _ = sqlx::query!("UPDATE models SET cert_fingerprint = ? WHERE id = ?", fp, id)
                         .execute(&*state.pool).await;

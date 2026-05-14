@@ -1,4 +1,3 @@
-use sqlx::SqlitePool;
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::AppState;
 use super::{MemoryScope, DecayReport, log_audit};
@@ -7,9 +6,8 @@ fn current_timestamp_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-// 30 days in seconds
-const THIRTY_DAYS: u64 = 30 * 24 * 60 * 60;
-const NINETY_DAYS: u64 = 90 * 24 * 60 * 60;
+const _THIRTY_DAYS: u64 = 30 * 24 * 60 * 60;
+const _NINETY_DAYS: u64 = 90 * 24 * 60 * 60;
 
 #[tauri::command]
 pub async fn trigger_decay_job(state: tauri::State<'_, AppState>) -> Result<DecayReport, String> {

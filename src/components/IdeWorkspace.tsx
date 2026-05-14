@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * IdeWorkspace.tsx — IDE Mode Workspace
@@ -174,7 +174,21 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     catch { return new Set<string>(); }
   });
 
-  // ── Per-model instance counts for online API models (feature = 'ide') ──
+  // ── Local coding model instance count ──
+  const [localCodingInstanceCount, setLocalCodingInstanceCount] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem('ide_local_instance_count') ?? '1', 10);
+    return isNaN(v) ? 1 : Math.max(1, Math.min(8, v));
+  });
+
+  useEffect(() => {
+    localStorage.setItem('ide_local_instance_count', String(localCodingInstanceCount));
+  }, [localCodingInstanceCount]);
+
+  const adjustLocalInstanceCount = (delta: number) => {
+    setLocalCodingInstanceCount(prev => Math.max(1, Math.min(8, prev + delta)));
+  };
+
+  // ── Per-model instance counts for online API + local models (feature = 'ide') ──
   const [ideInstanceCounts, setIdeInstanceCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -1012,17 +1026,27 @@ Rules:
       // Reset response accumulators for this turn
       ideCurrentResponsesRef.current = new Map();
 
-      // Build model_instances for online API models (only those that are selected)
+      // Build model_instances — covers online API models and local coding model (when count > 1)
       const ideOnlineSelected = [...selectedIdeOnlineIds];
-      const modelInstances = ideOnlineSelected.length > 0
-        ? ideOnlineSelected.map(id => ({ id, count: ideInstanceCounts[id] ?? 1 }))
-        : null;
+      const allInstanceEntries: { id: string; count: number }[] = [
+        ...ideOnlineSelected.map(id => ({ id, count: ideInstanceCounts[id] ?? 1 })),
+        ...(selectedCodingModelId && localCodingInstanceCount > 1
+          ? [{ id: selectedCodingModelId, count: localCodingInstanceCount }]
+          : []),
+      ];
+      const modelInstances = allInstanceEntries.length > 0 ? allInstanceEntries : null;
+
+      // Unified instance count lookup covering all model types
+      const allInstanceCountsMap: Record<string, number> = {
+        ...ideInstanceCounts,
+        ...(selectedCodingModelId ? { [selectedCodingModelId]: localCodingInstanceCount } : {}),
+      };
 
       // Expand active model IDs to include per-instance effective IDs for placeholders
       const expandedIdeModelIds: { effectiveId: string; displayName: string }[] = activeIdeModelIds.flatMap(mid => {
-        const count = ideInstanceCounts[mid] ?? 1;
+        const count = allInstanceCountsMap[mid] ?? 1;
         const base = allModels.find(m => m.id === mid);
-        if (count > 1 && ideOnlineSelected.includes(mid)) {
+        if (count > 1) {
           return Array.from({ length: count }, (_, i) => ({
             effectiveId: `${mid}:${i + 1}`,
             displayName: `${base?.display_name ?? mid} #${i + 1}`,
@@ -1135,7 +1159,11 @@ Rules:
     } catch {
       existing = `# Agent Directives\n\nMessages queued while agents are building. Check between each commit and mark \`[x]\` when done.\n`;
     }
-    await invoke('write_file_content', { workspacePath, relativePath: 'DIRECTIVES.md', content: existing.trimEnd() + '\n' + line + '\n' });
+    try {
+      await invoke('write_file_content', { workspacePath, relativePath: 'DIRECTIVES.md', content: existing.trimEnd() + '\n' + line + '\n' });
+    } catch (e) {
+      console.error('write_file_content failed:', e);
+    }
     setDirectiveText('');
     setDirectivesSent(true);
     setTimeout(() => setDirectivesSent(false), 2500);
@@ -1190,7 +1218,11 @@ Rules:
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     });
     if (!filePath) return;
-    await invoke('save_text_file', { path: filePath, content: buildIdeChatMd() });
+    try {
+      await invoke('save_text_file', { path: filePath, content: buildIdeChatMd() });
+    } catch (e) {
+      console.error('save_text_file failed:', e);
+    }
     setIdeSaved(true);
     setTimeout(() => setIdeSaved(false), 2000);
   };
@@ -1233,6 +1265,23 @@ Rules:
           <option value="__add__">{t('idews.addModel', '+ Add model...')}</option>
           <option value="__ollama__">{t('idews.downloadOllama', '⬇ Download Ollama...')}</option>
         </select>
+
+        {/* Local model instance counter — visible when a local model is selected */}
+        {selectedCodingModelId && (
+          <span className="model-pill-instances ide-local-instance-counter" title={t('idews.instanceCountTitle', 'Run multiple parallel instances of this local model')}>
+            <button
+              className="model-pill-inst-btn"
+              onClick={() => adjustLocalInstanceCount(-1)}
+              disabled={localCodingInstanceCount <= 1}
+            >▼</button>
+            <span className="model-pill-inst-count">{localCodingInstanceCount}</span>
+            <button
+              className="model-pill-inst-btn"
+              onClick={() => adjustLocalInstanceCount(1)}
+              disabled={localCodingInstanceCount >= 8}
+            >▲</button>
+          </span>
+        )}
 
         {/* Online API popover */}
         <div className="ide-model-bar-popover-wrap">

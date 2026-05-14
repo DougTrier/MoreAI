@@ -1,4 +1,4 @@
-﻿/* Copyright © 2026 Doug Trier / Trier OS. MIT License. */
+﻿/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
 
 /*
  * IdeWorkspace.css — IDE Mode Styles
@@ -237,6 +237,13 @@
   color: #c7d2fe;
   min-width: 12px;
   text-align: center;
+}
+
+/* Local model instance counter in the IDE model bar */
+.ide-local-instance-counter {
+  margin-right: 0;
+  margin-left: 2px;
+  align-self: center;
 }
 
 .ide-model-bar-popover-empty {

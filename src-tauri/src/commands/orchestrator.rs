@@ -36,7 +36,7 @@ static LOCAL_CONCURRENCY_LIMIT: Mutex<usize> = Mutex::new(1);
 static CLOUD_CONCURRENCY_LIMIT: Mutex<usize> = Mutex::new(4);
 
 fn get_registry() -> std::sync::MutexGuard<'static, Option<HashMap<String, ServiceInfo>>> {
-    let mut reg = REGISTRY.lock().unwrap();
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     if reg.is_none() {
         let mut m = HashMap::new();
         m.insert("music".to_string(), ServiceInfo {
@@ -93,12 +93,12 @@ pub fn get_service_registry() -> Vec<ServiceInfo> {
 
 #[tauri::command]
 pub fn get_vram_budget() -> f32 {
-    *BUDGET_GB.lock().unwrap()
+    *BUDGET_GB.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[tauri::command]
 pub fn set_vram_budget(gb: f32) {
-    *BUDGET_GB.lock().unwrap() = gb;
+    *BUDGET_GB.lock().unwrap_or_else(|e| e.into_inner()) = gb;
 }
 
 #[tauri::command]
@@ -115,7 +115,7 @@ pub fn request_start_service(id: String) -> Result<bool, String> {
     
     let required_vram = reg.get(&id).map(|s| s.required_vram_gb).ok_or_else(|| "Service not found".to_string())?;
     let active_vram: f32 = reg.values().map(|s| s.vram_gb).sum();
-    let budget = *BUDGET_GB.lock().unwrap();
+    let budget = *BUDGET_GB.lock().map_err(|e| format!("Lock error: {e}"))?;
     
     if active_vram + required_vram > budget {
         return Err(format!("Insufficient VRAM. Need {} GB, but only {:.1} GB available.", required_vram, budget - active_vram));
@@ -141,7 +141,7 @@ pub fn notify_service_stopped(id: String) {
 #[tauri::command]
 pub fn submit_job(service_id: String, priority: String) -> String {
     let job_id = format!("job-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
-    let mut queue = JOB_QUEUE.lock().unwrap();
+    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     queue.push(Job {
         id: job_id.clone(),
         service_id,
@@ -162,12 +162,12 @@ pub fn submit_job(service_id: String, priority: String) -> String {
 
 #[tauri::command]
 pub fn get_job_queue() -> Vec<Job> {
-    JOB_QUEUE.lock().unwrap().clone()
+    JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[tauri::command]
 pub fn cancel_job(job_id: String) {
-    let mut queue = JOB_QUEUE.lock().unwrap();
+    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     queue.retain(|j| j.id != job_id);
 }
 
@@ -180,15 +180,15 @@ pub struct ConcurrencyLimits {
 #[tauri::command]
 pub fn get_concurrency_limits() -> ConcurrencyLimits {
     ConcurrencyLimits {
-        local: *LOCAL_CONCURRENCY_LIMIT.lock().unwrap(),
-        cloud: *CLOUD_CONCURRENCY_LIMIT.lock().unwrap(),
+        local: *LOCAL_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()),
+        cloud: *CLOUD_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()),
     }
 }
 
 #[tauri::command]
 pub fn set_concurrency_limits(local: usize, cloud: usize) {
-    *LOCAL_CONCURRENCY_LIMIT.lock().unwrap() = local;
-    *CLOUD_CONCURRENCY_LIMIT.lock().unwrap() = cloud;
+    *LOCAL_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) = local;
+    *CLOUD_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) = cloud;
 }
 
 #[derive(Serialize)]

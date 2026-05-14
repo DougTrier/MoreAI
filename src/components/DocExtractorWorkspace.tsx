@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * DocExtractorWorkspace.tsx — Document-to-Excel extraction pipeline
@@ -298,9 +298,13 @@ export default function DocExtractorWorkspace() {
   async function approveAll() {
     const greens = results.filter(r => r.confidence >= 0.95 && r.review_status === 'auto');
     for (const r of greens) {
-      await invoke('update_extraction_result', {
-        resultId: r.id, userValue: r.extracted_value ?? '', reviewStatus: 'approved',
-      });
+      try {
+        await invoke('update_extraction_result', {
+          resultId: r.id, userValue: r.extracted_value ?? '', reviewStatus: 'approved',
+        });
+      } catch (e) {
+        console.error('update_extraction_result failed:', e);
+      }
     }
     setResults(prev => prev.map(r =>
       r.confidence >= 0.95 && r.review_status === 'auto'
@@ -388,7 +392,7 @@ export default function DocExtractorWorkspace() {
             onClick={() => setStep(s.id)}
           >
             <span className="de-step__num">{STEPS.indexOf(s) + 1}</span>
-            {s.label}
+            {t(`docex.step.${s.id}`, s.label)}
           </div>
         ))}
       </div>
@@ -614,10 +618,10 @@ export default function DocExtractorWorkspace() {
             <div className="de-section" style={{ margin: 16 }}>
               <div className="de-section__label">{t('docex.readyToExtract', 'Ready to Extract')}</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>Folder: {folderPath}</span>
-                <span>Files: {files.length}</span>
-                <span>Template: {excelPath.split(/[\\/]/).pop()}</span>
-                <span>Fields: {schema.length}</span>
+                <span>{t('docex.labelFolder', 'Folder:')} {folderPath}</span>
+                <span>{t('docex.labelFiles', 'Files:')} {files.length}</span>
+                <span>{t('docex.labelTemplate', 'Template:')} {excelPath.split(/[\\/]/).pop()}</span>
+                <span>{t('docex.labelFields', 'Fields:')} {schema.length}</span>
                 <span>{t('docex.aiModelLabel', 'AI model')}: {modelApiKey ? modelId : t('docex.regexOnly', 'Regex only (no API key)')}</span>
               </div>
               {!running ? (
@@ -773,11 +777,15 @@ export default function DocExtractorWorkspace() {
                     {t('docex.saveOverride', 'Save Override')}
                   </button>
                   <button className="de-btn" onClick={async () => {
-                    await invoke('update_extraction_result', {
-                      resultId: selectedCell.id,
-                      userValue: selectedCell.extracted_value ?? '',
-                      reviewStatus: 'approved',
-                    });
+                    try {
+                      await invoke('update_extraction_result', {
+                        resultId: selectedCell.id,
+                        userValue: selectedCell.extracted_value ?? '',
+                        reviewStatus: 'approved',
+                      });
+                    } catch (e) {
+                      console.error('update_extraction_result failed:', e);
+                    }
                     setResults(prev => prev.map(r =>
                       r.id === selectedCell.id ? { ...r, review_status: 'approved' } : r
                     ));

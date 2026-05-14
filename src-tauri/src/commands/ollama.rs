@@ -42,7 +42,7 @@ pub async fn pull_ollama_model(
     let payload = serde_json::json!({ "name": model_name, "stream": true });
 
     let response = client
-        .post("http://localhost:11434/api/pull")
+        .post(format!("{}/api/pull", super::ollama_server::OLLAMA_BASE))
         .json(&payload)
         .send()
         .await
@@ -118,17 +118,58 @@ pub async fn pull_ollama_model(
     Err("Pull ended without confirmation from Ollama — model may not be available in the Ollama library.".to_string())
 }
 
+/// Returns `"running"`, `"installed_not_running"`, or `"not_installed"`.
 #[tauri::command]
-pub async fn check_ollama_status() -> Result<bool, String> {
+pub async fn check_ollama_status() -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    match client.get("http://localhost:11434/api/tags").send().await {
-        Ok(r) => Ok(r.status().is_success()),
-        Err(_) => Ok(false),
+    let alive = client
+        .get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE))
+        .send()
+        .await
+        .ok()
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+
+    if alive {
+        return Ok("running".to_string());
     }
+
+    if is_ollama_installed() {
+        Ok("installed_not_running".to_string())
+    } else {
+        Ok("not_installed".to_string())
+    }
+}
+
+fn is_ollama_installed() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let candidates = [
+            std::env::var("LOCALAPPDATA").unwrap_or_default() + r"\Programs\Ollama\ollama.exe",
+            r"C:\Program Files\Ollama\ollama.exe".to_string(),
+            r"C:\Program Files (x86)\Ollama\ollama.exe".to_string(),
+        ];
+        return candidates.iter().any(|p| std::path::Path::new(p).exists());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::path::Path::new("/Applications/Ollama.app").exists()
+            || std::path::Path::new("/usr/local/bin/ollama").exists();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return std::process::Command::new("which")
+            .arg("ollama")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    false
 }
 
 /// Try to launch Ollama if it is installed but not running.
@@ -208,7 +249,7 @@ pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String>
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    let response = match client.get("http://localhost:11434/api/tags").send().await {
+    let response = match client.get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE)).send().await {
         Ok(r) => r,
         Err(_) => return Ok(vec![]), // Ollama not running — degrade gracefully
     };
@@ -229,6 +270,76 @@ pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String>
     }).collect();
 
     Ok(models)
+}
+
+// ── /api/generate — lyrics chat streaming ────────────────────────────────────
+
+#[derive(Deserialize)]
+struct OllamaGenerateChunk {
+    response: Option<String>,
+    done: Option<bool>,
+}
+
+/// Stream an Ollama chat completion for the Music Studio lyrics sidebar.
+/// Emits `ollama:lyrics:chunk:{session_id}` with the accumulated text on each
+/// token, then `ollama:lyrics:done:{session_id}` with the final full text.
+/// Returns an empty list (never errors) when Ollama is not running.
+#[tauri::command]
+pub async fn chat_ollama_model(
+    app: tauri::AppHandle,
+    model_name: String,
+    prompt: String,
+    session_id: String,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let response = client
+        .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+        .json(&serde_json::json!({
+            "model": model_name,
+            "prompt": prompt,
+            "stream": true,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Ollama unreachable: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Ollama returned HTTP {}", response.status()));
+    }
+
+    let mut byte_stream = response.bytes_stream();
+    let mut buf = String::new();
+    let mut full = String::new();
+
+    while let Some(chunk) = byte_stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Stream error: {e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            if line.is_empty() { continue; }
+
+            if let Ok(parsed) = serde_json::from_str::<OllamaGenerateChunk>(&line) {
+                if let Some(token) = parsed.response.filter(|s| !s.is_empty()) {
+                    full.push_str(&token);
+                    let _ = app.emit(&format!("ollama:lyrics:chunk:{session_id}"), full.clone());
+                }
+                if parsed.done.unwrap_or(false) {
+                    let _ = app.emit(&format!("ollama:lyrics:done:{session_id}"), full.clone());
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // EOF without done:true — emit done anyway so the frontend always resolves
+    let _ = app.emit(&format!("ollama:lyrics:done:{session_id}"), full.clone());
+    Ok(())
 }
 
 // ── /api/ps — running model GPU status ───────────────────────────────────────
@@ -352,7 +463,7 @@ pub async fn get_ollama_ps() -> Result<Vec<OllamaRunningModel>, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = match client.get("http://localhost:11434/api/ps").send().await {
+    let resp = match client.get(format!("{}/api/ps", super::ollama_server::OLLAMA_BASE)).send().await {
         Ok(r) => r,
         Err(_) => return Ok(vec![]),
     };

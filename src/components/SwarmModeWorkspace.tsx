@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -220,7 +220,6 @@ export default function SwarmModeWorkspace() {
           const learned: any = await invoke('get_learned_params', { taskType: 'swarm_plan' });
           if (learned && learned.optimal_branch_count) {
             targetBranchCount = learned.optimal_branch_count;
-            console.log(`Using learned optimal_branch_count: ${targetBranchCount}`);
           }
         } catch (e) { console.warn('Failed to fetch learned params', e); }
       }
@@ -296,16 +295,24 @@ export default function SwarmModeWorkspace() {
         await invoke('record_branch_output', { runId: rid, branchRole: branch.role, output, latencyMs: lat });
       } catch (e: any) {
         setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, status: 'failed', output: String(e) } : b));
-        await invoke('mark_branch_failed', { runId: rid, branchRole: branch.role, error: String(e) });
+        await invoke('mark_branch_failed', { runId: rid, branchRole: branch.role, error: String(e) }).catch(() => {});
       }
     });
 
     await Promise.allSettled(branchPromises);
-    if (abortRef.current) { await invoke('abort_swarm_run', { runId: rid }); setPhase('idle'); return; }
+    if (abortRef.current) {
+      try {
+        await invoke('abort_swarm_run', { runId: rid });
+      } catch (e) {
+        console.error('abort_swarm_run failed:', e);
+      }
+      setPhase('idle'); return;
+    }
 
     // Conductor step
     setPhase('conducting');
-    const currentBranches = await invoke<SwarmRunDetail>('get_swarm_run', { runId: rid }).then(r => r.branches);
+    const runDetail = await invoke<SwarmRunDetail>('get_swarm_run', { runId: rid }).catch(() => null);
+    const currentBranches = runDetail?.branches ?? [];
     const conductorPrompt = plan.goal + '\n\n' +
       currentBranches.filter(b => b.status === 'complete' && b.output).map(b =>
         `## ${b.role.toUpperCase()} (${b.task})\n${b.output}`
@@ -334,7 +341,11 @@ export default function SwarmModeWorkspace() {
     } catch {}
     setQualityScore(score);
 
-    await invoke('complete_swarm_run', { runId: rid, mergedOutput, qualityScore: score, status: 'complete' });
+    try {
+      await invoke('complete_swarm_run', { runId: rid, mergedOutput, qualityScore: score, status: 'complete' });
+    } catch (e) {
+      console.error('complete_swarm_run failed:', e);
+    }
     await loadRuns();
     setPhase('done');
     setActiveTab('result');
@@ -342,7 +353,13 @@ export default function SwarmModeWorkspace() {
 
   const handleAbort = async () => {
     abortRef.current = true;
-    if (runId) await invoke('abort_swarm_run', { runId });
+    if (runId) {
+      try {
+        await invoke('abort_swarm_run', { runId });
+      } catch (e) {
+        console.error('abort_swarm_run failed:', e);
+      }
+    }
     setPhase('idle');
   };
 

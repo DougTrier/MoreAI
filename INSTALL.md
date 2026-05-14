@@ -6,8 +6,9 @@
 
 ### Windows
 
-**Option A — Installer (coming soon)**
-A signed `.msi` / `.exe` installer will be available in the GitHub Releases section when the first public release is packaged.
+**Option A — Installer (recommended)**
+Download the latest `.msi` or `.exe` installer from the [GitHub Releases](https://github.com/DougTrier/more-ai-trier-os/releases) page.
+Run the installer — no administrator rights required, installs to your user profile.
 
 **Option B — Build from source**
 ```powershell
@@ -93,7 +94,7 @@ More AI stores all user data in the OS app data directory — never in the proje
 | macOS | `~/Library/Application Support/com.trieross.more-ai/` |
 | Linux | `~/.config/com.trieross.more-ai/` |
 
-API keys are stored encrypted via the OS credential vault (Windows DPAPI, macOS Keychain, Linux Secret Service) with an AES-256-GCM SQLite fallback. No keys are ever written to plain text files.
+API keys are encrypted with AES-256-GCM and stored in SQLite. On macOS and Linux the OS credential vault (Keychain / Secret Service) is used as the primary store where available. On Windows, AES-256-GCM SQLite is the sole store. No keys are ever written to plain text files.
 
 ---
 

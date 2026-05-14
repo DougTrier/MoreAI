@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useMemo, useRef } from 'react';
 import logo from '../assets/logo.png';
@@ -26,6 +26,7 @@ type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 't
 interface ManualWorkspaceProps {
   onNavigate: (tab: TabId, section?: SettingsSection) => void;
   activeTabContext?: string;
+  isActive?: boolean;
 }
 
 interface ChapterDef {
@@ -37,7 +38,7 @@ interface ChapterDef {
 
 // CHAPTERS is built inside ManualWorkspace via useMemo so titles react to language changes
 
-export default function ManualWorkspace({ onNavigate, activeTabContext }: ManualWorkspaceProps) {
+export default function ManualWorkspace({ onNavigate, activeTabContext, isActive }: ManualWorkspaceProps) {
   const { t, lang } = useTranslation();
   const [manualBody, setManualBody] = useState<Record<string, string>>(manualEn);
 
@@ -195,7 +196,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext }: Manual
         <div className="manual-cover">
           <img src={logo} className="manual-cover-logo" alt="More AI by Trier OS" />
           <h1 className="manual-cover-title">More AI by Trier OS</h1>
-          <p className="manual-cover-subtitle">User Manual</p>
+          <p className="manual-cover-subtitle">{t('manual.coverSubtitle', 'User Manual')}</p>
           <div className="manual-cover-rule" />
           <p className="manual-cover-copy">© {new Date().getFullYear()} Doug Trier / Trier OS. MIT License.</p>
         </div>
@@ -214,9 +215,10 @@ export default function ManualWorkspace({ onNavigate, activeTabContext }: Manual
         })}
       </main>
 
-      <ManualAgentPanel 
-        onNavigate={onNavigate as any} 
-        activeTabContext={activeTabContext} 
+      <ManualAgentPanel
+        onNavigate={onNavigate as any}
+        activeTabContext={activeTabContext}
+        isActive={isActive}
       />
     </div>
   );

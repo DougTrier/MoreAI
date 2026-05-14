@@ -295,7 +295,8 @@ pub async fn list_chatter_history(
 #[tauri::command]
 pub async fn get_role_catalog(app: tauri::AppHandle) -> Result<RoleCatalog, String> {
     use tauri::Manager;
-    let roles_path = app.path().app_data_dir().unwrap().join("provider_configs/_roles.json");
+    let roles_path = app.path().app_data_dir()
+        .map_err(|e| format!("Cannot resolve app data dir: {e}"))?.join("provider_configs/_roles.json");
     if roles_path.exists() {
         if let Ok(content) = fs::read_to_string(&roles_path) {
             if let Ok(catalog) = serde_json::from_str::<RoleCatalog>(&content) {

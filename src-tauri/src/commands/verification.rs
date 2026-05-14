@@ -172,12 +172,14 @@ pub async fn guard_task_completion_inner(
     let parsed_tasks = crate::commands::tasks::parse_workspace_task_list_inner().await?;
     let task = parsed_tasks.iter().find(|t| t.task_id == task_id);
     
-    if task.is_none() {
-        let reason = "Task ID not found in TASK_LIST.md".to_string();
-        record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
-        return Ok(GuardResult { allowed: false, reason, attempt_id });
-    }
-    let task = task.unwrap();
+    let task = match task {
+        Some(t) => t,
+        None => {
+            let reason = "Task ID not found in TASK_LIST.md".to_string();
+            record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
+            return Ok(GuardResult { allowed: false, reason, attempt_id });
+        }
+    };
     
     if task.is_complete {
         let reason = "Task is already marked complete. Skipping redundant completion.".to_string();
@@ -492,22 +494,14 @@ pub async fn mark_task_complete(
     initiating_model_id: Option<String>,
     compliance_block: String,
 ) -> Result<String, String> {
-    // 1. ANTIGRAVITY GATE
-    // M-011: Use TrierError (Critical) for all ANTIGRAVITY gate errors — consistent with execute_prompt/retry_prompt.
+    // 1. GOVERNANCE GATE
+    // M-011: Use TrierError (Critical) for all governance gate errors — consistent with execute_prompt/retry_prompt.
     let s_id = session_id.clone().ok_or_else(|| {
-        crate::error::TrierError::new("ANTIGRAVITY_MISSING_SESSION", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", "session_id is required for ANTIGRAVITY compliance").to_string_err()
+        crate::error::TrierError::new("ANTIGRAVITY_MISSING_SESSION", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", "session_id is required for governance compliance").to_string_err()
     })?;
 
     // C-004: Use canonical workspace resolver — not app_data_dir() which points to the wrong location.
     let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let content = crate::antigravity_gate::read_antigravity_file(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", &format!("Failed to read ANTIGRAVITY.md: {}", e)).with_resource("ANTIGRAVITY.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
-    let current_hash = crate::antigravity_gate::compute_antigravity_hash(&content);
-
-    let challenge = {
-        let challenges = antigravity_state.challenges.lock().await;
-        challenges.get(&s_id).cloned().ok_or_else(|| crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", "No active challenge found for session").to_string_err())?
-    };
 
     #[derive(Clone, serde::Serialize)]
     struct TracePayload { timestamp: String, message: String }
@@ -518,18 +512,37 @@ pub async fn mark_task_complete(
         });
     };
 
-    if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &compliance_block, &current_hash, 60) {
-        let err_msg = format!("ANTIGRAVITY compliance validation failed: {}", e);
-        emit_trace(&format!("antigravity:validation_failed:{}", e));
-        return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", &err_msg).to_string_err());
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+
+    // Hoisted so proof-metadata capture below can reference them regardless of bypass state
+    let mut current_hash = String::new();
+    let mut challenge_nonce = String::new();
+
+    if let Some(ref content) = governance_content_opt {
+        current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
+
+        let challenge = {
+            let challenges = antigravity_state.challenges.lock().await;
+            challenges.get(&s_id).cloned().ok_or_else(|| crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", "No active challenge found for session").to_string_err())?
+        };
+        challenge_nonce = challenge.nonce.clone();
+
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &compliance_block, &current_hash, 60) {
+            let err_msg = format!("Governance compliance validation failed: {}", e);
+            emit_trace(&format!("antigravity:validation_failed:{}", e));
+            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
+        }
+
+        // Consume on success
+        {
+            let mut challenges = antigravity_state.challenges.lock().await;
+            challenges.remove(&s_id);
+        }
+        emit_trace("antigravity:validation_passed");
+    } else {
+        emit_trace("antigravity:bypassed (empty governance file — user opted out)");
     }
-    
-    // Consume on success
-    {
-        let mut challenges = antigravity_state.challenges.lock().await;
-        challenges.remove(&s_id);
-    }
-    emit_trace("antigravity:validation_passed");
 
     // Phase X-G: Capture proof metadata
     use sha2::{Digest, Sha256};
@@ -557,7 +570,7 @@ pub async fn mark_task_complete(
     )
     .bind(&proof_hash)
     .bind(&current_hash)
-    .bind(&challenge.nonce)
+    .bind(&challenge_nonce)
     .bind(&now)
     .bind(&task_id)
     .execute(&*state.pool)

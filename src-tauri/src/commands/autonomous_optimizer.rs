@@ -261,7 +261,7 @@ pub async fn accept_optimization_proposal(
             "UPDATE auto_optimization_config SET current_value = ?, auto_tune = 1, last_tuned_at = ? WHERE param_name = ?",
             proposed, now, ptype
         )
-        .execute(pool).await.ok();
+        .execute(pool).await.map_err(|e| format!("Failed to apply optimization config: {e}"))?;
     }
 
     Ok(())

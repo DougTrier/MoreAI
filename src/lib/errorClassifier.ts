@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 export type ErrorCategory =
   | 'timeout' | 'auth' | 'rate_limit' | 'network'

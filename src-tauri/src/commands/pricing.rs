@@ -41,10 +41,10 @@ fn cost_tier_from_price(price: f64) -> &'static str {
 /// Strip HTML tags, decode common HTML entities, collapse whitespace.
 fn html_to_text(html: &str) -> String {
     // Remove script/style blocks first
-    let re_script = Regex::new(r"(?is)<(script|style)[^>]*>.*?</\s*(script|style)\s*>").unwrap();
+    let re_script = Regex::new(r"(?is)<(script|style)[^>]*>.*?</\s*(script|style)\s*>").expect("invalid regex literal");
     let stripped = re_script.replace_all(html, " ");
     // Remove remaining tags
-    let re_tags = Regex::new(r"<[^>]+>").unwrap();
+    let re_tags = Regex::new(r"<[^>]+>").expect("invalid regex literal");
     let text = re_tags.replace_all(&stripped, " ");
     // Decode common entities
     let text = text
@@ -55,7 +55,7 @@ fn html_to_text(html: &str) -> String {
         .replace("&#36;", "$")
         .replace("&dollar;", "$");
     // Collapse whitespace
-    let re_ws = Regex::new(r"\s+").unwrap();
+    let re_ws = Regex::new(r"\s+").expect("invalid regex literal");
     re_ws.replace_all(&text, " ").trim().to_string()
 }
 
@@ -63,7 +63,7 @@ fn html_to_text(html: &str) -> String {
 /// Looks for patterns like "$1.25" near "1M" / "million" / "1,000,000" / "input".
 fn extract_min_input_price(text: &str) -> Option<f64> {
     // Match "$X", "$X.X", "$X.XX", "$X.XXX" — captures the numeric part
-    let re = Regex::new(r"\$(\d+(?:\.\d{1,4})?)\s*(?:/\s*(?:1M|million|1,000,000)|[^a-zA-Z]{0,30}(?:per\s+)?(?:1M|million|1,000,000|million)\s*(?:input\s+)?tokens?)").unwrap();
+    let re = Regex::new(r"\$(\d+(?:\.\d{1,4})?)\s*(?:/\s*(?:1M|million|1,000,000)|[^a-zA-Z]{0,30}(?:per\s+)?(?:1M|million|1,000,000|million)\s*(?:input\s+)?tokens?)").expect("invalid regex literal");
 
     let mut prices: Vec<f64> = re
         .captures_iter(text)
@@ -73,7 +73,7 @@ fn extract_min_input_price(text: &str) -> Option<f64> {
 
     if prices.is_empty() {
         // Fallback: any "$X" that looks like a token price (< $100)
-        let re2 = Regex::new(r"\$(\d+(?:\.\d{1,4})?)").unwrap();
+        let re2 = Regex::new(r"\$(\d+(?:\.\d{1,4})?)").expect("invalid regex literal");
         prices = re2
             .captures_iter(text)
             .filter_map(|c| c.get(1)?.as_str().parse::<f64>().ok())
@@ -81,7 +81,7 @@ fn extract_min_input_price(text: &str) -> Option<f64> {
             .collect();
     }
 
-    prices.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    prices.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // Return the lowest positive price found (usually input < output)
     prices.into_iter().find(|&p| p > 0.0)
 }

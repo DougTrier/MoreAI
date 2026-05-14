@@ -1,9 +1,10 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { ModelRecord, ModelInput, ProviderType, SourceClass, ScannedModel, ProbeResult } from '../types/models';
 import { PROVIDER_LABELS, SOURCE_CLASS_LABELS } from '../types/models';
+import { OLLAMA_BASE_URL } from '../lib/constants';
 import { useTranslation } from '../i18n';
 import './AddEditModelModal.css';
 
@@ -39,7 +40,7 @@ const PROVIDER_ENDPOINTS: Partial<Record<string, string>> = {
   perplexity:   'https://api.perplexity.ai',
   xai:          'https://api.x.ai/v1',
   google:       'https://generativelanguage.googleapis.com/v1beta/openai',
-  ollama:       'http://localhost:11434',
+  ollama:       OLLAMA_BASE_URL,
   lm_studio:    'http://localhost:1234/v1',
   vllm:         'http://localhost:8000/v1',
   llama_cpp:    'http://localhost:8080/v1',
@@ -290,7 +291,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
               </select>
             </div>
             <div className="form-field">
-              <label htmlFor="field-source-class">Source</label>
+              <label htmlFor="field-source-class">{t('addModel.source', 'Source')}</label>
               <select
                 id="field-source-class"
                 value={form.source_class}
@@ -327,14 +328,14 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                 onClick={handleScan}
                 disabled={scanning || !canScan}
               >
-                {scanning ? '⏳ Scanning…'
-                  : scanned !== null && !scanError ? '✓ Scan complete — rescan?'
-                  : isLocal ? '🔍 Scan Local Server'
-                  : '🔍 Scan Available Models'}
+                {scanning ? `⏳ ${t('addModel.scanning', 'Scanning…')}`
+                  : scanned !== null && !scanError ? `✓ ${t('addModel.scanComplete', 'Scan complete — rescan?')}`
+                  : isLocal ? `🔍 ${t('addModel.scanLocal', 'Scan Local Server')}`
+                  : `🔍 ${t('addModel.scanCloud', 'Scan Available Models')}`}
               </button>
               {!canScan && !scanning && (
                 <span className="scan-hint">
-                  {isLocal ? 'Endpoint URL required (check Advanced)' : 'Enter API key above to scan'}
+                  {isLocal ? t('addModel.scanHintLocal', 'Endpoint URL required (check Advanced)') : t('addModel.scanHintApi', 'Enter API key above to scan')}
                 </span>
               )}
               {scanError && <p className="form-error" style={{ marginTop: '6px' }}>{scanError}</p>}
@@ -342,13 +343,13 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
               {scanned !== null && !scanError && (
                 <div className="scan-results">
                   {scanned.length === 0 ? (
-                    <p className="scan-empty">No models returned by this endpoint.</p>
+                    <p className="scan-empty">{t('addModel.noModelsReturned', 'No models returned by this endpoint.')}</p>
                   ) : (
                     <>
                       <div className="scan-results-header">
                         <span>
-                          {scanned.length} model{scanned.length !== 1 ? 's' : ''} found
-                          {' · '}{selectedModels.size} selected
+                          {scanned.length} {t('addModel.modelsFound', scanned.length !== 1 ? 'models found' : 'model found')}
+                          {' · '}{selectedModels.size} {t('addModel.selected', 'selected')}
                         </span>
                         <div className="scan-header-actions">
                           {!isLocal && (
@@ -359,7 +360,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                               disabled={probing}
                               title="Send a real test request to each model to confirm it works with your key"
                             >
-                              {probing ? '⏳ Probing…' : probeResults.size > 0 ? '✓ Re-probe' : '🔬 Probe Reachability'}
+                              {probing ? `⏳ ${t('addModel.probing', 'Probing…')}` : probeResults.size > 0 ? `✓ ${t('addModel.reprobe', 'Re-probe')}` : `🔬 ${t('addModel.probeReachability', 'Probe Reachability')}`}
                             </button>
                           )}
                           <button
@@ -371,7 +372,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                                 : new Set(scanned.map(m => m.id))
                             )}
                           >
-                            {selectedModels.size === scanned.length ? 'Deselect all' : 'Select all'}
+                            {selectedModels.size === scanned.length ? t('addModel.deselectAll', 'Deselect all') : t('addModel.selectAll', 'Select all')}
                           </button>
                         </div>
                       </div>
@@ -451,7 +452,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
               onClick={() => setShowAdvanced(v => !v)}
             >
               <span className="advanced-toggle-arrow">{showAdvanced ? '▼' : '▶'}</span>
-              Advanced Settings
+              {t('addModel.advancedSettings', 'Advanced Settings')}
             </button>
 
             {showAdvanced && (
@@ -507,12 +508,12 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                   <label className="toggle-label">
                     <input type="checkbox" checked={form.enabled}
                       onChange={e => set('enabled', e.target.checked)} />
-                    <span>Enabled</span>
+                    <span>{t('addModel.enabled', 'Enabled')}</span>
                   </label>
                   <label className="toggle-label">
                     <input type="checkbox" checked={form.supports_streaming}
                       onChange={e => set('supports_streaming', e.target.checked)} />
-                    <span>Supports Streaming</span>
+                    <span>{t('addModel.supportsStreaming', 'Supports Streaming')}</span>
                   </label>
                 </div>
               </div>

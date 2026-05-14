@@ -38,22 +38,22 @@ impl AntigravityState {
     }
 }
 
-/// Resolves the workspace directory containing ANTIGRAVITY.md.
+/// Resolves the workspace directory containing MoreAI Governance.md.
 /// Resolution order: ~/.more_ai/ → parent of cwd → cwd → fallback home.
-/// All commands that touch ANTIGRAVITY.md or TASK_LIST.md must use this.
+/// All commands that touch MoreAI Governance.md or TASK_LIST.md must use this.
 pub fn resolve_workspace_path() -> std::path::PathBuf {
     if let Some(home) = dirs::home_dir() {
         let p = home.join(".more_ai");
-        if p.join("ANTIGRAVITY.md").exists() {
+        if p.join("MoreAI Governance.md").exists() {
             return p;
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
         let parent = cwd.join("..");
-        if parent.join("ANTIGRAVITY.md").exists() {
+        if parent.join("MoreAI Governance.md").exists() {
             return parent;
         }
-        if cwd.join("ANTIGRAVITY.md").exists() {
+        if cwd.join("MoreAI Governance.md").exists() {
             return cwd;
         }
     }
@@ -67,13 +67,47 @@ pub fn resolve_task_list_path() -> std::path::PathBuf {
     resolve_workspace_path().join("TASK_LIST.md")
 }
 
-/// Read the ANTIGRAVITY.md file from the workspace path.
+/// Read the MoreAI Governance.md file from the workspace path.
 pub fn read_antigravity_file(workspace_path: &Path) -> Result<String, String> {
-    let path = workspace_path.join("ANTIGRAVITY.md");
-    fs::read_to_string(&path).map_err(|e| format!("Failed to read ANTIGRAVITY.md: {}", e))
+    let path = workspace_path.join("MoreAI Governance.md");
+    fs::read_to_string(&path).map_err(|e| format!("Failed to read MoreAI Governance.md: {}", e))
 }
 
-/// Compute the SHA-256 hash of the ANTIGRAVITY.md content.
+/// Read MoreAI Governance.md with auto-restore and bypass support.
+///
+/// Returns:
+///   Ok(Some(content)) — file has content, compliance enforcement applies
+///   Ok(None)          — file is empty, governance bypassed by user choice
+///   Err(...)          — unrecoverable read error (should not happen after restore)
+///
+/// If the file is missing it is auto-restored from the binary-embedded default
+/// before returning, so callers never need to handle a missing-file error.
+pub fn read_antigravity_file_or_restore(workspace_path: &Path) -> Result<Option<String>, String> {
+    let path = workspace_path.join("MoreAI Governance.md");
+
+    if !path.exists() {
+        // Auto-restore from binary const — never blocks the user permanently
+        let default = crate::commands::governance_pack::DEFAULT_GOVERNANCE_CONTENT;
+        if let Err(e) = std::fs::create_dir_all(workspace_path) {
+            eprintln!("governance restore: could not create dir: {e}");
+        }
+        if let Err(e) = std::fs::write(&path, default) {
+            eprintln!("governance restore: could not write file: {e}");
+        }
+        return Ok(Some(default.to_string()));
+    }
+
+    let content = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read MoreAI Governance.md: {}", e))?;
+
+    if content.trim().is_empty() {
+        return Ok(None); // User intentionally blanked file — bypass mode
+    }
+
+    Ok(Some(content))
+}
+
+/// Compute the SHA-256 hash of the MoreAI Governance.md content.
 pub fn compute_antigravity_hash(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
@@ -145,7 +179,7 @@ pub fn validate_compliance_response(
     }
 
     if challenge.expected_hash != current_file_hash {
-        return Err("Changed ANTIGRAVITY.md invalidates old challenge".to_string());
+        return Err("Changed MoreAI Governance.md invalidates old challenge".to_string());
     }
 
     if compliance.antigravity_hash != current_file_hash {
@@ -415,7 +449,7 @@ ANTIGRAVITY_COMPLIANCE:
 "#, challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp);
 
         let result = validate_compliance_response(&challenge, &response_text, &new_hash, 60);
-        assert_eq!(result.err(), Some("Changed ANTIGRAVITY.md invalidates old challenge".to_string()));
+        assert_eq!(result.err(), Some("Changed MoreAI Governance.md invalidates old challenge".to_string()));
     }
 
     // H-004: Validates that dry-run does not consume the nonce.

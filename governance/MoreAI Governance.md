@@ -1,4 +1,4 @@
-# More AI by Trier OS — Antigravity Agent Guide
+# More AI by Trier OS — Governance Guide
 
 This file is the primary reference for AI-assisted development on More AI by Trier OS.
 Read this before writing any code. It overrides general defaults.
@@ -167,9 +167,10 @@ let db_path = PathBuf::from("C:/Users/Doug/more_ai.db");
 - The migration runner executes all pending migrations on app startup
 
 **API keys (SEC-18):**
-- Production: store keys in the OS credential vault — Windows Credential Manager (DPAPI),
-  macOS Keychain, or Linux Secret Service. Use the `keyring` crate for cross-platform access.
-- Fallback: AES-256-GCM encrypted ciphertext in SQLite, only when no vault is available.
+- Windows: AES-256-GCM encrypted ciphertext in SQLite. The OS credential vault is bypassed
+  on Windows (`#[cfg(windows)] return false` in `try_store_in_vault`).
+- macOS / Linux: OS credential vault primary (Keychain / Secret Service via the `keyring`
+  crate); AES-256-GCM SQLite fallback when no vault is available.
 - The `api_key_ref` field in the `models` table is a lookup reference only — never the key.
 - The key store backend is selected at runtime. No other code should care which backend is active.
 - Decrypted key lives in memory only for the duration of the outbound HTTP request, then dropped.
@@ -334,7 +335,7 @@ pub struct SessionResponse {
 
 Before starting **every task, test, phase, or sub-task**, the AI agent **must**:
 
-1. Re-read `ANTIGRAVITY.md` in full
+1. Re-read `MoreAI Governance.md` in full
 2. Output the acknowledgement block below
 
 **This is required even if the file was read earlier in the same session.**
@@ -363,13 +364,13 @@ No skipping. No batching check-offs at the end of a phase. One task completes �
 
 Before starting any task, output this acknowledgement block in full:
 
-### ANTIGRAVITY.md Acknowledgement
-- `ANTIGRAVITY.md` re-read this step: YES
+### MoreAI Governance.md Acknowledgement
+- `MoreAI Governance.md` re-read this step: YES
 - Architecture model understood (Tauri v2 + Rust + React + SQLite)
 - Streaming model confirmed (Tauri events only — no polling)
 - All AI-1 through AI-22 invariants acknowledged
 - No provider logic will be placed in React
-- API keys will not touch the React layer (SEC-18: OS keychain preferred)
+- API keys will not touch the React layer (SEC-18: Windows — AES-256-GCM SQLite; macOS/Linux — OS vault with SQLite fallback)
 - Model Registry is the sole source of truth
 - Local-first confirmed — this feature works with zero internet connection (AI-13)
 - AI-22 confirmed — no terminal instructions will be given to end users
@@ -381,8 +382,8 @@ If this acknowledgement is not present, the task is invalid and must not proceed
 
 Before completing any task, output this compliance check:
 
-### ANTIGRAVITY.md Compliance Check
-- `ANTIGRAVITY.md` was re-read at task start: PASS / FAIL
+### MoreAI Governance.md Compliance Check
+- `MoreAI Governance.md` was re-read at task start: PASS / FAIL
 - No provider logic in React components (AI-1): PASS / FAIL
 - No HTTP polling introduced (AI-2): PASS / FAIL
 - No hardcoded model endpoints (AI-3): PASS / FAIL
@@ -488,5 +489,5 @@ Do not build these without explicit approval. Do not add code for these.
 
 ## Current Version
 
-1.0.2 — Production release. 31 workspaces, 58-chapter manual, 11 languages.
+1.0.3 — Production release. 28 workspaces, 58-chapter manual, 11 languages.
 See CHANGELOG.md for full version history.

@@ -362,7 +362,7 @@ pub async fn check_domain_dns(state: State<'_, crate::AppState>, domain_id: Stri
     
     // Call Python server
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7873/check_dns")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/check_dns"))
         .json(&serde_json::json!({ "domain": domain }))
         .send()
         .await
@@ -403,7 +403,7 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
     }
     
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7873/parse_rua_batch")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/parse_rua_batch"))
         .json(&serde_json::json!({ "folder_path": temp_dir.to_string_lossy().to_string() }))
         .send()
         .await
@@ -427,7 +427,7 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
             let policy_aspf = report.get("policy").and_then(|p| p.get("aspf")).and_then(|v| v.as_str());
 
             // INSERT INTO dmarc_reports
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 "INSERT OR IGNORE INTO dmarc_reports (id, domain_id, report_org, report_id, begin_date, end_date, policy_p, policy_sp, policy_pct, policy_adkim, policy_aspf)
                  VALUES (?, ?, ?, ?, datetime(?, 'unixepoch'), datetime(?, 'unixepoch'), ?, ?, ?, ?, ?)"
             )
@@ -443,7 +443,7 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
             .bind(policy_adkim)
             .bind(policy_aspf)
             .execute(&*state.pool)
-            .await;
+            .await { eprintln!("[email_rep] Failed to insert dmarc_report {report_id_db}: {e}"); }
             
             // Re-fetch the actual report UUID in case it was an IGNORE
             let actual_report_id_row = sqlx::query("SELECT id FROM dmarc_reports WHERE domain_id = ? AND report_id = ? AND report_org = ?")
@@ -470,7 +470,7 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
                         let dkim_domain = record.get("dkim_domain").and_then(|v| v.as_str());
                         let spf_domain = record.get("spf_domain").and_then(|v| v.as_str());
                         
-                        let _ = sqlx::query(
+                        if let Err(e) = sqlx::query(
                             "INSERT OR IGNORE INTO dmarc_records (id, report_id, domain_id, source_ip, count, disposition, dkim_result, spf_result, dmarc_pass, header_from, envelope_from, dkim_domain, spf_domain)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                         )
@@ -488,16 +488,16 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
                         .bind(dkim_domain)
                         .bind(spf_domain)
                         .execute(&*state.pool)
-                        .await;
+                        .await { eprintln!("[email_rep] Failed to insert dmarc_record {record_id}: {e}"); }
 
                         if let Some(ip) = source_ip {
                             let pass_count = if dmarc_pass { count } else { 0 };
                             let fail_count = if !dmarc_pass { count } else { 0 };
                             
-                            let _ = sqlx::query(
+                            if let Err(e) = sqlx::query(
                                 "INSERT INTO dmarc_sources (id, domain_id, source_ip, total_count, pass_count, fail_count)
                                  VALUES (?, ?, ?, ?, ?, ?)
-                                 ON CONFLICT(domain_id, source_ip) DO UPDATE SET 
+                                 ON CONFLICT(domain_id, source_ip) DO UPDATE SET
                                     total_count = total_count + excluded.total_count,
                                     pass_count = pass_count + excluded.pass_count,
                                     fail_count = fail_count + excluded.fail_count,
@@ -510,7 +510,7 @@ pub async fn upload_rua_files(state: State<'_, crate::AppState>, domain_id: Stri
                             .bind(pass_count)
                             .bind(fail_count)
                             .execute(&*state.pool)
-                            .await;
+                            .await { eprintln!("[email_rep] Failed to upsert dmarc_source for {ip}: {e}"); }
                         }
                     }
                 }
@@ -529,7 +529,7 @@ pub async fn fetch_rua_from_imap(
     imap_config: serde_json::Value
 ) -> Result<(), String> {
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7873/fetch_imap")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/fetch_imap"))
         .json(&imap_config)
         .send()
         .await
@@ -575,7 +575,7 @@ pub async fn generate_dns_recommendation(
     let domain: String = row.try_get("domain").unwrap_or_default();
     
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7873/generate_dns_record")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/generate_dns_record"))
         .json(&serde_json::json!({ 
             "domain": domain,
             "target_policy_level": target_policy,
@@ -631,19 +631,19 @@ pub async fn get_domain_alerts(
 ) -> Result<Vec<serde_json::Value>, String> {
     // Run the alert engine first to generate any new alerts
     let pool = &*state.pool;
-    let _ = sqlx::query("INSERT OR IGNORE INTO dmarc_alerts (id, domain_id, alert_type, severity, message) SELECT ?, ?, 'Unknown Source', 'warning', 'New unauthorized source detected: ' || source_ip FROM dmarc_sources WHERE domain_id = ? AND is_authorized = FALSE")
+    if let Err(e) = sqlx::query("INSERT OR IGNORE INTO dmarc_alerts (id, domain_id, alert_type, severity, message) SELECT ?, ?, 'Unknown Source', 'warning', 'New unauthorized source detected: ' || source_ip FROM dmarc_sources WHERE domain_id = ? AND is_authorized = FALSE")
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&domain_id)
         .bind(&domain_id)
         .execute(pool)
-        .await;
-        
-    let _ = sqlx::query("INSERT OR IGNORE INTO dmarc_alerts (id, domain_id, alert_type, severity, message) SELECT ?, ?, 'SPF Limit Risk', 'warning', 'SPF lookup depth is approaching the 10 lookup limit.' FROM dmarc_dns_snapshots WHERE domain_id = ? AND spf_record LIKE '%include:%include:%include:%include:%include:%include:%include:%'")
+        .await { eprintln!("[email_rep] Failed to insert unknown-source alert for {domain_id}: {e}"); }
+
+    if let Err(e) = sqlx::query("INSERT OR IGNORE INTO dmarc_alerts (id, domain_id, alert_type, severity, message) SELECT ?, ?, 'SPF Limit Risk', 'warning', 'SPF lookup depth is approaching the 10 lookup limit.' FROM dmarc_dns_snapshots WHERE domain_id = ? AND spf_record LIKE '%include:%include:%include:%include:%include:%include:%include:%'")
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&domain_id)
         .bind(&domain_id)
         .execute(pool)
-        .await;
+        .await { eprintln!("[email_rep] Failed to insert SPF-limit alert for {domain_id}: {e}"); }
 
     let rows = sqlx::query(
         "SELECT * FROM dmarc_alerts WHERE domain_id = ? AND dismissed_at IS NULL ORDER BY created_at DESC"
@@ -737,7 +737,7 @@ pub async fn generate_domain_summary(
     }
 
     let client = reqwest::Client::new();
-    let res = client.post("http://127.0.0.1:7873/summarize")
+    let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/summarize"))
         .json(&serde_json::json!({ 
             "records_json": records_json,
             "ai_model_config": model_config

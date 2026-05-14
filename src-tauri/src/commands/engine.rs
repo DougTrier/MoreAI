@@ -354,42 +354,46 @@ pub async fn execute_prompt(
         }
     }
 
-    // ANTIGRAVITY GATE (Phase X-D)
-    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let content = crate::antigravity_gate::read_antigravity_file(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", &format!("Failed to read ANTIGRAVITY.md: {}", e)).with_resource("ANTIGRAVITY.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
-    let current_hash = crate::antigravity_gate::compute_antigravity_hash(&content);
-    
-    let challenge = {
-        let challenges = antigravity_state.challenges.lock().await;
-        challenges.get(&input.session_id).cloned().ok_or("ANTIGRAVITY compliance validation failed: No active challenge found for session")?
-    };
-    
+    // GOVERNANCE GATE (Phase X-D)
     #[derive(Clone, serde::Serialize)]
     struct TracePayload {
         timestamp: String,
         message: String,
     }
-    
     let emit_trace = |app: &AppHandle, msg: &str| {
         let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
             timestamp: Utc::now().to_rfc3339(),
             message: msg.to_string(),
         });
     };
-    
-    if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
-        let err_msg = format!("ANTIGRAVITY compliance validation failed: {}", e);
-        emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
-        return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", &err_msg).to_string_err());
+
+    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+
+    if let Some(ref content) = governance_content_opt {
+        let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
+
+        let challenge = {
+            let challenges = antigravity_state.challenges.lock().await;
+            challenges.get(&input.session_id).cloned().ok_or("Governance compliance validation failed: No active challenge found for session")?
+        };
+
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
+            let err_msg = format!("Governance compliance validation failed: {}", e);
+            emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
+            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
+        }
+
+        // Consume on success
+        {
+            let mut challenges = antigravity_state.challenges.lock().await;
+            challenges.remove(&input.session_id);
+        }
+        emit_trace(&app, "antigravity:validation_passed");
+    } else {
+        emit_trace(&app, "antigravity:bypassed (empty governance file — user opted out)");
     }
-    
-    // Consume on success
-    {
-        let mut challenges = antigravity_state.challenges.lock().await;
-        challenges.remove(&input.session_id);
-    }
-    emit_trace(&app, "antigravity:validation_passed");
 
     // Phase 0: Governance Folder Injection (Phase 3A)
     let governance_dir = dirs::home_dir()
@@ -1341,42 +1345,47 @@ pub async fn retry_prompt(
         }
     }
 
-    // ANTIGRAVITY GATE
-    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let content = crate::antigravity_gate::read_antigravity_file(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Gate Blocked", &format!("Failed to read ANTIGRAVITY.md: {}", e)).with_resource("ANTIGRAVITY.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
-    let current_hash = crate::antigravity_gate::compute_antigravity_hash(&content);
-    
-    let challenge = {
-        let challenges = antigravity_state.challenges.lock().await;
-        challenges.get(&input.session_id).cloned().ok_or("ANTIGRAVITY compliance validation failed: No active challenge found for session")?
-    };
-    
+    // GOVERNANCE GATE
     #[derive(Clone, serde::Serialize)]
     struct TracePayload {
         timestamp: String,
         message: String,
     }
-    
     let emit_trace = |app: &AppHandle, msg: &str| {
         let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
             timestamp: Utc::now().to_rfc3339(),
             message: msg.to_string(),
         });
     };
-    
-    if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
-        let err_msg = format!("ANTIGRAVITY compliance validation failed: {}", e);
-        emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
-        return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "ANTIGRAVITY Proof Invalid", &err_msg).to_string_err());
+
+    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+
+    if let Some(ref content) = governance_content_opt {
+        let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
+
+        let challenge = {
+            let challenges = antigravity_state.challenges.lock().await;
+            challenges.get(&input.session_id).cloned().ok_or("Governance compliance validation failed: No active challenge found for session")?
+        };
+
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
+            let err_msg = format!("Governance compliance validation failed: {}", e);
+            emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
+            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
+        }
+
+        // Consume on success
+        {
+            let mut challenges = antigravity_state.challenges.lock().await;
+            challenges.remove(&input.session_id);
+        }
+        emit_trace(&app, "antigravity:validation_passed");
+    } else {
+        emit_trace(&app, "antigravity:bypassed (empty governance file — user opted out)");
     }
-    
-    // Consume on success
-    {
-        let mut challenges = antigravity_state.challenges.lock().await;
-        challenges.remove(&input.session_id);
-    }
-    emit_trace(&app, "antigravity:validation_passed");
+
     // 1. Delete the old response and error rows for this model in this session
     sqlx::query!(
         "DELETE FROM session_responses WHERE session_id = ? AND model_id = ?",

@@ -18,6 +18,7 @@ import { useTranslation } from '../i18n';
 import SwarmGatePanel from './SwarmGatePanel';
 import GovernancePack from './Governance/GovernancePanel';
 import './SettingsWorkspace.css';
+import { OLLAMA_BASE_URL } from '../lib/constants';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -96,7 +97,8 @@ interface CategoryState {
   hfRegistered: boolean | null;  // null = not attempted, true = success, false = failed
 }
 
-function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => void }) {
+function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab: string) => void; gpuVram?: { name: string; dedicated_mb: number; source: string }[] }) {
+  const { t } = useTranslation();
   // catalogue is loaded from DB — keyed by category name
   const [catalogue, setCatalogue] = useState<Record<string, CatalogueModel[]>>({});
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -147,7 +149,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
     }
   }, [loadCatalogue]);
 
-  const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
+  const [ollamaStatus, setOllamaStatus] = useState<'checking' | 'running' | 'installed_not_running' | 'not_installed'>('checking');
   const [installedModels, setInstalledModels] = useState<OllamaLocalModel[]>([]);
   const [states, setStates] = useState<Record<string, CategoryState>>({});
   const [ollamaInstalling, setOllamaInstalling] = useState(false);
@@ -173,7 +175,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
     const existing = await invoke<any[]>('list_models').catch(() => []);
     setRegisteredModelNames(new Set(
       existing
-        .filter(m => m.endpoint_url === 'http://localhost:11434')
+        .filter(m => m.endpoint_url === OLLAMA_BASE_URL)
         .map(m => m.model_name)
     ));
   }, []);
@@ -191,7 +193,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
         input: {
           display_name: m.name,
           provider_type: 'ollama',
-          endpoint_url: 'http://localhost:11434',
+          endpoint_url: OLLAMA_BASE_URL,
           source_class: 'local_llm',
           api_key: null,
           model_name: m.name,
@@ -226,7 +228,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       let added = 0;
       let skipped = 0;
       for (const m of ollamaModels) {
-        const key = `${m.name}|http://localhost:11434`;
+        const key = `${m.name}|${OLLAMA_BASE_URL}`;
         if (registeredKeys.has(key)) { skipped++; continue; }
         const displayName = m.name;
         try {
@@ -234,7 +236,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
             input: {
               display_name: displayName,
               provider_type: 'ollama',
-              endpoint_url: 'http://localhost:11434',
+              endpoint_url: OLLAMA_BASE_URL,
               source_class: 'local_llm',
               api_key: null,
               model_name: m.name,
@@ -264,9 +266,13 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
 
   useEffect(() => {
     loadCatalogue();
-    invoke<boolean>('check_ollama_status')
-      .then(ok => { setOllamaOnline(ok); if (ok) refreshInstalled(); })
-      .catch(() => setOllamaOnline(false));
+    invoke<string>('check_ollama_status')
+      .then(s => {
+        const status = s as 'running' | 'installed_not_running' | 'not_installed';
+        setOllamaStatus(status);
+        if (status === 'running') refreshInstalled();
+      })
+      .catch(() => setOllamaStatus('not_installed'));
     refreshRegistered();
     invoke<string>('get_ollama_models_path')
       .then(p => { setModelsPath(p); setPendingPath(p); })
@@ -278,7 +284,9 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       setOllamaInstallPct(e.payload.pct);
       if (e.payload.pct >= 100) {
         setOllamaInstalling(false);
-        invoke<boolean>('check_ollama_status').then(ok => setOllamaOnline(ok)).catch(() => {});
+        invoke<string>('check_ollama_status')
+          .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+          .catch(() => {});
       }
     });
     return () => { unlistenInstall.then(f => f()); };
@@ -389,6 +397,21 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
     const entry = models.find(m => m.id === modelId);
     if (!entry) return;
 
+    // VRAM check for music models — warn before a multi-GB download that won't run
+    if (category === 'Music Generation' && modelId && gpuVram.length > 0) {
+      const bestGpu = [...gpuVram].sort((a, b) => b.dedicated_mb - a.dedicated_mb)[0];
+      const userVramMb = bestGpu?.dedicated_mb ?? 0;
+      const requiredMb = MUSIC_VRAM_MB[modelId] ?? 0;
+      if (requiredMb > 0 && userVramMb > 0 && requiredMb > userVramMb) {
+        const requiredGb = Math.round(requiredMb / 1024);
+        const userGb = (userVramMb / 1024).toFixed(1);
+        const proceed = window.confirm(
+          `⚠ VRAM Warning\n\n${entry.label} requires ~${requiredGb} GB VRAM but your GPU (${bestGpu.name}) only has ~${userGb} GB.\n\nGeneration will likely fail with an out-of-memory error.\n\nDownload anyway?`
+        );
+        if (!proceed) return;
+      }
+    }
+
     if (entry.source === 'huggingface') {
       if (!entry.hf_repo) return;
       setStates(prev => ({
@@ -454,14 +477,14 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       try {
         const existing = await invoke<any[]>('list_models');
         const alreadyRegistered = existing.some(
-          m => m.model_name === ollamaName && m.endpoint_url === 'http://localhost:11434'
+          m => m.model_name === ollamaName && m.endpoint_url === OLLAMA_BASE_URL
         );
         if (!alreadyRegistered) {
           await invoke('create_model', {
             input: {
               display_name: entry.label,
               provider_type: 'ollama',
-              endpoint_url: 'http://localhost:11434',
+              endpoint_url: OLLAMA_BASE_URL,
               source_class: 'local_llm',
               api_key: null,
               model_name: ollamaName,
@@ -488,17 +511,16 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
   return (
     <>
       <div className="settings-header">
-        <h2>Download Models</h2>
+        <h2>{t('settings.downloadModels', 'Download Models')}</h2>
         <p className="settings-description">
-          Pull curated local models directly into your environment — no terminal required.
-          Downloaded models are automatically registered and appear in Chat and IDE dropdowns.
+          {t('settings.downloadModelsDesc', 'Pull curated local models directly into your environment — no terminal required. Downloaded models are automatically registered and appear in Chat and IDE dropdowns.')}
         </p>
       </div>
 
       {/* ── Get models 3 ways ── */}
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
-          <h3>Get Models — 3 Ways</h3>
+          <h3>{t('settings.getModels3Ways', 'Get Models — 3 Ways')}</h3>
         </div>
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Option 1: Local Ollama (this page) */}
@@ -506,7 +528,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
             <div style={{ fontSize: 20 }}>🖥</div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
-                Local Models <span style={{ fontSize: 11, color: 'var(--color-accent)', fontWeight: 400, marginLeft: 6 }}>← You are here</span>
+                {t('settings.localModels', 'Local Models')} <span style={{ fontSize: 11, color: 'var(--color-accent)', fontWeight: 400, marginLeft: 6 }}>← {t('settings.youAreHere', 'You are here')}</span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
                 One-click download of curated open-source models (Llama, Mistral, Phi, Gemma, Qwen, and more). Runs 100% on your machine. No API key, no internet after download, no cost per token.
@@ -518,8 +540,8 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
             <div style={{ fontSize: 20 }}>🔗</div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
-                AI Model Registry
-                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— manually add any provider</span>
+                {t('settings.aiModelRegistry', 'AI Model Registry')}
+                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— {t('settings.manuallyAddProvider', 'manually add any provider')}</span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
                 Connect to cloud APIs (OpenAI, Anthropic, Gemini, DeepSeek, Groq), your own local server, or an existing Ollama instance. Paste an API key and connect.
@@ -531,7 +553,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                 style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
                 onClick={() => onNavigate('ai')}
               >
-                Open Registry →
+                {t('settings.openRegistry', 'Open Registry →')}
               </button>
             )}
           </div>
@@ -540,8 +562,8 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
             <div style={{ fontSize: 20 }}>🌐</div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 2 }}>
-                OpenRouter Catalog
-                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— 370+ cloud models, one key</span>
+                {t('settings.openRouterCatalog', 'OpenRouter Catalog')}
+                <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— {t('settings.openRouterDesc', '370+ cloud models, one key')}</span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
                 One OpenRouter API key gives you access to every major model — Claude, GPT-4o, Gemini, Llama, Mistral, and hundreds more. Pay-per-token, no subscriptions. Browse and add from the catalog.
@@ -553,33 +575,75 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                 style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
                 onClick={() => onNavigate('openrouter')}
               >
-                Open Catalog →
+                {t('settings.openCatalog', 'Open Catalog →')}
               </button>
             )}
           </div>
         </div>
       </div>
 
-      <div className="ollama-status-note" style={{ marginBottom: ollamaOnline === false ? 8 : 16, maxWidth: 680 }}>
-        <span className={`ollama-status-dot ${ollamaOnline === true ? 'online' : 'offline'}`} />
-        {ollamaOnline === null
-          ? 'Checking Ollama connection…'
-          : ollamaOnline
-            ? 'Ollama is running — ready to download models.'
-            : 'Ollama not detected. Install it below to enable local model downloads.'
+      <div className="ollama-status-note" style={{ marginBottom: ollamaStatus !== 'running' && ollamaStatus !== 'checking' ? 8 : 16, maxWidth: 680 }}>
+        <span className={`ollama-status-dot ${ollamaStatus === 'running' ? 'online' : 'offline'}`} />
+        {ollamaStatus === 'checking'
+          ? t('settings.ollamaChecking', 'Checking Ollama connection…')
+          : ollamaStatus === 'running'
+            ? t('settings.ollamaRunning', 'Ollama is running — ready to download models.')
+            : ollamaStatus === 'installed_not_running'
+              ? t('settings.ollamaInstalledNotRunning', 'Ollama is installed but not running.')
+              : t('settings.ollamaNotDetected', 'Ollama is not installed.')
         }
       </div>
 
-      {/* ── Ollama not running: in-app silent install card ── */}
-      {ollamaOnline === false && (
+      {/* ── Ollama installed but not running ── */}
+      {ollamaStatus === 'installed_not_running' && (
         <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
           <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
-            <h3 style={{ color: 'var(--color-warning)' }}>⚠ Ollama Not Detected</h3>
+            <h3 style={{ color: 'var(--color-warning)' }}>⚠ {t('settings.ollamaInstalledNotRunningTitle', 'Ollama Not Running')}</h3>
           </div>
           <div style={{ padding: '16px 20px' }}>
             <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
-              Ollama is the local AI runtime that runs models on your machine — free, private, and fully offline after first download.
-              Click <strong>Install Ollama</strong> and it will install automatically inside the app. No browser, no terminal.
+              {t('settings.ollamaInstalledNotRunningDesc', 'Ollama is installed on this machine but the service is not currently running. Click Launch to start it — no reinstall needed.')}
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                className="btn-download"
+                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none' }}
+                onClick={async () => {
+                  try {
+                    await invoke('launch_ollama');
+                    setTimeout(() => {
+                      invoke<string>('check_ollama_status')
+                        .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                        .catch(() => {});
+                    }, 2500);
+                  } catch { /* launch returned an error — Re-check will surface it */ }
+                }}
+              >
+                ▶ {t('settings.launchOllama', 'Launch Ollama')}
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ padding: '9px 18px', fontSize: 13 }}
+                onClick={() => invoke<string>('check_ollama_status')
+                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                  .catch(() => setOllamaStatus('not_installed'))}
+              >
+                ↺ {t('settings.reCheck', 'Re-check')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Ollama not installed: in-app silent install card ── */}
+      {ollamaStatus === 'not_installed' && (
+        <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
+          <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
+            <h3 style={{ color: 'var(--color-warning)' }}>⚠ {t('settings.ollamaNotDetectedTitle', 'Ollama Not Installed')}</h3>
+          </div>
+          <div style={{ padding: '16px 20px' }}>
+            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
+              {t('settings.ollamaNotInstalledDesc', 'Ollama is the local AI runtime that runs models on your machine — free, private, and fully offline after first download. Click Install Ollama and it will install automatically inside the app. No browser, no terminal.')}
             </p>
             {ollamaInstalling ? (
               <div style={{ marginBottom: 12 }}>
@@ -607,34 +671,20 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                   }
                 }}
               >
-                {ollamaInstalling ? 'Installing…' : '⬇ Install Ollama'}
+                {ollamaInstalling ? t('settings.installing', 'Installing…') : t('settings.installOllama', '⬇ Install Ollama')}
               </button>
               <button
                 className="btn-secondary"
                 style={{ padding: '9px 18px', fontSize: 13 }}
-                onClick={async () => {
-                  try {
-                    await invoke('launch_ollama');
-                    setTimeout(() => {
-                      invoke<boolean>('check_ollama_status')
-                        .then(ok => setOllamaOnline(ok))
-                        .catch(() => {});
-                    }, 2500);
-                  } catch { /* already installed but not running */ }
-                }}
+                onClick={() => invoke<string>('check_ollama_status')
+                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                  .catch(() => setOllamaStatus('not_installed'))}
               >
-                ▶ Launch Ollama
-              </button>
-              <button
-                className="btn-secondary"
-                style={{ padding: '9px 18px', fontSize: 13 }}
-                onClick={() => invoke<boolean>('check_ollama_status').then(ok => setOllamaOnline(ok)).catch(() => setOllamaOnline(false))}
-              >
-                ↺ Re-check
+                ↺ {t('settings.reCheck', 'Re-check')}
               </button>
             </div>
             <p style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 12, lineHeight: 1.5 }}>
-              After installing, Ollama runs as a background service on port 11434. No terminal needed. Click "Re-check" once it's running.
+              {t('settings.ollamaAfterInstallNote', 'After installing, Ollama runs as a background service on port 11434. No terminal needed. Click "Re-check" once it\'s running.')}
             </p>
           </div>
         </div>
@@ -643,7 +693,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       {/* ── Download Location ── */}
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
-          <h3>Download Location</h3>
+          <h3>{t('settings.downloadLocation', 'Download Location')}</h3>
         </div>
         <div style={{ padding: '16px 20px' }}>
           <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 12, lineHeight: 1.5 }}>
@@ -670,34 +720,34 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
               disabled={pathStatus === 'saving' || pendingPath === modelsPath}
               onClick={handleApplyPath}
             >
-              {pathStatus === 'saving' ? 'Saving…' : 'Apply'}
+              {pathStatus === 'saving' ? t('common.saving', 'Saving…') : t('common.apply', 'Apply')}
             </button>
             <button
               className="ide-btn-secondary"
               style={{ padding: '7px 14px', fontSize: 13, flexShrink: 0 }}
               disabled={pathStatus === 'saving'}
               onClick={handleResetPath}
-              title="Reset to default (~/.ollama/models)"
+              title={t('settings.resetToDefault', 'Reset to default (~/.ollama/models)')}
             >
-              Reset
+              {t('common.reset', 'Reset')}
             </button>
           </div>
 
           {modelsPath && (
             <div style={{ marginTop: 10, fontSize: 12, color: 'var(--color-text-dim)' }}>
-              Current location: <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-secondary)' }}>{modelsPath}</span>
+              {t('settings.currentLocation', 'Current location')}: <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-secondary)' }}>{modelsPath}</span>
               <button
                 onClick={() => invoke('open_ollama_models_folder').catch(() => {})}
                 style={{ marginLeft: 10, background: 'none', border: 'none', color: 'var(--color-accent)', fontSize: 11, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
               >
-                Open in Explorer
+                {t('settings.openInExplorer', 'Open in Explorer')}
               </button>
             </div>
           )}
 
           {pathStatus === 'saved' && (
             <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-success)' }}>
-              ✓ Path saved — restart Ollama to apply
+              {t('settings.pathSaved', '✓ Path saved — restart Ollama to apply')}
             </div>
           )}
           {pathStatus === 'error' && (
@@ -712,7 +762,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 24 }}>
         <div className="gov-card-header">
           <h3>
-            Ollama Models on This Machine
+            {t('settings.ollamaModelsOnMachine', 'Ollama Models on This Machine')}
             {installedModels.length > 0 && (
               <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--color-text-dim)', marginLeft: 8 }}>
                 {installedModels.length} installed
@@ -720,7 +770,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
             )}
           </h3>
           <button className="ide-btn-secondary" style={{ fontSize: 12, padding: '4px 10px' }} onClick={refreshInstalled}>
-            Refresh
+            {t('common.refresh', 'Refresh')}
           </button>
         </div>
 
@@ -728,7 +778,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4 }}>
-                Add all installed models to Chat &amp; IDE
+                {t('settings.addAllModels', 'Add all installed models to Chat & IDE')}
               </div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
                 Scans your Ollama library and registers every model so it appears in the selection dropdowns.
@@ -740,7 +790,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
               disabled={syncStatus === 'syncing' || installedModels.length === 0}
               onClick={handleSyncAll}
             >
-              {syncStatus === 'syncing' ? 'Syncing…' : '⟳ Sync All'}
+              {syncStatus === 'syncing' ? t('settings.syncing', 'Syncing…') : t('settings.syncAll', '⟳ Sync All')}
             </button>
           </div>
           {syncResult && (
@@ -758,7 +808,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
         <div style={{ padding: '14px 20px' }}>
           {installedModels.length === 0 ? (
             <p style={{ color: 'var(--color-text-dim)', fontSize: 13, fontStyle: 'italic', margin: 0 }}>
-              {ollamaOnline ? 'No models installed yet. Download one below.' : 'Start Ollama to see installed models.'}
+              {ollamaStatus === 'running' ? t('settings.noModelsInstalled', 'No models installed yet. Download one below.') : t('settings.startOllamaToSee', 'Start Ollama to see installed models.')}
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -777,7 +827,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                     </div>
                     {isRegistered ? (
                       <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-success)', flexShrink: 0, whiteSpace: 'nowrap' }}>
-                        ✓ In More AI
+                        ✓ {t('settings.inMoreAi', 'In More AI')}
                       </span>
                     ) : (
                       <button
@@ -786,7 +836,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                         disabled={isAdding}
                         onClick={() => handleAddSingle(m)}
                       >
-                        {isAdding ? 'Adding…' : '+ Add to More AI'}
+                        {isAdding ? t('settings.adding', 'Adding…') : t('settings.addToMoreAi', '+ Add to More AI')}
                       </button>
                     )}
                   </div>
@@ -798,7 +848,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       </div>
 
       {catalogueLoading ? (
-        <div style={{ color: 'var(--color-text-secondary)', fontSize: 13, padding: '20px 0' }}>Loading catalogue…</div>
+        <div style={{ color: 'var(--color-text-secondary)', fontSize: 13, padding: '20px 0' }}>{t('settings.loadingCatalogue', 'Loading catalogue…')}</div>
       ) : (
         <div className="model-downloader">
           {categories.map(cat => {
@@ -826,7 +876,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                     onClick={() => handleRefreshCatalogue(cat)}
                     title={lastRefreshed ? `Last refreshed: ${new Date(lastRefreshed).toLocaleString()}` : 'Refresh from source'}
                   >
-                    {isRefreshing ? '↻ Refreshing…' : '↻ Refresh List'}
+                    {isRefreshing ? t('settings.refreshing', '↻ Refreshing…') : t('settings.refreshList', '↻ Refresh List')}
                   </button>
                 </div>
 
@@ -862,10 +912,10 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
 
                     <button
                       className="btn-download"
-                      disabled={st.isPulling || (!isHF && ollamaOnline === false)}
+                      disabled={st.isPulling || (!isHF && ollamaStatus !== 'running')}
                       onClick={() => handleDownload(cat)}
                     >
-                      {st.isPulling ? (isHF ? 'Downloading…' : 'Pulling…') : '↓ Download'}
+                      {st.isPulling ? (isHF ? t('settings.downloading', 'Downloading…') : t('settings.pulling', 'Pulling…')) : t('settings.download', '↓ Download')}
                     </button>
                   </div>
 
@@ -874,7 +924,7 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                   )}
 
                   {CATEGORY_NOTES[cat] && (
-                    <div className="model-category-note">{CATEGORY_NOTES[cat]}</div>
+                    <div className="model-category-note">{t(`settings.catNote.${cat.replace(/ /g, '_')}`, CATEGORY_NOTES[cat])}</div>
                   )}
 
                   {st.isPulling && p && !isHF && (
@@ -918,27 +968,27 @@ function ModelDownloaderPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                   )}
 
                   {p?.done && !st.isPulling && !isHF && (
-                    <div className="pull-done-badge">✓ Downloaded &amp; added to Chat / IDE</div>
+                    <div className="pull-done-badge">✓ {t('settings.downloadedAddedToChat', 'Downloaded & added to Chat / IDE')}</div>
                   )}
                   {st.hfProgress?.done && !st.isPulling && isHF && (
                     <div>
                       {st.hfRegistered === true ? (
-                        <div className="pull-done-badge">✓ Downloaded &amp; added to Chat</div>
+                        <div className="pull-done-badge">✓ {t('settings.downloadedAddedChat', 'Downloaded & added to Chat')}</div>
                       ) : st.hfRegistered === false ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
                           <div className="pull-done-badge" style={{ background: 'rgba(251,191,36,0.1)', borderColor: 'rgba(251,191,36,0.4)', color: '#fbbf24' }}>
-                            ✓ Downloaded — not yet in AI registry
+                            ✓ {t('settings.downloadedNotRegistered', 'Downloaded — not yet in AI registry')}
                           </div>
                           <button
                             className="btn-download"
                             style={{ fontSize: 11, padding: '4px 12px' }}
                             onClick={() => registerHfModel(cat)}
                           >
-                            + Add to Chat
+                            + {t('settings.addToChat', 'Add to Chat')}
                           </button>
                         </div>
                       ) : (
-                        <div className="pull-done-badge">✓ Downloaded to local model cache</div>
+                        <div className="pull-done-badge">✓ {t('settings.downloadedToCache', 'Downloaded to local model cache')}</div>
                       )}
                     </div>
                   )}
@@ -961,6 +1011,7 @@ interface OllamaRunningModel { name: string; size_bytes: number; size_vram: numb
 type GpuApplyStatus = 'idle' | 'applying' | 'success' | 'error';
 
 function GpuPanel() {
+  const { t } = useTranslation();
   const [adapters, setAdapters]         = useState<GpuAdapter[]>([]);
   const [preference, setPreference]     = useState<number>(0);
   const [pending, setPending]           = useState<number>(0);
@@ -1015,7 +1066,7 @@ function GpuPanel() {
   return (
     <>
       <div className="settings-header">
-        <h2>Performance</h2>
+        <h2>{t('settings.nav.performance', 'Performance')}</h2>
         <p className="settings-description">
           The <strong>UI Renderer preference</strong> tells Windows which GPU to use for the More AI interface (WebView2).
           It does <em>not</em> control Ollama — Ollama manages its own GPU assignment independently.
@@ -1027,19 +1078,19 @@ function GpuPanel() {
       {/* ── Ollama GPU Status ── */}
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
-          <h3>Ollama GPU Status</h3>
+          <h3>{t('settings.ollamaGpuStatus', 'Ollama GPU Status')}</h3>
           <button
             className="btn-secondary"
             onClick={refreshOllamaPs}
             style={{ fontSize: 12, padding: '4px 10px' }}
           >
-            Refresh
+            {t('common.refresh', 'Refresh')}
           </button>
         </div>
         <div className="gov-details">
           {runningModels.length === 0 ? (
             <p style={{ color: 'var(--color-text-dim)', fontSize: 13, fontStyle: 'italic' }}>
-              No models currently loaded — send a prompt to load a model, then refresh.
+              {t('settings.noModelsLoaded', 'No models currently loaded — send a prompt to load a model, then refresh.')}
             </p>
           ) : (
             runningModels.map(m => {
@@ -1061,7 +1112,7 @@ function GpuPanel() {
                       border: `1px solid ${fullyLoaded ? 'rgba(52,211,153,0.35)' : partiallyLoaded ? 'rgba(251,191,36,0.35)' : 'rgba(248,113,113,0.35)'}`,
                       color: fullyLoaded ? 'var(--color-success)' : partiallyLoaded ? 'var(--color-warning)' : 'var(--color-error)',
                     }}>
-                      {fullyLoaded ? '100% GPU' : cpuOnly ? 'CPU only' : `${pct}% GPU`}
+                      {fullyLoaded ? `100% ${t('settings.gpu', 'GPU')}` : cpuOnly ? t('settings.cpuOnly', 'CPU only') : `${pct}% ${t('settings.gpu', 'GPU')}`}
                     </span>
                   </div>
                   {/* VRAM bar */}
@@ -1076,8 +1127,8 @@ function GpuPanel() {
                     }} />
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--color-text-dim)' }}>
-                    <span>VRAM: {fmtBytes(m.size_vram)}</span>
-                    <span>Total: {fmtBytes(m.size_bytes)}</span>
+                    <span>{t('settings.vram', 'VRAM')}: {fmtBytes(m.size_vram)}</span>
+                    <span>{t('common.total', 'Total')}: {fmtBytes(m.size_bytes)}</span>
                   </div>
                   {partiallyLoaded && (
                     <div className="gov-warning-box" style={{ marginTop: 8, fontSize: 12 }}>
@@ -1101,17 +1152,17 @@ function GpuPanel() {
 
       <div className="gov-card" style={{ maxWidth: 680 }}>
         <div className="gov-card-header">
-          <h3>UI Renderer GPU Preference</h3>
+          <h3>{t('settings.uiRendererGpu', 'UI Renderer GPU Preference')}</h3>
         </div>
         <div className="gov-details">
           {loading ? (
-            <p style={{ color: 'var(--color-text-dim)', fontSize: 13 }}>Detecting GPUs…</p>
+            <p style={{ color: 'var(--color-text-dim)', fontSize: 13 }}>{t('settings.detectingGpus', 'Detecting GPUs…')}</p>
           ) : (
             <>
               {/* Detected adapters */}
               {adapters.length > 0 && (
                 <div style={{ marginBottom: 8 }}>
-                  <div className="gov-label" style={{ marginBottom: 8 }}>Detected GPUs</div>
+                  <div className="gov-label" style={{ marginBottom: 8 }}>{t('settings.detectedGpus', 'Detected GPUs')}</div>
                   {adapters.map(g => (
                     <div key={g.name} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
                       <span style={{
@@ -1121,7 +1172,7 @@ function GpuPanel() {
                         color: g.is_dedicated ? 'var(--color-accent)' : 'var(--color-text-secondary)',
                         flexShrink: 0,
                       }}>
-                        {g.is_dedicated ? 'DEDICATED' : 'INTEGRATED'}
+                        {g.is_dedicated ? t('settings.dedicated', 'DEDICATED') : t('settings.integrated', 'INTEGRATED')}
                       </span>
                       <span style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>{g.name}</span>
                       {g.vram_mb > 0 && (
@@ -1136,7 +1187,7 @@ function GpuPanel() {
 
               {/* Preference selector */}
               <div className="gov-row" style={{ marginTop: 12 }}>
-                <span className="gov-label">Preference</span>
+                <span className="gov-label">{t('settings.preference', 'Preference')}</span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {[0, 1, 2].map(val => (
                     <label key={val} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
@@ -1166,12 +1217,12 @@ function GpuPanel() {
                   disabled={status === 'applying' || pending === preference}
                   style={{ padding: '8px 24px', fontSize: 13 }}
                 >
-                  {status === 'applying' ? 'Applying…' : 'Apply'}
+                  {status === 'applying' ? t('settings.applying', 'Applying…') : t('common.apply', 'Apply')}
                 </button>
 
                 {status === 'success' && (
                   <div className="gpu-status-badge gpu-status-ok">
-                    <span>✓</span> Saved — restart More AI to activate
+                    <span>✓</span> {t('settings.savedRestartMoreAi', 'Saved — restart More AI to activate')}
                   </div>
                 )}
                 {status === 'error' && (
@@ -1181,7 +1232,7 @@ function GpuPanel() {
                 )}
                 {pending === preference && status === 'idle' && preference > 0 && (
                   <span style={{ fontSize: 12, color: 'var(--color-text-dim)' }}>
-                    Currently set to: <strong style={{ color: 'var(--color-accent)' }}>{prefLabel(preference)}</strong>
+                    {t('settings.currentlySetTo', 'Currently set to')}: <strong style={{ color: 'var(--color-accent)' }}>{prefLabel(preference)}</strong>
                   </span>
                 )}
               </div>
@@ -1259,6 +1310,7 @@ function GpuPanel() {
 
 // ── Exec Summary Toggle ───────────────────────────────────────────────────────
 function ExecSummaryToggle() {
+  const { t } = useTranslation();
   const [enabled, setEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -1277,7 +1329,7 @@ function ExecSummaryToggle() {
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0' }}>
       <div>
         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
-          Show Execution Summary after runs
+          {t('settings.showExecSummary', 'Show Execution Summary after runs')}
         </div>
         <div style={{ fontSize: 12, color: 'var(--color-text-dim)', marginTop: 2 }}>
           Displays a collapsible panel with timing, tokens, routing, and bottleneck info after each session.
@@ -1291,7 +1343,7 @@ function ExecSummaryToggle() {
           style={{ width: 16, height: 16, accentColor: 'var(--color-accent)' }}
         />
         <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-          {enabled ?? true ? 'On' : 'Off'}
+          {enabled ?? true ? t('common.on', 'On') : t('common.off', 'Off')}
         </span>
       </label>
     </div>
@@ -1331,6 +1383,7 @@ const RESTARTABLE_PORTS: Record<number, { cmd: string; label: string }> = {
 };
 
 function ServicesPanel() {
+  const { t } = useTranslation();
   const [ports, setPorts] = useState<PortStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
@@ -1434,18 +1487,24 @@ function ServicesPanel() {
     setHfSaved(false);
     try {
       await invoke('store_hf_token', { token: hfToken.trim() });
-      const hint = await invoke<string>('get_hf_token_hint');
+      const hint = await invoke<string>('get_hf_token_hint').catch(() => '');
       setHfHint(hint);
       setHfToken('');
       setHfSaved(true);
       setTimeout(() => setHfSaved(false), 3000);
+    } catch (e) {
+      console.error('store_hf_token failed:', e);
     } finally {
       setHfSaving(false);
     }
   };
 
   const handleClearHfToken = async () => {
-    await invoke('clear_hf_token');
+    try {
+      await invoke('clear_hf_token');
+    } catch (e) {
+      console.error('clear_hf_token failed:', e);
+    }
     setHfHint('');
     setHfToken('');
   };
@@ -1456,14 +1515,14 @@ function ServicesPanel() {
       {/* HuggingFace token */}
       <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '18px 22px', marginBottom: 28 }}>
         <h3 style={{ fontSize: 15, fontWeight: 700, color: 'var(--color-text-primary)', margin: '0 0 4px' }}>
-          HuggingFace Access Token
+          {t('settings.hfToken', 'HuggingFace Access Token')}
         </h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-dim)', margin: '0 0 12px' }}>
           Required for gated models (FLUX.1-dev, SD 3.5 Medium, etc.). Create a token at huggingface.co → Settings → Access Tokens.
         </p>
         {hfHint && (
           <p style={{ fontSize: 12, color: 'var(--color-text-secondary)', margin: '0 0 10px' }}>
-            Saved token: <code style={{ background: 'var(--color-bg)', padding: '1px 5px', borderRadius: 4 }}>{hfHint}</code>
+            {t('settings.savedToken', 'Saved token')}: <code style={{ background: 'var(--color-bg)', padding: '1px 5px', borderRadius: 4 }}>{hfHint}</code>
           </p>
         )}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1481,7 +1540,7 @@ function ServicesPanel() {
             disabled={hfSaving || !hfToken.trim()}
             style={{ fontSize: 12, padding: '6px 14px', whiteSpace: 'nowrap' }}
           >
-            {hfSaving ? 'Saving…' : 'Save Token'}
+            {hfSaving ? t('common.saving', 'Saving…') : t('settings.saveToken', 'Save Token')}
           </button>
           {hfHint && (
             <button
@@ -1489,12 +1548,12 @@ function ServicesPanel() {
               onClick={handleClearHfToken}
               style={{ fontSize: 12, padding: '6px 14px' }}
             >
-              Clear
+              {t('common.clear', 'Clear')}
             </button>
           )}
         </div>
         {hfSaved && (
-          <p style={{ fontSize: 12, color: 'var(--color-success)', margin: '8px 0 0' }}>✓ Token saved securely.</p>
+          <p style={{ fontSize: 12, color: 'var(--color-success)', margin: '8px 0 0' }}>{t('settings.tokenSaved', '✓ Token saved securely.')}</p>
         )}
       </div>
 
@@ -1515,7 +1574,7 @@ function ServicesPanel() {
       <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '18px 22px', marginBottom: 28 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <h3 style={{ fontSize: 15, fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
-            Global VRAM Budget: {vramBudget} GB
+            {t('settings.globalVramBudget', 'Global VRAM Budget')}: {vramBudget} GB
           </h3>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
              <input 
@@ -1559,7 +1618,7 @@ function ServicesPanel() {
           })}
 
           <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, fontWeight: 600 }}>
-             <div style={{ width: 140, color: 'var(--color-text-primary)' }}>Available</div>
+             <div style={{ width: 140, color: 'var(--color-text-primary)' }}>{t('settings.available', 'Available')}</div>
              <div style={{ width: 50, color: 'var(--color-success)', textAlign: 'right' }}>
                 {Math.max(0, vramBudget - registry.reduce((a, b) => a + b.vram_gb, 0)).toFixed(1)} GB
              </div>
@@ -1577,23 +1636,27 @@ function ServicesPanel() {
         </h3>
         
         {jobQueue.length === 0 ? (
-          <p style={{ fontSize: 13, color: 'var(--color-text-dim)', margin: 0 }}>No jobs waiting.</p>
+          <p style={{ fontSize: 13, color: 'var(--color-text-dim)', margin: 0 }}>{t('settings.noJobsWaiting', 'No jobs waiting.')}</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {jobQueue.map(job => (
               <div key={job.id} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, padding: '8px 12px', background: 'var(--color-bg)', borderRadius: 6 }}>
                 <div style={{ fontWeight: 600, width: 120 }}>{job.service_id}</div>
-                <div style={{ flex: 1, color: 'var(--color-text-secondary)' }}>Priority: {job.priority}</div>
+                <div style={{ flex: 1, color: 'var(--color-text-secondary)' }}>{t('settings.priority', 'Priority')}: {job.priority}</div>
                 <div style={{ width: 80, color: 'var(--color-text-dim)', textAlign: 'right' }}>{job.status}</div>
                 <button 
                   className="ide-btn-secondary" 
                   style={{ padding: '2px 8px', fontSize: 11 }}
                   onClick={async () => {
-                    await invoke('cancel_job', { jobId: job.id });
+                    try {
+                      await invoke('cancel_job', { jobId: job.id });
+                    } catch (e) {
+                      console.error('cancel_job failed:', e);
+                    }
                     refresh();
                   }}
                 >
-                  Cancel
+                  {t('common.cancel', 'Cancel')}
                 </button>
               </div>
             ))}
@@ -1604,13 +1667,13 @@ function ServicesPanel() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
         <div>
           <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
-            Port Health (Fallback)
+            {t('settings.portHealth', 'Port Health (Fallback)')}
           </h2>
         </div>
       </div>
 
       {loading && ports.length === 0 ? (
-        <p style={{ color: 'var(--color-text-dim)', fontSize: 13 }}>Scanning ports…</p>
+        <p style={{ color: 'var(--color-text-dim)', fontSize: 13 }}>{t('settings.scanningPorts', 'Scanning ports…')}</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {ports.map(p => {
@@ -1626,7 +1689,7 @@ function ServicesPanel() {
                     <div className="svc-meta">
                       Port {p.port}
                       {p.pid != null && <span className="svc-pid"> · PID {p.pid}</span>}
-                      {!p.in_use && <span style={{ color: 'var(--color-success)' }}> · Clear</span>}
+                      {!p.in_use && <span style={{ color: 'var(--color-success)' }}> · {t('settings.portClear', 'Clear')}</span>}
                     </div>
                     <div className="svc-desc">{p.desc}</div>
                     {killSuccess[p.port] && !restartSuccess[p.port] && !isRestarting && autoRestartNote[p.port] && (
@@ -1636,12 +1699,12 @@ function ServicesPanel() {
                     )}
                     {isRestarting && (
                       <div className="svc-hint" style={{ color: 'var(--color-text-dim)' }}>
-                        Restarting…
+                        {t('settings.restarting', 'Restarting…')}
                       </div>
                     )}
                     {restartSuccess[p.port] && (
                       <div className="svc-hint svc-hint--ok">
-                        ✓ Restarted successfully.
+                        {t('settings.restartedSuccessfully', '✓ Restarted successfully.')}
                       </div>
                     )}
                     {killError[p.port] && (
@@ -1662,7 +1725,7 @@ function ServicesPanel() {
                           disabled={isBusy}
                           title={`Kill zombie and restart ${p.label}`}
                         >
-                          {isBusy ? 'Working…' : '↺ Kill & Restart'}
+                          {isBusy ? t('settings.working', 'Working…') : t('settings.killAndRestart', '↺ Kill & Restart')}
                         </button>
                         <button
                           className="svc-kill-btn"
@@ -1670,7 +1733,7 @@ function ServicesPanel() {
                           disabled={isBusy}
                           title={`Kill process on port ${p.port} only`}
                         >
-                          {isBusy ? '…' : '✕ Kill Only'}
+                          {isBusy ? '…' : t('settings.killOnly', '✕ Kill Only')}
                         </button>
                       </>
                     ) : (
@@ -1680,7 +1743,7 @@ function ServicesPanel() {
                         disabled={isBusy}
                         title={`Kill process on port ${p.port} (PID ${p.pid})`}
                       >
-                        {isBusy ? 'Killing…' : '✕ Kill Process'}
+                        {isBusy ? t('settings.killing', 'Killing…') : t('settings.killProcess', '✕ Kill Process')}
                       </button>
                     )}
                   </div>
@@ -1698,6 +1761,7 @@ function ServicesPanel() {
 // ── Terminal Panel ────────────────────────────────────────────────────────────
 
 function TerminalPanel() {
+  const { t } = useTranslation();
   const [logs, setLogs] = useState<string[]>([
     '[More AI] Ollama Server Terminal',
     '[More AI] Use the "Start Local Server" button in the header to start Ollama.',
@@ -1746,9 +1810,9 @@ function TerminalPanel() {
       <div className="terminal-header-bar">
         <div className="terminal-title-group">
           <span className={`terminal-status-dot ${ollamaRunning ? 'terminal-dot--on' : 'terminal-dot--off'}`} />
-          <span className="terminal-title">Ollama Server</span>
+          <span className="terminal-title">{t('settings.terminal.ollamaServer', 'Ollama Server')}</span>
           <span className="terminal-status-label">
-            {ollamaRunning ? 'Running' : 'Stopped'}
+            {ollamaRunning ? t('settings.terminal.running', 'Running') : t('settings.terminal.stopped', 'Stopped')}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -1756,16 +1820,16 @@ function TerminalPanel() {
             className={`terminal-toggle-btn ${ollamaRunning ? 'terminal-toggle-btn--stop' : 'terminal-toggle-btn--start'}`}
             onClick={handleToggle}
             disabled={toggling}
-            title={ollamaRunning ? 'Stop Ollama Server' : 'Start Ollama Server'}
+            title={ollamaRunning ? t('settings.terminal.stopTitle', 'Stop Ollama Server') : t('settings.terminal.startTitle', 'Start Ollama Server')}
           >
-            {toggling ? '…' : ollamaRunning ? '⏹ Stop Server' : '▶ Start Server'}
+            {toggling ? '…' : ollamaRunning ? t('settings.terminal.stopServer', '⏹ Stop Server') : t('settings.terminal.startServer', '▶ Start Server')}
           </button>
           <button
             className="terminal-clear-btn"
             onClick={() => setLogs([])}
-            title="Clear terminal output"
+            title={t('settings.terminal.clearTitle', 'Clear terminal output')}
           >
-            Clear
+            {t('common.clear', 'Clear')}
           </button>
         </div>
       </div>
@@ -1829,6 +1893,7 @@ const ROLE_DESCS: Record<string, string> = {
 };
 
 function AutonomyPanel() {
+  const { t } = useTranslation();
   const [profiles, setProfiles]   = useState<ExecProfile[]>([]);
   const [policy, setPolicy]       = useState<SharingPolicy | null>(null);
   const [users, setUsers]         = useState<UserRow[]>([]);
@@ -1889,7 +1954,7 @@ function AutonomyPanel() {
   };
 
   const handleAddUser = async () => {
-    if (!addUsername.trim()) { setAddError('Username required'); return; }
+    if (!addUsername.trim()) { setAddError(t('settings.autonomy.usernameRequired', 'Username required')); return; }
     setAddError(null);
     setAddSaving(true);
     try {
@@ -1931,16 +1996,15 @@ function AutonomyPanel() {
 
       {/* ── Execution Profiles ── */}
       <section>
-        <h3 className="gov-section-title">Execution Profiles (Phase 20B)</h3>
+        <h3 className="gov-section-title">{t('settings.autonomy.execProfilesTitle', 'Execution Profiles (Phase 20B)')}</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 16 }}>
-          Controls how autonomously the AI acts during task execution. Profiles are enforced
-          in the Rust command layer — no UI action can bypass them.
+          {t('settings.autonomy.execProfilesDesc', 'Controls how autonomously the AI acts during task execution. Profiles are enforced in the Rust command layer — no UI action can bypass them.')}
         </p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {scopes.map(scope => (
             <div key={scope}>
               <div style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-text-secondary)', marginBottom: 8 }}>
-                {SCOPE_LABELS[scope] ?? scope}
+                {t(`settings.scopeLabel.${scope}`, SCOPE_LABELS[scope] ?? scope)}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
                 {profileTypes.map(type => {
@@ -1963,9 +2027,9 @@ function AutonomyPanel() {
                       }}
                     >
                       <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
-                        {saving === key ? '…' : (isActive ? '● ' : '')}{PROFILE_LABELS[type]}
+                        {saving === key ? '…' : (isActive ? '● ' : '')}{t(`settings.profileLabel.${type}`, PROFILE_LABELS[type])}
                       </div>
-                      <div style={{ fontSize: 11, lineHeight: 1.4 }}>{PROFILE_DESCS[type]}</div>
+                      <div style={{ fontSize: 11, lineHeight: 1.4 }}>{t(`settings.profileDesc.${type}`, PROFILE_DESCS[type])}</div>
                     </button>
                   );
                 })}
@@ -1980,10 +2044,9 @@ function AutonomyPanel() {
       {/* ── Sharing Policy ── */}
       {policy && (
         <section>
-          <h3 className="gov-section-title">P2P Sharing Policy</h3>
+          <h3 className="gov-section-title">{t('settings.autonomy.sharingPolicyTitle', 'P2P Sharing Policy')}</h3>
           <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 16 }}>
-            Controls which model types can be shared via the Bridge Agent. Paid API models
-            are blocked by default to prevent unexpected costs.
+            {t('settings.autonomy.sharingPolicyDesc', 'Controls which model types can be shared via the Bridge Agent. Paid API models are blocked by default to prevent unexpected costs.')}
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {[
@@ -1999,7 +2062,7 @@ function AutonomyPanel() {
                   onChange={e => savePolicyToggle(key, e.target.checked)}
                   style={{ marginTop: 2, accentColor: safe ? '#22c55e' : '#f59e0b' }}
                 />
-                <span style={{ color: 'var(--color-text-primary)' }}>{label}</span>
+                <span style={{ color: 'var(--color-text-primary)' }}>{t(`settings.policy.${key}`, label)}</span>
               </label>
             ))}
           </div>
@@ -2010,10 +2073,9 @@ function AutonomyPanel() {
 
       {/* ── RBAC Users ── */}
       <section>
-        <h3 className="gov-section-title">User Roles (RBAC-Lite)</h3>
+        <h3 className="gov-section-title">{t('settings.autonomy.userRolesTitle', 'User Roles (RBAC-Lite)')}</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 16 }}>
-          Role enforcement lives in the Rust command layer. Default install is single-user Admin.
-          Add users before enabling multi-user or enterprise features.
+          {t('settings.autonomy.userRolesDesc', 'Role enforcement lives in the Rust command layer. Default install is single-user Admin. Add users before enabling multi-user or enterprise features.')}
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
@@ -2030,7 +2092,7 @@ function AutonomyPanel() {
                 style={{ fontSize: 12, background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', borderRadius: 4, padding: '3px 6px', color: 'var(--color-text-primary)' }}
               >
                 {Object.entries(ROLE_LABELS).map(([val, lbl]) => (
-                  <option key={val} value={val}>{lbl} — {ROLE_DESCS[val]}</option>
+                  <option key={val} value={val}>{t(`settings.roleLabel.${val}`, lbl)} — {t(`settings.roleDesc.${val}`, ROLE_DESCS[val])}</option>
                 ))}
               </select>
               {u.id !== '00000000-0000-0000-0000-000000000001' && (
@@ -2038,7 +2100,7 @@ function AutonomyPanel() {
                   onClick={() => handleRemoveUser(u.id)}
                   style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#ef4444', cursor: 'pointer' }}
                 >
-                  Remove
+                  {t('common.remove', 'Remove')}
                 </button>
               )}
             </div>
@@ -2049,13 +2111,13 @@ function AutonomyPanel() {
           <input
             value={addUsername}
             onChange={e => setAddUsername(e.target.value)}
-            placeholder="username"
+            placeholder={t('settings.autonomy.usernamePlaceholder', 'username')}
             style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)', width: 130 }}
           />
           <input
             value={addDisplay}
             onChange={e => setAddDisplay(e.target.value)}
-            placeholder="Display name (optional)"
+            placeholder={t('settings.autonomy.displayNamePlaceholder', 'Display name (optional)')}
             style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)', width: 160 }}
           />
           <select
@@ -2063,14 +2125,14 @@ function AutonomyPanel() {
             onChange={e => setAddRole(e.target.value)}
             style={{ fontSize: 12, padding: '6px 8px', borderRadius: 4, border: '1px solid var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)' }}
           >
-            {Object.entries(ROLE_LABELS).map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
+            {Object.entries(ROLE_LABELS).map(([val, lbl]) => <option key={val} value={val}>{t(`settings.roleLabel.${val}`, lbl)}</option>)}
           </select>
           <button
             onClick={handleAddUser}
             disabled={addSaving}
             style={{ fontSize: 12, padding: '6px 12px', borderRadius: 4, border: '1px solid #8b5cf6', background: '#8b5cf6', color: '#fff', cursor: 'pointer' }}
           >
-            {addSaving ? 'Adding…' : 'Add User'}
+            {addSaving ? t('settings.autonomy.adding', 'Adding…') : t('settings.autonomy.addUser', 'Add User')}
           </button>
         </div>
         {addError && <div style={{ fontSize: 12, color: '#ef4444', marginTop: 6 }}>{addError}</div>}
@@ -2080,17 +2142,16 @@ function AutonomyPanel() {
 
       {/* ── Compliance Report ── */}
       <section>
-        <h3 className="gov-section-title">EU AI Act Compliance Report</h3>
+        <h3 className="gov-section-title">{t('settings.autonomy.complianceReportTitle', 'EU AI Act Compliance Report')}</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 12 }}>
-          Generates a Markdown compliance summary — active profiles, user roles, sharing policy,
-          and governance invariants. Suitable for regulatory review (Art. 12/13/14/17).
+          {t('settings.autonomy.complianceReportDesc', 'Generates a Markdown compliance summary — active profiles, user roles, sharing policy, and governance invariants. Suitable for regulatory review (Art. 12/13/14/17).')}
         </p>
         <button
           onClick={handleReport}
           disabled={reportLoading}
           style={{ fontSize: 13, padding: '7px 16px', borderRadius: 6, border: '1px solid #8b5cf6', background: 'rgba(139,92,246,0.12)', color: '#a78bfa', cursor: 'pointer', marginBottom: 12 }}
         >
-          {reportLoading ? 'Generating…' : 'Generate Compliance Report'}
+          {reportLoading ? t('settings.autonomy.generating', 'Generating…') : t('settings.autonomy.generateReport', 'Generate Compliance Report')}
         </button>
         {report && (
           <pre style={{ fontSize: 11, background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '12px 14px', whiteSpace: 'pre-wrap', maxHeight: 400, overflowY: 'auto', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
@@ -2123,6 +2184,7 @@ const MILESTONES: Array<{ key: keyof UserProgression; label: string; desc: strin
 ];
 
 function LearningPathwayPanel({ onNavigate }: { onNavigate?: (tab: string) => void }) {
+  const { t } = useTranslation();
   const [prog, setProg]       = useState<UserProgression | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -2134,23 +2196,23 @@ function LearningPathwayPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading) return <div style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>Loading…</div>;
+  if (loading) return <div style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>{t('common.loading', 'Loading…')}</div>;
   if (!prog) return null;
 
   const pct = Math.round((prog.level / 7) * 100);
 
   return (
     <div>
-      <h2 style={{ marginBottom: 4 }}>My Progress</h2>
+      <h2 style={{ marginBottom: 4 }}>{t('settings.progress.title', 'My Progress')}</h2>
       <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 20 }}>
-        Your capability stack on More AI. Each level unlocks the next layer of the platform.
+        {t('settings.progress.subtitle', 'Your capability stack on More AI. Each level unlocks the next layer of the platform.')}
       </p>
 
       {/* Level gauge */}
       <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 10, padding: '20px 24px', marginBottom: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-          <span style={{ fontSize: 22, fontWeight: 700 }}>Level {prog.level}</span>
-          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{LEVEL_NAMES[prog.level]}</span>
+          <span style={{ fontSize: 22, fontWeight: 700 }}>{t('settings.progress.level', 'Level')} {prog.level}</span>
+          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{t(`settings.levelName.${prog.level}`, LEVEL_NAMES[prog.level])}</span>
         </div>
         <div style={{ height: 8, background: 'rgba(255,255,255,0.08)', borderRadius: 4, overflow: 'hidden' }}>
           <div style={{ height: '100%', width: `${pct}%`, background: 'linear-gradient(90deg, #6366f1, #8b5cf6)', borderRadius: 4, transition: 'width 0.6s ease' }} />
@@ -2161,7 +2223,7 @@ function LearningPathwayPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
           {onNavigate && prog.level < 7 && (
             <button className="ide-btn-primary" style={{ fontSize: 12, padding: '5px 14px' }}
               onClick={() => onNavigate(prog.next_step_tab)}>
-              Go there →
+              {t('settings.progress.goThere', 'Go there →')}
             </button>
           )}
         </div>
@@ -2181,8 +2243,8 @@ function LearningPathwayPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
                 {done ? '✓' : ''}
               </div>
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>{m.label}</div>
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{m.desc}</div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{t(`settings.milestone.${m.key}.label`, m.label)}</div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{t(`settings.milestone.${m.key}.desc`, m.desc)}</div>
               </div>
             </div>
           );
@@ -2190,7 +2252,7 @@ function LearningPathwayPanel({ onNavigate }: { onNavigate?: (tab: string) => vo
       </div>
 
       <button className="ide-btn-secondary" style={{ marginTop: 20, fontSize: 12, padding: '5px 14px' }} onClick={load}>
-        Refresh
+        {t('common.refresh', 'Refresh')}
       </button>
     </div>
   );
@@ -2205,6 +2267,7 @@ interface AgentTokenRow {
 interface GeneratedToken { meta: AgentTokenRow; token: string; }
 
 function AgentTokensPanel() {
+  const { t } = useTranslation();
   const [tokens, setTokens]         = useState<AgentTokenRow[]>([]);
   const [newLabel, setNewLabel]     = useState('');
   const [newScopes, setNewScopes]   = useState('read');
@@ -2220,7 +2283,7 @@ function AgentTokensPanel() {
   useEffect(() => { load(); }, [load]);
 
   const handleCreate = async () => {
-    if (!newLabel.trim()) { setCreateErr('Label is required'); return; }
+    if (!newLabel.trim()) { setCreateErr(t('settings.tokens.labelRequired', 'Label is required')); return; }
     setCreating(true); setCreateErr(null);
     try {
       const res = await invoke<GeneratedToken>('generate_agent_token', {
@@ -2242,36 +2305,36 @@ function AgentTokensPanel() {
 
   return (
     <div>
-      <h2 style={{ marginBottom: 4 }}>Agent API Tokens</h2>
+      <h2 style={{ marginBottom: 4 }}>{t('settings.tokens.title', 'Agent API Tokens')}</h2>
       <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 20 }}>
-        Issue tokens for Claude Code, Cursor, or any external script that calls More AI headlessly.<br />
-        Pass as <code style={{ fontSize: 12 }}>Authorization: Bearer &lt;token&gt;</code> to the Bridge Agent.
-        Tokens are shown only once at creation.
+        {t('settings.tokens.desc', 'Issue tokens for Claude Code, Cursor, or any external script that calls More AI headlessly.')}<br />
+        {t('settings.tokens.passAs', 'Pass as')} <code style={{ fontSize: 12 }}>Authorization: Bearer &lt;token&gt;</code> {t('settings.tokens.toBridgeAgent', 'to the Bridge Agent.')}{' '}
+        {t('settings.tokens.shownOnce', 'Tokens are shown only once at creation.')}
       </p>
 
       {/* Revealed token (one-time display) */}
       {revealed && (
         <div style={{ background: '#0f2d1a', border: '1px solid #22c55e', borderRadius: 8, padding: '12px 16px', marginBottom: 20 }}>
-          <div style={{ fontSize: 12, color: '#86efac', marginBottom: 6 }}>New token — copy now, it won't be shown again</div>
+          <div style={{ fontSize: 12, color: '#86efac', marginBottom: 6 }}>{t('settings.tokens.copyNow', "New token — copy now, it won't be shown again")}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <code style={{ fontSize: 13, wordBreak: 'break-all', flex: 1, color: '#4ade80' }}>{revealed}</code>
-            <button className="btn-secondary" onClick={() => { navigator.clipboard.writeText(revealed); }}>Copy</button>
-            <button className="btn-secondary" onClick={() => setRevealed(null)}>Dismiss</button>
+            <button className="btn-secondary" onClick={() => { navigator.clipboard.writeText(revealed); }}>{t('common.copy', 'Copy')}</button>
+            <button className="btn-secondary" onClick={() => setRevealed(null)}>{t('common.dismiss', 'Dismiss')}</button>
           </div>
         </div>
       )}
 
       {/* Create form */}
       <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8, padding: '16px', marginBottom: 24 }}>
-        <h3 style={{ marginBottom: 12, fontSize: 14 }}>Generate New Token</h3>
+        <h3 style={{ marginBottom: 12, fontSize: 14 }}>{t('settings.tokens.generateNew', 'Generate New Token')}</h3>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ flex: '1 1 200px' }}>
-            <label style={{ fontSize: 12, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>Label</label>
+            <label style={{ fontSize: 12, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>{t('settings.tokens.label', 'Label')}</label>
             <input className="settings-input" value={newLabel} onChange={e => setNewLabel(e.target.value)}
               placeholder="e.g. claude-code-local" style={{ width: '100%' }} />
           </div>
           <div style={{ flex: '0 1 180px' }}>
-            <label style={{ fontSize: 12, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>Scopes</label>
+            <label style={{ fontSize: 12, color: 'var(--color-text-secondary)', display: 'block', marginBottom: 4 }}>{t('settings.tokens.scopes', 'Scopes')}</label>
             <select className="settings-select" value={newScopes} onChange={e => setNewScopes(e.target.value)} style={{ width: '100%' }}>
               <option value="read">read</option>
               <option value="read,write">read, write</option>
@@ -2279,7 +2342,7 @@ function AgentTokensPanel() {
             </select>
           </div>
           <button className="btn-primary" disabled={creating} onClick={handleCreate}>
-            {creating ? 'Generating…' : 'Generate Token'}
+            {creating ? t('settings.tokens.generating', 'Generating…') : t('settings.tokens.generate', 'Generate Token')}
           </button>
         </div>
         {createErr && <p style={{ color: '#f87171', fontSize: 12, marginTop: 8 }}>{createErr}</p>}
@@ -2287,27 +2350,27 @@ function AgentTokensPanel() {
 
       {/* Token list */}
       {tokens.length === 0 ? (
-        <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>No tokens yet. Generate one above.</p>
+        <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>{t('settings.tokens.noTokens', 'No tokens yet. Generate one above.')}</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {tokens.map(t => (
-            <div key={t.id} style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 16 }}>
+          {tokens.map(tok => (
+            <div key={tok.id} style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 8, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 16 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{t.label}</div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{tok.label}</div>
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                  <code>{t.hint}</code> · scopes: <span style={{ color: '#a5b4fc' }}>{t.scopes}</span>
+                  <code>{tok.hint}</code> · {t('settings.tokens.scopesColon', 'scopes:')} <span style={{ color: '#a5b4fc' }}>{tok.scopes}</span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2 }}>
-                  Created {new Date(t.created_at).toLocaleString()}
-                  {t.last_used && ` · Last used ${new Date(t.last_used).toLocaleString()}`}
+                  {t('settings.tokens.created', 'Created')} {new Date(tok.created_at).toLocaleString()}
+                  {tok.last_used && ` · ${t('settings.tokens.lastUsed', 'Last used')} ${new Date(tok.last_used).toLocaleString()}`}
                 </div>
               </div>
               <button
                 className="btn-danger-sm"
-                disabled={revoking === t.id}
-                onClick={() => handleRevoke(t.id)}
+                disabled={revoking === tok.id}
+                onClick={() => handleRevoke(tok.id)}
               >
-                {revoking === t.id ? 'Revoking…' : 'Revoke'}
+                {revoking === tok.id ? t('settings.tokens.revoking', 'Revoking…') : t('settings.tokens.revoke', 'Revoke')}
               </button>
             </div>
           ))}
@@ -2358,6 +2421,7 @@ function LanguagePanel() {
 
 // Task 20.7 — My Profile (Behavioral User Profiles)
 function MyProfilePanel() {
+  const { t } = useTranslation();
   const [profile, setProfile] = useState<Record<string, any> | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
 
@@ -2386,13 +2450,12 @@ function MyProfilePanel() {
 
   return (
     <div style={{ padding: '32px 40px', maxWidth: 640 }}>
-      <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 6 }}>My Profile</h2>
+      <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 6 }}>{t('settings.myProfile.title', 'My Profile')}</h2>
       <p style={{ fontSize: 13, color: 'var(--color-text-dim)', marginBottom: 28 }}>
-        More AI learns your preferences automatically. These are used to weight model routing, prewarming, and suggestions.
-        Reset any dimension to clear its learned data.
+        {t('settings.myProfile.desc', 'More AI learns your preferences automatically. These are used to weight model routing, prewarming, and suggestions. Reset any dimension to clear its learned data.')}
       </p>
       {!profile ? (
-        <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>Loading profile…</p>
+        <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>{t('settings.myProfile.loading', 'Loading profile…')}</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {DIMS.map(d => {
@@ -2405,10 +2468,10 @@ function MyProfilePanel() {
                 border: '1px solid var(--color-border, #334155)',
               }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{d.label}</div>
-                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 2 }}>{d.desc}</div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{t(`settings.myProfile.dim.${d.key}.label`, d.label)}</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 2 }}>{t(`settings.myProfile.dim.${d.key}.desc`, d.desc)}</div>
                   <div style={{ fontSize: 11, marginTop: 4, color: hasData ? '#4ade80' : '#64748b' }}>
-                    {hasData ? '✓ Data collected' : '— No data yet'}
+                    {hasData ? t('settings.myProfile.dataCollected', '✓ Data collected') : t('settings.myProfile.noData', '— No data yet')}
                   </div>
                 </div>
                 {hasData && (
@@ -2421,14 +2484,14 @@ function MyProfilePanel() {
                       border: '1px solid rgba(239,68,68,0.3)', marginLeft: 12,
                     }}
                   >
-                    {resetting === d.key ? 'Resetting…' : 'Reset'}
+                    {resetting === d.key ? t('settings.myProfile.resetting', 'Resetting…') : t('settings.myProfile.reset', 'Reset')}
                   </button>
                 )}
               </div>
             );
           })}
           <p style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 8 }}>
-            Profile updates automatically after each session. Last updated: {profile.last_updated_at ?? 'never'}
+            {t('settings.myProfile.autoUpdate', 'Profile updates automatically after each session.')} {t('settings.myProfile.lastUpdated', 'Last updated:')} {profile.last_updated_at ?? t('settings.myProfile.never', 'never')}
           </p>
         </div>
       )}
@@ -2436,7 +2499,18 @@ function MyProfilePanel() {
   );
 }
 
-export default function SettingsWorkspace({ initialSection, onNavigate }: { initialSection?: Section | string; onNavigate?: (tab: string) => void }) {
+const MUSIC_VRAM_MB: Record<string, number> = {
+  'ACE-Step/ACE-Step-v1-3.5B':     8192,
+  'ACE-Step/acestep-v15-turbo':     3072,
+  'ACE-Step/acestep-v15-base':      4096,
+  'ACE-Step/acestep-v15-sft':       4096,
+  'ACE-Step/acestep-v15-xl-base':  16384,
+  'ACE-Step/acestep-v15-xl-sft':   16384,
+  'ACE-Step/acestep-v15-xl-turbo': 20480,
+};
+
+export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram = [] }: { initialSection?: Section | string; onNavigate?: (tab: string) => void; gpuVram?: { name: string; dedicated_mb: number; source: string }[] }) {
+  const { t } = useTranslation();
   const [activeSection, setActiveSection] = useState<Section>((initialSection as Section) ?? 'governance');
   const [servicesBadge, setServicesBadge] = useState(false);
 
@@ -2456,144 +2530,144 @@ export default function SettingsWorkspace({ initialSection, onNavigate }: { init
             className={`settings-nav-item ${activeSection === 'governance' ? 'active' : ''}`}
             onClick={() => setActiveSection('governance')}
           >
-            Governance
+            {t('settings.nav.governance', 'Governance')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'models' ? 'active' : ''}`}
             onClick={() => setActiveSection('models')}
           >
-            Local LLM
+            {t('settings.nav.localLlm', 'Local LLM')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'performance' ? 'active' : ''}`}
             onClick={() => setActiveSection('performance')}
           >
-            Performance
+            {t('settings.nav.performance', 'Performance')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'services' ? 'active' : ''}`}
             onClick={() => { setActiveSection('services'); setServicesBadge(false); }}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
           >
-            <span>Services</span>
+            <span>{t('settings.nav.services', 'Services')}</span>
             {servicesBadge && <span className="settings-nav-badge">!</span>}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'terminal' ? 'active' : ''}`}
             onClick={() => setActiveSection('terminal')}
           >
-            Terminal
+            {t('settings.nav.terminal', 'Terminal')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'integrations' ? 'active' : ''}`}
             onClick={() => setActiveSection('integrations')}
           >
-            Integrations
+            {t('settings.nav.integrations', 'Integrations')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'autonomy' ? 'active' : ''}`}
             onClick={() => setActiveSection('autonomy')}
           >
-            Autonomy
+            {t('settings.nav.autonomy', 'Autonomy')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'tokens' ? 'active' : ''}`}
             onClick={() => setActiveSection('tokens')}
           >
-            Agent Tokens
+            {t('settings.nav.agentTokens', 'Agent Tokens')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'progress' ? 'active' : ''}`}
             onClick={() => setActiveSection('progress')}
           >
-            My Progress
+            {t('settings.nav.myProgress', 'My Progress')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'intelligence' ? 'active' : ''}`}
             onClick={() => setActiveSection('intelligence')}
           >
-            Intelligence
+            {t('settings.nav.intelligence', 'Intelligence')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'execution' ? 'active' : ''}`}
             onClick={() => setActiveSection('execution')}
           >
-            Execution
+            {t('settings.nav.execution', 'Execution')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'digitaltwin' ? 'active' : ''}`}
             onClick={() => setActiveSection('digitaltwin')}
           >
-            Digital Twin
+            {t('settings.nav.digitalTwin', 'Digital Twin')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'negotiation' ? 'active' : ''}`}
             onClick={() => setActiveSection('negotiation')}
           >
-            Negotiation
+            {t('settings.nav.negotiation', 'Negotiation')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'auditchain' ? 'active' : ''}`}
             onClick={() => setActiveSection('auditchain')}
           >
-            Audit Chain
+            {t('settings.nav.auditChain', 'Audit Chain')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'hardwarevision' ? 'active' : ''}`}
             onClick={() => setActiveSection('hardwarevision')}
           >
-            Hardware Vision
+            {t('settings.nav.hardwareVision', 'Hardware Vision')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'schemaextractor' ? 'active' : ''}`}
             onClick={() => setActiveSection('schemaextractor')}
           >
-            Schema Extractor
+            {t('settings.nav.schemaExtractor', 'Schema Extractor')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'legacyprotocol' ? 'active' : ''}`}
             onClick={() => setActiveSection('legacyprotocol')}
           >
-            Protocol Bridge
+            {t('settings.nav.protocolBridge', 'Protocol Bridge')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'hardwarebridge' ? 'active' : ''}`}
             onClick={() => setActiveSection('hardwarebridge')}
           >
-            Hardware Bridge
+            {t('settings.nav.hardwareBridge', 'Hardware Bridge')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'firmwarerevival' ? 'active' : ''}`}
             onClick={() => setActiveSection('firmwarerevival')}
           >
-            Firmware Revival
+            {t('settings.nav.firmwareRevival', 'Firmware Revival')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'language' ? 'active' : ''}`}
             onClick={() => setActiveSection('language')}
           >
-            Language
+            {t('settings.nav.language', 'Language')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'swarmgate' ? 'active' : ''}`}
             onClick={() => setActiveSection('swarmgate')}
           >
-            Swarm Gate
+            {t('settings.nav.swarmGate', 'Swarm Gate')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'myprofile' ? 'active' : ''}`}
             onClick={() => setActiveSection('myprofile')}
           >
-            My Profile
+            {t('settings.nav.myProfile', 'My Profile')}
           </li>
-          <li className="settings-nav-item disabled" title="Coming soon">Data Boundaries</li>
-          <li className="settings-nav-item disabled" title="Coming soon">Appearance</li>
+          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.dataBoundaries', 'Data Boundaries')}</li>
+          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.appearance', 'Appearance')}</li>
         </ul>
       </div>
 
       <div className="settings-content">
         {activeSection === 'governance'   && <GovernancePack />}
-        {activeSection === 'models'       && <ModelDownloaderPanel onNavigate={onNavigate} />}
+        {activeSection === 'models'       && <ModelDownloaderPanel onNavigate={onNavigate} gpuVram={gpuVram} />}
         {activeSection === 'performance'  && <GpuPanel />}
         {activeSection === 'services'     && <ServicesPanel />}
         {activeSection === 'terminal'     && <TerminalPanel />}

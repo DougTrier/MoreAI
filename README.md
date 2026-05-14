@@ -2,7 +2,7 @@
 
 **The all-in-one governed AI execution platform for creators, builders, and enterprises.**
 
-More AI is a local-first desktop application (Windows, macOS, Linux) that unifies 31 AI workspaces under one roof — chat, code, music, voice, 3D, video, writing, knowledge, translation, orchestration, email security, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
+More AI is a local-first desktop application (Windows, macOS, Linux) that unifies 28 AI workspaces under one roof — chat, code, music, voice, writing, knowledge, translation, orchestration, email security, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
 
 *Built by Doug Trier. Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
 
@@ -11,7 +11,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 ## What Makes It Different
 
 - **Governed execution** — Every workflow declares its intent before running. Checkpoints block bad output from propagating downstream.
-- **Local-first** — All media generation (music, voice, 3D, video, avatars) runs on your hardware. No data leaves unless you choose a cloud model.
+- **Local-first** — Music and voice generation run entirely on your hardware. No data leaves unless you choose a cloud model.
 - **Multi-model orchestration** — Send one prompt to 2–20 models simultaneously. Chain, debate, swarm, or pipeline them together.
 - **Full provider coverage** — One registry for every AI provider: cloud APIs, local runtimes, OpenRouter catalog, and P2P bridge nodes.
 - **Cryptographic audit trail** — SHA-256 hash chain on every agentic decision. EU AI Act Art. 12/13/14/17 aligned.
@@ -65,9 +65,6 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 |-----------|-------------|
 | **Music Studio** | Local music generation via ACE-Step (3.5B). Reference audio, LoRA styles, AI lyric sidebar |
 | **Voice Studio** | Vocal extraction (Mel-Band RoFormer / MDX-Net). HuBERT + FAISS voice model training and conversion |
-| **3D Studio** | Text-to-3D and image-to-3D via TRELLIS, Hunyuan3D, SPAR3D. GLB/OBJ/STL export |
-| **Game Studio** | Sprites, textures, UI elements, and audio assets via local Stable Diffusion |
-| **Avatar Studio** | Lip-synced video from photo + audio (SadTalker / MuseTalk). BVH motion capture export |
 | **Writing Studio** | Screenplay, presentation, blog, long-form, and book generation. DOCX/PDF/Markdown export |
 
 ### Grow
@@ -107,7 +104,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 
 - **Internationalization** — Full UI and Manual in 11 languages: English, Spanish, French, German, Chinese, Portuguese, Japanese, Korean, Arabic, Hindi, Turkish
 - **AI Spatial Awareness** — Every agent system prompt includes current tab identity, available controls, and a full workspace navigation map
-- **Governance Engine** — ANTIGRAVITY nonce gate, local policy folder, data boundary enforcement, per-model trust profiles, policy compliance scoring
+- **Governance Engine** — Governance nonce gate (`MoreAI Governance.md`), local policy folder, data boundary enforcement, per-model trust profiles, policy compliance scoring
 - **IDE Module System** — Agents write JS modules loaded via Blob URL. Appear as live tabs with no rebuild or restart required
 - **Code Brain** — Live repo index (tree-sitter), auto compile/test loop, invariant scanner, patch gate, file reservations, loop detector, code sprint orchestration. Zero network, zero LLM.
 - **Agent Performance Layer** — Intent classifier, dynamic model router, semantic cache, context bus, execution traces, knowledge graph, workflow lessons, predictive prewarmer, risk predictor, adaptive swarm optimizer
@@ -124,7 +121,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 ## Security
 
 - Fail-closed by design — any missing governance check hard-blocks execution
-- API keys stored via OS credential vault (Windows DPAPI, macOS Keychain, Linux Secret Service) with AES-256-GCM fallback
+- API keys encrypted AES-256-GCM in SQLite on Windows; macOS/Linux prefer OS Keychain / Secret Service with AES-256-GCM fallback
 - API keys zeroized in memory after use
 - TLS certificate validation enforced on all outbound requests
 - SSRF, path traversal, and command injection prevention in all Rust handlers
@@ -142,7 +139,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 | Editor | Monaco Editor (VS Code engine) |
 | Backend | Rust (async, Tokio) |
 | Database | SQLite via SQLx with versioned migrations |
-| Key storage | OS credential vault + AES-256-GCM SQLite fallback |
+| Key storage | AES-256-GCM SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
 | Testing | Playwright (194 tests, 0 failures) |
 
 ---

@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.1.0"
+version = "1.0.3"
 description = "More AI by Trier OS — Local-first multi-model AI orchestration IDE"
 authors = ["Doug Trier"]
 edition = "2021"
@@ -76,3 +76,10 @@ required-features = ["smoke-tests"]
 name = "smoke_test_bridge"
 path = "src/bin/smoke_test_bridge.rs"
 required-features = ["smoke-tests"]
+
+[profile.release]
+opt-level     = 3
+lto           = "thin"
+codegen-units = 1
+strip         = "symbols"
+panic         = "abort"

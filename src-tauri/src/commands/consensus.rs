@@ -164,15 +164,19 @@ pub async fn synthesize_consensus(
 
         // Save output to db
         let completed_at = Utc::now().to_rfc3339();
-        let _ = sqlx::query!(
+        if let Err(e) = sqlx::query!(
             "UPDATE consensus_sessions SET status = 'completed', completed_at = ?, consensus_score = ?, verdict = 'Sufficient' WHERE id = ?",
             completed_at, 1.0, consensus_id_bg
-        ).execute(&pool).await;
+        ).execute(&pool).await {
+            eprintln!("[consensus] Failed to update consensus_sessions {consensus_id_bg}: {e}");
+        }
 
-        let _ = sqlx::query!(
+        if let Err(e) = sqlx::query!(
             "UPDATE sessions SET status = 'completed', completed_at = ? WHERE id = ?",
             completed_at, _session_id_bg
-        ).execute(&pool).await;
+        ).execute(&pool).await {
+            eprintln!("[consensus] Failed to update sessions {_session_id_bg}: {e}");
+        }
 
         let _ = tauri::Emitter::emit(&app, "consensus:completed", serde_json::json!({
             "consensus_id": consensus_id_bg,
@@ -394,7 +398,7 @@ Do not include markdown blocks or any other text outside the JSON object.");
 
     let id = Uuid::new_v4().to_string();
     let created_at = Utc::now().to_rfc3339();
-    let result_json = serde_json::to_string(&consensus_result).unwrap();
+    let result_json = serde_json::to_string(&consensus_result).unwrap_or_default();
 
     sqlx::query!(
         "INSERT INTO session_consensus (id, session_id, result_json, synthesis_model_id, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -407,12 +411,14 @@ Do not include markdown blocks or any other text outside the JSON object.");
     // Task 12.5: Cache in semantic cache
     let cache_id = Uuid::new_v4().to_string();
     let exp = chrono::Utc::now().checked_add_signed(chrono::Duration::hours(24)).unwrap().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    let _ = sqlx::query!(
+    if let Err(e) = sqlx::query!(
         r#"INSERT INTO semantic_cache (id, cache_type, key_hash, value, model_id, expires_at)
            VALUES (?, 'synthesis', ?, ?, ?, ?)
            ON CONFLICT(cache_type, key_hash) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at"#,
         cache_id, cache_hash, result_json, synthesis_model_id, exp
-    ).execute(pool).await;
+    ).execute(pool).await {
+        eprintln!("[consensus] Failed to cache synthesis result: {e}");
+    }
 
     // Task 12.7: Emit Tauri event
     let _ = tauri::Emitter::emit(&app, "synthesis:complete", serde_json::json!({

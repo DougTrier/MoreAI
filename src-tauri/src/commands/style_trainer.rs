@@ -10,6 +10,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 const TRAIN_SCRIPT: &str = include_str!("../../../scripts/train_sound_style.py");
+const MUSIC_SERVER_PORT: u16 = 7861;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -376,7 +377,7 @@ pub async fn analyze_audio_files(
         .map_err(|e| format!("HTTP client: {e}"))?;
 
     let resp = client
-        .post("http://127.0.0.1:7861/analyze")
+        .post(format!("http://127.0.0.1:{MUSIC_SERVER_PORT}/analyze"))
         .json(&serde_json::json!({ "file_paths": file_paths }))
         .send()
         .await;

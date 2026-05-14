@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Shared model-selection dropdown with capability badges.
 // Replaces raw <select> elements across the app wherever a model is chosen.
 
@@ -57,12 +57,12 @@ export interface ModelSelectProps {
   disabled?:    boolean;
 }
 
-const FILTER_PILLS: Array<{ label: string; test: (m: ModelRecord) => boolean }> = [
-  { label: 'All',       test: () => true },
-  { label: 'Chat',      test: m => { const c = resolveCapFor(m); return c.kind === 'chat'; } },
-  { label: 'Reasoning', test: m => resolveCapFor(m).kind === 'reasoning' },
-  { label: 'Local',     test: m => resolveCapFor(m).isLocal },
-  { label: 'Cloud',     test: m => !resolveCapFor(m).isLocal },
+const FILTER_TESTS: Array<(m: ModelRecord) => boolean> = [
+  () => true,
+  m => { const c = resolveCapFor(m); return c.kind === 'chat'; },
+  m => resolveCapFor(m).kind === 'reasoning',
+  m => resolveCapFor(m).isLocal,
+  m => !resolveCapFor(m).isLocal,
 ];
 
 export default function ModelSelect({
@@ -99,7 +99,7 @@ export default function ModelSelect({
     if (filterKinds && filterKinds.length > 0) {
       list = list.filter(m => filterKinds.includes(resolveCapFor(m).kind));
     }
-    if (pill > 0) list = list.filter(FILTER_PILLS[pill].test);
+    if (pill > 0) list = list.filter(FILTER_TESTS[pill]);
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(m => m.display_name.toLowerCase().includes(q) || m.model_name.toLowerCase().includes(q));
@@ -169,11 +169,17 @@ export default function ModelSelect({
 
           {/* Filter pills */}
           <div className="ms-pills">
-            {FILTER_PILLS.map((p, i) => (
-              <button key={p.label} type="button"
+            {[
+              t('modelsel.filterAll', 'All'),
+              t('modelsel.filterChat', 'Chat'),
+              t('modelsel.filterReasoning', 'Reasoning'),
+              t('modelsel.filterLocal', 'Local'),
+              t('modelsel.filterCloud', 'Cloud'),
+            ].map((label, i) => (
+              <button key={i} type="button"
                 className={`ms-pill${pill === i ? ' ms-pill-active' : ''}`}
                 onClick={() => setPill(i)}>
-                {p.label}
+                {label}
               </button>
             ))}
           </div>

@@ -1,4 +1,4 @@
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 // ModelPerformancePanel — Task 4.9 (Agent Performance Task List)
 // Shows live model capability and performance profiles sourced from Rust.

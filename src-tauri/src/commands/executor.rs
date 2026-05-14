@@ -475,7 +475,7 @@ async fn execute_step(
                         "UPDATE workflow_run_steps SET status='complete', completed_at=?, output_hash=?, output_ref=?, from_cache=1 WHERE run_id=? AND step_id=?"
                     )
                     .bind(now_iso()).bind(ohash).bind(oref).bind(&run_id).bind(&step.step_id)
-                    .execute(&pool).await.ok();
+                    .execute(&pool).await.map_err(|e| format!("Failed to record cache hit: {e}"))?;
                     let _ = app.emit("executor:step_update", serde_json::json!({
                         "run_id": &run_id, "step_id": &step.step_id, "status": "complete", "from_cache": true
                     }));
@@ -496,7 +496,7 @@ async fn execute_step(
         sqlx::query("UPDATE workflow_run_steps SET status='blocked', error_json=? WHERE run_id=? AND step_id=?")
             .bind(policy_result.to_blocked_reason_json().map(|v| v.to_string()))
             .bind(&run_id).bind(&step.step_id)
-            .execute(&pool).await.ok();
+            .execute(&pool).await.map_err(|e| format!("Failed to record blocked step: {e}"))?;
         let _ = app.emit("executor:step_update", serde_json::json!({
             "run_id": &run_id, "step_id": &step.step_id, "status": "blocked"
         }));
@@ -522,7 +522,8 @@ async fn execute_step(
                     serde_json::json!({"code": "EXC-W-002", "message": &e}), new_count).await;
                 // Reset to pending so main loop re-dispatches after delay
                 sqlx::query("UPDATE workflow_run_steps SET status='pending' WHERE run_id=? AND step_id=?")
-                    .bind(&run_id).bind(&step.step_id).execute(&pool).await.ok();
+                    .bind(&run_id).bind(&step.step_id).execute(&pool).await
+                    .map_err(|e| format!("Failed to reset step to pending for retry: {e}"))?;
                 let _ = app.emit("executor:step_update", serde_json::json!({
                     "run_id": &run_id, "step_id": &step.step_id, "status": "retrying", "retry_count": new_count
                 }));

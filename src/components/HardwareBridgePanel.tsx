@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Phase 41 — Universal Hardware Bridge
 
 import { useState, useEffect, useCallback } from 'react';

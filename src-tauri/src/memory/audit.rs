@@ -1,9 +1,8 @@
 // AOIL Subsystem 18: Memory Audit Trail (Full Spec)
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::time::{SystemTime, UNIX_EPOCH};
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use sha2::{Sha256, Digest};
+use uuid::Uuid;
 
 use crate::AppState;
 use super::{AuditEntry, TimeRange};
@@ -28,42 +27,37 @@ pub struct AuditExport {
 #[tauri::command]
 pub async fn query_audit(state: tauri::State<'_, AppState>, filter: AuditFilter) -> Result<Vec<AuditEntry>, String> {
     let pool = &*state.memory_pool;
-    
-    let mut query_str = "SELECT id, operation, memory_table, memory_id, actor, previous_value, new_value, timestamp FROM memory_audit_log WHERE 1=1".to_string();
-    
-    // We build the query dynamically
+
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT id, operation, memory_table, memory_id, actor, previous_value, new_value, timestamp \
+         FROM memory_audit_log WHERE 1=1"
+    );
     if let Some(ref table) = filter.memory_table {
-        query_str.push_str(&format!(" AND memory_table = '{}'", table.replace("'", "''")));
+        qb.push(" AND memory_table = "); qb.push_bind(table);
     }
     if let Some(ref eid) = filter.entry_id {
-        query_str.push_str(&format!(" AND memory_id = '{}'", eid.replace("'", "''")));
+        qb.push(" AND memory_id = "); qb.push_bind(eid);
     }
     if let Some(ref ev) = filter.event_type {
-        query_str.push_str(&format!(" AND operation = '{}'", ev.replace("'", "''")));
+        qb.push(" AND operation = "); qb.push_bind(ev);
     }
     if let Some(ref act) = filter.actor {
-        query_str.push_str(&format!(" AND actor = '{}'", act.replace("'", "''")));
+        qb.push(" AND actor = "); qb.push_bind(act);
     }
     if let Some(ref range) = filter.time_range {
-        query_str.push_str(&format!(" AND timestamp >= '{}' AND timestamp <= '{}'", range.start.replace("'", "''"), range.end.replace("'", "''")));
+        qb.push(" AND timestamp >= "); qb.push_bind(&range.start);
+        qb.push(" AND timestamp <= "); qb.push_bind(&range.end);
     }
-    
-    query_str.push_str(" ORDER BY timestamp DESC");
-    
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, Option<String>, Option<String>, String)>(&query_str)
+    qb.push(" ORDER BY timestamp DESC");
+
+    let rows = qb
+        .build_query_as::<(String, String, String, String, String, Option<String>, Option<String>, String)>()
         .fetch_all(pool)
         .await
         .map_err(|e| e.to_string())?;
 
     Ok(rows.into_iter().map(|(id, operation, memory_table, memory_id, actor, previous_value, new_value, timestamp)| AuditEntry {
-        id,
-        operation,
-        memory_table,
-        memory_id,
-        actor,
-        previous_value,
-        new_value,
-        timestamp,
+        id, operation, memory_table, memory_id, actor, previous_value, new_value, timestamp,
     }).collect())
 }
 
@@ -85,14 +79,21 @@ pub async fn export_audit(state: tauri::State<'_, AppState>, range: TimeRange) -
     // 2. Generate JSON payload for signature
     let payload = serde_json::to_string(&events).map_err(|e| e.to_string())?;
     
-    // 3. Create HMAC signature
-    // In production, we'd retrieve this key from `keys.db`.
-    // For now, we simulate pulling a master key.
-    let hmac_key = b"simulate_keys_db_master_key";
-    let mut mac = Hmac::<Sha256>::new_from_slice(hmac_key).map_err(|e| e.to_string())?;
-    mac.update(payload.as_bytes());
-    let result = mac.finalize();
-    let signature = hex::encode(result.into_bytes());
+    // 3. Create keyed-SHA-256 signature using the audit key stored in keys.db.
+    // Auto-generate and persist the key on first use.
+    let key_str = match crate::key_store::retrieve_key("memory_audit_hmac_key").await {
+        Ok(k) => k,
+        Err(_) => {
+            let fresh: String = hex::encode(Sha256::digest(Uuid::new_v4().to_string().as_bytes()));
+            let _ = crate::key_store::store_key("memory_audit_hmac_key", &fresh).await;
+            fresh
+        }
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(key_str.as_bytes());
+    hasher.update(b":");
+    hasher.update(payload.as_bytes());
+    let signature = hex::encode(hasher.finalize());
 
     Ok(AuditExport {
         timestamp,

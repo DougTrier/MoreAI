@@ -21,9 +21,9 @@ pub struct SecretMatch {
 pub fn scan_text(content: &str, file_path: &str) -> Vec<SecretMatch> {
     let mut matches = Vec::new();
     
-    let aws_regex = Regex::new(r"(?i)AKIA[0-9A-Z]{16}").unwrap();
-    let generic_key = Regex::new(r#"(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*['"][a-zA-Z0-9_\-]{16,}['"]"#).unwrap();
-    let private_key = Regex::new(r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----").unwrap();
+    let aws_regex = Regex::new(r"(?i)AKIA[0-9A-Z]{16}").expect("invalid regex literal");
+    let generic_key = Regex::new(r#"(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*['"][a-zA-Z0-9_\-]{16,}['"]"#).expect("invalid regex literal");
+    let private_key = Regex::new(r"-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----").expect("invalid regex literal");
 
     for (i, line) in content.lines().enumerate() {
         if aws_regex.is_match(line) {

@@ -65,15 +65,15 @@ fn apply_dp_noise(value: f64, sensitivity: f64, epsilon: f64) -> f64 {
 fn apply_semantic_fingerprint(payload: &str) -> String {
     let mut result = payload.to_string();
     // Strip string literals
-    let string_re = regex::Regex::new(r#""[^"]*""#).unwrap();
+    let string_re = regex::Regex::new(r#""[^"]*""#).expect("invalid regex literal");
     result = string_re.replace_all(&result, r#""__STR__""#).to_string();
     // Strip file paths
-    let path_re = regex::Regex::new(r"[A-Za-z]:\\[^\s]+|/[\w/]+\.(rs|ts|js|py|json)").unwrap();
+    let path_re = regex::Regex::new(r"[A-Za-z]:\\[^\s]+|/[\w/]+\.(rs|ts|js|py|json)").expect("invalid regex literal");
     result = path_re.replace_all(&result, "__PATH__").to_string();
     // Strip identifiers that look like UUIDs
     let uuid_re =
         regex::Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-            .unwrap();
+            .expect("invalid regex literal");
     result = uuid_re.replace_all(&result, "__UUID__").to_string();
     result
 }

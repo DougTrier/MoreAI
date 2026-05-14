@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Phase 42 — AI Firmware & Hardware Revival Engine
 
 import React, { useState, useEffect, useCallback } from 'react';

@@ -1,8 +1,9 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './OllamaModelPickerModal.css';
+import { OLLAMA_BASE_URL } from '../lib/constants';
 import { useTranslation } from '../i18n';
 
 interface OllamaLocalModel {
@@ -42,7 +43,7 @@ export default function OllamaModelPickerModal({ isOpen, onClose, onModelAdded }
       setInstalledModels(installed);
       const map = new Map<string, string>();
       for (const m of registered) {
-        if (m.endpoint_url === 'http://localhost:11434') map.set(m.model_name, m.id);
+        if (m.endpoint_url === OLLAMA_BASE_URL) map.set(m.model_name, m.id);
       }
       setRegisteredMap(map);
     });
@@ -55,7 +56,7 @@ export default function OllamaModelPickerModal({ isOpen, onClose, onModelAdded }
         input: {
           display_name: m.name,
           provider_type: 'ollama',
-          endpoint_url: 'http://localhost:11434',
+          endpoint_url: OLLAMA_BASE_URL,
           source_class: 'local_llm',
           api_key: null,
           model_name: m.name,

@@ -17,7 +17,7 @@ To report a vulnerability:
 2. Provide: steps to reproduce, file path of the vulnerability, and a suggested mitigation
 3. Response SLA: acknowledgement within 48 hours, patch or workaround within 14 days
 
-The security architecture constraints (API key isolation, bridge agent transport rules, CSP policy) are formally documented in [ANTIGRAVITY.md](ANTIGRAVITY.md) as invariants AI-1, AI-6, and SEC-1 through SEC-25.
+The security architecture constraints (API key isolation, bridge agent transport rules, CSP policy) are formally documented in [MoreAI Governance.md](MoreAI%20Governance.md) as invariants AI-1, AI-6, and SEC-1 through SEC-25.
 
 ---
 
@@ -43,21 +43,27 @@ different from a web application or SaaS product:
 
 ### Storage
 
-API keys use a tiered storage strategy. The OS credential vault is always preferred.
-Encrypted SQLite is a fallback only — used when the vault is unavailable.
+API keys are encrypted with AES-256-GCM and stored in SQLite on all platforms.
+On macOS and Linux the OS credential vault is additionally used where available.
+On Windows, the system credential vault is intentionally bypassed — credentials
+written to the Windows Credential Manager do not survive process exit reliably,
+so AES-256-GCM SQLite is the sole storage mechanism on that platform.
 
 | Property | Implementation |
 |---|---|
-| **Primary (production)** | OS credential vault — see SEC-18 |
-| Windows | Windows Credential Manager via DPAPI |
-| macOS | Keychain Services |
-| Linux | Secret Service API (libsecret / KWallet) |
-| **Fallback** | AES-256-GCM encrypted ciphertext in SQLite |
-| Fallback encryption key | Derived from machine-specific secret via PBKDF2 |
-| SQLite column | `api_key_ref` — stores vault service name or encrypted ref only |
+| **Windows** | AES-256-GCM encrypted SQLite (vault bypassed — see note) |
+| **macOS** | Keychain Services (primary); AES-256-GCM SQLite fallback |
+| **Linux** | Secret Service API / libsecret (primary); AES-256-GCM SQLite fallback |
+| Encryption | AES-256-GCM with per-installation key |
+| SQLite column | `api_key_ref` — stores encrypted ciphertext only, never plaintext |
 | React access | NEVER — keys are resolved in Rust only |
 | Tauri events | Keys are NEVER included in any emitted event payload |
 | Logging | Keys are NEVER written to any log file |
+
+> **Windows note:** The Windows Credential Manager (`keyring` crate) does not persist
+> credentials between process restarts in this app's process isolation model. The
+> `try_store_in_vault` function returns `false` on Windows unconditionally, routing all
+> storage through AES-256-GCM SQLite, which is fully durable and equally secure.
 
 ### Rules
 
@@ -67,22 +73,19 @@ Encrypted SQLite is a fallback only — used when the vault is unavailable.
 - **SEC-4:** The `api_key_ref` in the models table is a reference ID only — never the key itself
 - **SEC-5:** The decrypted key exists in memory only for the duration of the HTTP request
   and is dropped immediately after. It is never stored in an `Arc`, `Mutex`, or long-lived state.
-- **SEC-18:** Production builds must store API secrets in the OS credential vault when available.
-  SQLite may store only the `api_key_ref` metadata (a service name or lookup key).
-  Encrypted SQLite key storage is permitted as a fallback only for environments where
-  no credential vault is available. The key store backend is selected at runtime — the
-  rest of the codebase never knows or cares which backend is active.
+- **SEC-18:** API secrets are stored encrypted at rest. On Windows this is AES-256-GCM SQLite.
+  On macOS/Linux the OS credential vault is preferred with AES-256-GCM SQLite as fallback.
+  The rest of the codebase never knows or cares which backend is active.
 
   ```
   Key storage resolution order (runtime):
-    1. Windows Credential Manager (DPAPI)   — if running on Windows
-    2. macOS Keychain                        — if running on macOS
-    3. Linux Secret Service (libsecret)      — if running on Linux with a secret service
-    4. Encrypted SQLite (AES-256-GCM)        — fallback if no vault is available
+    Windows   →  AES-256-GCM encrypted SQLite (always)
+    macOS     →  1. Keychain Services  2. AES-256-GCM SQLite
+    Linux     →  1. Secret Service (libsecret)  2. AES-256-GCM SQLite
   ```
 
-  Rust crate: `keyring` (cross-platform credential vault abstraction) with
-  `aes-gcm` + `argon2` as the fallback encryption stack.
+  Rust crate: `keyring` (cross-platform abstraction) with `aes-gcm` as the
+  encryption stack. Windows vault path disabled via `#[cfg(windows)]` guard.
 
 - **SEC-19:** Sensitive data (API keys, decrypted secrets) must be zeroized in memory
   after use where feasible (e.g., using the `zeroize` crate) to prevent memory scraping and crash dump leakage.

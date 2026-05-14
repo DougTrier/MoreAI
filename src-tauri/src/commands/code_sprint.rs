@@ -140,15 +140,17 @@ pub async fn run_code_sprint(
     let mut invariant_summaries: Vec<InvariantSummary> = Vec::new();
     let mut invariant_passed = true;
     for file_path in &request.files_to_change {
-        if let Ok(content) = std::fs::read_to_string(file_path) {
-            if let Ok(report) = scan_file_invariants(file_path.clone(), content).await {
-                if !report.passed { invariant_passed = false; }
-                invariant_summaries.push(InvariantSummary {
-                    file_path: report.file_path,
-                    error_count: report.error_count,
-                    warning_count: report.warning_count,
-                    passed: report.passed,
-                });
+        if let Ok(canonical) = std::fs::canonicalize(file_path) {
+            if let Ok(content) = std::fs::read_to_string(&canonical) {
+                if let Ok(report) = scan_file_invariants(canonical.to_string_lossy().into_owned(), content).await {
+                    if !report.passed { invariant_passed = false; }
+                    invariant_summaries.push(InvariantSummary {
+                        file_path: report.file_path,
+                        error_count: report.error_count,
+                        warning_count: report.warning_count,
+                        passed: report.passed,
+                    });
+                }
             }
         }
     }

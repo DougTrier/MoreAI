@@ -37,7 +37,7 @@ const SCAN_TARGETS: &[&str] = &[
     "CLAUDE.md",
     "CONTRIBUTING.md",
     "ARCHITECTURE.md",
-    "ANTIGRAVITY.md",    // Phase 28A: governance rules + file header standard
+    "MoreAI Governance.md", // Phase 28A: governance rules + file header standard
     "SCHEMA.md",         // Phase 28A: schema documentation if present
     "package.json",
     "Cargo.toml",
