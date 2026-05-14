@@ -102,3 +102,62 @@
   color: var(--color-success, #34d399);
 }
 
+.ad-saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.ad-saved-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+}
+
+.ad-saved-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.ad-saved-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.ad-saved-desc {
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-saved-date {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.ad-saved-delete {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+}
+
+.ad-saved-delete:hover {
+  color: var(--color-danger, #f87171);
+  background: var(--color-danger-bg, rgba(248, 113, 113, 0.1));
+}
+

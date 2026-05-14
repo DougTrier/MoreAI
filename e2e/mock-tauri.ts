@@ -1,4 +1,4 @@
-// e2e/mock-tauri.ts — comprehensive Tauri IPC mock for Playwright tests
+// e2e/mock-tauri.ts — Tauri IPC bridge for Playwright tests
 declare global {
   interface Window {
     __TAURI_INTERNALS__: any;
@@ -88,6 +88,8 @@ export function mockTauriIPC() {
       case 'check_ollama_running':
       case 'check_ollama_status':
         return false;
+      case 'get_hf_token_hint':
+        return '';
 
       // ── Metrics ────────────────────────────────────────────────────────────
       case 'get_metrics_dashboard':
@@ -103,7 +105,11 @@ export function mockTauriIPC() {
       case 'get_concurrency_limits':
         return { local: 2, cloud: 4 };
       case 'get_vram_budget':
-        return 4;
+        return 12;
+      case 'get_service_registry':
+        return [];
+      case 'get_job_queue':
+        return [];
 
       // ── Bridge ─────────────────────────────────────────────────────────────
       case 'generate_bridge_invite':
@@ -134,6 +140,8 @@ export function mockTauriIPC() {
       case 'ensure_musicgen_server':
       case 'restart_music_server':
         return null;
+      case 'check_model_cached':
+        return false;
 
       // ── Voice ──────────────────────────────────────────────────────────────
       case 'list_voice_profiles':
@@ -141,90 +149,10 @@ export function mockTauriIPC() {
         return [];
       case 'get_voice_service_config':
         return null;
-
-      // ── 3D / Game / Avatar ─────────────────────────────────────────────────
-      case 'get_threed_config':
-      case 'get_game_config':
-      case 'get_avatar_config':
-        return null;
-
-      case 'generate_threed': {
-        const sid = args?.sessionId;
-        const scenario = (window as any).__THREED_TEST_SCENARIO__ ?? 'success';
-        if (scenario === 'slow') return null;
-        setTimeout(() => {
-          if (!sid) return;
-          const ls = window.__TAURI_MOCK_LISTENERS__;
-          if (scenario === 'error') {
-            const eh = ls[`threed:error:${sid}`];
-            if (eh) eh.forEach((h: any) => typeof h === 'function' && h({ payload: { error: 'Mock error: server unavailable' } }));
-          } else if (scenario === 'needs_model') {
-            const dh = ls[`threed:done:${sid}`];
-            if (dh) dh.forEach((h: any) => typeof h === 'function' && h({ payload: { status: 'Done', step: 0, total: 100, needs_model: true, error: 'No 3D model installed' } }));
-          } else {
-            const ph = ls[`threed:progress:${sid}`];
-            if (ph) ph.forEach((h: any) => typeof h === 'function' && h({ payload: { status: 'Generating mesh…', step: 50, total: 100 } }));
-            setTimeout(() => {
-              const dh = ls[`threed:done:${sid}`];
-              if (dh) dh.forEach((h: any) => typeof h === 'function' && h({ payload: { status: 'Done', step: 100, total: 100, output_path: 'C:/mock/output/test_model.glb', model_used: 'Keyword Library', confidence: 0.85 } }));
-            }, 200);
-          }
-        }, 300);
-        return null;
-      }
-
-      case 'get_threed_assets':
+      case 'list_cached_vocal_models':
+      case 'list_asset_packs':
+      case 'list_pack_assets':
         return [];
-
-      case 'validate_threed_asset':
-        return { score: 92, vertex_count: 1024, face_count: 512, warnings: [], passed: ['Mesh is valid', 'UVs present'] };
-
-      case 'export_threed_asset':
-        return null;
-
-      case 'stop_threed_server':
-      case 'restart_threed_server':
-        return null;
-
-      case 'install_neural_model': {
-        setTimeout(() => {
-          const handlers = window.__TAURI_MOCK_LISTENERS__['threed:install'];
-          if (handlers) handlers.forEach((h: any) => typeof h === 'function' && h({ payload: { msg: 'Python packages installed. Use Step 2 to select your weights folder.' } }));
-        }, 100);
-        return null;
-      }
-
-      case 'install_neural_weights_from_folder': {
-        const files = ['decoder.safetensors', 'clip_vit_b32.pt', 'category_embeddings.npy', 'category_map.json', 'model_manifest.json'];
-        files.forEach((f, i) => {
-          setTimeout(() => {
-            const handlers = window.__TAURI_MOCK_LISTENERS__['threed:weight_install'];
-            if (handlers) {
-              handlers.forEach((h: any) => typeof h === 'function' && h({ payload: { file: f, status: 'copying', file_index: i + 1, file_total: 5 } }));
-              setTimeout(() => {
-                handlers.forEach((h: any) => typeof h === 'function' && h({ payload: { file: f, status: 'complete', file_index: i + 1, file_total: 5 } }));
-              }, 50);
-            }
-          }, 100 + i * 120);
-        });
-        setTimeout(() => {
-          const handlers = window.__TAURI_MOCK_LISTENERS__['threed:weight_install'];
-          if (handlers) handlers.forEach((h: any) => typeof h === 'function' && h({ payload: { status: 'all_complete' } }));
-        }, 100 + files.length * 120 + 100);
-        return null;
-      }
-
-      case 'install_threed_package':
-        return null;
-
-      case 'generate_threed_views':
-        return [];
-
-      case 'plugin:dialog|open':
-        return '/mock/weights/folder';
-
-      case 'plugin:fs|read_file':
-        return new Uint8Array(0);
 
       // ── Workflows / Pipelines ──────────────────────────────────────────────
       case 'list_workflows':
@@ -256,8 +184,9 @@ export function mockTauriIPC() {
       // ── Scheduler ─────────────────────────────────────────────────────────
       case 'list_scheduled_jobs':
       case 'get_scheduled_jobs':
-        return [];
       case 'list_scheduled_runs':
+        return [];
+      case 'get_scheduler_state':
         return [];
 
       // ── Execution Intelligence ─────────────────────────────────────────────
@@ -300,7 +229,6 @@ export function mockTauriIPC() {
 
       // ── External Apps / Multi-App ──────────────────────────────────────────
       case 'list_external_apps':
-        return [];
       case 'get_external_apps':
         return [];
 
@@ -316,16 +244,7 @@ export function mockTauriIPC() {
       case 'list_domains':
         return [{ id: 'mock-dom-1', domain: 'example.com', active: true }];
       case 'get_domain_dashboard':
-        return {
-          health_score: 95,
-          dmarc_pass_rate: 0.985,
-          spf_alignment_rate: 0.991,
-          dkim_alignment_rate: 0.988,
-          policy_p: 'none',
-          known_senders: 10,
-          unknown_senders: 2,
-          suspicious_senders: 1,
-        };
+        return { health_score: 95, dmarc_pass_rate: 0.985, spf_alignment_rate: 0.991, dkim_alignment_rate: 0.988, policy_p: 'none', known_senders: 10, unknown_senders: 2, suspicious_senders: 1 };
       case 'get_domain_reports':
         return [{ id: 'rep-1', source_ip: '198.51.100.1', volume: 50, dmarc_pass: true, spf_pass: true, dkim_pass: true }];
       case 'get_domain_sources':
@@ -340,12 +259,28 @@ export function mockTauriIPC() {
         return [{ id: 'sum-1', remediation_plan: 'All good. Keep monitoring.' }];
       case 'generate_dns_recommendation':
         return 'v=DMARC1; p=quarantine; rua=mailto:test@example.com;';
+      case 'add_domain':
+        return 'd2';
+      case 'remove_domain':
+      case 'authorize_source':
+      case 'seed_demo_data':
+      case 'upload_rua_files':
+      case 'generate_domain_summary':
+        return null;
+      case 'get_domain_records':
+        return [];
+      case 'get_domain_summaries':
+        return [{ id: 'sum1', domain_id: args?.domainId ?? 'd1', ai_summary: 'All good. Keep monitoring.', period_start: '2026-04-01', period_end: '2026-04-30', created_at: new Date().toISOString() }];
 
       // ── OpenRouter ─────────────────────────────────────────────────────────
       case 'get_openrouter_state':
       case 'get_openrouter_key_hint':
         return null;
       case 'list_openrouter_models':
+      case 'get_added_openrouter_models':
+      case 'get_openrouter_catalog':
+        return [];
+      case 'list_local_ollama_models':
         return [];
 
       // ── Adversary ─────────────────────────────────────────────────────────
@@ -357,6 +292,8 @@ export function mockTauriIPC() {
       case 'list_writing_projects':
       case 'get_synthesis_templates':
         return [];
+      case 'save_writing_document':
+        return '/tmp/doc.md';
 
       // ── Hardware / Industrial ──────────────────────────────────────────────
       case 'list_detected_devices':
@@ -372,98 +309,23 @@ export function mockTauriIPC() {
       case 'list_project_context_versions':
       case 'list_users':
       case 'list_audit_entries':
-      case 'get_job_queue':
-      case 'get_service_registry':
       case 'get_conversation_sessions':
       case 'get_session_responses':
         return [];
 
-      // ── Voice / 3D / Avatar ────────────────────────────────────────────────
-      case 'list_cached_vocal_models':
-      case 'list_asset_packs':
-      case 'list_pack_assets':
+      // ── Provider Matrix (music only) ───────────────────────────────────────
+      case 'list_provider_matrix':
+        if (args?.studioId === 'music') return [
+          { model_id: 'stable-audio-2', display_name: 'Stable Audio 2.0', provider: 'stability_audio', backend: 'hosted', capability: 'music-gen', status: 'verified', last_verified_at: '2026-05-05T00:00:00Z', pricing: { input: '0.09', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
+          { model_id: 'tts-1', display_name: 'TTS-1', provider: 'openai_tts', backend: 'hosted', capability: 'tts', status: 'verified', last_verified_at: '2026-05-05T00:00:00Z', pricing: { input: '0.015', output: null, unit: '1k_chars' }, quality_strengths: null, setup_required: false },
+        ];
         return [];
-
-      // ── Scheduler ─────────────────────────────────────────────────────────
-      case 'list_scheduled_runs':
-      case 'get_scheduler_state':
-        return [];
-
-      // ── OpenRouter ─────────────────────────────────────────────────────────
-      case 'get_added_openrouter_models':
-      case 'get_openrouter_catalog':
-      case 'list_local_ollama_models':
-        return [];
-
-      // ── Event system ──────────────────────────────────────────────────────
-      case 'plugin:event|listen':
-        window.__TAURI_MOCK_LISTENERS__[args?.event] = window.__TAURI_MOCK_LISTENERS__[args?.event] || [];
-        window.__TAURI_MOCK_LISTENERS__[args?.event].push(window.__TAURI_MOCK_LISTENERS__[args?.handler]);
-        return 1;
-      case 'plugin:event|unlisten':
+      case 'get_setup_wizard':
+        throw new Error(`No wizard for provider '${args?.provider ?? ''}'`);
+      case 'verify_provider_key':
+        return { provider: args?.provider ?? '', key_valid: true, models_total: 3, models_verified: 3, models_denied: 0, models_tier_required: 0, models_deprecated: 0, models_errored: 0, error_message: null };
+      case 'store_key':
         return null;
-
-      // ── Object-returning commands with sensible defaults ───────────────────
-      case 'get_knowledge_stats':
-        return { file_count: 0, word_count: 0, last_indexed_at: null };
-      case 'get_active_project_context':
-        return null;
-      case 'get_audit_stats':
-        return { total: 0, passed: 0, failed: 0 };
-      case 'get_quality_gate_config':
-        return { enabled: false, min_score: 0.7 };
-      case 'get_sharing_policy':
-        return { mode: 'local' };
-      case 'get_simulation_preference':
-        return { auto_simulate: false };
-      case 'get_user_progression':
-        return { level: 1, xp: 0 };
-      case 'get_recommended_stack':
-        return { models: [] };
-      case 'get_pipeline_definition':
-        return null;
-      case 'get_workflow_run':
-        return null;
-      case 'get_swarm_run':
-        return null;
-      case 'get_security_report':
-        return null;
-      case 'get_device_profile':
-        return null;
-      case 'get_confidence_score':
-        return 0;
-      case 'get_extract_progress':
-      case 'get_train_progress':
-      case 'get_training_progress':
-        return null;
-      case 'diff_workflow_runs':
-        return { added: [], removed: [], changed: [] };
-
-      // ── Proactive suggestion / agent side-effects ──────────────────────────
-      case 'emit_proactive_suggestion':
-        return null;
-
-      // ── Connector / ports ──────────────────────────────────────────────────
-      case 'check_all_ports':
-        return [];
-
-      // ── Negotiation / proposals ────────────────────────────────────────────
-      case 'get_pending_proposals':
-        return [];
-
-      // ── Daily Briefing ─────────────────────────────────────────────────────
-      case 'get_journal_entries':
-        return [];
-      case 'list_briefing_history':
-        return [];
-
-      // ── Projects ───────────────────────────────────────────────────────────
-      case 'list_projects':
-        return [];
-
-      // ── Content Pipeline ───────────────────────────────────────────────────
-      case 'get_content_pipelines':
-        return [];
 
       // ── Governance Pack ────────────────────────────────────────────────────
       case 'verify_governance':
@@ -489,64 +351,10 @@ export function mockTauriIPC() {
       case 'get_governance_folder_path':
         return 'C:\\Users\\MockUser\\.more_ai';
       case 'open_governance_folder':
-        return null;
       case 'restore_governance_to_default':
-        return null;
       case 'restore_governance_file':
-        return null;
       case 'opt_out_governance_file':
         return null;
-
-      // ── Provider Matrix ────────────────────────────────────────────────────
-      case 'list_provider_matrix': {
-        const sid = args?.studioId ?? 'threed';
-        if (sid === 'threed') return [
-          { model_id: 'firtoz/trellis', display_name: 'TRELLIS', provider: 'replicate', backend: 'hosted', capability: 'text-to-3d', status: 'verified', last_verified_at: '2026-05-01T00:00:00Z', pricing: { input: '0.05', output: null, unit: 'generation' }, quality_strengths: 'High quality mesh output', setup_required: false },
-          { model_id: 'firtoz/trellis', display_name: 'TRELLIS', provider: 'replicate', backend: 'hosted', capability: 'image-to-3d', status: 'verified', last_verified_at: '2026-05-01T00:00:00Z', pricing: { input: '0.05', output: null, unit: 'generation' }, quality_strengths: 'Image-conditioned 3D', setup_required: false },
-          { model_id: 'stable-3d', display_name: 'Stable 3D', provider: 'stability', backend: 'hosted', capability: 'text-to-3d', status: 'untested', last_verified_at: null, pricing: { input: '0.04', output: null, unit: 'generation' }, quality_strengths: null, setup_required: true },
-          { model_id: 'meshy-4', display_name: 'Meshy 4', provider: 'meshy', backend: 'hosted', capability: 'text-to-3d', status: 'untested', last_verified_at: null, pricing: { input: '0.10', output: null, unit: 'generation' }, quality_strengths: null, setup_required: true },
-          { model_id: 'tripo3d', display_name: 'TripoSR', provider: 'tripo', backend: 'hosted', capability: 'image-to-3d', status: 'untested', last_verified_at: null, pricing: { input: '0.06', output: null, unit: 'generation' }, quality_strengths: null, setup_required: true },
-        ];
-        if (sid === 'game') return [
-          { model_id: 'sprite-gen-1', display_name: 'Sprite Gen AI', provider: 'replicate', backend: 'hosted', capability: 'sprite-gen', status: 'verified', last_verified_at: '2026-05-01T00:00:00Z', pricing: { input: '0.02', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
-          { model_id: 'texture-gen-1', display_name: 'Texture Gen AI', provider: 'replicate', backend: 'hosted', capability: 'texture-gen', status: 'untested', last_verified_at: null, pricing: { input: '0.03', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
-        ];
-        if (sid === 'avatar') return [
-          { model_id: 'face-gen-1', display_name: 'Face Gen AI', provider: 'replicate', backend: 'hosted', capability: 'face-gen', status: 'verified', last_verified_at: '2026-05-01T00:00:00Z', pricing: { input: '0.03', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
-          { model_id: 'talking-head-1', display_name: 'Talking Head', provider: 'replicate', backend: 'hosted', capability: 'talking-head', status: 'untested', last_verified_at: null, pricing: { input: '0.05', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
-        ];
-        if (sid === 'music') return [
-          { model_id: 'stable-audio-2', display_name: 'Stable Audio 2.0', provider: 'stability_audio', backend: 'hosted', capability: 'music-gen', status: 'verified', last_verified_at: '2026-05-05T00:00:00Z', pricing: { input: '0.09', output: null, unit: 'generation' }, quality_strengths: null, setup_required: false },
-          { model_id: 'tts-1', display_name: 'TTS-1', provider: 'openai_tts', backend: 'hosted', capability: 'tts', status: 'verified', last_verified_at: '2026-05-05T00:00:00Z', pricing: { input: '0.015', output: null, unit: '1k_chars' }, quality_strengths: null, setup_required: false },
-        ];
-        return [];
-      }
-      case 'get_setup_wizard': {
-        const p = args?.provider ?? '';
-        const wizards: Record<string, any> = {
-          stability: { id: 'stability', display_name: 'Stability AI', homepage: 'https://stability.ai', pricing_page: 'https://platform.stability.ai/pricing', pricing_verified_at: '2026-05-01', auth_type: 'bearer_token', free_tier: null, capabilities: ['text-to-3d'], quality_strengths: null, setup_steps: [{ kind: 'external_link', title: 'Sign up', url: 'https://stability.ai' }, { kind: 'paste_token', title: 'Paste key', field_label: 'Stability API Key', model_id: 'stability_global' }, { kind: 'verify', title: 'Verify', deep: false }, { kind: 'done' }], models: [] },
-          meshy: { id: 'meshy', display_name: 'Meshy AI', homepage: 'https://meshy.ai', pricing_page: 'https://meshy.ai/pricing', pricing_verified_at: '2026-05-01', auth_type: 'api_key_header', free_tier: '200 credits/mo', capabilities: ['text-to-3d'], quality_strengths: null, setup_steps: [{ kind: 'external_link', title: 'Sign up', url: 'https://meshy.ai' }, { kind: 'paste_token', title: 'Paste key', field_label: 'Meshy API Key', model_id: 'meshy_global' }, { kind: 'verify', title: 'Verify', deep: false }, { kind: 'done' }], models: [] },
-          tripo: { id: 'tripo', display_name: 'TripoAI', homepage: 'https://www.tripo3d.ai', pricing_page: 'https://www.tripo3d.ai/app/subscription', pricing_verified_at: '2026-05-01', auth_type: 'bearer_token', free_tier: '20 credits/mo', capabilities: ['image-to-3d'], quality_strengths: null, setup_steps: [{ kind: 'external_link', title: 'Sign up', url: 'https://www.tripo3d.ai' }, { kind: 'paste_token', title: 'Paste key', field_label: 'TripoAI API Key', model_id: 'tripo_global' }, { kind: 'verify', title: 'Verify', deep: false }, { kind: 'done' }], models: [] },
-        };
-        if (wizards[p]) return wizards[p];
-        throw new Error(`No wizard for provider '${p}'`);
-      }
-      case 'verify_provider_key':
-        return { provider: args?.provider ?? '', key_valid: true, models_total: 3, models_verified: 3, models_denied: 0, models_tier_required: 0, models_deprecated: 0, models_errored: 0, error_message: null };
-      case 'store_key':
-        return null;
-
-      // ── Settings panel commands ────────────────────────────────────────────
-      case 'get_service_registry':
-        return [];
-      case 'get_vram_budget':
-        return 12;
-      case 'get_job_queue':
-        return [];
-      case 'get_hf_token_hint':
-        return '';
-      case 'get_governance_state':
-        return { governance_dir: 'C:/governance', file_count: 0, is_valid: true };
 
       // ── Folder watcher + clean mode ────────────────────────────────────────
       case 'list_folder_watchers':
@@ -556,53 +364,81 @@ export function mockTauriIPC() {
       case 'get_clean_mode_config':
         return { enabled: false, hide_branding: false, minimal_ui: false };
 
-      // ── Email Reputation / DMARC workspace ────────────────────────────────
-      case 'ensure_dmarc_server':
-        return null;
-      case 'list_domains':
-        return [{ id: 'd1', domain: 'example.com', active: true }];
-      case 'get_domain_dashboard':
-        return { health_score: 95, dmarc_pass_rate: 0.98, spf_alignment_rate: 0.97, dkim_alignment_rate: 0.96, policy_p: 'none', known_senders: 5, unknown_senders: 2, suspicious_senders: 0 };
-      case 'get_domain_reports':
-        return [];
-      case 'get_domain_sources':
-        return [{ id: 's1', source_ip: '1.2.3.4', source_type: 'ESP', vendor_name: 'Google', count: 100, dmarc_pass: 100, spf_pass: 100, dkim_pass: 100, status: 'authorized' }];
-      case 'get_domain_alerts':
-        return [{ id: 'a1', alert_type: 'New IP', source_ip: '5.6.7.8', severity: 'low', occurred_at: new Date().toISOString(), acknowledged: false }];
-      case 'get_domain_dns_history':
-        return [];
-      case 'get_domain_summaries':
-        return [{ id: 'sum1', domain_id: 'd1', ai_summary: 'All good. Keep monitoring.', period_start: '2026-04-01', period_end: '2026-04-30', created_at: new Date().toISOString() }];
-      case 'get_domain_records':
-        return [];
-      case 'check_domain_dns':
-        return { dmarc_record: 'v=DMARC1; p=none;', spf_record: null, dkim_record: null, bimi_record: null, mta_sts_policy: null };
-      case 'add_domain':
-        return 'd2';
-      case 'remove_domain':
-        return null;
-      case 'generate_domain_summary':
-        return null;
-      case 'authorize_source':
-        return null;
-      case 'seed_demo_data':
-        return null;
-      case 'upload_rua_files':
-        return null;
-      case 'save_writing_document':
-        return '/tmp/doc.md';
-      case 'ingest_document':
-        return null;
-
       // ── Copilot ────────────────────────────────────────────────────────────
       case 'copilot_is_available':
         return false;
       case 'execute_copilot_single_turn':
         return { content: 'Mock copilot response', finish_reason: 'stop' };
 
-      // ── Music model cache ──────────────────────────────────────────────────
-      case 'check_model_cached':
-        return false;
+      // ── Object-returning commands with sensible defaults ───────────────────
+      case 'get_knowledge_stats':
+        return { file_count: 0, word_count: 0, last_indexed_at: null };
+      case 'get_active_project_context':
+        return null;
+      case 'get_audit_stats':
+        return { total: 0, passed: 0, failed: 0 };
+      case 'get_quality_gate_config':
+        return { enabled: false, min_score: 0.7 };
+      case 'get_sharing_policy':
+        return { mode: 'local' };
+      case 'get_simulation_preference':
+        return { auto_simulate: false };
+      case 'get_user_progression':
+        return { level: 1, xp: 0 };
+      case 'get_recommended_stack':
+        return { models: [] };
+      case 'get_pipeline_definition':
+      case 'get_workflow_run':
+      case 'get_swarm_run':
+      case 'get_security_report':
+      case 'get_device_profile':
+        return null;
+      case 'get_confidence_score':
+        return 0;
+      case 'get_extract_progress':
+      case 'get_train_progress':
+      case 'get_training_progress':
+        return null;
+      case 'diff_workflow_runs':
+        return { added: [], removed: [], changed: [] };
+      case 'ingest_document':
+        return null;
+
+      // ── Proactive / Connector ──────────────────────────────────────────────
+      case 'emit_proactive_suggestion':
+        return null;
+      case 'check_all_ports':
+        return [];
+      case 'get_pending_proposals':
+        return [];
+
+      // ── Daily Briefing ─────────────────────────────────────────────────────
+      case 'get_journal_entries':
+        return [];
+      case 'list_briefing_history':
+        return [];
+
+      // ── Projects ───────────────────────────────────────────────────────────
+      case 'list_projects':
+        return [];
+
+      // ── Content Pipeline ───────────────────────────────────────────────────
+      case 'get_content_pipelines':
+        return [];
+
+      // ── File system ───────────────────────────────────────────────────────
+      case 'plugin:dialog|open':
+        return '/mock/folder';
+      case 'plugin:fs|read_file':
+        return new Uint8Array(0);
+
+      // ── Event system ──────────────────────────────────────────────────────
+      case 'plugin:event|listen':
+        window.__TAURI_MOCK_LISTENERS__[args?.event] = window.__TAURI_MOCK_LISTENERS__[args?.event] || [];
+        window.__TAURI_MOCK_LISTENERS__[args?.event].push(window.__TAURI_MOCK_LISTENERS__[args?.handler]);
+        return 1;
+      case 'plugin:event|unlisten':
+        return null;
 
       // ── Catch-all: throw so component .catch() handlers activate ──────────
       default:
@@ -610,28 +446,22 @@ export function mockTauriIPC() {
     }
   };
 
-  // Mock for Tauri's listen (direct API if used)
   window.__TAURI_INTERNALS__.listen = async function(event: string, handler: any) {
     window.__TAURI_MOCK_LISTENERS__[event] = window.__TAURI_MOCK_LISTENERS__[event] || [];
     window.__TAURI_MOCK_LISTENERS__[event].push(handler);
     return async function() {};
   };
 
-  // Emit telemetry every second to satisfy the metrics/resource panels
   setInterval(function() {
     const listeners = window.__TAURI_MOCK_LISTENERS__['telemetry:update'];
     if (listeners) {
       listeners.forEach(function(h: any) {
         if (typeof h === 'function') h({
           payload: {
-            cpu_usage: 45.0,
-            cpu_temp: null,
-            memory_used_mb: 500,
-            memory_total_mb: 16000,
-            gpu_vram_kb: null,
-            gpu_temperature: null,
-            active_streams: 0,
-            model_throughputs: [],
+            cpu_usage: 45.0, cpu_temp: null,
+            memory_used_mb: 500, memory_total_mb: 16000,
+            gpu_vram_kb: null, gpu_temperature: null,
+            active_streams: 0, model_throughputs: [],
             recommendations: ['High CPU usage detected. Consider pausing background apps.'],
           },
         });
