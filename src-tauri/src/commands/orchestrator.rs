@@ -71,7 +71,7 @@ fn get_registry() -> std::sync::MutexGuard<'static, Option<HashMap<String, Servi
 #[tauri::command]
 pub fn get_service_registry() -> Vec<ServiceInfo> {
     let mut reg_guard = get_registry();
-    let reg = reg_guard.as_mut().unwrap();
+    let reg = reg_guard.as_mut().expect("orchestrator registry initialized in get_registry");
     let mut services: Vec<ServiceInfo> = reg.values().cloned().collect();
     services.sort_by_key(|s| s.port);
 
@@ -104,7 +104,7 @@ pub fn set_vram_budget(gb: f32) {
 #[tauri::command]
 pub fn request_start_service(id: String) -> Result<bool, String> {
     let mut reg_guard = get_registry();
-    let reg = reg_guard.as_mut().unwrap();
+    let reg = reg_guard.as_mut().expect("orchestrator registry initialized in get_registry");
     
     // We clone status to avoid double borrow
     let status = reg.get(&id).map(|s| s.status.clone()).unwrap_or_default();
@@ -131,7 +131,7 @@ pub fn request_start_service(id: String) -> Result<bool, String> {
 #[tauri::command]
 pub fn notify_service_stopped(id: String) {
     let mut reg_guard = get_registry();
-    let reg = reg_guard.as_mut().unwrap();
+    let reg = reg_guard.as_mut().expect("orchestrator registry initialized in get_registry");
     if let Some(s) = reg.get_mut(&id) {
         s.status = "stopped".to_string();
         s.vram_gb = 0.0;

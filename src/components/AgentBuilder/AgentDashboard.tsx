@@ -1,12 +1,21 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from '../../i18n';
 import { AgentRuntime } from './AgentRuntime';
 import { SkillCompiler } from './SkillCompiler';
 import { SkillLibrary } from './SkillLibrary';
 import { invoke } from '@tauri-apps/api/core';
 import './AgentDashboard.css';
+
+interface SavedAgent {
+  id: string;
+  name: string;
+  description: string;
+  config_json: string;
+  created_at: string;
+  updated_at: string;
+}
 
 interface RouterMatrixCell {
   capability: string;
@@ -24,6 +33,8 @@ export const AgentDashboard: React.FC = () => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'runtime' | 'compiler' | 'library' | 'matrix' | 'saved'>('runtime');
   const [matrixData, setMatrixData] = useState<RouterMatrixCell[]>([]);
+  const [savedAgents, setSavedAgents] = useState<SavedAgent[]>([]);
+  const [savedAgentsLoading, setSavedAgentsLoading] = useState(false);
 
   const fetchMatrix = async () => {
     try {
@@ -34,11 +45,32 @@ export const AgentDashboard: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    if (activeTab === 'matrix') {
-      fetchMatrix();
+  const fetchSavedAgents = useCallback(async () => {
+    setSavedAgentsLoading(true);
+    try {
+      const agents: SavedAgent[] = await invoke('list_saved_agents');
+      setSavedAgents(agents);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSavedAgentsLoading(false);
     }
-  }, [activeTab]);
+  }, []);
+
+  const handleDeleteAgent = async (id: string) => {
+    if (!window.confirm('Delete this saved agent?')) return;
+    try {
+      await invoke('delete_saved_agent', { id });
+      setSavedAgents(prev => prev.filter(a => a.id !== id));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'matrix') fetchMatrix();
+    if (activeTab === 'saved') fetchSavedAgents();
+  }, [activeTab, fetchSavedAgents]);
 
   return (
     <div className="agent-dashboard">
@@ -126,10 +158,31 @@ export const AgentDashboard: React.FC = () => {
 
         {activeTab === 'saved' && (
           <div className="ad-panel-container">
-            <h2 className="ad-panel-heading">Saved Agents</h2>
-            <p className="ad-empty-hint">
-              Saved Agents management is available via the unified sidebar (placeholder for dashboard integration).
-            </p>
+            <h2 className="ad-panel-heading">{t('agent_builder.tab_saved') || 'Saved Agents'}</h2>
+            {savedAgentsLoading && <p className="ad-empty-hint">Loading…</p>}
+            {!savedAgentsLoading && savedAgents.length === 0 && (
+              <p className="ad-empty-hint">No saved agents yet. Build and save an agent from the Test Runtime tab.</p>
+            )}
+            {!savedAgentsLoading && savedAgents.length > 0 && (
+              <div className="ad-saved-list">
+                {savedAgents.map(agent => (
+                  <div key={agent.id} className="ad-saved-card">
+                    <div className="ad-saved-info">
+                      <div className="ad-saved-name">{agent.name}</div>
+                      {agent.description && <div className="ad-saved-desc">{agent.description}</div>}
+                      <div className="ad-saved-date">{new Date(agent.updated_at).toLocaleDateString()}</div>
+                    </div>
+                    <button
+                      className="ad-saved-delete"
+                      onClick={() => handleDeleteAgent(agent.id)}
+                      title="Delete agent"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

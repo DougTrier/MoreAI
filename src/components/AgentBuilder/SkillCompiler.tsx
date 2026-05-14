@@ -20,13 +20,23 @@ export const SkillCompiler: React.FC = () => {
   const [capability, setCapability] = useState('general_chat');
   const [baseModel, setBaseModel] = useState('llama-3.1-8b');
   const [samplesTarget, setSamplesTarget] = useState(100);
-  
-  // Hardcoded for now. In reality, populated from configured providers.
-  const [teachers] = useState<string[]>(['gemini-pro']);
+  const [availableTeachers, setAvailableTeachers] = useState<Array<{ id: string; label: string }>>([]);
+  const [teacherModelId, setTeacherModelId] = useState<string>('');
 
   const [compilationId, setCompilationId] = useState<string | null>(null);
   const [status, setStatus] = useState<SkillCompilationStatus | null>(null);
-  
+
+  useEffect(() => {
+    invoke<Array<{ id: string; display_name: string; source_class: string; enabled: boolean }>>('list_models')
+      .then(all => {
+        const cloud = all.filter(m => m.enabled && m.source_class !== 'ollama' && m.source_class !== 'local');
+        const options = cloud.map(m => ({ id: m.id, label: m.display_name }));
+        setAvailableTeachers(options);
+        if (options.length > 0) setTeacherModelId(options[0].id);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
     if (compilationId && status?.status !== 'ready' && status?.status !== 'failed') {
@@ -58,7 +68,7 @@ export const SkillCompiler: React.FC = () => {
         taskDescription: taskDesc,
         capability,
         baseModel,
-        teacherModels: teachers,
+        teacherModels: teacherModelId ? [teacherModelId] : [],
         samplesTarget
       });
       setCompilationId(id);
@@ -159,6 +169,19 @@ export const SkillCompiler: React.FC = () => {
           </div>
         </div>
 
+        <div className="sc-form-group">
+          <label className="sc-label">{t('agent_builder.teacher_model') || 'Teacher Model (Cloud)'}</label>
+          {availableTeachers.length === 0 ? (
+            <p className="sc-hint">No cloud models configured. Add a provider in Settings → Models.</p>
+          ) : (
+            <select className="sc-select" value={teacherModelId} onChange={e => setTeacherModelId(e.target.value)}>
+              {availableTeachers.map(m => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </select>
+          )}
+        </div>
+
         <div className="sc-actions">
           <button className="sc-btn sc-btn-secondary" onClick={handleEstimate}>
             {t('agent_builder.estimate_cost') || 'Estimate Cost & Time'}
@@ -166,7 +189,7 @@ export const SkillCompiler: React.FC = () => {
           <button 
             className="sc-btn sc-btn-primary" 
             onClick={handleCompile}
-            disabled={!skillName || !taskDesc || (status !== null && status.status !== 'failed' && status.status !== 'ready')}
+            disabled={!skillName || !taskDesc || !teacherModelId || (status !== null && status.status !== 'failed' && status.status !== 'ready')}
           >
             {t('agent_builder.start_compile') || 'Start Compilation Pipeline'}
           </button>
