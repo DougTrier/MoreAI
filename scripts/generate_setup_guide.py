@@ -806,6 +806,10 @@ def on_page(canvas, doc):
     canvas.saveState()
     w, h = letter
 
+    # Full page dark background
+    canvas.setFillColor(DARK_BG)
+    canvas.rect(0, 0, w, h, fill=1, stroke=0)
+
     # Top bar
     canvas.setFillColor(DARK_BG)
     canvas.rect(0, h - 0.45*inch, w, 0.45*inch, fill=1, stroke=0)
