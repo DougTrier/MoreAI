@@ -46,10 +46,12 @@ if (-not (Test-Path "$PyEmbedDir\python.exe")) {
     Expand-Archive -LiteralPath $PyEmbedZip -DestinationPath $PyEmbedDir -Force
 
     # Patch ._pth to enable site-packages (required for pip to work)
+    # Must write without BOM - PS5.1 -Encoding UTF8 adds BOM which breaks Python path init
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     Get-ChildItem -Path $PyEmbedDir -Filter "*._pth" | ForEach-Object {
         $content = Get-Content $_.FullName -Raw
         $content = $content -replace "#import site", "import site"
-        Set-Content -Path $_.FullName -Value $content -Encoding UTF8
+        [System.IO.File]::WriteAllText($_.FullName, $content, $utf8NoBom)
     }
     Write-Host "      Python embeddable ready." -ForegroundColor Green
 } else {
