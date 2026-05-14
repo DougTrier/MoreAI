@@ -452,6 +452,8 @@ const ALL_GOVERNANCE_FILES: &[&str] = &[
 ];
 
 /// Deploys all governance files to ~/.more_ai/ on first install.
+/// Also ensures ~/.more_ai/governance/ exists with at least one rule file —
+/// this subdirectory is what get_governance_state() checks to allow execution.
 /// Skips any file that is already present — preserves user edits.
 /// Called once at app startup.
 pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
@@ -484,6 +486,38 @@ pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
         if *fname == "MoreAI Governance.md" {
             let _ = std::fs::write(&dest, DEFAULT_GOVERNANCE_CONTENT);
         }
+    }
+
+    // Ensure ~/.more_ai/governance/ exists — get_governance_state() checks this
+    // subdirectory for user execution rules and blocks execution if it's absent.
+    let rules_dir = dest_dir.join("governance");
+    if let Err(e) = std::fs::create_dir_all(&rules_dir) {
+        eprintln!("governance: failed to create ~/.more_ai/governance: {e}");
+        return;
+    }
+
+    // Seed with default_rules.md if the folder is empty (fresh install only).
+    let default_rules = rules_dir.join("default_rules.md");
+    if !default_rules.exists() {
+        let _ = std::fs::write(
+            &default_rules,
+            "## Default Governance Rules\n\nMore AI by Trier OS — execution is governed by this file.\nAll actions are subject to the Trier OS governance pack.\n",
+        );
+    }
+
+    // Seed boundaries.json if missing — required by create_default_governance_folder.
+    let boundaries = rules_dir.join("boundaries.json");
+    if !boundaries.exists() {
+        let _ = std::fs::write(
+            &boundaries,
+            r#"{
+  "max_context_file_size_bytes": 1048576,
+  "blocked_file_patterns": ["*.env","*.pem","*.key","*.pfx","*.p12","id_rsa","id_ed25519"],
+  "local_only_paths": [],
+  "blocked_cloud_paths": []
+}
+"#,
+        );
     }
 }
 
