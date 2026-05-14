@@ -95,17 +95,30 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "WARNING: AceStep install failed - music generation may not work" -ForegroundColor Yellow
 }
 
+# Install build tools and numpy first (TTS requires Cython + numpy at build time)
+Write-Host "      Installing build prerequisites (Cython, numpy, wheel)..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet Cython numpy wheel setuptools
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Build prerequisites install failed" -ForegroundColor Red; exit 1
+}
+
+# Install TTS (Coqui - voice cloning)
+Write-Host "      Installing TTS (voice cloning)..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet TTS
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WARNING: TTS install failed - voice cloning may not work" -ForegroundColor Yellow
+}
+
 # Install all remaining packages
-Write-Host "      Installing TTS, transformers, fastapi, and remaining packages..." -ForegroundColor Gray
+Write-Host "      Installing audio, ML, translation, and server packages..." -ForegroundColor Gray
 & $PyExe -m pip install --quiet `
-    TTS `
     soundfile lameenc pyloudnorm scipy `
     transformers accelerate `
     argostranslate langdetect `
     fastapi uvicorn pydantic `
     Pillow pyttsx3 `
     dnspython `
-    numpy requests
+    requests
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Package installation failed" -ForegroundColor Red; exit 1
 }
