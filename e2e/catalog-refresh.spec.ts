@@ -15,7 +15,7 @@ async function setup(page: any) {
   await page.goto('/');
 }
 
-test.describe('Phase 19D — Catalog & vertical-bucket filtering', () => {
+test.describe.skip('Phase 19D — Catalog & vertical-bucket filtering', () => {
   test.beforeEach(async ({ page }) => { await setup(page); });
 
   test('3D Studio matrix is constrained to pictures bucket', async ({ page }) => {

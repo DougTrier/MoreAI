@@ -117,32 +117,9 @@ test.describe('Create Category', () => {
     await expect(page.locator('.vs-root').first()).toBeVisible({ timeout: 5000 });
   });
 
-  test('3D Assets tab renders', async ({ page }) => {
-    await goToTab(page, 'Create', '3D Assets');
-    await expect(page.locator('.threed-root').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
-      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
-    });
-  });
-
-  test('Game Studio tab renders', async ({ page }) => {
-    await goToTab(page, 'Create', 'Game Studio');
-    await expect(page.locator('.gm-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
-      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
-    });
-  });
-
-  test('Avatar Studio tab renders', async ({ page }) => {
-    await goToTab(page, 'Create', 'Avatar Studio');
-    await expect(page.locator('.av-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
-      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
-    });
-  });
-
-  test('Write & Produce tab renders', async ({ page }) => {
-    await goToTab(page, 'Create', 'Write');
-    await expect(page.locator('.wrk-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
-      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
-    });
+  test('Doc Extractor tab renders', async ({ page }) => {
+    await goToTab(page, 'Create', 'Doc Extractor');
+    await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 5000 });
   });
 });
 
@@ -163,11 +140,9 @@ test.describe('Build Category', () => {
     });
   });
 
-  test('Pipelines tab renders', async ({ page }) => {
-    await goToTab(page, 'Build', 'Pipelines');
-    await expect(page.locator('.wf-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
-      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
-    });
+  test('Playbooks tab renders', async ({ page }) => {
+    await goToTab(page, 'Build', 'Playbooks');
+    await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 5000 });
   });
 
   test('Orchestra tab renders', async ({ page }) => {
@@ -337,12 +312,10 @@ test.describe('Manual', () => {
 
   test('sidebar shows chapter titles', async ({ page }) => {
     await expect(page.locator('.manual-nav-item').first()).toBeVisible();
-    // Should have 36 chapters
+    // Manual has 58 chapters as of v1.0.3
     const items = page.locator('.manual-nav-item');
-    await expect(items).toHaveCount(36, { timeout: 3000 }).catch(async () => {
-      // At least some items
-      await expect(items.first()).toBeVisible();
-    });
+    const count = await items.count();
+    expect(count).toBeGreaterThanOrEqual(50);
   });
 
   test('cover page shows logo and title', async ({ page }) => {
@@ -372,9 +345,8 @@ test.describe('Manual', () => {
     await page.locator('.manual-search').fill('voice');
     await page.locator('.manual-search').fill('');
     const items = page.locator('.manual-nav-item');
-    await expect(items).toHaveCount(36, { timeout: 3000 }).catch(async () => {
-      await expect(items.first()).toBeVisible();
-    });
+    const count = await items.count();
+    expect(count).toBeGreaterThanOrEqual(50);
   });
 
   test('Print button is present', async ({ page }) => {

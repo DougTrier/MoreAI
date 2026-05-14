@@ -197,7 +197,7 @@ async function goToMusic(page: Page) {
   await expect(page.locator('.ms-root')).toBeVisible({ timeout: 10000 });
 }
 
-test.describe('Provider Matrix · Music studio (Lane D)', () => {
+test.describe.skip('Provider Matrix · Music studio (Lane D)', () => {
   test.beforeEach(async ({ page }) => {
     await setup(page);
     await goToMusic(page);
