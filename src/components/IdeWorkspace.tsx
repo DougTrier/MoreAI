@@ -13,6 +13,7 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { parseQuant } from '../utils/quantUtils';
 import { listen } from '@tauri-apps/api/event';
 import { open, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import type { ModelRecord } from '../types/models';
@@ -1256,9 +1257,14 @@ Rules:
           }}
         >
           <option value="">{t('idews.selectModelPlaceholder', '— select model —')}</option>
-          {codingDropdownModels.map(m => (
-            <option key={m.id} value={m.id}>{m.display_name}</option>
-          ))}
+          {codingDropdownModels.map(m => {
+            const quant = parseQuant(m.model_name);
+            return (
+              <option key={m.id} value={m.id}>
+                {m.display_name}{quant ? ` · ${quant.label}` : ''}
+              </option>
+            );
+          })}
           {codingDropdownModels.length === 0 && (
             <option value="" disabled>{t('idews.noLocalModels', 'No local models — install Ollama first')}</option>
           )}

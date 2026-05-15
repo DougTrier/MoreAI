@@ -9,6 +9,7 @@ import type { ModelKind } from '../utils/modelCapabilities';
 import { type ModelCapProfile, refreshProfileCache, getCachedProfile } from '../utils/modelProfileCache';
 import { COST_COLORS } from '../utils/costColors';
 import { useTranslation } from '../i18n';
+import { parseQuant, quantClass } from '../utils/quantUtils';
 import './ModelSelect.css';
 
 // Thin adaptor: converts a Rust-side ModelCapProfile into the ModelCap shape
@@ -132,11 +133,18 @@ export default function ModelSelect({
           {selCap && (() => {
             const cost = selected ? resolveCostFor(selected) : 0;
             const cc   = COST_COLORS[cost];
+            const selQuant = selected ? parseQuant(selected.model_name) : null;
             return (
               <span className="ms-trigger-badges">
                 <span className={`ms-kind-badge ms-kind-${selCap.kind}`}>
                   {KIND_LABEL[selCap.kind]}
                 </span>
+                {selQuant && (
+                  <span className={`ms-quant-badge ms-quant-${quantClass(selQuant)}`}
+                    title={t(`quant.${selQuant.label.toLowerCase()}.title`, `${selQuant.bits}-bit`)}>
+                    {selQuant.label}
+                  </span>
+                )}
                 {selCap.vision    && <span className="ms-cap" title={t('modelsel.vision', 'Vision')}>👁</span>}
                 {selCap.tools     && <span className="ms-cap" title={t('modelsel.tools', 'Tools')}>🔧</span>}
                 {selCap.streaming && <span className="ms-cap" title={t('modelsel.streaming', 'Streaming')}>⚡</span>}
@@ -196,10 +204,11 @@ export default function ModelSelect({
               <div className="ms-empty">{t('modelsel.noModels', 'No models match')}</div>
             )}
             {visible.map(m => {
-              const cap  = resolveCapFor(m);
-              const cost = resolveCostFor(m);
-              const cc   = COST_COLORS[cost];
-              const sel  = m.id === value;
+              const cap   = resolveCapFor(m);
+              const cost  = resolveCostFor(m);
+              const cc    = COST_COLORS[cost];
+              const sel   = m.id === value;
+              const quant = parseQuant(m.model_name);
               return (
                 <div key={m.id}
                   className={`ms-option${sel ? ' ms-selected' : ''}`}
@@ -212,6 +221,12 @@ export default function ModelSelect({
                       <span className={`ms-kind-badge ms-kind-${cap.kind}`}>
                         {KIND_LABEL[cap.kind]}
                       </span>
+                      {quant && (
+                        <span className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
+                          title={t(`quant.${quant.label.toLowerCase()}.title`, `${quant.bits}-bit`)}>
+                          {quant.label}
+                        </span>
+                      )}
                       {cap.vision    && <span className="ms-cap" title={t('modelsel.vision', 'Vision')}>👁</span>}
                       {cap.tools     && <span className="ms-cap" title={t('modelsel.tools', 'Tools')}>🔧</span>}
                       {cap.streaming && <span className="ms-cap" title={t('modelsel.streaming', 'Streaming')}>⚡</span>}
