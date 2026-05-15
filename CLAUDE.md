@@ -74,6 +74,30 @@ These features do not exist in the application and are NOT coming back:
 
 ---
 
+## I18N — VALIDATE BEFORE COMMIT
+
+**Every write to any `src/i18n/*.json` file must be validated before committing.**
+
+Run this after every i18n edit:
+```powershell
+Get-ChildItem "src/i18n/*.json" | ForEach-Object {
+    node -e "try{JSON.parse(require('fs').readFileSync('$($_.FullName.Replace('\','/'))', 'utf8'));console.log('OK: $($_.Name)')}catch(e){console.log('ERR: $($_.Name): '+e.message)}"
+}
+```
+
+**Why:** Smart/typographic quotes (U+201C `"`, U+201D `"`) written as JSON structural delimiters break the TypeScript build with cryptic parse errors. The Edit tool and translation pipelines can silently introduce them. A 2-second Node parse catches it immediately.
+
+**How to fix:** If a file fails, replace `"` (U+201C) and `"` (U+201D) with `"` (U+0022) using:
+```powershell
+$f = "src/i18n/file.json"
+$c = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
+$fixed = $c.Replace([char]0x201C, '"').Replace([char]0x201D, '"')
+[System.IO.File]::WriteAllText($f, $fixed, (New-Object System.Text.UTF8Encoding $false))
+```
+Then re-validate. Note: some files (de.json) legitimately use smart quotes as content inside values — check context before bulk-replacing.
+
+---
+
 ## OTHER STANDING RULES
 
 - **No mock/fake data** in production code. `mockTauriIPC` in `e2e/` is IPC bridge infrastructure only.

@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import './OllamaModelPickerModal.css';
 import { OLLAMA_BASE_URL } from '../lib/constants';
 import { useTranslation } from '../i18n';
+import { parseQuant, quantClass } from '../utils/quantUtils';
 
 interface OllamaLocalModel {
   name: string;
@@ -121,16 +122,27 @@ export default function OllamaModelPickerModal({ isOpen, onClose, onModelAdded }
             <div className="omp-list">
               {installedModels.map(m => {
                 const [family, tag] = m.name.includes(':') ? m.name.split(':') : [m.name, 'latest'];
+                const quant = parseQuant(m.name);
                 const isRegistered = registeredMap.has(m.name);
                 const wasJustAdded   = justAdded.has(m.name);
                 const wasJustRemoved = justRemoved.has(m.name);
                 const isAdding   = adding   === m.name;
                 const isRemoving = removing === m.name;
+                const quantTitleKey = quant ? `quant.${quant.label.toLowerCase()}.title` : 'quant.default.title';
+                const quantTitleFallback = quant ? `${quant.bits}-bit` : 'Default quantization';
                 return (
                   <div key={m.name} className={`omp-row${isRegistered ? ' registered' : ''}`}>
                     <div className="omp-row-info">
                       <span className="omp-row-family">{family}</span>
                       <span className="omp-row-tag">{tag}</span>
+                      {quant && (
+                        <span
+                          className={`omp-quant-badge omp-quant-${quantClass(quant)}`}
+                          title={t(quantTitleKey, quantTitleFallback)}
+                        >
+                          {quant.label}
+                        </span>
+                      )}
                       <span className="omp-row-size">{fmtSize(m.size_bytes)}</span>
                     </div>
                     {isRegistered ? (

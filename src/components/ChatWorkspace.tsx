@@ -44,6 +44,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
+import { parseQuant, quantClass } from '../utils/quantUtils';
 import { listen } from '@tauri-apps/api/event';
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { useBrain } from '../lib/brainContext';
@@ -1650,6 +1651,7 @@ export default function ChatWorkspace({
                           {localModels.map(m => {
                             const active = selectedLocalIds.has(m.id);
                             const typeLabel = m.source_class === 'local_image' ? t('chat.typeImage', 'Image') : m.source_class === 'local_video' ? t('chat.typeVideo', 'Video') : t('chat.typeLlm', 'LLM');
+                            const quant = parseQuant(m.model_name);
                             return (
                               <tr
                                 key={m.id}
@@ -1657,7 +1659,17 @@ export default function ChatWorkspace({
                                 onClick={() => toggleLocalModel(m.id)}
                               >
                                 <td className="chat-online-td">
-                                  <span className="chat-online-model-name">{m.display_name}</span>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                    <span className="chat-online-model-name">{m.display_name}</span>
+                                    {quant && (
+                                      <span
+                                        className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
+                                        title={t(`quant.${quant.label.toLowerCase()}.title`, `${quant.bits}-bit`)}
+                                      >
+                                        {quant.label}
+                                      </span>
+                                    )}
+                                  </div>
                                   <span className="chat-online-model-id">{m.model_name}</span>
                                 </td>
                                 <td className="chat-online-td">
