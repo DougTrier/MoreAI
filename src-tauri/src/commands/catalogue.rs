@@ -95,7 +95,8 @@ fn pipeline_tag_for(category: &str) -> Option<&'static str> {
 
 fn ollama_query_for(category: &str) -> Option<&'static str> {
     match category {
-        "Document Creation" => Some(""),          // general popular models
+        "Chat Models"       => Some(""),          // top popular = mostly chat models
+        "Document Creation" => Some(""),
         "Code Creation"     => Some("code"),
         _ => None,
     }
@@ -257,10 +258,12 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
     for m in &models {
         // Each Ollama model may have multiple size tags — create one row per tag
         let tags = m.tags.as_deref().unwrap_or_default();
-        let effective_tags: Vec<_> = if tags.is_empty() {
+        let non_cloud: Vec<_> = tags.iter().filter(|t| !t.name.contains("cloud")).collect();
+        if !tags.is_empty() && non_cloud.is_empty() { continue; }
+        let effective_tags: Vec<_> = if non_cloud.is_empty() {
             vec![("latest".to_string(), 0i64)]
         } else {
-            tags.iter().map(|t| (t.name.clone(), t.size.unwrap_or(0))).collect()
+            non_cloud.iter().map(|t| (t.name.clone(), t.size.unwrap_or(0))).collect()
         };
 
         for (tag, size_bytes) in &effective_tags {
@@ -323,4 +326,75 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
     }
 
     Ok(added)
+}
+
+/// Search the Ollama library live. Returns transient CatalogueModel records — not persisted to DB.
+/// Cloud-hosted models (tag names containing "cloud") are excluded.
+#[tauri::command]
+pub async fn search_ollama_library(query: String) -> Result<Vec<CatalogueModel>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("MoreAI/1.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let result: OllamaSearchResult = client
+        .get("https://ollama.com/api/search")
+        .query(&[("q", query.as_str()), ("p", "1"), ("per_page", "30")])
+        .send().await
+        .map_err(|e| format!("Ollama library unreachable: {e}"))?
+        .json().await
+        .map_err(|e| format!("Ollama library parse error: {e}"))?;
+
+    let models = result.models.unwrap_or_default();
+    let mut out: Vec<CatalogueModel> = Vec::new();
+
+    for m in &models {
+        let tags = m.tags.as_deref().unwrap_or_default();
+        let non_cloud: Vec<_> = tags.iter().filter(|t| !t.name.contains("cloud")).collect();
+        if !tags.is_empty() && non_cloud.is_empty() { continue; }
+        let effective_tags: Vec<_> = if non_cloud.is_empty() {
+            vec![("latest".to_string(), 0i64)]
+        } else {
+            non_cloud.iter().map(|t| (t.name.clone(), t.size.unwrap_or(0))).collect()
+        };
+
+        for (tag, size_bytes) in &effective_tags {
+            let ollama_name = format!("{}:{}", m.name, tag);
+            let id = slug(&ollama_name);
+            let label = if *tag == "latest" {
+                m.name.replace(['-', '_'], " ")
+                    .split_whitespace()
+                    .map(|w| {
+                        let mut c = w.chars();
+                        match c.next() {
+                            None => String::new(),
+                            Some(f) => f.to_uppercase().to_string() + c.as_str(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                format!("{} {}", m.name.replace(['-', '_'], " "), tag.to_uppercase())
+            };
+            let description = m.description.clone().unwrap_or_default();
+            let size_label = if *size_bytes > 0 { format_size(*size_bytes) } else { String::new() };
+            let downloads = m.pulls.unwrap_or(0);
+            out.push(CatalogueModel {
+                id,
+                category: "Chat Models".to_string(),
+                label,
+                description,
+                size_label,
+                source: "ollama".to_string(),
+                hf_repo: None,
+                ollama_name: Some(ollama_name),
+                downloads,
+                last_refreshed: None,
+                pinned: 0,
+            });
+        }
+    }
+
+    Ok(out)
 }

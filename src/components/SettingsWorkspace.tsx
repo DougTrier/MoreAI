@@ -62,6 +62,7 @@ interface CatalogueModel {
 }
 
 const CATEGORY_ORDER = [
+  'Chat Models',
   'Image Generation',
   'Document Creation',
   'Code Creation',
@@ -70,6 +71,7 @@ const CATEGORY_ORDER = [
 ];
 
 const CATEGORY_ICONS: Record<string, string> = {
+  'Chat Models':       '💬',
   'Image Generation':  '🎨',
   'Document Creation': '📄',
   'Code Creation':     '💻',
@@ -164,6 +166,17 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const [syncResult, setSyncResult] = useState<string>('');
   const [registeredModelNames, setRegisteredModelNames] = useState<Set<string>>(new Set());
   const [addingModel, setAddingModel] = useState<string | null>(null);
+
+  // Discover models state
+  const [ollamaSearch, setOllamaSearch] = useState('');
+  const [ollamaSearchResults, setOllamaSearchResults] = useState<CatalogueModel[]>([]);
+  const [ollamaSearchLoading, setOllamaSearchLoading] = useState(false);
+  const [ollamaSearchError, setOllamaSearchError] = useState<string | null>(null);
+  const [manualPullName, setManualPullName] = useState('');
+  const [manualPullActive, setManualPullActive] = useState(false);
+  const [manualPullProgress, setManualPullProgress] = useState<PullProgress | null>(null);
+  const [manualPullError, setManualPullError] = useState<string | null>(null);
+  const manualPullRef = useRef<string>('');
 
   // Download path state
   const [modelsPath, setModelsPath] = useState<string>('');
@@ -264,6 +277,60 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   }, [refreshRegistered]);
 
+  const handleOllamaSearch = useCallback(async (q: string) => {
+    if (!q.trim()) return;
+    setOllamaSearchLoading(true);
+    setOllamaSearchError(null);
+    try {
+      const results = await invoke<CatalogueModel[]>('search_ollama_library', { query: q.trim() });
+      setOllamaSearchResults(results);
+    } catch (e) {
+      setOllamaSearchError(String(e));
+      setOllamaSearchResults([]);
+    } finally {
+      setOllamaSearchLoading(false);
+    }
+  }, []);
+
+  const handleManualPullByName = useCallback(async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || manualPullActive) return;
+    manualPullRef.current = trimmed;
+    setManualPullActive(true);
+    setManualPullProgress(null);
+    setManualPullError(null);
+    try {
+      await invoke('pull_ollama_model', { modelName: trimmed });
+      setManualPullActive(false);
+      manualPullRef.current = '';
+      try {
+        const existing = await invoke<any[]>('list_models');
+        if (!existing.some((m: any) => m.model_name === trimmed && m.endpoint_url === OLLAMA_BASE_URL)) {
+          await invoke('create_model', {
+            input: {
+              display_name: trimmed,
+              provider_type: 'ollama',
+              endpoint_url: OLLAMA_BASE_URL,
+              source_class: 'local_llm',
+              api_key: null,
+              model_name: trimmed,
+              enabled: true,
+              supports_streaming: true,
+              cert_fingerprint: null,
+              cost_tier: 'free',
+              shareable: false,
+            },
+          });
+        }
+      } catch { /* non-fatal — model still downloaded */ }
+      refreshInstalled();
+    } catch (e) {
+      setManualPullError(String(e));
+      setManualPullActive(false);
+      manualPullRef.current = '';
+    }
+  }, [manualPullActive, refreshInstalled]);
+
   useEffect(() => {
     loadCatalogue();
     invoke<string>('check_ollama_status')
@@ -325,6 +392,15 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   useEffect(() => {
     const unlisten = listen<PullProgress>('ollama:pull_progress', event => {
       const p = event.payload;
+      // Route to the discover section if this is an active manual pull
+      if (manualPullRef.current && p.model === manualPullRef.current) {
+        setManualPullProgress(p);
+        if (p.done || p.error) {
+          setManualPullActive(false);
+          manualPullRef.current = '';
+        }
+        return;
+      }
       setStates(prev => {
         const cat = activePullCategory.current[p.model]
           ?? Object.keys(catalogue).find(c => catalogue[c].some(m => m.id === p.model));
@@ -999,6 +1075,118 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           })}
         </div>
       )}
+
+      {/* ── Discover More Ollama Models ── */}
+      <div className="gov-card" style={{ maxWidth: 680, marginTop: 24 }}>
+        <div className="gov-card-header">
+          <h3>{t('settings.discoverTitle', '🔍 Discover More Ollama Models')}</h3>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+          {/* Search the Ollama library */}
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+              {t('settings.discoverSearchLabel', 'Search the full Ollama library — results exclude cloud-hosted models:')}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                value={ollamaSearch}
+                onChange={e => setOllamaSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') handleOllamaSearch(ollamaSearch); }}
+                placeholder={t('settings.discoverSearchPlaceholder', 'Search models (e.g. llama, mistral, phi, gemma…)')}
+                style={{ flex: 1, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--glass-border)', borderRadius: 6, padding: '7px 12px', fontSize: 13, color: 'var(--color-text-primary)', outline: 'none', minWidth: 0 }}
+              />
+              <button
+                className="btn-download"
+                style={{ padding: '7px 18px', fontSize: 13, flexShrink: 0 }}
+                disabled={ollamaSearchLoading || !ollamaSearch.trim()}
+                onClick={() => handleOllamaSearch(ollamaSearch)}
+              >
+                {ollamaSearchLoading ? t('settings.searching', 'Searching…') : t('settings.search', 'Search')}
+              </button>
+            </div>
+            {ollamaSearchError && (
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>✗ {ollamaSearchError}</div>
+            )}
+            {ollamaSearchResults.length > 0 && (
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }}>
+                {ollamaSearchResults.map(m => (
+                  <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 14px', background: 'rgba(0,0,0,0.2)', borderRadius: 8, border: '1px solid var(--glass-border)' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                        {m.label}
+                        {m.size_label && <span style={{ fontSize: 11, color: 'var(--color-text-dim)', fontWeight: 400, marginLeft: 6 }}>— {m.size_label}</span>}
+                      </div>
+                      {m.description && (
+                        <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.description}</div>
+                      )}
+                    </div>
+                    <button
+                      className="btn-download"
+                      style={{ padding: '5px 14px', fontSize: 12, flexShrink: 0, marginLeft: 10 }}
+                      disabled={manualPullActive || ollamaStatus !== 'running'}
+                      onClick={() => m.ollama_name && handleManualPullByName(m.ollama_name)}
+                    >
+                      {t('settings.pull', '↓ Pull')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Manual pull by name */}
+          <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: 16 }}>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+              {t('settings.discoverPullLabel', 'Pull any model by exact name — e.g.')}{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: 3 }}>deepseek-r1:7b</code>,{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: 3 }}>phi4-mini</code>,{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: 3 }}>llama3.3:70b</code>:
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                value={manualPullName}
+                onChange={e => { setManualPullName(e.target.value); setManualPullError(null); }}
+                onKeyDown={e => { if (e.key === 'Enter') handleManualPullByName(manualPullName); }}
+                placeholder={t('settings.discoverPullPlaceholder', 'model:tag')}
+                style={{ flex: 1, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--glass-border)', borderRadius: 6, padding: '7px 12px', fontSize: 13, color: 'var(--color-text-primary)', fontFamily: 'var(--font-mono)', outline: 'none', minWidth: 0 }}
+              />
+              <button
+                className="btn-download"
+                style={{ padding: '7px 18px', fontSize: 13, flexShrink: 0 }}
+                disabled={manualPullActive || !manualPullName.trim() || ollamaStatus !== 'running'}
+                onClick={() => handleManualPullByName(manualPullName)}
+              >
+                {manualPullActive ? t('settings.pulling', 'Pulling…') : t('settings.pull', '↓ Pull')}
+              </button>
+            </div>
+            {manualPullError && (
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-error)' }}>✗ {manualPullError}</div>
+            )}
+            {manualPullActive && manualPullProgress && (
+              <div style={{ marginTop: 10 }}>
+                <div className="pull-progress-bar-track">
+                  <div className="pull-progress-bar-fill" style={{ width: `${manualPullProgress.percent ?? 0}%` }} />
+                </div>
+                <div className="pull-progress-status">
+                  <span>{manualPullProgress.status}</span>
+                  {manualPullProgress.percent != null && <span className="pull-progress-pct">{manualPullProgress.percent.toFixed(1)}%</span>}
+                </div>
+              </div>
+            )}
+            {!manualPullActive && manualPullProgress?.done && (
+              <div className="pull-done-badge">✓ {t('settings.downloadedAddedToChat', 'Downloaded & added to Chat / IDE')}</div>
+            )}
+            {ollamaStatus !== 'running' && (
+              <div style={{ marginTop: 8, fontSize: 11, color: 'var(--color-text-dim)' }}>
+                {t('settings.discoverOllamaRequired', 'Ollama must be running to pull models.')}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </>
   );
 }

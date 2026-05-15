@@ -313,6 +313,7 @@ pub fn run() {
             commands::p2p::revoke_bridge_pairing,
             commands::catalogue::list_catalogue_models,
             commands::catalogue::refresh_catalogue_category,
+            commands::catalogue::search_ollama_library,
             commands::hf_download::download_hf_model,
             commands::ollama::pull_ollama_model,
             commands::ollama::check_ollama_status,
