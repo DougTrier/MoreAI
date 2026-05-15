@@ -9,6 +9,10 @@ import { installConsoleCapture } from "./lib/consoleCapture";
 
 installConsoleCapture();
 
+// Dismiss the HTML-level splash once React is ready to paint
+const splash = document.getElementById('splash');
+if (splash) requestAnimationFrame(() => splash.classList.add('hide'));
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <GlobalErrorBoundary>
