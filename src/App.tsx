@@ -154,7 +154,6 @@ function AppInner() {
     try { return (localStorage.getItem('more_ai_role') as RoleId) ?? 'everything'; } catch { return 'everything'; }
   });
 
-  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(true);
   const [gpuVram, setGpuVram] = useState<{ name: string; dedicated_mb: number; source: string }[] | null>(null);
 
   const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
@@ -279,13 +278,12 @@ function AppInner() {
       .catch(() => {});
 
     invoke<boolean>('is_onboarding_completed').then(done => {
-      setOnboardingCompleted(done);
       if (!done) {
         setSettingsSection('models');
         setActiveTab('settings');
         invoke('set_onboarding_completed').catch(() => {});
       }
-    }).catch(() => setOnboardingCompleted(true));
+    }).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
