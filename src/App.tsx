@@ -154,7 +154,7 @@ function AppInner() {
     try { return (localStorage.getItem('more_ai_role') as RoleId) ?? 'everything'; } catch { return 'everything'; }
   });
 
-  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(true);
   const [gpuVram, setGpuVram] = useState<{ name: string; dedicated_mb: number; source: string }[] | null>(null);
 
   const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
@@ -301,13 +301,6 @@ function AppInner() {
       setOllamaToggling(false);
     }
   };
-
-  // While checking first-run status, show a minimal splash instead of blank white
-  if (onboardingCompleted === null) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: '#0f0f0f', color: '#6366f1', fontSize: 13, fontFamily: 'system-ui, sans-serif', letterSpacing: '0.1em', fontWeight: 600 }}>
-      MORE AI
-    </div>
-  );
 
   return (
     <div className="app-shell">

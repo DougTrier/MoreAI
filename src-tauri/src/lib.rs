@@ -182,7 +182,8 @@ pub fn run() {
                         println!("[More AI] Database initialized successfully");
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
-                        commands::ollama_server::start_ollama_watchdog(app_handle.clone());
+                        // Watchdog removed — Ollama must be started explicitly by the user.
+                        // Auto-restart was causing race conditions when adding models.
 
                         // Warm the repo index on startup so agents have immediate access.
                         // Runs in background — does not block app launch.

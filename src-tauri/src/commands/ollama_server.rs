@@ -21,9 +21,9 @@ use tauri::Emitter;
 static SERVER_PID:      Mutex<Option<u32>> = Mutex::new(None);
 // Remembered across restarts so the watchdog auto-recovery uses the same setting.
 static NUM_PARALLEL:    Mutex<u32>         = Mutex::new(1);
-// Set to true when the user explicitly stops Ollama. Watchdog will not restart
-// while this is true. Cleared when the user explicitly starts Ollama.
-static USER_STOPPED:    AtomicBool         = AtomicBool::new(false);
+// Starts true — Ollama never auto-restarts unless the user explicitly starts it.
+// Cleared only when the user clicks Start. Set again when the user clicks Stop.
+static USER_STOPPED:    AtomicBool         = AtomicBool::new(true);
 
 pub const OLLAMA_BASE: &str = "http://localhost:11434";
 
