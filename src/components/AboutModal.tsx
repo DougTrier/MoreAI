@@ -54,7 +54,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
         <h1 className="about-title">{t('about.title', 'More AI by Trier OS')}</h1>
 
-        <div className="about-version-badge">v1.0.6</div>
+        <div className="about-version-badge">v1.0.7</div>
 
         <p className="about-tagline">
           {t('about.tagline', 'The governed AI execution platform for creators, builders, and enterprises.')}
