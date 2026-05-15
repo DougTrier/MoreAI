@@ -1,8 +1,8 @@
 """
 generate_setup_guide.py
-Generates the More AI by Trier OS v1.0.6 Setup & Onboarding Guide PDF.
+Generates the More AI by Trier OS v1.0.7 Setup & Onboarding Guide PDF.
 Run: python scripts/generate_setup_guide.py
-Output: docs/More_AI_Setup_Guide_v1.0.6.pdf
+Output: docs/More_AI_Setup_Guide_v1.0.7.pdf
 """
 
 import os
@@ -32,7 +32,7 @@ TIP_BG     = HexColor("#1e2a3a")
 TIP_BORDER = HexColor("#3b82f6")
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "docs")
-OUTPUT_FILE = os.path.join(OUTPUT_DIR, "More_AI_Setup_Guide_v1.0.6.pdf")
+OUTPUT_FILE = os.path.join(OUTPUT_DIR, "More_AI_Setup_Guide_v1.0.7.pdf")
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -222,7 +222,7 @@ def cover_page():
     items.append(sp(4))
     items.append(Paragraph("Setup &amp; Onboarding Guide", ST["subtitle"]))
     items.append(sp(6))
-    items.append(Paragraph("Version 1.0.6  •  Windows 10/11 (64-bit)", ST["version"]))
+    items.append(Paragraph("Version 1.0.7  •  Windows 10/11 (64-bit)", ST["version"]))
     items.append(sp(40))
 
     # Accent divider
@@ -371,8 +371,8 @@ def section_install():
 
     formats = [
         ["File", "Format", "Recommended For"],
-        ["More AI by Trier OS_1.0.6_x64-setup.exe", "NSIS Installer", "Most users — simple next-next-finish"],
-        ["More AI by Trier OS_1.0.6_x64_en-US.msi", "MSI Package", "IT administrators / enterprise deployment"],
+        ["More AI by Trier OS_1.0.7_x64-setup.exe", "NSIS Installer", "Most users — simple next-next-finish"],
+        ["More AI by Trier OS_1.0.7_x64_en-US.msi", "MSI Package", "IT administrators / enterprise deployment"],
     ]
     ft = Table(formats, colWidths=[3.0*inch, 1.4*inch, 2.0*inch])
     ft.setStyle(TableStyle([
@@ -794,7 +794,7 @@ def section_help():
     items.append(HRFlowable(width="100%", thickness=1, color=SURFACE, spaceAfter=12))
 
     items.append(Paragraph(
-        "More AI by Trier OS  •  Version 1.0.6  •  Windows 10/11 64-bit<br/>"
+        "More AI by Trier OS  •  Version 1.0.7  •  Windows 10/11 64-bit<br/>"
         "Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.",
         ST["footer"]))
 
@@ -820,7 +820,7 @@ def on_page(canvas, doc):
     canvas.drawString(0.5*inch, h - 0.3*inch, "More AI by Trier OS")
     canvas.setFillColor(DIM_TEXT)
     canvas.setFont("Helvetica", 8)
-    canvas.drawRightString(w - 0.5*inch, h - 0.3*inch, "Setup & Onboarding Guide  •  v1.0.6")
+    canvas.drawRightString(w - 0.5*inch, h - 0.3*inch, "Setup & Onboarding Guide  •  v1.0.7")
 
     # Bottom bar
     canvas.setFillColor(SURFACE)
@@ -852,7 +852,7 @@ def build():
         bottomMargin=0.55*inch,
         title="More AI by Trier OS — Setup & Onboarding Guide",
         author="Doug Trier / Trier OS",
-        subject="Installation and first-run guide for More AI by Trier OS v1.0.6",
+        subject="Installation and first-run guide for More AI by Trier OS v1.0.7",
     )
 
     story = []
