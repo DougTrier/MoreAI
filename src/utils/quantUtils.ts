@@ -33,3 +33,12 @@ export function parseQuant(modelName: string): QuantInfo | null {
 export function quantClass(q: QuantInfo): string {
   return q.label.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
+
+/**
+ * Detect BitNet 1.58b architecture models.
+ * Rule: returns true if the model name contains 'bitnet' or 'b1.58'
+ */
+export function isBitNet(modelName: string): boolean {
+  const lower = modelName.toLowerCase();
+  return lower.includes('bitnet') || lower.includes('b1.58') || lower.includes('trilm') || lower.includes('tq1_0') || lower.includes('tq2_0');
+}

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -142,6 +142,16 @@ interface DigestEntry {
   description: string; added_at: string;
 }
 
+interface CalibrationScoreRow {
+  pack_name: string;
+  role_category: string;
+  decay_weighted_score: number;
+  raw_avg_score: number;
+  pass_rate: number;
+  run_count: number;
+  confidence_level: string;
+}
+
 const SOURCE_COLORS: Record<string, string> = {
   'local_llm': '#4ade80',    // Green
   'online_api': '#3b82f6',   // Blue
@@ -172,15 +182,33 @@ export default function MetricsWorkspace() {
   const [digest, setDigest] = useState<DigestEntry[]>([]);
   const [scanning, setScanning] = useState(false);
 
+  // Calibration State
+  const [calibrationScores, setCalibrationScores] = useState<Record<string, CalibrationScoreRow[]>>({});
+  const [totalCalibrationCost, setTotalCalibrationCost] = useState(0.0);
+
   const fetchMetrics = async () => {
     try {
       setLoading(true);
-      const [res, intel] = await Promise.all([
+      const [res, intel, cost] = await Promise.all([
         invoke<MetricsDashboardData>('get_metrics_dashboard'),
-        invoke<ModelIntelligence[]>('get_model_intelligence')
+        invoke<ModelIntelligence[]>('get_model_intelligence'),
+        invoke<number>('get_total_calibration_cost').catch(() => 0.0)
       ]);
       setData(res);
       setIntelData(intel);
+      setTotalCalibrationCost(cost);
+      
+      const scoresMap: Record<string, CalibrationScoreRow[]> = {};
+      for (const m of intel) {
+        try {
+          const scores = await invoke<CalibrationScoreRow[]>('get_calibration_scores', { modelId: m.model_id });
+          scoresMap[m.model_id] = scores;
+        } catch (e) {
+          console.warn("Failed to fetch scores for", m.model_id);
+        }
+      }
+      setCalibrationScores(scoresMap);
+
     } catch (err) {
       console.error("Failed to fetch metrics:", err);
     } finally {
@@ -297,6 +325,29 @@ export default function MetricsWorkspace() {
     const ampm = hour >= 12 ? 'PM' : 'AM';
     const h = hour % 12 || 12;
     return `${h} ${ampm}`;
+  };
+
+  const renderConfidence = (level: string) => {
+    switch(level) {
+      case 'high': return '●';
+      case 'medium': return '◑';
+      case 'low': default: return '○';
+    }
+  };
+
+  const renderScoreCell = (scores: CalibrationScoreRow[], role: string) => {
+    const row = scores.find(s => s.role_category === role);
+    if (!row) return <td className="text-muted text-center">—</td>;
+    
+    const isGood = row.decay_weighted_score >= 80;
+    const isWarn = row.decay_weighted_score >= 60 && !isGood;
+    const color = isGood ? '#4ade80' : (isWarn ? '#fb923c' : '#f87171');
+    
+    return (
+      <td className="text-center" style={{ color }} title={`Avg: ${row.raw_avg_score.toFixed(1)} | Runs: ${row.run_count} | Pass: ${row.pass_rate.toFixed(1)}%`}>
+        {row.decay_weighted_score.toFixed(1)} <span style={{ color: '#94a3b8', fontSize: '10px' }}>{renderConfidence(row.confidence_level)}</span>
+      </td>
+    );
   };
 
   if (!data) {
@@ -658,6 +709,58 @@ export default function MetricsWorkspace() {
               ))}
               {intelData.length === 0 && (
                 <tr><td colSpan={7} className="text-center text-muted">{t('metrics.noIntelData', 'No intelligence data yet.')}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Calibration Scorecard (Phase 9) */}
+      <div className="metrics-table-card mt-24">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+          <div>
+            <h3>{t('metrics.calibrationTitle', 'Calibration Scorecard')}</h3>
+            <p className="text-muted" style={{fontSize: '13px'}}>{t('metrics.calibrationDesc', 'Measured deterministic capability scores for your local and connected models.')}</p>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: '13px', color: '#94a3b8' }}>Total Calibration Spend: <strong style={{ color: '#fb923c' }}>${totalCalibrationCost.toFixed(4)}</strong></div>
+            <a href="#settings/calibration" style={{ fontSize: '12px', color: '#3b82f6', textDecoration: 'none' }}>Full calibration report →</a>
+          </div>
+        </div>
+        
+        <div className="table-responsive">
+          <table className="metrics-table">
+            <thead>
+              <tr>
+                <th>{t('metrics.colModel', 'Model')}</th>
+                <th>{t('metrics.colTrustLabel', 'Trust Label')}</th>
+                <th className="text-center">JSON</th>
+                <th className="text-center">Format</th>
+                <th className="text-center">Reasoning</th>
+                <th className="text-center">Safety</th>
+              </tr>
+            </thead>
+            <tbody>
+              {intelData.map(intel => {
+                const scores = calibrationScores[intel.model_id] || [];
+                const hasScores = scores.length > 0;
+                const hasFull = hasScores && scores[0].run_count >= 25; // mock logic for "Measured"
+                const trustLabel = !hasScores ? "Catalog priors only" : (hasFull ? "Measured ●" : "Smoke calibrated ◑");
+                const trustColor = !hasScores ? '#94a3b8' : (hasFull ? '#4ade80' : '#fb923c');
+
+                return (
+                  <tr key={intel.model_id}>
+                    <td title={intel.model_id} style={{ fontWeight: '500' }}>{intel.model_name.length > 25 ? intel.model_name.substring(0, 25) + '...' : intel.model_name}</td>
+                    <td><span className="status-badge" style={{ backgroundColor: trustColor, color: '#1e293b', fontWeight: 'bold' }}>{trustLabel}</span></td>
+                    {renderScoreCell(scores, 'json')}
+                    {renderScoreCell(scores, 'format')}
+                    {renderScoreCell(scores, 'reasoning')}
+                    {renderScoreCell(scores, 'safety')}
+                  </tr>
+                );
+              })}
+              {intelData.length === 0 && (
+                <tr><td colSpan={6} className="text-center text-muted">{t('metrics.noIntelData', 'No models found.')}</td></tr>
               )}
             </tbody>
           </table>

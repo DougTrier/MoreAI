@@ -133,7 +133,10 @@ pub async fn list_catalogue_models(
         "SELECT id, category, label, description, size_label, source,
                 hf_repo, ollama_name, downloads, last_refreshed, pinned
          FROM model_catalogue
-         ORDER BY category, pinned DESC, downloads DESC"
+         ORDER BY category,
+                  pinned DESC,
+                  CASE WHEN label LIKE '% · Q%' THEN 1 ELSE 0 END,
+                  downloads DESC"
     )
     .fetch_all(&*state.pool)
     .await

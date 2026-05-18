@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * ChatWorkspace.tsx — Main Chat Engine UI
@@ -44,13 +44,14 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { parseQuant, quantClass } from '../utils/quantUtils';
+import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { listen } from '@tauri-apps/api/event';
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { useBrain } from '../lib/brainContext';
 import { useTranslation } from '../i18n';
 import type { ModelRecord } from '../types/models';
-import type { SessionRecord, SessionResponseRecord, ConversationRecord } from '../types/engine';
+import { PROVIDER_LABELS } from '../types/models';
+import type { SessionRecord, SessionStateRow, SessionResponseRecord, ConversationRecord } from '../types/engine';
 import type { ModelCategory } from '../lib/ollamaCategories';
 import { modelMatchesCategory } from '../lib/ollamaCategories';
 import ResponsePanel from './ResponsePanel';
@@ -73,11 +74,20 @@ import { RiskAssessmentBadge } from './RiskAssessmentBadge';
 import { TurnIntoSkillButton } from './TurnIntoSkillButton';
 import ExecutionSummaryPanel from './ExecutionSummaryPanel';
 import ProjectMemoryPanel from './ProjectMemoryPanel';
+import EasySwarmLocalButton from './EasySwarmLocalButton';
+import FullSwarmButton from './FullSwarmButton';
+import theBeeImg from '../assets/TheBee.png';
+import beeSwarmUrl from '../assets/bee_swarm.wav';
 import { buildUIAwarenessBlock } from '../lib/uiMap';
 import './ChatWorkspace.css';
 
 import type { RoutingMode, TaskIntent, TaskPriority } from '../types/workflow';
 
+/** Return a human-readable source label for an online_api model lane badge. */
+function getApiSourceLabel(model: ModelRecord): string {
+  if (model.api_key_ref === 'openrouter_api_key') return 'OpenRouter';
+  return PROVIDER_LABELS[model.provider_type] ?? 'API';
+}
 
 interface ChatWorkspaceProps {
   onNavigateToSettings?: () => void;
@@ -375,10 +385,12 @@ export default function ChatWorkspace({
   const [showExecSummary, setShowExecSummary] = useState(false);
 
 
-  // Sessions still used for currentSession governance badge lookup
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  // Sidebar conversations (one entry per chat thread)
-  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  // Sessions used for currentSession checks and sidebar
+  const [sessions, setSessions] = useState<SessionStateRow[]>([]);
+  const [sessionFilter, setSessionFilter] = useState<string | null>(null);
+  
+  // Sidebar conversations (legacy, replacing with sessions)
+  const [, setConversations] = useState<ConversationRecord[]>([]);
   // Live chat thread
   const [turns, setTurns] = useState<Turn[]>([]);
   const [consensusResult, setConsensusResult] = useState<ConsensusResult | null>(null);
@@ -426,6 +438,7 @@ export default function ChatWorkspace({
 
   const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
   const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
+  const [selectedConversationDetails, setSelectedConversationDetails] = useState<ConversationRecord | null>(null);
 
   const [govValid, setGovValid] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -436,6 +449,7 @@ export default function ChatWorkspace({
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
   const [localPopoverOpen, setLocalPopoverOpen] = useState(false);
   const [onlinePopoverOpen, setOnlinePopoverOpen] = useState(false);
+  const [openRouterPopoverOpen, setOpenRouterPopoverOpen] = useState(false);
   const [peerPopoverOpen, setPeerPopoverOpen] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<Record<string, 'testing'|'ok'|'fail'>>({});
   type ChatOnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
@@ -444,7 +458,49 @@ export default function ChatWorkspace({
   const [chatOnlineSortDir, setChatOnlineSortDir] = useState<ChatOnlineSortDir>('asc');
   const barRef = useRef<HTMLDivElement>(null);
   const localPopoverRef = useRef<HTMLDivElement>(null);
+  const [beeSound, setBeeSound] = useState(() => localStorage.getItem('bee_sound_enabled') !== 'false');
+  const beeAudioCtx = useRef<AudioContext | null>(null);
+  const beeBuffer = useRef<AudioBuffer | null>(null);
+  const beeSource = useRef<AudioBufferSourceNode | null>(null);
+  const handleBeeEnter = async () => {
+    if (!beeSound) return;
+    if (!beeAudioCtx.current) beeAudioCtx.current = new AudioContext();
+    const ctx = beeAudioCtx.current;
+    if (ctx.state === 'suspended') await ctx.resume();
+    if (!beeBuffer.current) {
+      const resp = await fetch(beeSwarmUrl);
+      const ab = await resp.arrayBuffer();
+      beeBuffer.current = await ctx.decodeAudioData(ab);
+    }
+    try { beeSource.current?.stop(0); } catch (_) {}
+    const src = ctx.createBufferSource();
+    src.buffer = beeBuffer.current;
+    src.loop = true;
+    src.connect(ctx.destination);
+    src.start(0);
+    beeSource.current = src;
+  };
+  const handleBeeLeave = () => {
+    try { beeSource.current?.stop(0); } catch (_) {}
+    beeSource.current?.disconnect();
+    beeSource.current = null;
+  };
+  const toggleBeeSound = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !beeSound;
+    setBeeSound(next);
+    localStorage.setItem('bee_sound_enabled', String(next));
+    if (!next) handleBeeLeave();
+  };
+  useEffect(() => {
+    return () => {
+      try { beeSource.current?.stop(0); } catch (_) {}
+      beeSource.current?.disconnect();
+      beeAudioCtx.current?.close();
+    };
+  }, []);
   const onlinePopoverRef = useRef<HTMLDivElement>(null);
+  const openRouterPanelRef = useRef<HTMLDivElement>(null);
   const peerPopoverRef = useRef<HTMLDivElement>(null);
 
   // ── Video quality settings per model ──
@@ -458,7 +514,11 @@ export default function ChatWorkspace({
     m.source_class === 'local_image' ||
     m.source_class === 'local_video'
   );
-  const onlineModels = models.filter(m => m.source_class === 'online_api');
+  // OpenRouter must be defined first so onlineModels can exclude them.
+  const openRouterModels = models.filter(m => m.provider_type === 'openrouter' || m.endpoint_url?.includes('openrouter.ai'));
+  const openRouterIdSet = new Set(openRouterModels.map(m => m.id));
+  // AI Web = direct API models only (Anthropic, OpenAI, DeepSeek, Google, etc.) — never OpenRouter.
+  const onlineModels = models.filter(m => m.source_class === 'online_api' && !openRouterIdSet.has(m.id));
   const peerModels = models.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
 
   const handleChatOnlineSort = (col: ChatOnlineSortCol) => {
@@ -492,9 +552,123 @@ export default function ChatWorkspace({
 
   const activeModels = models.filter(m => activeModelIds.includes(m.id));
 
+  // ── Named Swarm Presets ──
+  interface SwarmPresetSummary { id: string; name: string; member_count: number; created_at: string; updated_at: string; }
+  const [savedSwarms, setSavedSwarms] = useState<SwarmPresetSummary[]>([]);
+  const [activeSwarmId, setActiveSwarmId] = useState<string | null>(() => localStorage.getItem('chat_active_swarm_id'));
+  const [activeSwarmName, setActiveSwarmName] = useState<string | null>(() => localStorage.getItem('chat_active_swarm_name'));
+  const [loadedSwarmSnapshot, setLoadedSwarmSnapshot] = useState<{modelId: string; instanceCount: number}[]>(() => {
+    try { return JSON.parse(localStorage.getItem('chat_swarm_snapshot') ?? '[]'); } catch { return []; }
+  });
+  const [swarmDropdownOpen, setSwarmDropdownOpen] = useState(false);
+  const [swarmCreateOpen, setSwarmCreateOpen] = useState(false);
+  const [swarmNameInput, setSwarmNameInput] = useState('');
+  const [swarmSaveError, setSwarmSaveError] = useState<string | null>(null);
+  const swarmDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Persist active swarm identity across refreshes
+  useEffect(() => {
+    if (activeSwarmId) localStorage.setItem('chat_active_swarm_id', activeSwarmId);
+    else localStorage.removeItem('chat_active_swarm_id');
+  }, [activeSwarmId]);
+  useEffect(() => {
+    if (activeSwarmName) localStorage.setItem('chat_active_swarm_name', activeSwarmName);
+    else localStorage.removeItem('chat_active_swarm_name');
+  }, [activeSwarmName]);
+  useEffect(() => {
+    localStorage.setItem('chat_swarm_snapshot', JSON.stringify(loadedSwarmSnapshot));
+  }, [loadedSwarmSnapshot]);
+
+  const fetchSwarms = useCallback(() => {
+    invoke<SwarmPresetSummary[]>('list_swarm_presets').then(setSavedSwarms).catch(console.error);
+  }, []);
+
+  useEffect(() => { fetchSwarms(); }, [fetchSwarms]);
+
+  useEffect(() => {
+    const unsub = listen('swarms:updated', () => fetchSwarms());
+    return () => { unsub.then(f => f()); };
+  }, [fetchSwarms]);
+
   // Per-feature instance counts for API models — persisted via model_instance_counts table
   const [instanceCounts, setInstanceCounts] = useState<Record<string, number>>({});
+
+  // swarmModified — true when loaded swarm differs from current pill lineup
+  const swarmModified = activeSwarmId !== null && (() => {
+    const current = activeModels.map(m => ({ modelId: m.id, instanceCount: instanceCounts[m.id] ?? 1 }));
+    if (current.length !== loadedSwarmSnapshot.length) return true;
+    return current.some(c => {
+      const snap = loadedSwarmSnapshot.find(s => s.modelId === c.modelId);
+      return !snap || snap.instanceCount !== c.instanceCount;
+    });
+  })();
+
+  const loadSwarm = async (presetId: string) => {
+    try {
+      const detail = await invoke<{
+        id: string; name: string;
+        members: { model_id: string; instance_count: number; missing: boolean }[];
+      }>('get_swarm_preset', { id: presetId });
+      // Replace active model selection with preset members
+      const validMembers = detail.members.filter(m => !m.missing);
+      const newLocalIds = new Set(validMembers.filter(m => models.find(mo => mo.id === m.model_id)?.source_class?.startsWith('local_')).map(m => m.model_id));
+      const newOnlineIds = new Set(validMembers.filter(m => !models.find(mo => mo.id === m.model_id)?.source_class?.startsWith('local_')).map(m => m.model_id));
+      setSelectedLocalIds(newLocalIds);
+      setSelectedOnlineIds(newOnlineIds);
+      setSelectedPeerId(null);
+      const newCounts: Record<string, number> = {};
+      detail.members.filter(m => !m.missing).forEach(m => { newCounts[m.model_id] = m.instance_count; });
+      setInstanceCounts(prev => ({ ...prev, ...newCounts }));
+      setActiveSwarmId(presetId);
+      setActiveSwarmName(detail.name);
+      setLoadedSwarmSnapshot(detail.members.filter(m => !m.missing).map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      setSwarmDropdownOpen(false);
+    } catch (e) { console.error('loadSwarm failed', e); }
+  };
+
+  const saveNewSwarm = async () => {
+    setSwarmSaveError(null);
+    const name = swarmNameInput.trim();
+    if (!name) { setSwarmSaveError('Name is required'); return; }
+    const members = activeModels.map((m, i) => ({ model_id: m.id, instance_count: instanceCounts[m.id] ?? 1, sort_order: i }));
+    try {
+      const saved = await invoke<SwarmPresetSummary>('save_swarm_preset', { name, members });
+      setActiveSwarmId(saved.id);
+      setActiveSwarmName(saved.name);
+      setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      setSwarmCreateOpen(false);
+      setSwarmNameInput('');
+      fetchSwarms();
+    } catch (e: any) { setSwarmSaveError(String(e)); }
+  };
+
+  const updateCurrentSwarm = async () => {
+    if (!activeSwarmId) return;
+    const members = activeModels.map((m, i) => ({ model_id: m.id, instance_count: instanceCounts[m.id] ?? 1, sort_order: i }));
+    try {
+      await invoke('update_swarm_preset', { id: activeSwarmId, members });
+      setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      fetchSwarms();
+    } catch (e) { console.error('updateCurrentSwarm failed', e); }
+  };
+
+  const deleteChatSwarm = async (presetId: string) => {
+    await invoke('delete_swarm_preset', { id: presetId }).catch(console.error);
+    if (activeSwarmId === presetId) { setActiveSwarmId(null); setActiveSwarmName(null); setLoadedSwarmSnapshot([]); }
+    fetchSwarms();
+  };
+
   const [referencedChatIds, setReferencedChatIds] = useState<string[]>([]);
+  const [localContextTurns, setLocalContextTurns] = useState<number>(() => {
+    const stored = localStorage.getItem('local_context_turns');
+    return stored ? parseInt(stored, 10) : 20;
+  });
+  const [useAllHistory, setUseAllHistory] = useState<boolean>(() =>
+    localStorage.getItem('local_use_all_history') === 'true'
+  );
+  const [localTokenEstimate, setLocalTokenEstimate] = useState<{
+    estimated: number; ctx_size: number; percent: number; turns: number;
+  } | null>(null);
   const [showPriorChatsMenu, setShowPriorChatsMenu] = useState(false);
   const [priorChatsPreview, setPriorChatsPreview] = useState<{ conversation_id: string; first_prompt: string }[]>([]);
 
@@ -533,6 +707,135 @@ export default function ChatWorkspace({
       return { ...prev, [modelId]: next };
     });
   };
+
+  // Keeps a current-models ref so swarm:activated listener isn't stale-closed
+  const modelsRef = useRef<ModelRecord[]>(models);
+  useEffect(() => { modelsRef.current = models; }, [models]);
+
+  // IDs auto-selected by the active swarm — used to show ⚡ Swarm badge in model rows
+  const [swarmActiveModelIds, setSwarmActiveModelIds] = useState<Set<string>>(new Set());
+  // Ref mirror used inside event closures to avoid stale state during deselection
+  const swarmModelIdsRef = useRef<{ local: Set<string>; online: Set<string> }>(
+    { local: new Set(), online: new Set() }
+  );
+  // Tracks model IDs activated by the Easy Swarm button. While set, the DB-load
+  // useEffect forces those models to 1 panel instead of re-loading saved counts.
+  // Cleared when the swarm stops so manual adjustments persist again afterward.
+  const easySwarmModelIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    interface SwarmConfig {
+      gpu_lanes: string[];
+      ram_lanes: string[];
+      llama_cpp_lane_model_ids?: string[];
+      api_lane_model_ids: string[];
+    }
+    // Pending Ollama GPU tags from the last swarm:activated — re-matched after download
+    const pendingGpuTagsRef = { current: new Set<string>() };
+
+    const resolveOllaGpuTags = (tags: Set<string>, current: ModelRecord[]) => {
+      const localIds = new Set<string>();
+      const seenNames = new Set<string>();
+      for (const m of current) {
+        if (m.source_class === 'local_llm' && tags.has(m.model_name) && !seenNames.has(m.model_name)) {
+          seenNames.add(m.model_name);
+          localIds.add(m.id);
+        }
+      }
+      return localIds;
+    };
+
+    const activatedP = listen<SwarmConfig>('swarm:activated', async (e) => {
+      const conf = e.payload;
+      // Fetch fresh model list — build_swarm_config may have just registered new Ollama
+      // models via INSERT OR IGNORE; modelsRef.current would be stale without this.
+      try {
+        const freshModels = await invoke<ModelRecord[]>('list_models');
+        const enabled = freshModels.filter(m => m.selection_status === 'selectable');
+        modelsRef.current = enabled;
+        setModels(enabled);
+      } catch { /* fall back to current list */ }
+      const current = modelsRef.current;
+      const ollaTags = new Set([...conf.gpu_lanes, ...conf.ram_lanes]);
+      pendingGpuTagsRef.current = ollaTags;
+      const localIds = resolveOllaGpuTags(ollaTags, current);
+      for (const id of conf.llama_cpp_lane_model_ids ?? []) localIds.add(id);
+      const onlineIds = new Set<string>(conf.api_lane_model_ids ?? []);
+      swarmModelIdsRef.current = { local: localIds, online: onlineIds };
+      const allSwarmIds = new Set([...localIds, ...onlineIds]);
+      // Lock Easy Swarm models to 1 panel each — stored before state updates so
+      // the DB-load useEffect reads the ref and skips re-loading saved counts.
+      easySwarmModelIdsRef.current = new Set(allSwarmIds);
+      setSwarmActiveModelIds(allSwarmIds);
+      setSelectedLocalIds(prev => new Set([...prev, ...localIds]));
+      setSelectedOnlineIds(prev => new Set([...prev, ...onlineIds]));
+      // Force in-state counts to 1 immediately (DB-load effect will also honour the ref)
+      const swarmResetCounts: Record<string, number> = {};
+      for (const id of allSwarmIds) swarmResetCounts[id] = 1;
+      setInstanceCounts(prev => ({ ...prev, ...swarmResetCounts }));
+      // Easy Swarm is independent of any named swarm preset — clear the active
+      // swarm identity so the "Update 'X'" button does not appear.
+      setActiveSwarmId(null);
+      setActiveSwarmName(null);
+      setLoadedSwarmSnapshot([]);
+    });
+
+    // After Ollama downloads complete, models are now in the DB — re-match GPU tags
+    const downloadsCompleteP = listen('swarm:downloads_complete', async () => {
+      if (pendingGpuTagsRef.current.size === 0) return;
+      try {
+        const freshModels = await invoke<ModelRecord[]>('list_models');
+        const enabled = freshModels.filter(m => m.selection_status === 'selectable');
+        modelsRef.current = enabled;
+        setModels(enabled);
+        const newIds = resolveOllaGpuTags(pendingGpuTagsRef.current, enabled);
+        if (newIds.size > 0) {
+          swarmModelIdsRef.current.local = new Set([...swarmModelIdsRef.current.local, ...newIds]);
+          setSwarmActiveModelIds(prev => new Set([...prev, ...newIds]));
+          setSelectedLocalIds(prev => new Set([...prev, ...newIds]));
+        }
+      } catch { /* ignore */ }
+    });
+
+    const stoppedP = listen('swarm:stopped', () => {
+      pendingGpuTagsRef.current = new Set();
+      easySwarmModelIdsRef.current = new Set();
+      const { local, online } = swarmModelIdsRef.current;
+      setSelectedLocalIds(prev => { const n = new Set(prev); local.forEach(id => n.delete(id)); return n; });
+      setSelectedOnlineIds(prev => { const n = new Set(prev); online.forEach(id => n.delete(id)); return n; });
+      swarmModelIdsRef.current = { local: new Set(), online: new Set() };
+      setSwarmActiveModelIds(new Set());
+    });
+
+    // Circuit breaker: engine detected a deprecated/gone model, swapped it for a replacement.
+    // Remove the dead model from selection immediately and add the replacement.
+    const replacedP = listen<{ old_model_id: string; new_model_id: string; new_display_name: string; reason: string }>(
+      'swarm:model_replaced',
+      (e) => {
+        const { old_model_id, new_model_id } = e.payload;
+        setSelectedLocalIds(prev => { const n = new Set(prev); n.delete(old_model_id); return n; });
+        setSelectedOnlineIds(prev => {
+          const n = new Set(prev);
+          n.delete(old_model_id);
+          if (new_model_id) n.add(new_model_id);
+          return n;
+        });
+        // Refresh the model list so the offline model disappears from all pickers.
+        invoke<ModelRecord[]>('list_models').then(models => {
+          const enabled = models.filter(m => m.selection_status === 'selectable');
+          modelsRef.current = enabled;
+          setModels(enabled);
+        }).catch(() => {});
+      }
+    );
+
+    return () => {
+      activatedP.then(fn => fn());
+      downloadsCompleteP.then(fn => fn());
+      stoppedP.then(fn => fn());
+      replacedP.then(fn => fn());
+    };
+  }, []);
 
   // Auto-continue: when true, models keep talking to each other after each turn
   const [autoContinue, setAutoContinue] = useState(false);
@@ -638,13 +941,15 @@ export default function ChatWorkspace({
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       const t = e.target as Node;
-      const inBar    = barRef.current?.contains(t) ?? false;
-      const inLocal  = localPopoverRef.current?.contains(t) ?? false;
-      const inOnline = onlinePopoverRef.current?.contains(t) ?? false;
-      const inPeer   = peerPopoverRef.current?.contains(t) ?? false;
-      if (!inBar && !inLocal && !inOnline && !inPeer) {
+      const inBar          = barRef.current?.contains(t) ?? false;
+      const inLocal        = localPopoverRef.current?.contains(t) ?? false;
+      const inOnline       = onlinePopoverRef.current?.contains(t) ?? false;
+      const inOpenRouter   = openRouterPanelRef.current?.contains(t) ?? false;
+      const inPeer         = peerPopoverRef.current?.contains(t) ?? false;
+      if (!inBar && !inLocal && !inOnline && !inOpenRouter && !inPeer) {
         setLocalPopoverOpen(false);
         setOnlinePopoverOpen(false);
+        setOpenRouterPopoverOpen(false);
         setPeerPopoverOpen(false);
       }
     };
@@ -685,7 +990,7 @@ export default function ChatWorkspace({
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');
-      setModels(result.filter(m => m.enabled));
+      setModels(result.filter(m => m.selection_status === 'selectable'));
       // AI-1: warm the Rust-side profile cache after model list loads
       refreshProfileCache();
     } catch (e) {
@@ -695,12 +1000,12 @@ export default function ChatWorkspace({
 
   const loadSessions = useCallback(async () => {
     try {
-      const result = await invoke<SessionRecord[]>('list_sessions');
+      const result = await invoke<SessionStateRow[]>('get_sessions_by_state', { sessionState: sessionFilter, limit: 100 });
       setSessions(result.filter(s => !s.id.startsWith('ide_')));
     } catch (e) {
       console.error('Failed to load sessions', e);
     }
-  }, []);
+  }, [sessionFilter]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -732,7 +1037,7 @@ export default function ChatWorkspace({
   useEffect(() => {
     if (!isExecuting || !activeSessionId) return;
     const active = sessions.find(s => s.id === activeSessionId);
-    if (active && ['complete', 'partial', 'error', 'cancelled', 'blocked'].includes(active.status)) {
+    if (active && ['soft_closed', 'closed_complete', 'abandoned'].includes(active.session_state)) {
       setIsExecuting(false);
     }
   }, [sessions, activeSessionId, isExecuting]);
@@ -740,7 +1045,22 @@ export default function ChatWorkspace({
   const toggleLocalModel = (id: string) => {
     setSelectedLocalIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        // Enforce single-selection per engine type:
+        // llama.cpp serves one model at a time; Ollama also limited to one active lane.
+        const target = localModels.find(m => m.id === id);
+        if (target) {
+          for (const existingId of [...next]) {
+            const existing = localModels.find(m => m.id === existingId);
+            if (existing && existing.provider_type === target.provider_type) {
+              next.delete(existingId);
+            }
+          }
+        }
+        next.add(id);
+      }
       return next;
     });
   };
@@ -1010,6 +1330,9 @@ export default function ChatWorkspace({
                     context_files: i === 0 && contextFiles.length > 0 ? contextFiles : null,
                     images: i === 0 && imageData.length > 0 ? imageData : null,
                     project_id: activeProjectId,
+                    history_depth_override: model.provider_type === 'llama_cpp'
+                      ? (useAllHistory ? null : localContextTurns)
+                      : null,
                   }
                 }).catch(reject);
               });
@@ -1043,6 +1366,29 @@ export default function ChatWorkspace({
             id: m.id,
             count: instanceCounts[m.id] ?? 1,
           }));
+          const hasLlamaCpp = chatModels.some(m => m.provider_type === 'llama_cpp');
+
+          // Context guardrail: warn at ≥80%, require confirmation at ≥95%
+          if (hasLlamaCpp && localTokenEstimate) {
+            if (localTokenEstimate.percent >= 95) {
+              const ok = window.confirm(
+                `Estimated prompt is ${Math.round(localTokenEstimate.percent)}% of the context window ` +
+                `(~${localTokenEstimate.estimated.toLocaleString()} / ${localTokenEstimate.ctx_size.toLocaleString()} tokens). ` +
+                `This may cause truncation or garbled output.\n\n` +
+                `Reduce History Depth in the Local model selector, or increase Context Size in BitNet Models.\n\nSend anyway?`
+              );
+              if (!ok) return;
+            }
+          }
+
+          // history_depth_override semantics:
+          //   null          = all available history (useAllHistory mode)
+          //   0             = no history injected
+          //   N (positive)  = last N turns only
+          const historyDepthOverride = hasLlamaCpp
+            ? (useAllHistory ? null : localContextTurns)
+            : null;
+
           await invoke<string>('execute_prompt', {
             input: {
               prompt: executionPrompt,
@@ -1056,6 +1402,7 @@ export default function ChatWorkspace({
               system_prompt_override: chatSystemPrompt,
               project_id: activeProjectId,
               referenced_conversation_ids: referencedChatIds.length > 0 ? referencedChatIds : null,
+              history_depth_override: historyDepthOverride,
             }
           });
         }
@@ -1236,6 +1583,7 @@ export default function ChatWorkspace({
         session_id: activeSessionId,
         timestamp: new Date().toISOString(),
       });
+      await invoke('record_correction_event', { sessionId: activeSessionId });
       await invoke('retry_prompt', {
         input: { session_id: activeSessionId, model_id: modelId, prompt: retryPrompt, compliance_block: complianceBlock }
       });
@@ -1298,7 +1646,8 @@ export default function ChatWorkspace({
             model_name: id, enabled: false, supports_streaming: false, cert_fingerprint: null,
             health_status: null, last_seen_at: null, last_latency_ms: null,
             cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
-            pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '',
+            pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '', selection_status: 'selectable',
+            last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
           }
         );
         builtTurns.push({ sessionId: session.id, userMessage: session.prompt, modelRecords, responses });
@@ -1338,17 +1687,23 @@ export default function ChatWorkspace({
     setDeleteConversationId(null);
   };
 
-  // Load persisted instance counts whenever active API models change
+  // Load persisted instance counts whenever active API models change.
+  // Easy Swarm models (tracked in easySwarmModelIdsRef) are always forced to 1
+  // so the saved count from a named swarm doesn't override the agent-count slider.
   useEffect(() => {
     const apiModels = activeModels.filter(m => m.source_class === 'online_api');
     if (apiModels.length === 0) return;
     const load = async () => {
       const updates: Record<string, number> = {};
       for (const m of apiModels) {
-        try {
-          const c = await invoke<number>('get_model_instance_count', { feature: 'chat', modelId: m.id });
-          updates[m.id] = Math.max(1, Math.min(8, c));
-        } catch { updates[m.id] = 1; }
+        if (easySwarmModelIdsRef.current.has(m.id)) {
+          updates[m.id] = 1;
+        } else {
+          try {
+            const c = await invoke<number>('get_model_instance_count', { feature: 'chat', modelId: m.id });
+            updates[m.id] = Math.max(1, Math.min(8, c));
+          } catch { updates[m.id] = 1; }
+        }
       }
       setInstanceCounts(prev => ({ ...prev, ...updates }));
     };
@@ -1356,11 +1711,45 @@ export default function ChatWorkspace({
   }, [activeModels.map(m => m.id).join(',')]);
 
   const adjustInstanceCount = async (modelId: string, delta: number) => {
+    const model = activeModels.find(m => m.id === modelId);
+    const maxInst = model?.source_class.startsWith('local_') ? 3 : 8;
     const current = instanceCounts[modelId] ?? 1;
-    const next = Math.max(1, Math.min(8, current + delta));
+    const next = Math.max(1, Math.min(maxInst, current + delta));
     setInstanceCounts(prev => ({ ...prev, [modelId]: next }));
     try { await invoke('set_model_instance_count', { feature: 'chat', modelId, count: next }); } catch {}
   };
+
+  // Debounced token-budget estimate — runs whenever prompt, history settings, or active models change.
+  // Only fires when at least one llama_cpp model is selected.
+  useEffect(() => {
+    const hasLlamaCpp = activeModels.some(m => m.provider_type === 'llama_cpp');
+    if (!hasLlamaCpp) { setLocalTokenEstimate(null); return; }
+
+    const ctxSize = parseInt(localStorage.getItem('bitnet_ctx_size') ?? '4096', 10);
+    const depthArg = useAllHistory ? null : localContextTurns;
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await invoke<{
+          estimated_tokens: number; ctx_size: number; percent: number; turns_loaded: number;
+        }>('estimate_local_prompt_tokens', {
+          conversationId: conversationIdRef.current ?? null,
+          prompt,
+          systemPrompt: null,
+          historyDepth: depthArg,
+          ctxSize,
+        });
+        setLocalTokenEstimate({
+          estimated: res.estimated_tokens,
+          ctx_size: res.ctx_size,
+          percent: res.percent,
+          turns: res.turns_loaded,
+        });
+      } catch { /* non-critical — silently ignore */ }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [activeModels.map(m => m.id).join(','), prompt, localContextTurns, useAllHistory]);
 
   // Report state to Central Brain
   useEffect(() => {
@@ -1608,6 +1997,22 @@ export default function ChatWorkspace({
 
         {/* ── Model Bar ── */}
         <div className="chat-model-bar" ref={barRef}>
+          <div className="model-bar-left" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+            onMouseEnter={handleBeeEnter} onMouseLeave={handleBeeLeave} onClick={handleBeeLeave}>
+            <EasySwarmLocalButton workspaceContext="chat" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0, alignItems: 'center' }}>
+              <img src={theBeeImg} alt="" style={{ width: 33, height: 33, objectFit: 'contain', pointerEvents: 'none' }} />
+              <img src={theBeeImg} alt="" style={{ width: 33, height: 33, objectFit: 'contain', pointerEvents: 'none', transform: 'scaleX(-1)' }} />
+              <button
+                title={beeSound ? t('chat.beeSoundOff', 'Mute swarm sound') : t('chat.beeSoundOn', 'Unmute swarm sound')}
+                onClick={toggleBeeSound}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, padding: 0, lineHeight: 1, opacity: beeSound ? 0.55 : 0.35, pointerEvents: 'all', userSelect: 'none' }}
+              >
+                {beeSound ? '🔊' : '🔇'}
+              </button>
+            </div>
+            <FullSwarmButton workspaceContext="chat" />
+          </div>
           <div className="model-bar-right">
             <span className="model-bar-section-label">API</span>
           <div className="model-bar-extra">
@@ -1615,7 +2020,7 @@ export default function ChatWorkspace({
             <div className="model-bar-popover-wrap">
               <button
                 className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
-                onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
+                onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
               >
                 {t('chat.localBtn', 'Local')}{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
               </button>
@@ -1650,6 +2055,7 @@ export default function ChatWorkspace({
                         <tbody>
                           {localModels.map(m => {
                             const active = selectedLocalIds.has(m.id);
+                            const isSwarm = swarmActiveModelIds.has(m.id);
                             const typeLabel = m.source_class === 'local_image' ? t('chat.typeImage', 'Image') : m.source_class === 'local_video' ? t('chat.typeVideo', 'Video') : t('chat.typeLlm', 'LLM');
                             const quant = parseQuant(m.model_name);
                             return (
@@ -1661,6 +2067,17 @@ export default function ChatWorkspace({
                                 <td className="chat-online-td">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                     <span className="chat-online-model-name">{m.display_name}</span>
+                                    {isSwarm && (
+                                      <span className="chat-swarm-badge" title="Selected by active swarm">⚡ Swarm</span>
+                                    )}
+                                    {(m.provider_type === 'llama_cpp' || isBitNet(m.model_name)) && (
+                                      <span
+                                        className="ms-quant-badge ms-quant-bitnet"
+                                        title={t('quant.bitnet.title', 'Runs on the local llama.cpp engine — no GPU required.')}
+                                      >
+                                        llama.cpp
+                                      </span>
+                                    )}
                                     {quant && (
                                       <span
                                         className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
@@ -1687,11 +2104,63 @@ export default function ChatWorkspace({
                       </table>
                     </div>
                   )}
-                  {selectedLocalIds.size > 0 && (
-                    <div className="model-select-panel-footer">
-                      {selectedLocalIds.size} local model{selectedLocalIds.size !== 1 ? 's' : ''} active
-                    </div>
-                  )}
+                  {/* History depth control — only shown when a llama_cpp model is active */}
+                  {(() => {
+                    const hasLlamaCpp = localModels.some(
+                      m => selectedLocalIds.has(m.id) && m.provider_type === 'llama_cpp'
+                    );
+                    if (!hasLlamaCpp) {
+                      return selectedLocalIds.size > 0 ? (
+                        <div className="model-select-panel-footer">
+                          {selectedLocalIds.size} local model{selectedLocalIds.size !== 1 ? 's' : ''} active
+                        </div>
+                      ) : null;
+                    }
+                    return (
+                      <div className="model-select-panel-footer" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <label style={{ fontSize: 11, color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                            History Depth (llama.cpp)
+                          </label>
+                          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', minWidth: 70, textAlign: 'right' }}>
+                            {useAllHistory ? '⚠ All turns' : localContextTurns === 0 ? 'No history' : `${localContextTurns} turns`}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0} max={50} step={5}
+                          value={localContextTurns}
+                          disabled={useAllHistory}
+                          onChange={e => {
+                            const v = parseInt(e.target.value, 10);
+                            setLocalContextTurns(v);
+                            localStorage.setItem('local_context_turns', String(v));
+                          }}
+                          style={{ width: '100%', accentColor: 'var(--color-accent, #6366f1)', opacity: useAllHistory ? 0.4 : 1 }}
+                          title="Past Q&A turns to inject. 0 = none, 20 = default. Disabled when All history is checked."
+                        />
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--color-text-muted)' }}>
+                          <span>0 = no history</span>
+                          <span>50 = max → slower</span>
+                        </div>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#f87171', cursor: 'pointer', marginTop: 2 }}>
+                          <input
+                            type="checkbox"
+                            checked={useAllHistory}
+                            onChange={e => {
+                              setUseAllHistory(e.target.checked);
+                              localStorage.setItem('local_use_all_history', String(e.target.checked));
+                            }}
+                            style={{ accentColor: '#ef4444' }}
+                          />
+                          All available history (unsafe — may overflow context)
+                        </label>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2 }}>
+                          {selectedLocalIds.size} local model{selectedLocalIds.size !== 1 ? 's' : ''} active
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               , document.body)}
             </div>
@@ -1699,10 +2168,10 @@ export default function ChatWorkspace({
             {/* Online (AI Web) popover */}
             <div className="model-bar-popover-wrap">
               <button
-                className={`model-bar-btn${selectedOnlineIds.size > 0 ? ' active' : ''}`}
-                onClick={() => { setOnlinePopoverOpen(v => !v); setLocalPopoverOpen(false); setPeerPopoverOpen(false); }}
+                className={`model-bar-btn${[...selectedOnlineIds].some(id => !openRouterIdSet.has(id)) ? ' active' : ''}`}
+                onClick={() => { setOnlinePopoverOpen(v => !v); setLocalPopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
               >
-                {t('chat.aiWeb', 'AI Web')}{selectedOnlineIds.size > 0 && <span className="model-bar-btn-count">{selectedOnlineIds.size}</span>}
+                {t('chat.aiWeb', 'AI Web')}{(() => { const n = [...selectedOnlineIds].filter(id => !openRouterIdSet.has(id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
               </button>
               {onlinePopoverOpen && createPortal(
                 <>
@@ -1763,6 +2232,7 @@ export default function ChatWorkspace({
                         <tbody>
                           {visibleOnlineModels.map(m => {
                             const active = selectedOnlineIds.has(m.id);
+                            const isSwarm = swarmActiveModelIds.has(m.id);
                             const knownTiers = ['free', 'cheap', 'mid', 'premium'];
                             const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
                             const costClass = tier === 'free'    ? 'chat-online-badge--free'
@@ -1784,7 +2254,10 @@ export default function ChatWorkspace({
                                 onClick={() => toggleOnlineModel(m.id)}
                               >
                                 <td className="chat-online-td">
-                                  <span className="chat-online-model-name">{m.display_name}</span>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                    <span className="chat-online-model-name">{m.display_name}</span>
+                                    {isSwarm && <span className="chat-swarm-badge" title="Selected by active swarm">⚡ Swarm</span>}
+                                  </div>
                                   <span className="chat-online-model-id">{m.model_name}</span>
                                 </td>
                                 <td className="chat-online-td chat-online-td--r">{ctxLabel}</td>
@@ -1831,11 +2304,91 @@ export default function ChatWorkspace({
               , document.body)}
             </div>
 
+            {/* OpenRouter popover */}
+            <div className="model-bar-popover-wrap">
+              <button
+                className={`model-bar-btn${openRouterModels.some(m => selectedOnlineIds.has(m.id)) ? ' active' : ''}`}
+                title="Select OpenRouter models — access 200+ models through a single API key"
+                onClick={() => { setOpenRouterPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
+              >
+                OpenRouter{(() => { const n = openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
+              </button>
+              {openRouterPopoverOpen && createPortal(
+                <>
+                  <div style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }} onClick={() => setOpenRouterPopoverOpen(false)} />
+                  <div ref={openRouterPanelRef} className="chat-model-centered-popup chat-online-model-popover" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()}>
+                    <div className="chat-online-popover-header">
+                      <span>OpenRouter Models</span>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setOpenRouterPopoverOpen(false); }}>Add / Settings</button>
+                        <button className="model-select-panel-close" onClick={() => setOpenRouterPopoverOpen(false)}>✕</button>
+                      </div>
+                    </div>
+                    {openRouterModels.length === 0 ? (
+                      <div className="model-bar-popover-empty">No OpenRouter models — add an OpenRouter API key in Settings to access 200+ models.</div>
+                    ) : (
+                      <div className="chat-online-table-wrap">
+                        <table className="chat-online-table">
+                          <colgroup><col /><col /><col /><col /><col /></colgroup>
+                          <thead>
+                            <tr>
+                              <th className="chat-online-th">{t('chat.colModel', 'Model')}</th>
+                              <th className="chat-online-th chat-online-th--r">{t('chat.colContext', 'Context')}</th>
+                              <th className="chat-online-th chat-online-th--c">{t('chat.colCostPerMtok', 'Cost /1M tok')}</th>
+                              <th className="chat-online-th chat-online-th--r">{t('chat.colLatency', 'Latency')}</th>
+                              <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {openRouterModels.map(m => {
+                              const active = selectedOnlineIds.has(m.id);
+                              const knownTiers = ['free', 'cheap', 'mid', 'premium'];
+                              const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
+                              const costClass = tier === 'free' ? 'chat-online-badge--free' : tier === 'cheap' ? 'chat-online-badge--cheap' : tier === 'mid' ? 'chat-online-badge--mid' : tier === 'premium' ? 'chat-online-badge--premium' : 'chat-online-badge--unknown';
+                              const ctx = m.max_context_tokens;
+                              const ctxLabel = ctx == null ? '—' : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M` : ctx >= 1000 ? `${Math.round(ctx / 1000)}K` : String(ctx);
+                              const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
+                              return (
+                                <tr key={m.id} className={`chat-online-row${active ? ' chat-online-row--active' : ''}`} onClick={() => toggleOnlineModel(m.id)}>
+                                  <td className="chat-online-td">
+                                    <div className="chat-online-model-name">{m.display_name}</div>
+                                    <div className="chat-online-model-id">{m.model_name}</div>
+                                  </td>
+                                  <td className="chat-online-td chat-online-td--r">{ctxLabel}</td>
+                                  <td className="chat-online-td chat-online-td--c">
+                                    <span className={`chat-online-badge ${costClass}`} title={m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok}/1M in · $${m.output_cost_per_mtok ?? '?'}/1M out` : tier}>
+                                      {m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok.toFixed(2)}` : tier || '?'}
+                                    </span>
+                                  </td>
+                                  <td className="chat-online-td chat-online-td--r">{latLabel}</td>
+                                  <td className="chat-online-td chat-online-td--c">
+                                    <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
+                                      {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    {openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length > 0 && (
+                      <div className="model-select-panel-footer">
+                        {openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length} OpenRouter model{openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length !== 1 ? 's' : ''} active in chat
+                      </div>
+                    )}
+                  </div>
+                </>,
+                document.body
+              )}
+            </div>
+
             {/* Peer popover */}
             <div className="model-bar-popover-wrap">
               <button
                 className={`model-bar-btn${selectedPeerId ? ' active' : ''}`}
-                onClick={() => { setPeerPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); }}
+                onClick={() => { setPeerPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); }}
               >
                 {t('chat.peer', 'Peer')}{selectedPeerId && <span className="model-bar-btn-count">1</span>}
               </button>
@@ -1875,6 +2428,55 @@ export default function ChatWorkspace({
                 </div>
               , document.body)}
             </div>
+
+            {/* ── Swarms button — sits next to Local / AI Web / Peer ── */}
+            <div style={{ position: 'relative' }} ref={swarmDropdownRef}>
+              <button
+                className={`model-bar-btn${activeSwarmId ? ' active' : ''}`}
+                title="Load or manage saved swarm presets"
+                onClick={() => setSwarmDropdownOpen(v => !v)}
+              >
+                ⚡ Swarms{savedSwarms.length > 0 && <span className="model-bar-btn-count">{savedSwarms.length}</span>}
+              </button>
+              {swarmDropdownOpen && createPortal(
+                <div style={{
+                  position: 'fixed',
+                  top: (swarmDropdownRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
+                  left: swarmDropdownRef.current?.getBoundingClientRect().left ?? 0,
+                  zIndex: 9999,
+                  background: 'var(--color-bg-surface)',
+                  border: '1px solid var(--color-border-active)',
+                  borderRadius: 8, minWidth: 260,
+                  boxShadow: '0 8px 32px rgba(0,0,0,0.5)', overflow: 'hidden'
+                }}>
+                  {savedSwarms.length === 0 ? (
+                    <div style={{ padding: '12px 14px', fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      No saved swarms yet.<br />Select models and click <strong>+ Create Swarm</strong> in the pill bar.
+                    </div>
+                  ) : (
+                    savedSwarms.map(s => (
+                      <div key={s.id} style={{ display: 'flex', alignItems: 'center', padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,0.04)', gap: 8 }}
+                        onMouseEnter={e => (e.currentTarget.style.background = 'rgba(91,110,245,0.08)')}
+                        onMouseLeave={e => (e.currentTarget.style.background = '')}
+                      >
+                        <button style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', color: activeSwarmId === s.id ? 'var(--color-accent)' : 'var(--color-text-primary)', fontSize: 13, fontWeight: activeSwarmId === s.id ? 700 : 400, padding: 0 }}
+                          onClick={() => { loadSwarm(s.id); setSwarmDropdownOpen(false); }}
+                        >
+                          {activeSwarmId === s.id ? '✓ ' : ''}{s.name}
+                          <span style={{ fontSize: 11, color: 'var(--color-text-dim)', marginLeft: 6 }}>{s.member_count} model{s.member_count !== 1 ? 's' : ''}</span>
+                        </button>
+                        <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-error)', fontSize: 13, padding: '0 4px', opacity: 0.6 }}
+                          title="Delete this swarm preset"
+                          onClick={e => { e.stopPropagation(); deleteChatSwarm(s.id); }}
+                        >×</button>
+                      </div>
+                    ))
+                  )}
+                </div>,
+                document.body
+              )}
+            </div>
+
           </div>
           </div>{/* end model-bar-right */}
         </div>
@@ -1891,7 +2493,7 @@ export default function ChatWorkspace({
             {activeModels.map(m => {
               const isLocal = m.source_class.startsWith('local_');
               const srcKey = isLocal ? 'local' : m.source_class === 'online_api' ? 'api' : 'peer';
-              const srcLabel = isLocal ? 'LOCAL' : m.source_class === 'online_api' ? 'API' : 'PEER';
+              const srcLabel = isLocal ? (PROVIDER_LABELS[m.provider_type] ?? 'LOCAL') : m.source_class === 'online_api' ? getApiSourceLabel(m) : 'PEER';
               const isVideo = m.source_class === 'local_video';
               const isQualityOpen = videoQualityOpenId === m.id;
               const role = chainMode && !isVideo ? (chainRoles[m.id] ?? 'respond') : null;
@@ -1929,13 +2531,43 @@ export default function ChatWorkspace({
                     <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
                       <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, -1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) <= 1}>▼</button>
                       <span className="model-pill-inst-count">{instanceCounts[m.id] ?? 1}</span>
-                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, +1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) >= 8}>▲</button>
+                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, +1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) >= (isLocal ? 3 : 8)}>▲</button>
                     </span>
                   )}
                   <button className="model-pill-remove" onClick={() => removePill(m.id)} title="Remove" disabled={isExecuting}>{t('chat.dismiss', '×')}</button>
                 </span>
               );
             })}
+            {/* Swarm active badge */}
+            {activeSwarmName && !swarmModified && (
+              <span style={{ fontSize: 11, color: 'var(--color-success)', alignSelf: 'center', marginLeft: 6, fontWeight: 600 }}>
+                ⚡ {activeSwarmName}
+              </span>
+            )}
+            {/* Update swarm — shown when loaded swarm has drifted */}
+            {activeSwarmId && swarmModified && (
+              <button
+                className="btn-chain-mode"
+                style={{ background: 'rgba(251,191,36,0.15)', borderColor: 'rgba(251,191,36,0.4)', color: '#fbbf24' }}
+                title="Save current model lineup back to this swarm"
+                onClick={updateCurrentSwarm}
+                disabled={isExecuting}
+              >
+                Update "{activeSwarmName}"
+              </button>
+            )}
+            {/* Create swarm — shown when pills populated and no swarm loaded */}
+            {!activeSwarmId && activeModels.length > 0 && (
+              <button
+                className="btn-chain-mode"
+                style={{ background: 'rgba(91,110,245,0.15)', borderColor: 'rgba(91,110,245,0.4)', color: 'var(--color-accent)' }}
+                title="Save this model lineup as a named swarm preset"
+                onClick={() => { setSwarmCreateOpen(true); setSwarmNameInput(''); setSwarmSaveError(null); }}
+                disabled={isExecuting}
+              >
+                + Create Swarm
+              </button>
+            )}
             {/* Chain mode toggle — only when 2+ chat models are active */}
             {activeModels.filter(m => m.source_class !== 'local_video').length >= 2 && !isExecuting && (
               <button
@@ -1963,6 +2595,33 @@ export default function ChatWorkspace({
                 />
               );
             })()}
+          </div>
+        )}
+
+        {/* ── Create Swarm dialog ── */}
+        {swarmCreateOpen && (
+          <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)' }}
+            onClick={e => { if (e.target === e.currentTarget) setSwarmCreateOpen(false); }}>
+            <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-active)', borderRadius: 10, padding: 24, width: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--color-text-primary)' }}>Save Swarm Preset</div>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                {activeModels.length} model{activeModels.length !== 1 ? 's' : ''} will be saved: {activeModels.map(m => m.display_name).join(', ')}
+              </div>
+              <input
+                autoFocus
+                type="text"
+                placeholder="Swarm name…"
+                value={swarmNameInput}
+                onChange={e => setSwarmNameInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') saveNewSwarm(); if (e.key === 'Escape') setSwarmCreateOpen(false); }}
+                style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '8px 10px', color: 'var(--color-text-primary)', fontSize: 13, outline: 'none' }}
+              />
+              {swarmSaveError && <div style={{ color: 'var(--color-error)', fontSize: 12 }}>{swarmSaveError}</div>}
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button className="ide-btn-secondary" onClick={() => setSwarmCreateOpen(false)}>Cancel</button>
+                <button className="ide-btn-primary" onClick={saveNewSwarm} disabled={!swarmNameInput.trim()}>Save Swarm</button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -2024,7 +2683,7 @@ export default function ChatWorkspace({
                 const isHidden = expandedModelId !== null && expandedModelId !== model.id;
                 const isLocal = model.source_class.startsWith('local_');
                 const srcKey  = isLocal ? 'local' : model.source_class === 'online_api' ? 'api' : 'peer';
-                const srcLabel = isLocal ? 'LOCAL' : model.source_class === 'online_api' ? 'API' : 'PEER';
+                const srcLabel = isLocal ? (PROVIDER_LABELS[model.provider_type] ?? 'LOCAL') : model.source_class === 'online_api' ? getApiSourceLabel(model) : 'PEER';
                 return (
                   <ModelScrollColumn
                     key={model.id}
@@ -2075,7 +2734,7 @@ export default function ChatWorkspace({
           <div className="chat-thread" ref={setThreadRef}>
             {turns.length === 0 ? (
               <div className="chat-thread-empty">
-                <p>Select a model above and start chatting.</p>
+                <p>{(selectedLocalIds.size > 0 || selectedOnlineIds.size > 0) ? 'Start chatting.' : 'Select a model above and start chatting.'}</p>
               </div>
             ) : (
               turns.map(turn => (
@@ -2110,7 +2769,7 @@ export default function ChatWorkspace({
                     {turn.models.map((model, idx) => {
                       const isLocal = model.source_class.startsWith('local_');
                       const srcKey  = isLocal ? 'local' : model.source_class === 'online_api' ? 'api' : 'peer';
-                      const srcLabel = isLocal ? 'LOCAL' : model.source_class === 'online_api' ? 'API' : 'PEER';
+                      const srcLabel = isLocal ? (PROVIDER_LABELS[model.provider_type] ?? 'LOCAL') : model.source_class === 'online_api' ? getApiSourceLabel(model) : 'PEER';
                       const effectiveSessionId = turn.chainSessionIds?.[model.id] ?? turn.sessionId;
                       const roleLabel = turn.chainRoles?.[model.id];
                       return (
@@ -2182,6 +2841,29 @@ export default function ChatWorkspace({
         {error && (
           <div style={{ margin: '0.5rem 1rem 0' }}>
             <ErrorBanner error={parseTrierError(error)} onDismiss={() => setError(null)} />
+          </div>
+        )}
+
+        {/* ── Local Context Budget Gauge ── */}
+        {localTokenEstimate && (
+          <div className={`llm-ctx-gauge${
+            localTokenEstimate.percent >= 95 ? ' llm-ctx-gauge--danger'
+            : localTokenEstimate.percent >= 80 ? ' llm-ctx-gauge--warn'
+            : ''
+          }`}>
+            <div className="llm-ctx-gauge-track">
+              <div
+                className="llm-ctx-gauge-fill"
+                style={{ width: `${Math.min(localTokenEstimate.percent, 100)}%` }}
+              />
+            </div>
+            <span className="llm-ctx-gauge-text">
+              ~{localTokenEstimate.estimated.toLocaleString()} / {localTokenEstimate.ctx_size.toLocaleString()} tokens
+              {' '}({Math.round(localTokenEstimate.percent)}%)
+              {localTokenEstimate.turns > 0 && ` · ${localTokenEstimate.turns} turns`}
+              {localTokenEstimate.percent >= 95 && ' ⚠ Near limit — reduce History Depth or increase Context Size'}
+              {localTokenEstimate.percent >= 80 && localTokenEstimate.percent < 95 && ' · High usage'}
+            </span>
           </div>
         )}
 
@@ -2425,46 +3107,84 @@ export default function ChatWorkspace({
         />
         <div className="history-sidebar-header">
           <h3 className="history-sidebar-title">{t('chat.chats', 'Chats')}</h3>
-          {conversations.length > 0 && (
-            <button className="btn-clear-all" onClick={() => setShowClearAllConfirm(true)} title={t('chat.clearAllTitle', 'Clear all conversations')}>
+          {sessions.length > 0 && (
+            <button className="btn-clear-all" onClick={() => setShowClearAllConfirm(true)} title={t('chat.clearAllTitle', 'Clear all sessions')}>
               {t('chat.clearAll', 'Clear All')}
             </button>
           )}
         </div>
+        <div style={{ display: 'flex', gap: 4, padding: '0 12px 12px 12px', borderBottom: '1px solid var(--color-border)', marginBottom: 8, fontSize: 11, flexWrap: 'wrap' }}>
+          {['All', 'In Progress', 'Complete', 'Archived', 'Paused'].map(f => {
+            let filterVal: string | null = null;
+            if (f === 'In Progress') filterVal = 'in_progress';
+            else if (f === 'Complete') filterVal = 'soft_closed';
+            else if (f === 'Archived') filterVal = 'closed_complete';
+            else if (f === 'Paused') filterVal = 'abandoned';
+            
+            return (
+              <button key={f} 
+                style={{ padding: '2px 6px', background: sessionFilter === filterVal ? 'var(--color-bg-input)' : 'transparent', border: '1px solid var(--color-border)', borderRadius: 4, cursor: 'pointer', color: sessionFilter === filterVal ? 'var(--color-accent)' : 'inherit' }}
+                onClick={() => setSessionFilter(filterVal)}>
+                {f}
+              </button>
+            );
+          })}
+        </div>
         <ul className="history-list">
-          {conversations.map(conv => {
-            const isActive = isHistorical
-              ? conv.conversation_id === activeConversationId
-              : conv.conversation_id === currentConversationId;
+          {sessions.map(sess => {
+            const isActive = sess.id === activeSessionId;
             return (
               <li
-                key={conv.conversation_id}
+                key={sess.id}
                 className={`history-item${isActive ? ' active' : ''}`}
-                onClick={() => handleOpenConversation(conv.conversation_id)}
+                onClick={() => handleOpenConversation(sess.id)}
               >
                 <div className="history-item-header">
-                  <span className="history-time">{new Date(conv.last_updated).toLocaleString()}</span>
-                  <div className="history-item-header-right">
-                    {conv.session_count > 1 && (
-                      <span className="history-turn-count">{conv.session_count} msgs</span>
+                  <span className="history-time">{new Date(sess.last_activity_at || sess.created_at).toLocaleString()}</span>
+                  <div className="history-item-header-right" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {sess.session_state === 'soft_closed' && (
+                      <span className="history-badge" style={{ fontSize: 10, color: '#4ade80', padding: '1px 4px', borderRadius: 4, background: 'var(--color-bg-input)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#4ade80' }} /> Complete
+                      </span>
                     )}
+                    {sess.session_state === 'closed_complete' && (
+                      <span className="history-badge" style={{ fontSize: 10, color: '#4ade80', opacity: 0.7, padding: '1px 4px', borderRadius: 4, background: 'var(--color-bg-input)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#4ade80' }} /> Archived
+                      </span>
+                    )}
+                    {sess.session_state === 'abandoned' && (
+                      <span className="history-badge" style={{ fontSize: 10, color: '#fbbf24', padding: '1px 4px', borderRadius: 4, background: 'var(--color-bg-input)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fbbf24' }} /> Paused
+                      </span>
+                    )}
+                    
+                    {sess.session_cost_usd > 0 ? (
+                      <span className="history-badge" style={{ fontSize: 10, color: 'var(--color-accent)', padding: '1px 4px', borderRadius: 4, background: 'var(--color-bg-input)' }}>
+                        ${sess.session_cost_usd.toFixed(3)}
+                      </span>
+                    ) : null}
+                    {sess.correction_count > 0 ? (
+                      <span className="history-badge" title={`${sess.correction_count} corrections`} style={{ fontSize: 10, color: 'var(--color-warning)', padding: '1px 4px', borderRadius: 4, background: 'var(--color-bg-input)' }}>
+                        🔄 {sess.correction_count}
+                      </span>
+                    ) : null}
                     <button
                       className="btn-delete-session"
-                      onClick={e => handleDeleteConversation(e, conv.conversation_id)}
-                      title="Delete conversation"
+                      onClick={e => handleDeleteConversation(e, sess.id)}
+                      title="Delete session"
                     >{t('chat.dismiss', '×')}</button>
                   </div>
                 </div>
                 <div className="history-prompt-preview">
                   {(() => {
-                    const clean = cleanPromptPreview(conv.first_prompt);
+                    const clean = cleanPromptPreview(sess.title || 'Empty session');
                     return clean.length > 60 ? clean.substring(0, 60) + '...' : clean;
                   })()}
                 </div>
               </li>
             );
           })}
-          {conversations.length === 0 && <li className="history-empty">{t('chat.noConversations', 'No past conversations.')}</li>}
+          {sessions.length === 0 && <li className="history-empty">{t('chat.noConversations', 'No past sessions.')}</li>}
         </ul>
       </aside>
 
@@ -2490,6 +3210,40 @@ export default function ChatWorkspace({
         onConfirm={confirmClearAllSessions}
         onCancel={() => setShowClearAllConfirm(false)}
       />
+
+      {/* Session Details Modal */}
+      {selectedConversationDetails && (
+        <div className="chat-modal-overlay" onClick={() => setSelectedConversationDetails(null)}>
+          <div className="chat-modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: 500 }}>
+            <h3>Session Details</h3>
+            <div style={{ marginTop: 16 }}>
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>ID:</span>
+                <div style={{ fontSize: 13 }}>{selectedConversationDetails.conversation_id}</div>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Total Cost:</span>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-accent)' }}>
+                  ${(selectedConversationDetails.total_cost_usd || 0).toFixed(3)}
+                </div>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Corrections:</span>
+                <div style={{ fontSize: 14, color: selectedConversationDetails.total_corrections ? 'var(--color-warning)' : 'var(--color-success)' }}>
+                  {selectedConversationDetails.total_corrections || 0} {selectedConversationDetails.total_corrections ? '' : '(first pass ✓)'}
+                </div>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Code Gate:</span>
+                <div style={{ fontSize: 14 }}>{selectedConversationDetails.all_first_pass ? 'Passed' : 'Needs Review'}</div>
+              </div>
+            </div>
+            <div className="chat-modal-actions" style={{ marginTop: 24, justifyContent: 'flex-end' }}>
+              <button className="btn-secondary" onClick={() => setSelectedConversationDetails(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

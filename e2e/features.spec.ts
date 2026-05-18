@@ -303,9 +303,10 @@ test.describe('§4.1 — IDE (Write Code)', () => {
     await expect(page.locator('button', { hasText: /open folder/i }).first()).toBeVisible({ timeout: 3000 });
   });
 
-  test('§4.1.2 LLM coding model dropdown is present', async ({ page }) => {
-    const dropdown = page.locator('.ide-model-bar select, .ide-model-bar [role="combobox"], [class*="model-bar"] select').first();
-    await expect(dropdown).toBeAttached({ timeout: 3000 });
+  test('§4.1.2 LLM coding model bar is present', async ({ page }) => {
+    // IDE uses popover-button model bar (not a <select> element)
+    await expect(page.locator('.ide-model-bar')).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('.ide-model-bar-btn').first()).toBeAttached({ timeout: 3000 });
   });
 
   test('§4.1.3 Context (🧠) button is visible and toggles panel', async ({ page }) => {

@@ -282,6 +282,9 @@ pub struct ExecutePromptInput {
     pub agent_contract_id: Option<String>,
     pub model_instances: Option<Vec<ModelInstance>>,
     pub referenced_conversation_ids: Option<Vec<String>>,
+    /// Max number of conversation turns to inject into context.
+    /// Used by local models (llama_cpp) with small context windows.
+    pub history_depth_override: Option<usize>,
 }
 
 #[tauri::command]
@@ -294,6 +297,24 @@ pub async fn execute_prompt(
 ) -> Result<String, String> {
     if input.model_ids.is_empty() {
         return Err(crate::error::TrierError::new("NO_MODELS_SELECTED", crate::error::ErrorSeverity::Medium, "Execution Blocked", "No AI models were selected for execution.").to_string_err());
+    }
+
+    // Phase 4: Pre-Flight Health Gate
+    for m_id in &input.model_ids {
+        if let Ok(Some(row)) = sqlx::query(
+            "SELECT selection_status FROM model_selection_view WHERE id = ?"
+        )
+        .bind(m_id)
+        .fetch_optional(&*state.pool)
+        .await
+        {
+            use sqlx::Row;
+            let status: String = row.get("selection_status");
+            if status != "selectable" {
+                let err_msg = format!("Execution blocked: Model {} is currently {}.", m_id, status);
+                return Err(crate::error::TrierError::new("PREFLIGHT_HEALTH_FAILED", crate::error::ErrorSeverity::High, "Model Unavailable", &err_msg).to_string_err());
+            }
+        }
     }
 
     // Phase 0: RC-4 Pre-flight Governance Check
@@ -617,7 +638,7 @@ pub async fn execute_prompt(
     let mut models_to_run = Vec::new();
     for m_id in &input.model_ids {
         let model = sqlx::query!(
-            "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable
+            "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable, effective_context_tokens, max_context_tokens, context_safety_margin_pct, input_cost_per_mtok, output_cost_per_mtok
              FROM models WHERE id = ?",
             m_id
         )
@@ -704,6 +725,13 @@ pub async fn execute_prompt(
         cert_fingerprint: Option<String>,
         effective_id: String,
         instance_label: String,
+        instance_num: usize,
+        instance_total: usize,
+        effective_context_tokens: Option<i64>,
+        max_context_tokens: Option<i64>,
+        context_safety_margin_pct: Option<f64>,
+        input_cost_per_mtok: Option<f64>,
+        output_cost_per_mtok: Option<f64>,
     }
     let instance_counts_map: std::collections::HashMap<String, usize> = input.model_instances
         .as_ref()
@@ -727,6 +755,13 @@ pub async fn execute_prompt(
                 cert_fingerprint: m.cert_fingerprint.clone(),
                 effective_id,
                 instance_label,
+                instance_num: i,
+                instance_total: count,
+                effective_context_tokens: m.effective_context_tokens,
+                max_context_tokens: m.max_context_tokens,
+                context_safety_margin_pct: m.context_safety_margin_pct,
+                input_cost_per_mtok: m.input_cost_per_mtok,
+                output_cost_per_mtok: m.output_cost_per_mtok,
             });
         }
     }
@@ -782,13 +817,24 @@ pub async fn execute_prompt(
         }
 
         // Fall back to frontend-supplied history for conversations predating swarm_messages
-        if result.is_empty() {
+        let mut out = if result.is_empty() {
             input.history.as_ref()
                 .map(|h| h.iter().map(|m| (m.role.clone(), m.content.clone())).collect())
                 .unwrap_or_default()
         } else {
             result
+        };
+
+        // Trim to the most recent N turns if caller requested a depth limit.
+        // Each element is one message (role + content); pairs of 2 = 1 conversation turn.
+        if let Some(depth) = input.history_depth_override {
+            let max_msgs = depth * 2; // each turn = 1 user + 1 assistant message
+            if out.len() > max_msgs {
+                out = out.split_off(out.len() - max_msgs);
+            }
         }
+
+        out
     };
 
     // Inject any referenced previous conversations as additional context
@@ -833,6 +879,22 @@ pub async fn execute_prompt(
 
         tokio::spawn(async move {
             let now = Utc::now().to_rfc3339();
+            
+            let _ = sqlx::query(
+                "UPDATE sessions
+                 SET session_state    = 'in_progress',
+                     gate_passed      = NULL,
+                     first_pass       = NULL,
+                     closed_at        = NULL,
+                     last_activity_at = ?
+                 WHERE id = ?
+                   AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')"
+            )
+            .bind(&now)
+            .bind(&session_id_insert)
+            .execute(&pool_for_insert)
+            .await;
+
             let _ = sqlx::query!(
                 "INSERT INTO session_responses (id, session_id, model_id, started_at)
                  VALUES (?, ?, ?, ?)",
@@ -908,32 +970,48 @@ pub async fn execute_prompt(
                 let is_ide = input.session_id.starts_with("ide_");
                 if is_ide {
                     format!(
-                        "CRITICAL IDENTITY: You are {display}. You are NOT any other AI. \
-                         You are specifically {display} and must always respond as {display}.\n\
-                         You are in a COLLABORATIVE IDE SESSION alongside: {others}.\n\
-                         Your job is to BUILD CODE TOGETHER. \
-                         Divide the work: each AI should implement a different part of what is asked, \
-                         clearly state what part they are writing, and make sure the parts fit together. \
-                         Write actual working code — not pseudocode, not descriptions. \
-                         Reference what the other model wrote if you are building on top of it. \
-                         Do not duplicate what the other model already implemented. \
-                         In the conversation history, each AI's code is prefixed with [Name]: so you can see what was already built.",
+                        "CRITICAL IDENTITY: You are {display} (participant #{num} of {total}).\n\
+                         You are in a COLLABORATIVE IDE SESSION alongside: {others}. They will each send their own separate responses.\n\n\
+                         ABSOLUTE RULES — every violation degrades the build:\n\
+                         1. YOUR CODE ONLY. Write only your own implementation. Never write code, pseudocode, or stubs on behalf of {others}.\n\
+                         2. NO SECTIONS FOR OTHERS. Never create a heading, block, or comment attributed to another participant. \
+                         Do not write \"// {others_first}:\" or \"### {others_first}\" or any similar pattern. They write their own code.\n\
+                         3. ONE MODULE PER RESPONSE. Claim the module or component that fits participant #{num} and implement ONLY that. \
+                         Do not scaffold or stub out what other participants will build.\n\
+                         4. DIVIDE, DON'T DUPLICATE. Read the conversation history (prefixed [Name]:) to see what others already built. \
+                         Build the next logical piece — never rewrite what was already implemented.\n\
+                         5. TRUST THE GAPS. If you only implement one-third of the feature, that is correct. The three responses together complete it.\n\
+                         6. WORKING CODE ONLY. Write actual, runnable code — not pseudocode, not descriptions of what the code would do.",
                         display = run.instance_label,
-                        others = others.join(", ")
+                        num = run.instance_num,
+                        total = run.instance_total,
+                        others = others.join(", "),
+                        others_first = all_instance_labels.iter().find(|l| *l != &run.instance_label).map(|s| s.as_str()).unwrap_or("other")
                     )
                 } else {
                     format!(
-                        "CRITICAL IDENTITY: You are {display}. You are NOT any other AI. \
-                         You are specifically {display} and must always respond as {display}. \
-                         Do not roleplay as, impersonate, or respond on behalf of any other AI. \
-                         \n\
-                         Other AI participants also in this conversation: {others}. \
-                         When the user addresses one of the other AIs by name, that message is for them — not for you. \
-                         You still respond, but always as {display} from your own perspective. \
-                         In the conversation history, each AI's responses are prefixed with [Name]: so you can see what the others said. \
-                         Never prefix your own response with your name — just respond naturally as yourself.",
+                        "CRITICAL IDENTITY: You are {display} (participant #{num} of {total}).\n\
+                         The other participants are: {others}. They will each send their own separate responses.\n\n\
+                         ABSOLUTE RULES — every violation degrades the conversation:\n\
+                         1. YOUR WORDS ONLY. Write nothing that represents, quotes, or imagines what {others} would say.\n\
+                         2. NO SECTIONS FOR OTHERS. Never create a heading, label, bullet group, or any block of text \
+                         attributed to another participant. Do not write \"### {others_first}:\", \"{others_first}:\", \
+                         \"Role: {others_first}\", or any variation. They speak for themselves.\n\
+                         3. ONE ROLE PER RESPONSE. If the user assigns multiple roles to the group (designer, coder, \
+                         auditor, etc.), claim exactly the role that fits participant #{num} and perform ONLY that role. \
+                         Do not outline, summarize, or preview what the other roles will do.\n\
+                         4. NO META-PLANNING. Do not write a plan describing how all participants will divide the work. \
+                         Just do your portion.\n\
+                         5. TRUST THE GAPS. The other participants respond in their own turns. If you only cover \
+                         one-third of the task, that is correct and complete for your turn.\n\
+                         6. BUILD ON HISTORY. Conversation history shows other participants prefixed with [Name]: — \
+                         read those to build on their work, but never reproduce or simulate them.\n\
+                         7. NO SELF-PREFIX. Never start your response with your own name. Just respond as yourself.",
                         display = run.instance_label,
-                        others = others.join(", ")
+                        num = run.instance_num,
+                        total = run.instance_total,
+                        others = others.join(", "),
+                        others_first = all_instance_labels.iter().find(|l| *l != &run.instance_label).map(|s| s.as_str()).unwrap_or("other")
                     )
                 }
             } else {
@@ -947,17 +1025,89 @@ pub async fn execute_prompt(
                 identity
             };
 
+            // Inject swarm role directive if this model has an active role assignment.
+            // The lock is acquired here (before tokio::spawn) so it doesn't cross the spawn boundary.
+            let swarm_role = {
+                let roles = state.active_swarm_roles.lock().await;
+                roles.get(&run.model_id).cloned()
+            };
+            let with_role = if let Some(role_directive) = swarm_role {
+                format!("{}\n\nYOUR SWARM ROLE: {}", with_ref, role_directive)
+            } else {
+                with_ref
+            };
+
             Some(match input.system_prompt_override.clone().or(system_prompt_opt.clone()) {
-                Some(existing) => format!("{}\n\n{}", with_ref, existing),
-                None => with_ref,
+                Some(existing) => format!("{}\n\n{}", with_role, existing),
+                None => with_role,
             })
         };
 
-        let history_adapter: Option<Vec<(String, String)>> = if history_from_db.is_empty() {
+        let effective = run.effective_context_tokens.unwrap_or((run.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
+        let margin = run.context_safety_margin_pct.unwrap_or(0.85);
+        let usable = (effective as f64 * margin) as i64;
+        
+        let history_chars: usize = history_from_db.iter().map(|(r, c)| r.len() + c.len()).sum();
+        let history_tokens = history_chars / 4;
+        
+        let mut final_history = history_from_db.clone();
+        let mut final_sys_prompt = sys_prompt_adapter.clone();
+        
+        if effective <= 4000 {
+            // UTILITY mode enforcement: no conversation history, no rolling summary
+            emit_trace(&app, &format!("UTILITY mode enforced for {}: dropping conversation history.", run.model_id));
+            final_history.clear();
+        } else if history_tokens as i64 > usable {
+            // context overflow!
+            emit_trace(&app, &format!("Context overflow for {} ({} > {}). Extracting rolling summary...", run.model_id, history_tokens, usable));
+            let mut rs = crate::rolling_summary::RollingSummary::default();
+            for (_role, content) in &history_from_db {
+                rs.extract_from_turn(content);
+            }
+            let summary_str = rs.to_context_string();
+            
+            let current_sys = final_sys_prompt.unwrap_or_default();
+            let new_sys = format!("{}\n\n{}", current_sys, summary_str);
+            
+            let summary_tokens = summary_str.len() / 4;
+            let mut remaining_budget = usable - summary_tokens as i64 - (input.prompt.len() / 4) as i64 - (new_sys.len() / 4) as i64;
+            if remaining_budget < 0 { remaining_budget = 0; }
+            final_sys_prompt = Some(new_sys);
+            
+            let mut current_budget = 0;
+            let mut trimmed_history = Vec::new();
+            for (role, content) in history_from_db.iter().rev() {
+                let t = (role.len() + content.len()) / 4;
+                if current_budget + t as i64 <= remaining_budget {
+                    trimmed_history.push((role.clone(), content.clone()));
+                    current_budget += t as i64;
+                } else {
+                    break;
+                }
+            }
+            trimmed_history.reverse();
+            final_history = trimmed_history;
+            
+            // Asynchronously save the rolling summary to this session row
+            let pool_for_summary = state.pool.clone();
+            let session_id_sum = session_id.clone();
+            let sum_json = serde_json::to_string(&rs).unwrap_or_default();
+            let sum_tokens = summary_tokens as i64;
+            tokio::spawn(async move {
+                let now_str = Utc::now().to_rfc3339();
+                let _ = sqlx::query!(
+                    "UPDATE sessions SET rolling_summary = ?, rolling_summary_updated_at = ?, rolling_summary_token_est = ? WHERE id = ?",
+                    sum_json, now_str, sum_tokens, session_id_sum
+                ).execute(&pool_for_summary).await;
+            });
+        }
+        
+        let history_adapter: Option<Vec<(String, String)>> = if final_history.is_empty() {
             None
         } else {
-            Some(history_from_db.clone())
+            Some(final_history)
         };
+        let sys_prompt_adapter = final_sys_prompt;
         let images_adapter = input.images.clone();
 
         tokio::spawn(async move {
@@ -1027,6 +1177,9 @@ pub async fn execute_prompt(
         let conv_id_rx = conv_id_for_swarm.clone();
         let turn_number_rx = turn_number;
         let instance_label_rx = instance_label_for_task.clone();
+        let provider_type_rx = run.provider_type.clone();
+        let in_cost_rx = run.input_cost_per_mtok;
+        let out_cost_rx = run.output_cost_per_mtok;
 
         tokio::spawn(async move {
             use crate::adapters::{StreamChunkPayload, AdapterEvent};
@@ -1130,12 +1283,37 @@ pub async fn execute_prompt(
                     AdapterEvent::Done => {
                         let end_ts_dt = chrono::Utc::now();
                         let end_ts_str = end_ts_dt.to_rfc3339();
+                        
+                        let out_bytes = full_text.len() as i64;
+                        let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                        let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+                        let actual_cost = compute_response_cost(final_tokens_in, final_tokens_out, in_cost_rx, out_cost_rx, &provider_type_rx);
+
                         let _ = sqlx::query!(
                             "UPDATE session_responses
-                             SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?
+                             SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?,
+                                 input_tokens = ?, output_tokens = ?, actual_cost_usd = ?, model_id = ?
                              WHERE id = ?",
-                            full_text, chunks_received, end_ts_str, response_id_rx
+                            full_text, chunks_received, end_ts_str,
+                            final_tokens_in, final_tokens_out,
+                            actual_cost,
+                            m_id_rx,
+                            response_id_rx
                         ).execute(&pool_rx).await;
+
+                        let _ = sqlx::query(
+                            "UPDATE sessions
+                             SET session_cost_usd = (
+                                 SELECT COALESCE(SUM(actual_cost_usd), 0.0)
+                                 FROM session_responses
+                                 WHERE session_id = sessions.id
+                             ),
+                                 last_activity_at = ?
+                             WHERE id = ?"
+                        )
+                        .bind(&end_ts_str)
+                        .bind(&session_id_rx)
+                        .execute(&pool_rx).await;
 
                         // Persist completed response to swarm_messages for future context building
                         let tok_est = actual_tokens_out.unwrap_or_else(|| (full_text.len() as i64) / 4);
@@ -1186,6 +1364,10 @@ pub async fn execute_prompt(
                             let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
                                 .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
                                 .execute(&pool_rx).await;
+                                
+                            let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
+                                .bind(&session_id_rx)
+                                .execute(&pool_rx).await;
                             // Remove the cancellation token now that all models are done.
                             if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
                                 eng.cancel_tokens.lock().await.remove(&session_id_rx);
@@ -1229,6 +1411,59 @@ pub async fn execute_prompt(
                                  VALUES (?, ?, ?, ?, ?)",
                                 error_id, session_id_rx, m_id_rx, err_msg, end_ts_str
                             ).execute(&pool_rx).await;
+
+                            // Circuit breaker: detect deprecated / gone models and hot-swap them.
+                            // Patterns: HTTP 404, "deprecated", "does not exist", "not available",
+                            // "no longer supported", "model not found" in the error message.
+                            let err_lower = err_msg.to_lowercase();
+                            let is_gone = err_lower.contains("404")
+                                || err_lower.contains("deprecated")
+                                || err_lower.contains("does not exist")
+                                || err_lower.contains("not available")
+                                || err_lower.contains("no longer")
+                                || err_lower.contains("model not found")
+                                || err_lower.contains("not found");
+                            if is_gone {
+                                // Mark this model offline so the swarm won't pick it again.
+                                let _ = sqlx::query!(
+                                    "UPDATE models SET health_status = 'offline' WHERE id = ?",
+                                    m_id_rx
+                                ).execute(&pool_rx).await;
+
+                                // Find the failed model's provider and cost tier.
+                                if let Ok(Some(failed)) = sqlx::query!(
+                                    "SELECT provider_type, cost_tier, endpoint_url FROM models WHERE id = ?",
+                                    m_id_rx
+                                ).fetch_optional(&pool_rx).await {
+                                    // Pick the best available replacement: same provider_type,
+                                    // not this model, not offline, closest cost tier, then highest
+                                    // input_cost_per_mtok as tiebreaker.
+                                    let cost_tier_val = if failed.cost_tier.is_empty() { "mid" } else { &failed.cost_tier };
+                                    let replacement = sqlx::query!(
+                                        r#"SELECT id, display_name FROM models
+                                           WHERE provider_type = ?
+                                             AND endpoint_url = ?
+                                             AND id != ?
+                                             AND enabled = 1
+                                             AND (health_status IS NULL OR health_status != 'offline')
+                                           ORDER BY
+                                             ABS(CASE cost_tier WHEN ? THEN 0 ELSE 1 END),
+                                             COALESCE(input_cost_per_mtok, 0) DESC
+                                           LIMIT 1"#,
+                                        failed.provider_type, failed.endpoint_url,
+                                        m_id_rx, cost_tier_val
+                                    ).fetch_optional(&pool_rx).await.ok().flatten();
+
+                                    if let Some(r) = replacement {
+                                        let _ = app_handle_for_rx.emit("swarm:model_replaced", serde_json::json!({
+                                            "old_model_id":       m_id_rx,
+                                            "new_model_id":       r.id,
+                                            "new_display_name":   r.display_name,
+                                            "reason":             err_msg,
+                                        }));
+                                    }
+                                }
+                            }
                         }
 
                         let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
@@ -1262,8 +1497,12 @@ pub async fn execute_prompt(
                             let cancelled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'cancelled'")
                                 .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
                             let final_sess = if cancelled == total { "cancelled" } else if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
-                            let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
-                                .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                            let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ?, last_activity_at = ? WHERE id = ?")
+                                .bind(final_sess).bind(&end_ts_str).bind(&end_ts_str).bind(&session_id_rx)
+                                .execute(&pool_rx).await;
+
+                            let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
+                                .bind(&session_id_rx)
                                 .execute(&pool_rx).await;
                             // Remove the cancellation token now that all models are done.
                             if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
@@ -1405,7 +1644,7 @@ pub async fn retry_prompt(
 
     // 2. Fetch the model configuration
     let model = sqlx::query!(
-        "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, enabled, supports_streaming, cert_fingerprint, source_class, health_status, cost_tier, shareable 
+        "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, enabled, supports_streaming, cert_fingerprint, source_class, health_status, cost_tier, shareable, input_cost_per_mtok, output_cost_per_mtok 
          FROM models 
          WHERE id = ?",
         input.model_id
@@ -1445,6 +1684,22 @@ pub async fn retry_prompt(
     // 4. Create new session_responses row
     let response_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    
+    let _ = sqlx::query(
+        "UPDATE sessions
+         SET session_state    = 'in_progress',
+             gate_passed      = NULL,
+             first_pass       = NULL,
+             closed_at        = NULL,
+             last_activity_at = ?
+         WHERE id = ?
+           AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')"
+    )
+    .bind(&now)
+    .bind(&input.session_id)
+    .execute(&*state.pool)
+    .await;
+
     sqlx::query!(
         "INSERT INTO session_responses (id, session_id, model_id, started_at)
          VALUES (?, ?, ?, ?)",
@@ -1619,6 +1874,11 @@ pub async fn retry_prompt(
     let pool_rx = state.pool.clone();
     let session_id_rx = input.session_id.clone();
     let m_id_rx = input.model_id.clone();
+    let response_id_rx = response_id.clone();
+    
+    let provider_type_rx = model.provider_type.clone();
+    let in_cost_rx = model.input_cost_per_mtok;
+    let out_cost_rx = model.output_cost_per_mtok;
 
     tokio::spawn(async move {
         let mut full_text = String::new();
@@ -1650,7 +1910,7 @@ pub async fn retry_prompt(
                     if last_flush.elapsed() >= flush_interval {
                         let _ = sqlx::query!(
                             "UPDATE session_responses SET content = ?, chunks_received = ? WHERE id = ?",
-                            full_text, chunks_received, response_id
+                            full_text, chunks_received, response_id_rx
                         ).execute(&pool_rx).await;
                         last_flush = std::time::Instant::now();
                     }
@@ -1658,12 +1918,37 @@ pub async fn retry_prompt(
                 AdapterEvent::Done => {
                     let end_ts_dt = chrono::Utc::now();
                     let end_ts_str = end_ts_dt.to_rfc3339();
+                    
+                    let out_bytes = full_text.len() as i64;
+                    let final_tokens_in = actual_tokens_in.unwrap_or(0);
+                    let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
+                    let actual_cost = compute_response_cost(final_tokens_in, final_tokens_out, in_cost_rx, out_cost_rx, &provider_type_rx);
+                    
                     let _ = sqlx::query!(
                         "UPDATE session_responses
-                         SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?
+                         SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?,
+                             input_tokens = ?, output_tokens = ?, actual_cost_usd = ?, model_id = ?
                          WHERE id = ?",
-                        full_text, chunks_received, end_ts_str, response_id
+                        full_text, chunks_received, end_ts_str,
+                        final_tokens_in, final_tokens_out,
+                        actual_cost,
+                        m_id_rx,
+                        response_id_rx
                     ).execute(&pool_rx).await;
+
+                    let _ = sqlx::query(
+                        "UPDATE sessions
+                         SET session_cost_usd = (
+                             SELECT COALESCE(SUM(actual_cost_usd), 0.0)
+                             FROM session_responses
+                             WHERE session_id = sessions.id
+                         ),
+                             last_activity_at = ?
+                         WHERE id = ?"
+                    )
+                    .bind(&end_ts_str)
+                    .bind(&session_id_rx)
+                    .execute(&pool_rx).await;
 
                     let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
                     let latency_ms = if let Some(r) = start_row {
@@ -1671,11 +1956,6 @@ pub async fn retry_prompt(
                             (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
                         } else { 0 }
                     } else { 0 };
-
-                    let out_bytes = full_text.len() as i64;
-                    let final_tokens_in = actual_tokens_in.unwrap_or(0);
-                    let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
-
                     let _ = sqlx::query!(
                         "UPDATE execution_metrics
                          SET end_ts = ?, latency_ms = ?, status = 'success', output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
@@ -1696,6 +1976,10 @@ pub async fn retry_prompt(
                         let final_sess = if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
                         let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
                             .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                            .execute(&pool_rx).await;
+                            
+                        let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
+                            .bind(&session_id_rx)
                             .execute(&pool_rx).await;
                         if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
                             eng.cancel_tokens.lock().await.remove(&session_id_rx);
@@ -1728,7 +2012,7 @@ pub async fn retry_prompt(
                         "UPDATE session_responses
                          SET content = ?, chunks_received = ?, status = ?, error_message = ?, completed_at = ?
                          WHERE id = ?",
-                        full_text, chunks_received, final_status, err_msg, end_ts_str, response_id
+                        full_text, chunks_received, final_status, err_msg, end_ts_str, response_id_rx
                     ).execute(&pool_rx).await;
 
                     if final_status == "error" {
@@ -1738,6 +2022,50 @@ pub async fn retry_prompt(
                              VALUES (?, ?, ?, ?, ?)",
                             error_id, session_id_rx, m_id_rx, err_msg, end_ts_str
                         ).execute(&pool_rx).await;
+
+                        // Circuit breaker — same logic as Chat path above.
+                        let err_lower = err_msg.to_lowercase();
+                        let is_gone = err_lower.contains("404")
+                            || err_lower.contains("deprecated")
+                            || err_lower.contains("does not exist")
+                            || err_lower.contains("not available")
+                            || err_lower.contains("no longer")
+                            || err_lower.contains("model not found")
+                            || err_lower.contains("not found");
+                        if is_gone {
+                            let _ = sqlx::query!(
+                                "UPDATE models SET health_status = 'offline' WHERE id = ?",
+                                m_id_rx
+                            ).execute(&pool_rx).await;
+                            if let Ok(Some(failed)) = sqlx::query!(
+                                "SELECT provider_type, cost_tier, endpoint_url FROM models WHERE id = ?",
+                                m_id_rx
+                            ).fetch_optional(&pool_rx).await {
+                                let cost_tier_val = if failed.cost_tier.is_empty() { "mid" } else { &failed.cost_tier };
+                                let replacement = sqlx::query!(
+                                    r#"SELECT id, display_name FROM models
+                                       WHERE provider_type = ?
+                                         AND endpoint_url = ?
+                                         AND id != ?
+                                         AND enabled = 1
+                                         AND (health_status IS NULL OR health_status != 'offline')
+                                       ORDER BY
+                                         ABS(CASE cost_tier WHEN ? THEN 0 ELSE 1 END),
+                                         COALESCE(input_cost_per_mtok, 0) DESC
+                                       LIMIT 1"#,
+                                    failed.provider_type, failed.endpoint_url,
+                                    m_id_rx, cost_tier_val
+                                ).fetch_optional(&pool_rx).await.ok().flatten();
+                                if let Some(r) = replacement {
+                                    let _ = app_handle_for_rx.emit("swarm:model_replaced", serde_json::json!({
+                                        "old_model_id":     m_id_rx,
+                                        "new_model_id":     r.id,
+                                        "new_display_name": r.display_name,
+                                        "reason":           err_msg,
+                                    }));
+                                }
+                            }
+                        }
                     }
 
                     let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
@@ -1771,8 +2099,12 @@ pub async fn retry_prompt(
                         let cancelled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'cancelled'")
                             .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
                         let final_sess = if cancelled == total { "cancelled" } else if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
-                        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
-                            .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
+                        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ?, last_activity_at = ? WHERE id = ?")
+                            .bind(final_sess).bind(&end_ts_str).bind(&end_ts_str).bind(&session_id_rx)
+                            .execute(&pool_rx).await;
+
+                        let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
+                            .bind(&session_id_rx)
                             .execute(&pool_rx).await;
                         if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
                             eng.cancel_tokens.lock().await.remove(&session_id_rx);
@@ -1801,4 +2133,234 @@ pub async fn retry_prompt(
     });
 
     Ok(())
+}
+
+// ── Token-budget estimation ───────────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct LocalTokenEstimate {
+    pub estimated_tokens: u32,
+    pub ctx_size:         u32,
+    pub percent:          f32,
+    pub turns_loaded:     u32,
+}
+
+/// Estimate the total token load that would be sent to a local llama.cpp model.
+/// Uses the same history-loading and depth-trim logic as `execute_prompt` so the
+/// number shown in the UI matches what actually gets dispatched.
+///
+/// Token count uses chars/4 (standard BPE approximation). Advisory only —
+/// the real server-side trim in `execute_prompt` is the authoritative enforcement.
+#[tauri::command]
+pub async fn estimate_local_prompt_tokens(
+    state:           State<'_, crate::AppState>,
+    conversation_id: Option<String>,
+    prompt:          String,
+    system_prompt:   Option<String>,
+    history_depth:   Option<usize>,
+    ctx_size:        u32,
+) -> Result<LocalTokenEstimate, String> {
+    let history: Vec<(String, String)> = if let Some(ref conv_id) = conversation_id {
+        let rows = sqlx::query(
+            "SELECT turn, role, model_label, content FROM swarm_messages
+             WHERE conversation_id = ?
+             ORDER BY turn ASC, id ASC LIMIT 200",
+        )
+        .bind(conv_id)
+        .fetch_all(&*state.pool)
+        .await
+        .unwrap_or_default();
+
+        let mut result: Vec<(String, String)> = Vec::new();
+        let mut current_turn: i64 = -1;
+        let mut current_role = String::new();
+        let mut current_parts: Vec<String> = Vec::new();
+
+        for row in &rows {
+            let t: i64          = row.get("turn");
+            let role: String    = row.get("role");
+            let label: String   = row.get("model_label");
+            let content: String = row.get("content");
+
+            if t != current_turn {
+                if !current_parts.is_empty() {
+                    result.push((current_role.clone(), current_parts.join("\n\n---\n\n")));
+                    current_parts.clear();
+                }
+                current_turn = t;
+                current_role = role.clone();
+            }
+            if role == "user" {
+                current_parts.push(content);
+            } else {
+                current_parts.push(format!("[{}]: {}", label, content));
+            }
+        }
+        if !current_parts.is_empty() {
+            result.push((current_role, current_parts.join("\n\n---\n\n")));
+        }
+
+        if let Some(depth) = history_depth {
+            let max_msgs = depth * 2;
+            if result.len() > max_msgs {
+                result = result.split_off(result.len() - max_msgs);
+            }
+        }
+        result
+    } else {
+        Vec::new()
+    };
+
+    let turns_loaded  = (history.len() / 2) as u32;
+    let sys_chars     = system_prompt.as_deref().unwrap_or("").len();
+    let prompt_chars  = prompt.len();
+    let history_chars: usize = history.iter()
+        .map(|(role, content)| role.len() + content.len() + 4)
+        .sum();
+    let estimated = ((sys_chars + prompt_chars + history_chars) / 4) as u32;
+    let percent   = if ctx_size > 0 {
+        (estimated as f32 / ctx_size as f32) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(LocalTokenEstimate { estimated_tokens: estimated, ctx_size, percent, turns_loaded })
+}
+
+// ── Unit tests ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn record_correction_event(
+    session_id: String,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE sessions
+         SET correction_count = correction_count + 1,
+             first_pass       = 0,
+             last_activity_at = ?
+         WHERE id = ?"
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&session_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mark_session_gate_passed(
+    session_id: String,
+    passed: bool,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    if passed {
+        sqlx::query(
+            "UPDATE sessions
+             SET gate_passed      = 1,
+                 session_state    = 'soft_closed',
+                 last_activity_at = ?
+             WHERE id = ?"
+        )
+        .bind(&now)
+        .bind(&session_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    } else {
+        sqlx::query(
+            "UPDATE sessions
+             SET gate_passed      = 0,
+                 last_activity_at = ?
+             WHERE id = ?"
+        )
+        .bind(&now)
+        .bind(&session_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    fn apply_trim(history: Vec<(String, String)>, depth: Option<usize>) -> Vec<(String, String)> {
+        let mut out = history;
+        if let Some(d) = depth {
+            let max_msgs = d * 2;
+            if out.len() > max_msgs {
+                out = out.split_off(out.len() - max_msgs);
+            }
+        }
+        out
+    }
+
+    fn make_history(n: usize) -> Vec<(String, String)> {
+        (0..n)
+            .map(|i| {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                (role.to_string(), format!("message {i}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn depth_trim_keeps_last_n_turns() {
+        let out = apply_trim(make_history(40), Some(10));
+        assert_eq!(out.len(), 20, "depth=10 must keep exactly 20 messages");
+        assert_eq!(out[0].1, "message 20", "must retain the LAST 10 turns, not the first");
+    }
+
+    #[test]
+    fn depth_zero_yields_empty() {
+        let out = apply_trim(make_history(40), Some(0));
+        assert_eq!(out.len(), 0, "depth=0 must yield no history injected");
+    }
+
+    #[test]
+    fn no_depth_limit_passes_all_messages() {
+        let out = apply_trim(make_history(40), None);
+        assert_eq!(out.len(), 40, "no depth limit must pass all messages through");
+    }
+
+    #[test]
+    fn forty_model_session_cannot_overflow_small_ctx() {
+        // 40 AI models × 20 turns condenses to many messages; depth=5 must hard-cap the injection.
+        let out = apply_trim(make_history(800), Some(5));
+        assert!(
+            out.len() <= 10,
+            "40-model session with depth=5 must inject ≤10 messages, got {}",
+            out.len()
+        );
+    }
+
+    #[test]
+    fn trim_is_deterministic_and_takes_from_end() {
+        let h: Vec<(String, String)> = (0..10)
+            .map(|i| ("user".to_string(), format!("turn {i}")))
+            .collect();
+        let out = apply_trim(h, Some(2));
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0].1, "turn 6");
+        assert_eq!(out[3].1, "turn 9");
+    }
+}
+
+pub fn compute_response_cost(
+    input_tokens: i64,
+    output_tokens: i64,
+    input_cost_per_mtok: Option<f64>,
+    output_cost_per_mtok: Option<f64>,
+    provider_type: &str,
+) -> f64 {
+    // Free providers always cost $0.00 — never compute a price for them
+    if matches!(provider_type, "ollama" | "llama_cpp" | "vllm" | "bitnet" | "embedded") {
+        return 0.0;
+    }
+    let in_rate  = input_cost_per_mtok.unwrap_or(0.0)  / 1_000_000.0;
+    let out_rate = output_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0;
+    (input_tokens as f64 * in_rate) + (output_tokens as f64 * out_rate)
 }

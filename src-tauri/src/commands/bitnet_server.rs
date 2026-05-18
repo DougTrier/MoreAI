@@ -1,0 +1,1051 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! bitnet_server.rs — BitNet engine lifecycle management
+//! ======================================================
+//! Downloads, starts, and stops the bitnet.cpp `llama-server` binary.
+//! BitNet b1.58 GGUF models use custom ternary quantization that Ollama's
+//! llama.cpp fork cannot execute — they require Microsoft's bitnet.cpp engine.
+//!
+//! INSTALL PATH
+//! ------------
+//!   Engine: ~/.more_ai/bitnet_engine/llama-server.exe
+//!   Models: ~/.more_ai/models/bitnet/<local_name>.gguf  (written by hf_download.rs)
+//!
+//! PORT / HEALTH
+//! -------------
+//!   Port : 11435
+//!   Health: GET http://localhost:11435/health
+//!   Chat  : POST http://localhost:11435/v1/chat/completions  (OpenAI-compatible)
+//!
+//! EVENTS
+//! ------
+//!   bitnet:status           { running: bool, model: Option<String> }
+//!   bitnet:log              { line: String }
+//!   bitnet:install_progress { stage: String, pct: u8 }
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::{AsyncBufReadExt, BufReader, AsyncWriteExt};
+use tokio::process::Command as TokioCmd;
+use tauri::{AppHandle, Emitter, Manager};
+use serde::Serialize;
+
+/// Preferred port for the BitNet engine. If this port is occupied by a foreign
+/// process at startup, `start_bitnet_server` will try the next ports in sequence
+/// (up to BITNET_PORT + PORT_SEARCH_RANGE − 1) and bind to the first free one.
+pub const BITNET_PORT: u16 = 11435; // preferred; will step up to 11444 if occupied
+const PORT_SEARCH_RANGE: u16 = 10;
+#[cfg(target_os = "windows")] const SERVER_EXE_NAME: &str = "llama-server.exe";
+#[cfg(not(target_os = "windows"))] const SERVER_EXE_NAME: &str = "llama-server";
+
+static ENGINE_PID:    Mutex<Option<u32>> = Mutex::new(None);
+static USER_STOPPED:  AtomicBool         = AtomicBool::new(true);
+static CURRENT_MODEL: Mutex<Option<String>> = Mutex::new(None);
+/// The port the currently running engine is bound to. Set when the server
+/// starts successfully; reset to BITNET_PORT when it stops.
+static ACTUAL_PORT:   Mutex<u16>         = Mutex::new(BITNET_PORT);
+
+// ── Path helpers ──────────────────────────────────────────────────────────────
+
+fn engine_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".more_ai")
+        .join("bitnet_engine")
+}
+
+fn server_exe() -> PathBuf {
+    engine_dir().join(SERVER_EXE_NAME)
+}
+
+/// Locates the source directory holding the bundled llama-server binary.
+///
+/// Lookup order:
+///   1. Production path — `{resource_dir}/bitnet_engine/`
+///      Populated by Tauri's bundle process from the `--config` injection in
+///      `build-release.ps1`. This is where the binary lives after install.
+///   2. Dev fallback — `{CARGO_MANIFEST_DIR}/resources/bitnet_engine/`
+///      `build-release.ps1` step 5 downloads the engine here.
+///      Once the build script has been run once, dev builds detect the
+///      engine automatically and the user never sees "Not Installed".
+fn bundled_engine_dir(app: &AppHandle) -> Option<PathBuf> {
+    // 1. Production / already-bundled path
+    if let Ok(res) = app.path().resource_dir() {
+        let p = res.join("bitnet_engine");
+        if p.join(SERVER_EXE_NAME).exists() { return Some(p); }
+    }
+    // 2. Dev fallback: check the source resources/ directory at compile-time path
+    #[cfg(debug_assertions)]
+    {
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("bitnet_engine");
+        if p.join(SERVER_EXE_NAME).exists() { return Some(p); }
+    }
+    None
+}
+
+/// Returns the path to the llama-server binary in the bundle/resources directory.
+fn bundled_engine_path(app: &AppHandle) -> Option<PathBuf> {
+    bundled_engine_dir(app).map(|d| d.join(SERVER_EXE_NAME))
+}
+
+/// Copy all files from the bundled `bitnet_engine/` resource into the local
+/// install directory (`~/.more_ai/bitnet_engine/`). Called automatically when
+/// the user first starts the engine in a production build.
+fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
+    let src_dir = bundled_engine_dir(app)
+        .ok_or_else(|| "No bundled engine found in resources. Run scripts/build-release.ps1 (or scripts/download-bitnet-engine.ps1 for dev) to download the engine binary.".to_string())?;
+    if !src_dir.exists() {
+        return Err("No bundled engine found in resources.".to_string());
+    }
+
+    let dest_dir = engine_dir();
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Cannot create engine directory: {e}"))?;
+
+    for entry in std::fs::read_dir(&src_dir)
+        .map_err(|e| format!("Cannot read bundled engine: {e}"))?
+    {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let dest = dest_dir.join(entry.file_name());
+        std::fs::copy(entry.path(), &dest)
+            .map_err(|e| format!("Cannot extract {}: {e}", entry.file_name().to_string_lossy()))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = server_exe();
+        if exe.exists() {
+            let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    // Remove Windows SmartScreen "Mark of the Web" zone flag so the exe is
+    // not silently blocked when launched by a non-interactive process.
+    unblock_windows_exe(&server_exe());
+
+    // If the bundle included a version.json it was already copied above.
+    // Otherwise write a "bundled" marker so the update checker has a baseline.
+    if !version_file().exists() {
+        let _ = write_version_file("bundled");
+    }
+
+    Ok(())
+}
+
+/// Returns the first port in [BITNET_PORT, BITNET_PORT+PORT_SEARCH_RANGE) that
+/// has no listener. If all ports in the range are occupied, returns the preferred
+/// port (the caller's bind attempt will then surface a clear OS error).
+fn find_available_port() -> u16 {
+    use std::net::{TcpListener, SocketAddr, IpAddr, Ipv4Addr};
+    for port in BITNET_PORT..BITNET_PORT + PORT_SEARCH_RANGE {
+        if TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)).is_ok() {
+            return port;
+        }
+    }
+    BITNET_PORT
+}
+
+fn actual_port() -> u16 {
+    *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn bitnet_base() -> String {
+    format!("http://127.0.0.1:{}", actual_port())
+}
+
+fn models_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".more_ai")
+        .join("models")
+        .join("bitnet")
+}
+
+fn version_file() -> PathBuf {
+    engine_dir().join("version.json")
+}
+
+fn backup_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".more_ai")
+        .join("bitnet_engine_backup")
+}
+
+// ── Version & backup helpers ──────────────────────────────────────────────────
+
+fn read_installed_version() -> Option<String> {
+    let text = std::fs::read_to_string(version_file()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v["version"].as_str().map(String::from)
+}
+
+fn write_version_file(version: &str) -> Result<(), String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let json = serde_json::json!({ "version": version, "installed_at": now });
+    std::fs::write(version_file(), json.to_string())
+        .map_err(|e| format!("Cannot write version file: {e}"))
+}
+
+fn has_backup_binary() -> bool {
+    backup_dir().join(SERVER_EXE_NAME).exists()
+}
+
+/// Copy the current engine dir to the backup dir (overwrites any prior backup).
+/// No-op if the engine binary doesn't exist yet (nothing to back up).
+fn backup_current_engine() -> Result<(), String> {
+    let src = engine_dir();
+    if !src.join(SERVER_EXE_NAME).exists() {
+        return Ok(());
+    }
+    let dst = backup_dir();
+    if dst.exists() {
+        std::fs::remove_dir_all(&dst)
+            .map_err(|e| format!("Cannot clear old backup: {e}"))?;
+    }
+    std::fs::create_dir_all(&dst)
+        .map_err(|e| format!("Cannot create backup dir: {e}"))?;
+    for entry in std::fs::read_dir(&src).map_err(|e| format!("Cannot read engine dir: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let dst_path = dst.join(entry.file_name());
+        std::fs::copy(entry.path(), &dst_path)
+            .map_err(|e| format!("Backup failed for {}: {e}", entry.file_name().to_string_lossy()))?;
+    }
+    Ok(())
+}
+
+// ── Event helpers ─────────────────────────────────────────────────────────────
+
+fn emit_status(app: &AppHandle, running: bool, model: Option<String>) {
+    let _ = app.emit("bitnet:status", serde_json::json!({
+        "running": running,
+        "model":   model,
+    }));
+}
+
+fn emit_log(app: &AppHandle, line: impl Into<String>) {
+    let _ = app.emit("bitnet:log", serde_json::json!({ "line": line.into() }));
+}
+
+// ── Status ────────────────────────────────────────────────────────────────────
+
+#[derive(Serialize, Clone)]
+pub struct BitNetEngineStatus {
+    pub installed:   bool,
+    pub running:     bool,
+    pub model_path:  Option<String>,
+    pub port:        u16,
+    pub version:     Option<String>,
+    pub has_backup:  bool,
+}
+
+#[tauri::command]
+pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
+    let installed = server_exe().exists() || bundled_engine_path(&app).is_some();
+    let running   = ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    BitNetEngineStatus {
+        installed,
+        running,
+        model_path: CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        port:       if running { actual_port() } else { BITNET_PORT },
+        version:    read_installed_version(),
+        has_backup: has_backup_binary(),
+    }
+}
+
+/// Ensure the BitNet engine binary is available in the local install directory.
+///
+/// Priority order (no download happens in production — bundle covers it):
+///   1. Already extracted → `~/.more_ai/bitnet_engine/llama-server.exe` exists → done
+///   2. Bundled in app resources → extract to local path → done
+///   3. Dev / no bundle → return Err (UI shows "Install Engine" fallback)
+///
+/// Called automatically on app startup and on BitNet panel mount.
+/// The Tauri command variant is also callable from the frontend.
+pub async fn ensure_engine_available(app: &AppHandle) -> Result<(), String> {
+    if server_exe().exists() {
+        return Ok(());
+    }
+    if bundled_engine_path(app).is_some() {
+        emit_log(app, "[BitNet] Extracting bundled engine on first launch…");
+        extract_bundled_engine(app)?;
+        emit_log(app, "[BitNet] Engine ready.");
+        let _ = app.emit("bitnet:install_progress",
+            serde_json::json!({ "stage": "Engine ready", "pct": 100u8 }));
+        return Ok(());
+    }
+    Err("Engine not bundled — dev mode: use 'Install Engine' to download it.".to_string())
+}
+
+#[tauri::command]
+pub async fn ensure_bitnet_engine(app: AppHandle) -> Result<(), String> {
+    ensure_engine_available(&app).await
+}
+
+/// List GGUF files already downloaded to the BitNet models directory.
+#[tauri::command]
+pub fn list_bitnet_model_files() -> Vec<String> {
+    let dir = models_dir();
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
+            .filter_map(|p| p.to_str().map(String::from))
+            .collect(),
+        Err(_) => vec![],
+    }
+}
+
+/// Scan the local BitNet models directory and return every GGUF as a browser
+/// model entry. This surfaces models downloaded outside the app (manually
+/// placed in the directory or downloaded via terminal/browser).
+#[tauri::command]
+pub fn scan_local_bitnet_models() -> Vec<serde_json::Value> {
+    let dir = models_dir();
+    let mut results = Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(_) => return results,
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+        let stem = match path.file_stem().and_then(|s| s.to_str()) {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        let size_mb = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) / (1024 * 1024);
+        let size_label = if size_mb >= 1000 {
+            format!("{:.1}B", size_mb as f64 / 1000.0)
+        } else {
+            format!("{}MB", size_mb)
+        };
+        results.push(serde_json::json!({
+            "id":          format!("local_{}", stem),
+            "tag":         format!("local:{}", stem),
+            "local_name":  stem,
+            "label":       stem,
+            "description": format!("Local GGUF — {}", path.display()),
+            "size_label":  size_label,
+            "ram_mb":      (size_mb / 2) as i64,
+            "source":      "local"
+        }));
+    }
+    results
+}
+
+/// Import an external GGUF file into the BitNet models directory by copying
+/// it and registering it in the models DB. Returns the local_name used.
+#[tauri::command]
+pub async fn import_gguf_file(
+    app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    file_path: String,
+    local_name: Option<String>,
+) -> Result<String, String> {
+    let src = std::path::PathBuf::from(&file_path);
+    if !src.exists() {
+        return Err(format!("File not found: {file_path}"));
+    }
+    if src.extension().and_then(|e| e.to_str()) != Some("gguf") {
+        return Err("Only .gguf files can be imported.".to_string());
+    }
+    let stem = src.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("imported_model")
+        .to_string();
+    let name = local_name.unwrap_or_else(|| stem.clone());
+    let dest_dir = models_dir();
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Cannot create models dir: {e}"))?;
+    let dest = dest_dir.join(format!("{}.gguf", name));
+    if src.canonicalize().ok() != dest.canonicalize().ok() {
+        std::fs::copy(&src, &dest)
+            .map_err(|e| format!("Cannot copy GGUF ({} MB): {e}",
+                std::fs::metadata(&src).map(|m| m.len() / (1024*1024)).unwrap_or(0)))?;
+    }
+    let now      = chrono::Utc::now().to_rfc3339();
+    let endpoint = "http://127.0.0.1:11435/v1".to_string();
+    let display  = name.replace(['-', '_'], " ");
+    let updated  = sqlx::query!(
+        "UPDATE models SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
+         WHERE model_name = ?",
+        endpoint, now, name
+    )
+    .execute(&*state.pool)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0);
+    if updated == 0 {
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let _ = sqlx::query!(
+            "INSERT OR IGNORE INTO models
+               (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+                model_name, enabled, supports_streaming, cert_fingerprint,
+                cost_tier, shareable, max_context_tokens, created_at, updated_at)
+             VALUES (?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?)",
+            new_id, display, endpoint, name, now, now
+        )
+        .execute(&*state.pool)
+        .await;
+    }
+    let _ = app.emit("models:updated", ());
+    Ok(name)
+}
+
+// ── Engine download ───────────────────────────────────────────────────────────
+
+/// Shared download-and-install logic used by both fresh install and update commands.
+/// Returns the GitHub release tag (version string) on success.
+/// If `backup_first` is true, the existing engine dir is backed up before downloading.
+async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<String, String> {
+    let emit_progress = |stage: &str, pct: u8| {
+        let _ = app.emit("bitnet:install_progress",
+            serde_json::json!({ "stage": stage, "pct": pct }));
+    };
+
+    emit_progress("Checking for latest BitNet release…", 0);
+    emit_log(app, "[BitNet] Querying GitHub for latest release…");
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .user_agent("MoreAI/1.0 (BitNet engine installer)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    // ── 1. Fetch release metadata ─────────────────────────────────────────────
+    let release: serde_json::Value = client
+        .get("https://api.github.com/repos/ggerganov/llama.cpp/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Cannot reach GitHub: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Cannot parse release JSON: {e}"))?;
+
+    let tag_name = release["tag_name"].as_str().unwrap_or("unknown").to_string();
+
+    let assets = release["assets"].as_array()
+        .ok_or_else(|| "No assets found in the latest BitNet release. The project may not yet publish pre-built Windows binaries. Please build from source: https://github.com/ggerganov/llama.cpp".to_string())?;
+
+    if assets.is_empty() {
+        return Err(
+            "No release assets found. BitNet may not yet publish pre-built binaries. \
+             Please build from source: https://github.com/ggerganov/llama.cpp".to_string()
+        );
+    }
+
+    // ── 2. Find a suitable Windows CPU zip asset ─────────────────────────────
+    // Priority for llama.cpp releases: win-cpu-x64 > win-avx2 > win-avx > any win x64 zip
+    let win_asset = assets.iter().find(|a| {
+        let name = a["name"].as_str().unwrap_or("").to_lowercase();
+        name.ends_with(".zip") && name.contains("win") && name.contains("cpu") && name.contains("x64")
+    }).or_else(|| assets.iter().find(|a| {
+        let name = a["name"].as_str().unwrap_or("").to_lowercase();
+        name.ends_with(".zip") && name.contains("win") && name.contains("avx2") && name.contains("x64")
+    })).or_else(|| assets.iter().find(|a| {
+        let name = a["name"].as_str().unwrap_or("").to_lowercase();
+        name.ends_with(".zip") && name.contains("win")
+            && (name.contains("x64") || name.contains("amd64"))
+            && !name.contains("cuda") && !name.contains("vulkan") && !name.contains("hip")
+    }));
+
+    let asset = win_asset.ok_or_else(|| {
+        let names: Vec<&str> = assets.iter()
+            .filter_map(|a| a["name"].as_str())
+            .collect();
+        format!(
+            "No Windows CPU binary found in the latest release. Available assets: {}.",
+            names.join(", ")
+        )
+    })?;
+
+    let dl_url  = asset["browser_download_url"].as_str().unwrap_or("");
+    let dl_name = asset["name"].as_str().unwrap_or("engine.zip");
+
+    if dl_url.is_empty() {
+        return Err("Empty download URL in release asset".to_string());
+    }
+
+    // ── 2b. Backup current engine before overwriting (update flow) ────────────
+    if backup_first {
+        emit_progress("Backing up current engine…", 3);
+        emit_log(app, "[BitNet] Backing up current engine…");
+        backup_current_engine()?;
+        emit_log(app, "[BitNet] Backup complete.");
+    }
+
+    emit_progress(&format!("Downloading {dl_name}…"), 5);
+    emit_log(app, format!("[BitNet] Downloading {dl_name} ({tag_name}) from {dl_url}"));
+
+    // ── 3. Download the zip ───────────────────────────────────────────────────
+    let mut resp = client.get(dl_url)
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} downloading {dl_name}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let tmp_zip = std::env::temp_dir()
+        .join(format!("bitnet_engine_{}.zip", std::process::id()));
+
+    {
+        let mut file = tokio::fs::File::create(&tmp_zip).await
+            .map_err(|e| format!("Cannot write temp file: {e}"))?;
+        let mut downloaded: u64 = 0;
+        let mut last_pct: u8 = 5;
+
+        while let Some(chunk) = resp.chunk().await
+            .map_err(|e| format!("Download error: {e}"))?
+        {
+            file.write_all(&chunk).await.map_err(|e| format!("Write error: {e}"))?;
+            downloaded += chunk.len() as u64;
+            if total > 0 {
+                let pct = (5 + (downloaded as f64 / total as f64 * 80.0) as u8).min(85);
+                if pct != last_pct {
+                    last_pct = pct;
+                    emit_progress(&format!("Downloading {dl_name}… {pct}%"), pct);
+                }
+            }
+        }
+        file.flush().await.ok();
+    }
+
+    // ── 4. Extract relevant files ─────────────────────────────────────────────
+    emit_progress("Extracting engine binary…", 87);
+    emit_log(app, "[BitNet] Extracting…");
+
+    let install_dir = engine_dir();
+    std::fs::create_dir_all(&install_dir)
+        .map_err(|e| format!("Cannot create install dir: {e}"))?;
+
+    let zip_data = std::fs::read(&tmp_zip)
+        .map_err(|e| format!("Cannot read zip: {e}"))?;
+    let _ = std::fs::remove_file(&tmp_zip);
+
+    let cursor = std::io::Cursor::new(zip_data);
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| format!("Cannot open zip archive: {e}"))?;
+
+    let mut found_server = false;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)
+            .map_err(|e| format!("Zip entry error: {e}"))?;
+        let raw_name = entry.name().to_string();
+        let lower = raw_name.to_lowercase();
+
+        // Only match the main inference server — NOT llama-rpc-server.exe which
+        // has an entirely different CLI and would overwrite the real binary.
+        let is_server = (lower == "llama-server.exe" || lower == "server.exe" || lower == "llama-server")
+            && !lower.contains("rpc");
+        let is_dll    = lower.ends_with(".dll");
+        let is_ggml   = lower.contains("ggml") && (lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib"));
+
+        if !is_server && !is_dll && !is_ggml { continue; }
+
+        let file_name = std::path::Path::new(&raw_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&raw_name)
+            .to_string();
+
+        let dest = if is_server {
+            #[cfg(target_os = "windows")]
+            let name = "llama-server.exe".to_string();
+            #[cfg(not(target_os = "windows"))]
+            let name = "llama-server".to_string();
+            install_dir.join(name)
+        } else {
+            install_dir.join(&file_name)
+        };
+
+        let mut out = std::fs::File::create(&dest)
+            .map_err(|e| format!("Cannot write {file_name}: {e}"))?;
+        std::io::copy(&mut entry, &mut out)
+            .map_err(|e| format!("Cannot extract {file_name}: {e}"))?;
+
+        if is_server { found_server = true; }
+        emit_log(app, format!("[BitNet] Extracted {file_name}"));
+    }
+
+    if !found_server {
+        let _ = std::fs::remove_dir_all(&install_dir);
+        return Err(
+            "Could not find a server binary in the downloaded zip. \
+             The release format may have changed — please build from source: \
+             https://github.com/ggerganov/llama.cpp".to_string()
+        );
+    }
+
+    // ── 5. Set execute permission on Unix ─────────────────────────────────────
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = server_exe();
+        if exe.exists() {
+            let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    // ── 6. Unblock exe + write version file ──────────────────────────────────
+    unblock_windows_exe(&server_exe());
+    let _ = write_version_file(&tag_name);
+
+    emit_progress("BitNet engine installed", 100);
+    emit_log(app, format!("[BitNet] Engine {tag_name} installed successfully."));
+    Ok(tag_name)
+}
+
+/// Download the pre-built bitnet.cpp `llama-server` binary from the latest
+/// GitHub release and install it to `~/.more_ai/bitnet_engine/`.
+/// Emits `bitnet:install_progress { stage, pct }` events throughout.
+#[tauri::command]
+pub async fn download_bitnet_engine(app: AppHandle) -> Result<(), String> {
+    do_download_engine(&app, false).await.map(|_| ())
+}
+
+/// Update the BitNet engine to the latest GitHub release.
+/// Backs up the current engine before downloading so rollback is available.
+/// Emits `bitnet:install_progress { stage, pct }` events throughout.
+#[tauri::command]
+pub async fn update_bitnet_engine(app: AppHandle) -> Result<(), String> {
+    do_download_engine(&app, true).await.map(|_| ())
+}
+
+/// Check whether a newer BitNet engine release is available on GitHub.
+/// Returns the latest release tag if it differs from the installed version,
+/// or `None` if already up-to-date or the check cannot be completed.
+#[tauri::command]
+pub async fn check_bitnet_engine_update() -> Result<Option<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("MoreAI/1.0 (BitNet update checker)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let release: serde_json::Value = client
+        .get("https://api.github.com/repos/ggerganov/llama.cpp/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Cannot reach GitHub: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Cannot parse release: {e}"))?;
+
+    let latest = release["tag_name"].as_str().unwrap_or("").to_string();
+    if latest.is_empty() {
+        return Ok(None);
+    }
+
+    let installed = read_installed_version().unwrap_or_default();
+    if !installed.is_empty() && installed != "bundled" && installed == latest {
+        Ok(None)
+    } else {
+        Ok(Some(latest))
+    }
+}
+
+/// Restore the BitNet engine to the previous version backed up before the
+/// last update. Returns an error if no backup exists.
+#[tauri::command]
+pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
+    let bak = backup_dir();
+    if !bak.join(SERVER_EXE_NAME).exists() {
+        return Err("No backup available to restore. Run an update first to create a backup.".to_string());
+    }
+
+    // Stop the engine if it is running
+    let pid = *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pid) = pid {
+        kill_pid(pid);
+        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
+        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+        emit_status(&app, false, None);
+        emit_log(&app, "[BitNet] Stopped engine before rollback.");
+    }
+
+    let dst = engine_dir();
+    if dst.exists() {
+        std::fs::remove_dir_all(&dst)
+            .map_err(|e| format!("Cannot remove current engine: {e}"))?;
+    }
+    std::fs::create_dir_all(&dst)
+        .map_err(|e| format!("Cannot create engine dir: {e}"))?;
+
+    for entry in std::fs::read_dir(&bak).map_err(|e| format!("Cannot read backup: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let dst_path = dst.join(entry.file_name());
+        std::fs::copy(entry.path(), &dst_path)
+            .map_err(|e| format!("Rollback failed for {}: {e}", entry.file_name().to_string_lossy()))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = server_exe();
+        if exe.exists() {
+            let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let restored_ver = std::fs::read_to_string(bak.join("version.json")).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["version"].as_str().map(String::from))
+        .unwrap_or_else(|| "previous version".to_string());
+
+    emit_log(&app, format!("[BitNet] Rollback complete — restored {restored_ver}."));
+    Ok(())
+}
+
+// ── Server start/stop ─────────────────────────────────────────────────────────
+
+/// Start the BitNet llama-server with an optional model override.
+/// `local_name` — the model's local name (e.g. "bitnet-b1.58-2b"); the GGUF
+/// file is expected at `~/.more_ai/models/bitnet/<local_name>.gguf`.
+/// If omitted, the first GGUF found in the models directory is used.
+#[tauri::command]
+pub async fn start_bitnet_server(
+    app:        AppHandle,
+    local_name: Option<String>,
+    ctx_size:   Option<u32>,
+) -> Result<(), String> {
+    USER_STOPPED.store(false, Ordering::Relaxed);
+
+    if ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        emit_log(&app, "[BitNet] Engine is already running.");
+        return Ok(());
+    }
+
+    // Auto-extract from bundled resources if the local binary isn't present yet
+    if !server_exe().exists() {
+        if bundled_engine_path(&app).is_some() {
+            emit_log(&app, "[BitNet] Extracting bundled engine on first use…");
+            extract_bundled_engine(&app)
+                .map_err(|e| format!("Failed to extract bundled engine: {e}"))?;
+            emit_log(&app, "[BitNet] Engine extracted.");
+        } else {
+            return Err(
+                "BitNet engine not found. In a production build it is bundled automatically. \
+                 In dev mode, use the 'Install Engine' button to download it."
+                .to_string()
+            );
+        }
+    }
+    let exe = server_exe();
+
+    // Resolve GGUF path
+    let model_path = if let Some(ref name) = local_name {
+        let p = models_dir().join(format!("{}.gguf", name));
+        if p.exists() {
+            Some(p)
+        } else {
+            // Fallback: scan models dir
+            find_first_gguf()
+        }
+    } else {
+        find_first_gguf()
+    };
+
+    let model = model_path.ok_or_else(|| {
+        "No BitNet GGUF model found. Download a model first using the browser above.".to_string()
+    })?;
+
+    let model_str = model.to_string_lossy().into_owned();
+    *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(model_str.clone());
+
+    // Pick the first available port in [11435, 11444] to avoid conflicts with
+    // any foreign process that happens to be on our preferred port.
+    let port = find_available_port();
+    *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner()) = port;
+
+    if port != BITNET_PORT {
+        emit_log(&app, format!(
+            "[BitNet] Port {BITNET_PORT} occupied — using port {port} instead"
+        ));
+    }
+    emit_log(&app, format!("[BitNet] Starting engine — model: {model_str}"));
+    emit_log(&app, format!("[BitNet] Port: {port}"));
+
+    let resolved_ctx = ctx_size.unwrap_or(8192).clamp(512, 65536);
+    let ctx_str = resolved_ctx.to_string();
+    let mut child = TokioCmd::new(&exe)
+        .args([
+            "--model",    &model_str,
+            "--port",     &port.to_string(),
+            "--host",     "127.0.0.1",
+            "--ctx-size", &ctx_str,
+            // Do NOT force --chat-template: each GGUF embeds its own template
+            // and llama-server detects it automatically. Forcing "chatml" breaks
+            // models that use a different template (Phi-3.5, Llama 3.x, etc.)
+        ])
+        .current_dir(engine_dir())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to launch BitNet engine: {e}"))?;
+
+    let pid = child.id().unwrap_or(0);
+    *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
+    emit_log(&app, format!("[BitNet] Launched PID {pid} — waiting for health…"));
+
+    // Stream stderr
+    if let Some(stderr) = child.stderr.take() {
+        let app2 = app.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                emit_log(&app2, line);
+            }
+        });
+    }
+
+    // Stream stdout
+    if let Some(stdout) = child.stdout.take() {
+        let app2 = app.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                emit_log(&app2, line);
+            }
+        });
+    }
+
+    // Watch for unexpected exit
+    let app_exit = app.clone();
+    tokio::spawn(async move {
+        let status = child.wait().await;
+        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
+        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+        match status {
+            Ok(s)  => emit_log(&app_exit, format!("[BitNet] Engine exited (code: {s})")),
+            Err(e) => emit_log(&app_exit, format!("[BitNet] Engine wait error: {e}")),
+        }
+        emit_status(&app_exit, false, None);
+    });
+
+    // Health poll — up to 30 s
+    let health_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let base = bitnet_base();
+    for _ in 0..30 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let ok = health_client
+            .get(format!("{base}/health"))
+            .send().await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
+        if ok {
+            emit_log(&app, format!("[BitNet] Engine ready on port {port}."));
+
+            // Update any registered BitNet models in the DB so chat routes to
+            // this engine instead of Ollama. Broad match covers both fresh
+            // registrations (llama_cpp) and Ollama-imported models (model_name
+            // contains "bitnet" and endpoint previously pointed at Ollama).
+            let endpoint = format!("http://127.0.0.1:{port}/v1");
+            let local_stem = model.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            let tagged = format!("{}:latest", local_stem);
+            let now_ts = chrono::Utc::now().to_rfc3339();
+            if let Some(db_state) = app.try_state::<crate::AppState>() {
+                let _ = sqlx::query!(
+                    "UPDATE models
+                     SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
+                     WHERE model_name = ? OR model_name = ?
+                        OR model_name LIKE '%bitnet%'",
+                    endpoint, now_ts, local_stem, tagged
+                )
+                .execute(&*db_state.pool)
+                .await;
+                let _ = app.emit("models:updated", ());
+                emit_log(&app, format!("[BitNet] Chat routing updated → {endpoint}"));
+            }
+
+            emit_status(&app, true, Some(model_str));
+            return Ok(());
+        }
+    }
+
+    emit_log(&app, "[BitNet] Warning: engine started but did not respond within 30 s.");
+    emit_status(&app, true, Some(model_str));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
+    USER_STOPPED.store(true, Ordering::Relaxed);
+    emit_log(&app, "[BitNet] Stopping engine…");
+
+    let pid = *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pid) = pid {
+        kill_pid(pid);
+        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
+        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+    }
+
+    emit_log(&app, "[BitNet] Engine stopped.");
+    emit_status(&app, false, None);
+    Ok(())
+}
+
+/// Enforce correct routing for every GGUF in the local BitNet models directory.
+/// Called on startup. Any model file that physically exists in
+/// `~/.more_ai/models/bitnet/` MUST route through llama.cpp (port 11435).
+/// Also runs a broad keyword sweep to catch Ollama-registered bitnet/trilm entries
+/// that were created before this enforcement existed (e.g., via `ollama create`).
+/// Also re-creates any DB entries that were accidentally wiped (e.g., by clearing API keys).
+pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
+    let dir = models_dir();
+    let endpoint = "http://127.0.0.1:11435/v1";
+    let now = chrono::Utc::now().to_rfc3339();
+
+    // These model names will be hard-deleted at the end of this function — never re-register them.
+    const NEVER_REGISTER: &[&str] = &["bitnet-b1.58-2b", "bitnet-b1.58-2b:latest", "trilm-3b:latest"];
+
+    // Re-create DB entries for any GGUF on disk that has no matching model record.
+    // This repairs the case where the user's models table was wiped (e.g., "Clear All" in Settings).
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut registered = 0u64;
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+            let stem = match path.file_stem().and_then(|s| s.to_str()) {
+                Some(s) => s.to_string(),
+                None => continue,
+            };
+            if NEVER_REGISTER.contains(&stem.as_str()) { continue; }
+            let new_id = uuid::Uuid::new_v4().to_string();
+            let display = stem.replace(['-', '_'], " ");
+            let res = sqlx::query!(
+                "INSERT INTO models
+                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+                    model_name, enabled, supports_streaming, cert_fingerprint,
+                    cost_tier, shareable, max_context_tokens, created_at, updated_at)
+                 SELECT ?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?
+                 WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name = ?)",
+                new_id, display, endpoint, stem, now, now, stem
+            )
+            .execute(pool)
+            .await;
+            if let Ok(r) = res { registered += r.rows_affected(); }
+        }
+        if registered > 0 {
+            println!("[More AI] BitNet repair: registered {registered} missing llama.cpp model(s) from disk");
+        }
+    }
+
+    // Fix models whose GGUF exists on disk but whose DB entry still points elsewhere.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+            let stem = match path.file_stem().and_then(|s| s.to_str()) {
+                Some(s) => s.to_string(),
+                None => continue,
+            };
+            let tagged = format!("{}:latest", stem);
+            let _ = sqlx::query!(
+                "UPDATE models
+                 SET provider_type = 'llama_cpp', endpoint_url = ?, updated_at = ?
+                 WHERE (model_name = ? OR model_name = ?) AND provider_type != 'llama_cpp'",
+                endpoint, now, stem, tagged
+            )
+            .execute(pool)
+            .await;
+        }
+    }
+
+    // Broad sweep: any model with 'bitnet' or 'trilm' in its name that is still
+    // routed to Ollama gets corrected (covers models added before the fix).
+    let fixed = sqlx::query!(
+        "UPDATE models
+         SET provider_type = 'llama_cpp', endpoint_url = ?, updated_at = ?
+         WHERE (model_name LIKE '%bitnet%' OR model_name LIKE '%trilm%')
+           AND provider_type = 'ollama'",
+        endpoint, now
+    )
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0);
+
+    if fixed > 0 {
+        println!("[More AI] BitNet routing enforcement: corrected {fixed} misrouted model(s) → llama_cpp");
+    }
+
+    // Hard-delete entries that must never appear in the model list:
+    //   - bitnet-b1.58-2b / :latest — incompatible I2_S (type-36) format, no working binary
+    //   - trilm-3b:latest — :latest suffix duplicate created by `ollama create`; the
+    //     canonical trilm-3b entry is kept; this variant keeps reappearing via Ollama sync
+    let deleted = sqlx::query!(
+        "DELETE FROM models WHERE model_name IN (
+            'bitnet-b1.58-2b', 'bitnet-b1.58-2b:latest',
+            'trilm-3b:latest'
+         )"
+    )
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0);
+
+    if deleted > 0 {
+        println!("[More AI] BitNet routing enforcement: purged {deleted} stale/incompatible entr{}", if deleted == 1 { "y" } else { "ies" });
+    }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn find_first_gguf() -> Option<PathBuf> {
+    std::fs::read_dir(models_dir()).ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
+}
+
+/// Remove the NTFS Zone.Identifier alternate data stream that Windows
+/// SmartScreen attaches to downloaded executables. Without this, spawning
+/// the exe from a non-interactive process may be silently blocked.
+/// No-op on non-Windows targets.
+fn unblock_windows_exe(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    {
+        // Zone.Identifier is an NTFS ADS appended as "path:Zone.Identifier"
+        let zone = format!("{}:Zone.Identifier", path.display());
+        let _ = std::fs::remove_file(&zone);
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = path; }
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .output();
+    }
+}

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! sessions.rs — Session History API
 //! ==================================
@@ -147,6 +147,9 @@ pub struct ConversationRecord {
     pub first_prompt: String,
     pub last_updated: String,
     pub session_count: i64,
+    pub total_cost_usd: f64,
+    pub total_corrections: i64,
+    pub all_first_pass: bool,
 }
 
 #[tauri::command]
@@ -164,7 +167,10 @@ pub async fn list_conversations(
              WHERE COALESCE(s2.conversation_id, s2.id) = COALESCE(s.conversation_id, s.id)
              ORDER BY s2.created_at ASC LIMIT 1) AS first_prompt,
             MAX(s.created_at) AS last_updated,
-            COUNT(*) AS session_count
+            COUNT(*) AS session_count,
+            SUM(COALESCE(s.session_cost_usd, 0.0)) AS total_cost_usd,
+            SUM(COALESCE(s.correction_count, 0)) AS total_corrections,
+            MIN(COALESCE(s.first_pass, 1)) AS all_first_pass
          FROM sessions s
          GROUP BY COALESCE(s.conversation_id, s.id)
          ORDER BY last_updated DESC
@@ -181,6 +187,9 @@ pub async fn list_conversations(
         first_prompt: row.get::<Option<String>, _>("first_prompt").unwrap_or_default(),
         last_updated: row.get("last_updated"),
         session_count: row.get("session_count"),
+        total_cost_usd: row.get::<Option<f64>, _>("total_cost_usd").unwrap_or(0.0),
+        total_corrections: row.get::<Option<i64>, _>("total_corrections").unwrap_or(0),
+        all_first_pass: row.get::<Option<i64>, _>("all_first_pass").unwrap_or(1) != 0,
     }).collect();
 
     Ok(conversations)
@@ -394,4 +403,40 @@ pub async fn list_conversations_with_preview(
         last_updated: r.get::<i64, _>("last_updated").to_string(),
         message_count: r.get("message_count"),
     }).collect())
+}
+#[derive(serde::Serialize, sqlx::FromRow)]
+pub struct SessionStateRow {
+    pub id: String,
+    pub title: Option<String>,
+    pub session_state: String,
+    pub last_activity_at: Option<String>,
+    pub closed_at: Option<String>,
+    pub session_cost_usd: f64,
+    pub correction_count: i64,
+    pub first_pass: Option<i64>,
+    pub gate_passed: Option<i64>,
+    pub created_at: String,
+}
+
+#[tauri::command]
+pub async fn get_sessions_by_state(
+    session_state: Option<String>,
+    limit: Option<i64>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<SessionStateRow>, String> {
+    let rows = sqlx::query_as::<_, SessionStateRow>(
+        "SELECT id, prompt as title, session_state, last_activity_at, closed_at,
+                session_cost_usd, correction_count, first_pass, gate_passed, created_at
+         FROM sessions
+         WHERE (?1 IS NULL OR session_state = ?1)
+         ORDER BY last_activity_at DESC
+         LIMIT COALESCE(?2, 100)"
+    )
+    .bind(session_state)
+    .bind(limit)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to fetch sessions by state: {}", e))?;
+    
+    Ok(rows)
 }

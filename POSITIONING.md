@@ -15,7 +15,7 @@ every decision is explainable.
 
 It is also a **Code Intelligence Runtime** — Code Brain indexes the live project state, validates patches, scans for invariant violations, and runs compile/test loops without any network or LLM call. The agent performance layer classifies intent, routes to the best model, caches semantically, and records every trace before and after execution.
 
-It is also a **Media Generation Studio** — local music (ACE-Step), voice cloning (HuBERT + FAISS), 3D model generation (TRELLIS / Hunyuan3D), avatar lip-sync (SadTalker / MuseTalk), game asset creation (Stable Diffusion), and screenplay-to-book writing — all running on hardware the user already owns, with no subscriptions, no uploads, and no cloud dependency.
+It is also a **Media Generation Studio** — local music (ACE-Step), voice cloning (HuBERT + FAISS), and screenplay-to-book writing — all running on hardware the user already owns, with no subscriptions, no uploads, and no cloud dependency.
 
 It is also a **Multi-Agent Orchestration Layer** — Orchestra Mode (sequential 4-role pipeline), Swarm Mode (2–20 parallel branches with verifier scoring), Bridge Agent (P2P compute across machines), and MCP integration (external tool servers and local model exposure).
 

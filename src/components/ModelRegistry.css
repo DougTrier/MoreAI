@@ -277,6 +277,24 @@
   flex-shrink: 0;
 }
 
+.registry-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.registry-provider-header:hover .registry-provider-actions {
+  opacity: 1;
+}
+
+/* Show confirm buttons immediately — no fade */
+.registry-provider-actions:has(.registry-provider-del--confirm) {
+  opacity: 1;
+}
+
 .registry-provider-add {
   background: transparent;
   border: 1px solid var(--color-border);
@@ -288,17 +306,55 @@
   padding: 2px 7px;
   cursor: pointer;
   transition: all 0.15s ease;
-  opacity: 0;
   flex-shrink: 0;
-}
-
-.registry-provider-header:hover .registry-provider-add {
-  opacity: 1;
 }
 
 .registry-provider-add:hover {
   background: var(--color-bg-elevated);
   border-color: var(--color-accent);
+}
+
+.registry-provider-del {
+  background: transparent;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 4px;
+  color: var(--color-error, #ef4444);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.registry-provider-del:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: var(--color-error, #ef4444);
+}
+.registry-provider-del:disabled { opacity: 0.5; cursor: default; }
+
+.registry-provider-del--confirm {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: var(--color-error, #ef4444);
+  font-weight: 700;
+}
+.registry-provider-del--confirm:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+.registry-provider-del-cancel {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.registry-provider-del-cancel:hover {
+  background: var(--color-bg-elevated);
+  border-color: var(--color-text-secondary);
 }
 
 .registry-provider-models {

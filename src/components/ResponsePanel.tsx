@@ -22,6 +22,7 @@ import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { ModelRecord } from '../types/models';
+import { PROVIDER_LABELS } from '../types/models';
 import type { StreamChunkPayload, StreamDonePayload, StreamErrorPayload } from '../types/engine';
 import { saveAsTxt, saveAsMd, saveAsPdf, saveAsDocx } from '../utils/docExport';
 import FailureStateCard from './FailureStateCard';
@@ -210,7 +211,10 @@ export default function ResponsePanel({
       <div className="response-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className={`response-source-badge response-source-badge--${model.source_class.includes('local') ? 'local' : model.source_class === 'online_api' ? 'api' : model.source_class.includes('bridge') ? 'bridge' : 'peer'}`}>
-            {model.source_class.includes('local') ? 'LOCAL' : model.source_class === 'online_api' ? 'API' : model.source_class.includes('bridge') ? 'BRIDGE' : 'PEER'}
+            {model.source_class.includes('local') ? 'LOCAL'
+              : model.source_class === 'online_api'
+                ? (model.api_key_ref === 'openrouter_api_key' ? 'OpenRouter' : (PROVIDER_LABELS[model.provider_type] ?? 'API'))
+                : model.source_class.includes('bridge') ? 'BRIDGE' : 'PEER'}
           </span>
           <span className="response-model-name" title={`${model.display_name} (${model.model_name})`}>
             {model.display_name}

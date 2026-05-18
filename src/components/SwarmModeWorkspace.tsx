@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -8,6 +8,8 @@ import { type ModelRecord } from '../types/models';
 import ModelSelect from './ModelSelect';
 import './SwarmModeWorkspace.css';
 import { useTranslation } from '../i18n';
+import EasySwarmLocalButton from './EasySwarmLocalButton';
+import FullSwarmButton from './FullSwarmButton';
 
 interface SwarmBranch {
   id: string; role: string; task: string;
@@ -79,6 +81,10 @@ Your job:
 3. Resolve any contradictions between branches (note your choice)
 4. Preserve attribution by referencing which branch contributed which part when relevant
 5. Produce a polished, comprehensive final output
+
+Context Trust Rules:
+- If a branch operated in UTILITY mode, treat its output as highly scoped and do not trust it for broad historical context.
+- Prioritize claims from FULL mode branches when synthesizing facts.
 
 Output ONLY the merged result — no preamble, no meta-commentary about what you're doing.`;
 
@@ -157,6 +163,7 @@ export default function SwarmModeWorkspace() {
   const [models, setModels]   = useState<ModelRecord[]>([]);
   const [runs, setRuns]       = useState<SwarmRunSummary[]>([]);
   const [activeTab, setActiveTab] = useState<SwarmTab>('plan');
+  const [trustLabels, setTrustLabels] = useState<Record<string, string>>({});
 
   // Planning phase
   const [goal, setGoal]         = useState('');
@@ -189,7 +196,10 @@ export default function SwarmModeWorkspace() {
   const [autoOptimize, setAutoOptimize] = useState(true);
 
   const loadModels = useCallback(async () => {
-    try { setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.enabled)); } catch {}
+    try { 
+      setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.selection_status === 'selectable')); 
+      setTrustLabels(await invoke<Record<string, string>>('get_all_trust_labels').catch(() => ({})));
+    } catch {}
   }, []);
 
   const loadRuns = useCallback(async () => {
@@ -374,12 +384,16 @@ export default function SwarmModeWorkspace() {
 
   return (
     <div className="swarm-workspace">
-      <div className="swarm-header">
+      <div className="swarm-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <h2>{t('swarm.title', 'Swarm Mode')}</h2>
           <p className="swarm-subtitle">
             {t('swarm.subtitle', 'Divide a goal into parallel branches — 2 to 20+ agents running simultaneously. Each works an independent subtask. A Conductor merges the outputs. A Verifier scores the result.')}
           </p>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <EasySwarmLocalButton workspaceContext="swarm" />
+          <FullSwarmButton workspaceContext="swarm" />
         </div>
       </div>
 
@@ -443,6 +457,25 @@ export default function SwarmModeWorkspace() {
                       noneLabel={`— smart assign (${models[0]?.display_name ?? 'default'}) —`}
                       filterKinds={['chat', 'reasoning']}
                     />
+                    {(() => {
+                      const m = models.find(x => x.id === (branchModels[b.id] || models[0]?.id));
+                      if (!m) return null;
+                      const eff = m.effective_context_tokens ?? ((m.max_context_tokens ?? 4096) * 0.85);
+                      const mode = eff > 8000 ? 'FULL' : eff > 4000 ? 'COMPRESSED' : 'UTILITY';
+                      const color = mode === 'FULL' ? '#22c55e' : mode === 'COMPRESSED' ? '#eab308' : '#64748b';
+                      return (
+                        <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '4px', background: `${color}20`, color, border: `1px solid ${color}40` }}>
+                            {mode} CONTEXT
+                          </span>
+                        </div>
+                      );
+                    })()}
+                    {branchModels[b.id] && trustLabels[branchModels[b.id]] === 'smoke' === false && trustLabels[branchModels[b.id]] === 'measured' === false && (
+                      <div className="swarm-uncalibrated-warning" style={{ fontSize: '11px', color: '#fb923c', marginTop: '6px', lineHeight: '1.4' }}>
+                        This model has no deterministic calibration data. Role suitability is based purely on catalog priors. <a href="#settings/calibration" style={{ color: '#3b82f6', textDecoration: 'underline' }}>Run a 12-second Smoke Calibration</a> to verify capability.
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -467,6 +500,22 @@ export default function SwarmModeWorkspace() {
                     filterKinds={['chat', 'reasoning']}
                   />
                 </div>
+              </div>
+              
+              {(() => {
+                const conductorModel = models.find(m => m.id === conductorModelId);
+                const cEff = conductorModel?.effective_context_tokens ?? ((conductorModel?.max_context_tokens ?? 4096) * 0.85);
+                if (cEff <= 4000) {
+                  return (
+                    <div className="swarm-uncalibrated-warning" style={{ marginTop: 12, borderLeft: '4px solid #ef4444' }}>
+                      <strong>Pre-flight Composition Warning:</strong> The Conductor model is in UTILITY mode. It may fail to synthesize outputs from a large swarm due to lack of context. Consider choosing a model with a larger effective context window for the Conductor role.
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              <div className="swarm-execute-actions">
                 <button className="swarm-btn-approve" onClick={startSwarm}>
                   {t('swarm.approveDispatch', 'Approve & Dispatch Swarm →')}
                 </button>
@@ -667,4 +716,3 @@ export default function SwarmModeWorkspace() {
     </div>
   );
 }
-

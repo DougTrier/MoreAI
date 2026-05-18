@@ -1,0 +1,873 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! score_store.rs — Model Performance Scoring Database (model_scores.db)
+//! =======================================================================
+//! Maintains a SEPARATE SQLite database (`model_scores.db`) that tracks
+//! model run telemetry, audit scores, and aggregated performance summaries.
+//!
+//! Written exclusively by the audit pipeline and run logger — models
+//! themselves never write to this database.
+//!
+//! PATTERN
+//! --------
+//! Follows the same OnceLock pool pattern as `key_store.rs`:
+//! - One global `SCORE_POOL` stored in a `OnceLock<SqlitePool>`
+//! - `init_score_db(app)` called once at startup, creates schema, returns pool
+//! - `set_score_pool(pool)` stores the pool into the lock
+//! - `get_score_pool()` returns a static reference, panics if uninitialized
+//!
+//! -- EXPORTS --
+//!   init_score_db(app)                     -> Result<SqlitePool, String>
+//!   set_score_pool(pool)                   -> ()
+//!   get_score_pool()                       -> &'static SqlitePool
+//!   log_run(...)                           -> ()   [fire-and-forget]
+//!   update_summary(catalog_id)             -> ()
+//!   get_summary_for_swarm(catalog_ids)     -> Vec<ScoreSummary>
+
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::Row;
+use std::str::FromStr;
+use std::sync::OnceLock;
+use tauri::Manager;
+use uuid::Uuid;
+
+pub const CALIBRATION_PACK_V1: &str = include_str!("../calibration/pack_v1.json");
+
+static SCORE_POOL: OnceLock<SqlitePool> = OnceLock::new();
+
+/// Called exactly once at app startup, after `init_score_db` returns.
+pub fn set_score_pool(pool: SqlitePool) {
+    let _ = SCORE_POOL.set(pool);
+}
+
+/// Returns the global score DB pool. Panics with a clear message if called
+/// before `set_score_pool`. This cannot happen in practice because the DB
+/// initialises before the WebView2 frontend mounts.
+pub fn get_score_pool() -> &'static SqlitePool {
+    SCORE_POOL
+        .get()
+        .expect("[More AI] Score DB pool accessed before initialization completed")
+}
+
+// ---------------------------------------------------------------------------
+// Score summary struct returned to swarm builder
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ScoreSummary {
+    pub catalog_id: String,
+    pub runs_total: i64,
+    pub success_rate: f64,
+    pub mean_audit_score: Option<f64>,
+    pub p50_latency_ms: Option<i64>,
+    pub cost_efficiency: Option<f64>,
+}
+
+// ---------------------------------------------------------------------------
+// Database initialization
+// ---------------------------------------------------------------------------
+
+/// Open (or create) `model_scores.db` in the app data directory, create all
+/// schema tables and indexes. Safe to call on every startup — all DDL uses
+/// `IF NOT EXISTS`.
+pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+
+    std::fs::create_dir_all(&app_data_dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+
+    let db_path = app_data_dir.join("model_scores.db");
+
+    let connect_options = SqliteConnectOptions::from_str(&format!(
+        "sqlite://{}",
+        db_path.display()
+    ))
+    .map_err(|e| format!("Invalid score DB path: {e}"))?
+    .create_if_missing(true)
+    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+    .foreign_keys(false);
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(3)
+        .connect_with(connect_options)
+        .await
+        .map_err(|e| format!("Failed to open score database: {e}"))?;
+
+    // --- Schema creation (raw SQL, no migrations system) ---
+    // Each statement is executed separately; sqlx does not support multi-statement
+    // strings via `query()` with the sqlite driver.
+
+    let ddl_statements: &[&str] = &[
+        "CREATE TABLE IF NOT EXISTS model_runs (
+            id               TEXT PRIMARY KEY,
+            catalog_id       TEXT NOT NULL,
+            provider_type    TEXT NOT NULL,
+            model_name       TEXT NOT NULL,
+            task_type        TEXT NOT NULL DEFAULT 'general',
+            started_at       TEXT NOT NULL,
+            duration_ms      INTEGER,
+            input_tokens     INTEGER,
+            output_tokens    INTEGER,
+            success          INTEGER NOT NULL DEFAULT 1,
+            audit_score      REAL,
+            audited_at       TEXT,
+            cost_usd         REAL
+        )",
+        "CREATE TABLE IF NOT EXISTS model_score_summary (
+            catalog_id         TEXT PRIMARY KEY,
+            provider_type      TEXT NOT NULL,
+            model_name         TEXT NOT NULL,
+            runs_total         INTEGER NOT NULL DEFAULT 0,
+            runs_audited       INTEGER NOT NULL DEFAULT 0,
+            success_rate       REAL NOT NULL DEFAULT 1.0,
+            mean_audit_score   REAL,
+            p50_latency_ms     INTEGER,
+            p95_latency_ms     INTEGER,
+            tokens_per_sec     REAL,
+            cost_efficiency    REAL,
+            last_run_at        TEXT,
+            updated_at         TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS lane_unreliable_events (
+            id                  TEXT PRIMARY KEY,
+            model_id            TEXT NOT NULL,
+            run_id              TEXT NOT NULL,
+            turn_id             TEXT NOT NULL,
+            role_category       TEXT NOT NULL,
+            failure_category    TEXT NOT NULL,
+            contract_name       TEXT,
+            correction_attempts INTEGER NOT NULL DEFAULT 0,
+            context_mode        TEXT NOT NULL,
+            recorded_at         TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS monthly_cost_summary (
+            id                  TEXT PRIMARY KEY,
+            model_id            TEXT NOT NULL,
+            model_name          TEXT NOT NULL,
+            provider_type       TEXT NOT NULL,
+            runtime_source      TEXT NOT NULL DEFAULT 'unknown',
+            month               TEXT NOT NULL,
+            tasks_run           INTEGER NOT NULL DEFAULT 0,
+            total_cost_usd      REAL    NOT NULL DEFAULT 0.0,
+            first_pass_count    INTEGER NOT NULL DEFAULT 0,
+            correction_count    INTEGER NOT NULL DEFAULT 0,
+            gate_passed_count   INTEGER NOT NULL DEFAULT 0,
+            gate_failed_count   INTEGER NOT NULL DEFAULT 0,
+            created_at          TEXT NOT NULL,
+            updated_at          TEXT NOT NULL,
+            UNIQUE(model_id, month)
+        )",
+        "CREATE TABLE IF NOT EXISTS audit_events (
+            id               TEXT PRIMARY KEY,
+            run_id           TEXT NOT NULL,
+            catalog_id       TEXT NOT NULL,
+            original_hash    TEXT NOT NULL,
+            revised_hash     TEXT,
+            lines_total      INTEGER,
+            lines_changed    INTEGER,
+            lines_inserted   INTEGER,
+            lines_deleted    INTEGER,
+            auditor_1_model  TEXT,
+            auditor_1_score  REAL,
+            auditor_2_model  TEXT,
+            auditor_2_score  REAL,
+            score_delta      REAL,
+            consensus_score  REAL,
+            chain_hash       TEXT NOT NULL,
+            audited_at       TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS chain_checkpoints (
+            id               TEXT PRIMARY KEY,
+            table_name       TEXT NOT NULL,
+            pruned_from      TEXT NOT NULL,
+            pruned_to        TEXT NOT NULL,
+            records_deleted  INTEGER NOT NULL,
+            last_hash        TEXT NOT NULL,
+            checkpoint_hash  TEXT NOT NULL,
+            created_at       TEXT NOT NULL
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_runs_catalog ON model_runs(catalog_id, started_at)",
+        "CREATE INDEX IF NOT EXISTS idx_runs_type ON model_runs(task_type, started_at)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_events(run_id, catalog_id)",
+        "CREATE INDEX IF NOT EXISTS idx_summary_provider ON model_score_summary(provider_type)",
+        "CREATE TABLE IF NOT EXISTS calibration_epochs (
+            epoch_id           TEXT PRIMARY KEY,
+            calibration_version INTEGER NOT NULL,
+            started_at         TEXT NOT NULL,
+            completed_at       TEXT,
+            models_tested      INTEGER DEFAULT 0,
+            total_tasks        INTEGER DEFAULT 0,
+            total_cost_usd     REAL DEFAULT 0.0,
+            triggered_by       TEXT
+        )",
+        "CREATE TABLE IF NOT EXISTS calibration_results (
+            id                  TEXT PRIMARY KEY,
+            calibration_epoch   TEXT NOT NULL,
+            calibration_version INTEGER NOT NULL,
+            model_id            TEXT NOT NULL,
+            model_name          TEXT NOT NULL,
+            provider_type       TEXT NOT NULL,
+            runtime_source      TEXT NOT NULL DEFAULT 'unknown',
+            model_snapshot_hash TEXT NOT NULL,
+            task_id             TEXT NOT NULL,
+            pack_name           TEXT NOT NULL,
+            role_category       TEXT NOT NULL,
+            scoring_strategy    TEXT NOT NULL,
+            scorer_version      INTEGER NOT NULL DEFAULT 1,
+            difficulty          TEXT NOT NULL,
+            score               INTEGER NOT NULL,
+            max_score           INTEGER NOT NULL DEFAULT 100,
+            pass_fail           INTEGER NOT NULL,
+            failure_reason      TEXT,
+            latency_ms          INTEGER,
+            input_tokens        INTEGER,
+            output_tokens       INTEGER,
+            token_cost_usd      REAL,
+            temperature         REAL DEFAULT 0.0,
+            output_fingerprint  TEXT,
+            run_timestamp       TEXT NOT NULL,
+            hardware_snapshot   TEXT
+        )",
+        "CREATE TABLE IF NOT EXISTS calibration_artifacts (
+            id                  TEXT PRIMARY KEY,
+            result_id           TEXT NOT NULL,
+            prompt              TEXT,
+            expected_output     TEXT,
+            model_output        TEXT,
+            normalized_output   TEXT,
+            retained_until      TEXT,
+            privacy_class       TEXT NOT NULL DEFAULT 'calibration_only'
+        )",
+        "CREATE TABLE IF NOT EXISTS calibration_failures (
+            id                  TEXT PRIMARY KEY,
+            result_id           TEXT NOT NULL,
+            failure_category    TEXT NOT NULL,
+            detail              TEXT,
+            recorded_at         TEXT NOT NULL
+        )",
+        "CREATE VIEW IF NOT EXISTS model_calibration_scores AS
+         SELECT
+             model_id, model_name, provider_type, runtime_source, pack_name, role_category,
+             calibration_version,
+             COUNT(*)                        AS run_count,
+             ROUND(
+                 SUM(score * CASE
+                     WHEN julianday('now') - julianday(run_timestamp) < 7   THEN 1.0
+                     WHEN julianday('now') - julianday(run_timestamp) < 30  THEN 0.8
+                     WHEN julianday('now') - julianday(run_timestamp) < 90  THEN 0.5
+                     ELSE 0.2
+                 END)
+                 /
+                 NULLIF(SUM(CASE
+                     WHEN julianday('now') - julianday(run_timestamp) < 7   THEN 1.0
+                     WHEN julianday('now') - julianday(run_timestamp) < 30  THEN 0.8
+                     WHEN julianday('now') - julianday(run_timestamp) < 90  THEN 0.5
+                     ELSE 0.2
+                 END), 0)
+             , 1) AS decay_weighted_score,
+             ROUND(AVG(score), 1)            AS raw_avg_score,
+             ROUND(AVG(pass_fail) * 100, 1)  AS pass_rate,
+             ROUND(AVG(latency_ms))          AS avg_latency_ms,
+             SUM(token_cost_usd)             AS total_cost_usd,
+             MAX(run_timestamp)              AS last_run,
+             CASE
+                 WHEN COUNT(*) < 5  THEN 'low'
+                 WHEN COUNT(*) < 25 THEN 'medium'
+                 ELSE 'high'
+             END AS confidence_level
+         FROM calibration_results
+         GROUP BY model_id, pack_name, role_category",
+    ];
+
+    for stmt in ddl_statements {
+        sqlx::query(stmt)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("Score DB schema error: {e}\nStatement: {stmt}"))?;
+    }
+
+    Ok(pool)
+}
+
+// ---------------------------------------------------------------------------
+// Write path — log_run
+// ---------------------------------------------------------------------------
+
+/// Insert a model_runs row and kick off an async summary recalculation.
+/// This is fire-and-forget from the caller's perspective; errors are logged
+/// but not propagated so a scoring failure never interrupts the main run.
+pub async fn log_run(
+    catalog_id: &str,
+    provider_type: &str,
+    model_name: &str,
+    task_type: &str,
+    duration_ms: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    success: bool,
+    cost_usd: Option<f64>,
+) {
+    let pool = get_score_pool();
+    let id = Uuid::new_v4().to_string();
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let success_int: i64 = if success { 1 } else { 0 };
+
+    let result = sqlx::query(
+        "INSERT INTO model_runs
+             (id, catalog_id, provider_type, model_name, task_type, started_at,
+              duration_ms, input_tokens, output_tokens, success, cost_usd)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(catalog_id)
+    .bind(provider_type)
+    .bind(model_name)
+    .bind(task_type)
+    .bind(&started_at)
+    .bind(duration_ms)
+    .bind(input_tokens)
+    .bind(output_tokens)
+    .bind(success_int)
+    .bind(cost_usd)
+    .execute(pool)
+    .await;
+
+    if let Err(e) = result {
+        eprintln!("[More AI] score_store: failed to log run for {catalog_id}: {e}");
+        return;
+    }
+
+    // Recalculate summary in a background task — never block the caller.
+    let cid = catalog_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        update_summary(&cid).await;
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Summary recalculation
+// ---------------------------------------------------------------------------
+
+/// Recalculate and UPSERT the model_score_summary row for a given catalog_id,
+/// using only the rolling 90-day window of model_runs.
+pub async fn update_summary(catalog_id: &str) {
+    let pool = get_score_pool();
+
+    // --- Fetch all relevant runs (rolling 90 days) ---
+    // Use the non-macro query_as so this compiles without the separate model_scores.db
+    // being present in the SQLx compile-time DB (it's managed by its own OnceLock pool).
+    #[derive(sqlx::FromRow)]
+    struct RunRow {
+        provider_type: String,
+        model_name: String,
+        duration_ms: Option<i64>,
+        output_tokens: Option<i64>,
+        success: i64,
+        audit_score: Option<f64>,
+        cost_usd: Option<f64>,
+        started_at: String,
+    }
+
+    let rows = sqlx::query_as::<_, RunRow>(
+        r#"SELECT provider_type, model_name,
+                  duration_ms, output_tokens, success,
+                  audit_score, cost_usd, started_at
+           FROM model_runs
+           WHERE catalog_id = ?
+             AND started_at >= datetime('now', '-90 days')
+           ORDER BY started_at ASC"#,
+    )
+    .bind(catalog_id)
+    .fetch_all(pool)
+    .await;
+
+    let rows = match rows {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[More AI] score_store: failed to fetch runs for summary ({catalog_id}): {e}");
+            return;
+        }
+    };
+
+    if rows.is_empty() {
+        return;
+    }
+
+    // --- Derive aggregated fields ---
+    let runs_total = rows.len() as i64;
+    let provider_type = rows[0].provider_type.clone();
+    let model_name = rows[0].model_name.clone();
+
+    let success_count = rows.iter().filter(|r| r.success != 0).count() as f64;
+    let success_rate = success_count / runs_total as f64;
+
+    let runs_audited = rows.iter().filter(|r| r.audit_score.is_some()).count() as i64;
+
+    let mean_audit_score: Option<f64> = {
+        let scores: Vec<f64> = rows.iter().filter_map(|r| r.audit_score).collect();
+        if scores.is_empty() {
+            None
+        } else {
+            Some(scores.iter().sum::<f64>() / scores.len() as f64)
+        }
+    };
+
+    // Percentile latency — collect valid durations, sort, pick indices
+    let (p50_latency_ms, p95_latency_ms): (Option<i64>, Option<i64>) = {
+        let mut durations: Vec<i64> = rows.iter().filter_map(|r| r.duration_ms).collect();
+        if durations.is_empty() {
+            (None, None)
+        } else {
+            durations.sort_unstable();
+            let n = durations.len();
+            let p50_idx = (n as f64 * 0.50).ceil() as usize;
+            let p95_idx = (n as f64 * 0.95).ceil() as usize;
+            let p50 = durations[p50_idx.saturating_sub(1).min(n - 1)];
+            let p95 = durations[p95_idx.saturating_sub(1).min(n - 1)];
+            (Some(p50), Some(p95))
+        }
+    };
+
+    // tokens_per_sec: mean of (output_tokens / duration_ms * 1000) per run
+    let tokens_per_sec: Option<f64> = {
+        let rates: Vec<f64> = rows
+            .iter()
+            .filter_map(|r| {
+                let toks = r.output_tokens? as f64;
+                let dur = r.duration_ms.filter(|&d| d > 0)? as f64;
+                Some(toks / dur * 1000.0)
+            })
+            .collect();
+        if rates.is_empty() {
+            None
+        } else {
+            Some(rates.iter().sum::<f64>() / rates.len() as f64)
+        }
+    };
+
+    // cost_efficiency: mean_audit_score / avg cost_usd, only when both present
+    let cost_efficiency: Option<f64> = {
+        let costs: Vec<f64> = rows.iter().filter_map(|r| r.cost_usd).collect();
+        if costs.is_empty() || mean_audit_score.is_none() {
+            None
+        } else {
+            let avg_cost = costs.iter().sum::<f64>() / costs.len() as f64;
+            if avg_cost == 0.0 {
+                None
+            } else {
+                mean_audit_score.map(|s| s / avg_cost)
+            }
+        }
+    };
+
+    let last_run_at = rows.last().map(|r| r.started_at.clone());
+    let updated_at = chrono::Utc::now().to_rfc3339();
+
+    let result = sqlx::query(
+        "INSERT INTO model_score_summary
+             (catalog_id, provider_type, model_name, runs_total, runs_audited,
+              success_rate, mean_audit_score, p50_latency_ms, p95_latency_ms,
+              tokens_per_sec, cost_efficiency, last_run_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(catalog_id) DO UPDATE SET
+             provider_type    = excluded.provider_type,
+             model_name       = excluded.model_name,
+             runs_total       = excluded.runs_total,
+             runs_audited     = excluded.runs_audited,
+             success_rate     = excluded.success_rate,
+             mean_audit_score = excluded.mean_audit_score,
+             p50_latency_ms   = excluded.p50_latency_ms,
+             p95_latency_ms   = excluded.p95_latency_ms,
+             tokens_per_sec   = excluded.tokens_per_sec,
+             cost_efficiency  = excluded.cost_efficiency,
+             last_run_at      = excluded.last_run_at,
+             updated_at       = excluded.updated_at",
+    )
+    .bind(catalog_id)
+    .bind(&provider_type)
+    .bind(&model_name)
+    .bind(runs_total)
+    .bind(runs_audited)
+    .bind(success_rate)
+    .bind(mean_audit_score)
+    .bind(p50_latency_ms)
+    .bind(p95_latency_ms)
+    .bind(tokens_per_sec)
+    .bind(cost_efficiency)
+    .bind(last_run_at)
+    .bind(&updated_at)
+    .execute(pool)
+    .await;
+
+    if let Err(e) = result {
+        eprintln!("[More AI] score_store: failed to upsert summary for {catalog_id}: {e}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Read path — swarm builder query
+// ---------------------------------------------------------------------------
+
+/// Fetch `ScoreSummary` records for a set of catalog IDs. Catalog IDs that
+/// have no summary row yet are silently omitted — the swarm builder falls back
+/// to `catalog_rank` ordering for those models.
+pub async fn get_summary_for_swarm(catalog_ids: &[String]) -> Vec<ScoreSummary> {
+    if catalog_ids.is_empty() {
+        return vec![];
+    }
+
+    let pool = get_score_pool();
+    let mut results = Vec::with_capacity(catalog_ids.len());
+
+    // Non-macro query_as — model_score_summary lives in model_scores.db, not the
+    // compile-time migrations DB.
+    #[derive(sqlx::FromRow)]
+    struct SummaryRow {
+        runs_total: i64,
+        success_rate: f64,
+        mean_audit_score: Option<f64>,
+        p50_latency_ms: Option<i64>,
+        cost_efficiency: Option<f64>,
+    }
+
+    // SQLite doesn't accept variable-length IN lists via bind — query one at a time.
+    // For swarm sizes (typically 3–10 models) this is fine.
+    for cid in catalog_ids {
+        let row = sqlx::query_as::<_, SummaryRow>(
+            r#"SELECT runs_total, success_rate, mean_audit_score,
+                      p50_latency_ms, cost_efficiency
+               FROM model_score_summary
+               WHERE catalog_id = ?"#,
+        )
+        .bind(cid)
+        .fetch_optional(pool)
+        .await;
+
+        match row {
+            Ok(Some(r)) => {
+                results.push(ScoreSummary {
+                    catalog_id: cid.clone(),
+                    runs_total: r.runs_total,
+                    success_rate: r.success_rate,
+                    mean_audit_score: r.mean_audit_score,
+                    p50_latency_ms: r.p50_latency_ms,
+                    cost_efficiency: r.cost_efficiency,
+                });
+            }
+            Ok(None) => {
+                // No history yet for this model — swarm builder uses catalog_rank as fallback.
+            }
+            Err(e) => {
+                eprintln!("[More AI] score_store: summary query error for {cid}: {e}");
+            }
+        }
+    }
+
+    results
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CalibrationRecommendation {
+    pub model_id: String,
+    pub failure_category: String,
+    pub event_count: i64,
+}
+
+#[tauri::command]
+pub async fn get_calibration_recommendations() -> Result<Vec<CalibrationRecommendation>, String> {
+    let pool = get_score_pool();
+    
+    #[derive(sqlx::FromRow)]
+    struct RecRow {
+        model_id: String,
+        failure_category: String,
+        event_count: i64,
+    }
+
+    let rows = sqlx::query_as::<_, RecRow>(
+        r#"
+        SELECT model_id, failure_category, COUNT(*) AS event_count
+        FROM lane_unreliable_events
+        WHERE failure_category IN ('json', 'format', 'reasoning', 'safety')
+          AND recorded_at >= datetime('now', '-7 days')
+        GROUP BY model_id, failure_category
+        HAVING event_count >= 5
+        "#
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows.into_iter().map(|r| CalibrationRecommendation {
+        model_id: r.model_id,
+        failure_category: r.failure_category,
+        event_count: r.event_count,
+    }).collect())
+}
+
+pub async fn log_lane_unreliable_event(
+    model_id: &str,
+    run_id: &str,
+    turn_id: &str,
+    role_category: &str,
+    failure_category: &str,
+    contract_name: Option<&str>,
+    correction_attempts: i32,
+    context_mode: &str,
+) -> Result<(), String> {
+    let pool = get_score_pool();
+    let id = Uuid::new_v4().to_string();
+    let recorded_at = chrono::Utc::now().to_rfc3339();
+
+    sqlx::query(
+        r#"
+        INSERT INTO lane_unreliable_events (
+            id, model_id, run_id, turn_id, role_category, failure_category,
+            contract_name, correction_attempts, context_mode, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#
+    )
+    .bind(id)
+    .bind(model_id)
+    .bind(run_id)
+    .bind(turn_id)
+    .bind(role_category)
+    .bind(failure_category)
+    .bind(contract_name)
+    .bind(correction_attempts)
+    .bind(context_mode)
+    .bind(recorded_at)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+pub async fn rollup_month_for_model(
+    model_id: &str,
+    month: &str,
+    main_pool: &SqlitePool,
+    score_pool: &SqlitePool,
+) -> Result<(), String> {
+    let row: (i64, f64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT
+            COUNT(DISTINCT s.id)                                        AS tasks_run,
+            COALESCE(SUM(sr.actual_cost_usd), 0.0)                     AS total_cost_usd,
+            SUM(CASE WHEN s.first_pass = 1 THEN 1 ELSE 0 END)          AS first_pass_count,
+            COALESCE(SUM(s.correction_count), 0)                        AS correction_count,
+            SUM(CASE WHEN s.gate_passed = 1 THEN 1 ELSE 0 END)         AS gate_passed_count,
+            SUM(CASE WHEN s.gate_passed = 0 THEN 1 ELSE 0 END)         AS gate_failed_count
+         FROM session_responses sr
+         JOIN sessions s ON sr.session_id = s.id
+         WHERE sr.model_id = ?
+           AND strftime('%Y-%m', s.created_at) = ?"
+    )
+    .bind(model_id)
+    .bind(month)
+    .fetch_one(main_pool)
+    .await
+    .map_err(|e| format!("Failed to aggregate month for {}: {}", model_id, e))?;
+
+    let tasks_run = row.0;
+    let total_cost_usd = row.1;
+    let first_pass_count = row.2;
+    let correction_count = row.3;
+    let gate_passed_count = row.4;
+    let gate_failed_count = row.5;
+
+    let model_row = sqlx::query!(
+        "SELECT model_name, provider_type, source_class FROM models WHERE id = ?",
+        model_id
+    )
+    .fetch_optional(main_pool)
+    .await
+    .unwrap_or(None);
+
+    let model_name = model_row.as_ref().map(|r| r.model_name.clone()).unwrap_or_else(|| "unknown".into());
+    let provider_type = model_row.as_ref().map(|r| r.provider_type.clone()).unwrap_or_else(|| "unknown".into());
+    let runtime_source = model_row.as_ref().map(|r| r.source_class.clone()).unwrap_or_else(|| "unknown".into());
+    
+    let now = chrono::Utc::now().to_rfc3339();
+    let id = uuid::Uuid::new_v4().to_string();
+
+    sqlx::query(
+        "INSERT INTO monthly_cost_summary (
+            id, model_id, model_name, provider_type, runtime_source, month,
+            tasks_run, total_cost_usd, first_pass_count, correction_count,
+            gate_passed_count, gate_failed_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(model_id, month) DO UPDATE SET
+            tasks_run = excluded.tasks_run,
+            total_cost_usd = excluded.total_cost_usd,
+            first_pass_count = excluded.first_pass_count,
+            correction_count = excluded.correction_count,
+            gate_passed_count = excluded.gate_passed_count,
+            gate_failed_count = excluded.gate_failed_count,
+            updated_at = excluded.updated_at"
+    )
+    .bind(id)
+    .bind(model_id)
+    .bind(model_name)
+    .bind(provider_type)
+    .bind(runtime_source)
+    .bind(month)
+    .bind(tasks_run)
+    .bind(total_cost_usd)
+    .bind(first_pass_count)
+    .bind(correction_count)
+    .bind(gate_passed_count)
+    .bind(gate_failed_count)
+    .bind(&now)
+    .bind(&now)
+    .execute(score_pool)
+    .await
+    .map_err(|e| format!("Failed to upsert rollup for {}: {}", model_id, e))?;
+
+    Ok(())
+}
+
+// ── Value Ledger API ─────────────────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct LedgerSummary {
+    pub total_spend_usd: f64,
+    pub tasks_completed: i64,
+    pub tasks_abandoned: i64,
+    pub first_pass_rate: f64,
+    pub corrections: i64,
+    pub gate_passes: i64,
+    pub gate_failures: i64,
+    pub models: Vec<LedgerModelRecord>,
+}
+
+#[derive(serde::Serialize)]
+pub struct LedgerModelRecord {
+    pub model_id: String,
+    pub tasks: i64,
+    pub tasks_abandoned: i64,
+    pub cost_usd: f64,
+    pub first_pass_rate: f64,
+    pub corrections: i64,
+}
+
+#[tauri::command]
+pub async fn get_value_ledger_summary(
+    days: Option<i64>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<LedgerSummary, String> {
+    let mut rows = Vec::new();
+
+    if let Some(d) = days {
+        // Query live data from more_ai.db for specific time windows (<= 90 days)
+        let main_pool = &*state.pool;
+        let time_modifier = format!("-{} days", d);
+        let live_rows = sqlx::query(
+            "SELECT 
+                sr.model_id,
+                SUM(CASE WHEN s.session_state = 'closed_complete' THEN 1 ELSE 0 END) as tasks,
+                SUM(CASE WHEN s.session_state = 'abandoned' THEN 1 ELSE 0 END) as tasks_abandoned,
+                SUM(COALESCE(sr.actual_cost_usd, 0.0)) as cost,
+                SUM(COALESCE(s.correction_count, 0)) as corrections,
+                SUM(CASE WHEN s.first_pass = 1 AND s.session_state = 'closed_complete' THEN 1 ELSE 0 END) as first_passes,
+                0 as gates_passed,
+                0 as gates_failed
+             FROM session_responses sr
+             JOIN sessions s ON sr.session_id = s.id
+             WHERE s.created_at >= datetime('now', ?)
+             GROUP BY sr.model_id"
+        )
+        .bind(&time_modifier)
+        .fetch_all(main_pool)
+        .await
+        .map_err(|e| format!("Failed to read live ledger: {}", e))?;
+        
+        // Map to standard row format
+        for r in live_rows {
+            rows.push(r);
+        }
+    } else {
+        // Query aggregated historical data for "all time"
+        let pool = get_score_pool();
+        let hist_rows = sqlx::query(
+            "SELECT 
+                model_id,
+                SUM(tasks_run) as tasks,
+                0 as tasks_abandoned,
+                SUM(total_cost_usd) as cost,
+                SUM(correction_count) as corrections,
+                SUM(first_pass_count) as first_passes,
+                SUM(gate_passed_count) as gates_passed,
+                SUM(gate_failed_count) as gates_failed
+             FROM monthly_cost_summary
+             GROUP BY model_id"
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("Failed to read ledger: {}", e))?;
+        
+        for r in hist_rows {
+            rows.push(r);
+        }
+    }
+
+    let mut total_spend = 0.0;
+    let mut total_tasks = 0;
+    let mut total_corrections = 0;
+    let mut total_first_passes = 0;
+    let mut total_gate_passes = 0;
+    let mut total_gate_failures = 0;
+    let mut models = Vec::new();
+
+    let mut total_tasks_abandoned = 0;
+
+    for row in rows {
+        let model_id: String = row.get("model_id");
+        let tasks: i64 = row.get("tasks");
+        let tasks_abandoned: i64 = row.get("tasks_abandoned");
+        let cost: f64 = row.get("cost");
+        let corrections: i64 = row.get("corrections");
+        let first_passes: i64 = row.get("first_passes");
+        let gates_passed: i64 = row.get("gates_passed");
+        let gates_failed: i64 = row.get("gates_failed");
+
+        total_spend += cost;
+        total_tasks += tasks;
+        total_tasks_abandoned += tasks_abandoned;
+        total_corrections += corrections;
+        total_first_passes += first_passes;
+        total_gate_passes += gates_passed;
+        total_gate_failures += gates_failed;
+
+        let first_pass_rate = if tasks > 0 { (first_passes as f64 / tasks as f64) * 100.0 } else { 0.0 };
+
+        models.push(LedgerModelRecord {
+            model_id,
+            tasks,
+            tasks_abandoned,
+            cost_usd: cost,
+            first_pass_rate,
+            corrections,
+        });
+    }
+
+    let overall_first_pass_rate = if total_tasks > 0 {
+        (total_first_passes as f64 / total_tasks as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(LedgerSummary {
+        total_spend_usd: total_spend,
+        tasks_completed: total_tasks,
+        tasks_abandoned: total_tasks_abandoned,
+        first_pass_rate: overall_first_pass_rate,
+        corrections: total_corrections,
+        gate_passes: total_gate_passes,
+        gate_failures: total_gate_failures,
+        models,
+    })
+}

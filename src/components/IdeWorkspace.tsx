@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * IdeWorkspace.tsx — IDE Mode Workspace
@@ -13,11 +13,11 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { parseQuant } from '../utils/quantUtils';
+import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { listen } from '@tauri-apps/api/event';
 import { open, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import type { ModelRecord } from '../types/models';
-import { modelMatchesCategory } from '../lib/ollamaCategories';
+import { PROVIDER_LABELS } from '../types/models';
 import { useBrain } from '../lib/brainContext';
 import ErrorBanner, { parseTrierError } from './ErrorBanner';
 import ProjectContextPanel from './ProjectContextPanel';
@@ -28,6 +28,10 @@ import IdeEditor, { detectLanguage } from './IdeEditor';
 import IdeModuleLoader, { type LoadedModule, type ModuleRuntimeProps } from './IdeModuleLoader';
 import './IdeWorkspace.css';
 import { useTranslation } from '../i18n';
+import EasySwarmLocalButton from './EasySwarmLocalButton';
+import FullSwarmButton from './FullSwarmButton';
+import theBeeImg from '../assets/TheBee.png';
+import beeSwarmUrl from '../assets/bee_swarm.wav';
 
 interface ContextFile {
   name: string;
@@ -169,24 +173,27 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [govValid, setGovValid] = useState<boolean | null>(null);
 
   // ── IDE Model Bar state (persisted across restarts) ──
-  const [selectedCodingModelId, setSelectedCodingModelId] = useState<string>(() => localStorage.getItem('ide_coding_model_id') ?? '');
+  const [selectedLocalIdeIds, setSelectedLocalIdeIds] = useState<Set<string>>(() => {
+    try {
+      const stored = localStorage.getItem('ide_local_model_ids');
+      if (stored) return new Set<string>(JSON.parse(stored));
+      // Migrate from legacy single-model storage
+      const legacy = localStorage.getItem('ide_coding_model_id');
+      if (legacy) return new Set<string>([legacy]);
+    } catch {}
+    return new Set<string>();
+  });
   const [selectedIdeOnlineIds, setSelectedIdeOnlineIds] = useState<Set<string>>(() => {
     try { return new Set<string>(JSON.parse(localStorage.getItem('ide_online_model_ids') ?? '[]')); }
     catch { return new Set<string>(); }
   });
 
-  // ── Local coding model instance count ──
-  const [localCodingInstanceCount, setLocalCodingInstanceCount] = useState<number>(() => {
-    const v = parseInt(localStorage.getItem('ide_local_instance_count') ?? '1', 10);
-    return isNaN(v) ? 1 : Math.max(1, Math.min(8, v));
-  });
-
-  useEffect(() => {
-    localStorage.setItem('ide_local_instance_count', String(localCodingInstanceCount));
-  }, [localCodingInstanceCount]);
-
-  const adjustLocalInstanceCount = (delta: number) => {
-    setLocalCodingInstanceCount(prev => Math.max(1, Math.min(8, prev + delta)));
+  const toggleLocalIdeModel = (id: string) => {
+    setSelectedLocalIdeIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
   };
 
   // ── Per-model instance counts for online API + local models (feature = 'ide') ──
@@ -218,7 +225,9 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     await invoke('set_model_instance_count', { feature: 'ide', modelId, count: next }).catch(() => {});
   };
   const [selectedIdePeerId, setSelectedIdePeerId] = useState<string | null>(() => localStorage.getItem('ide_peer_model_id'));
+  const [ideLocalPopoverOpen, setIdeLocalPopoverOpen] = useState(false);
   const [ideOnlinePopoverOpen, setIdeOnlinePopoverOpen] = useState(false);
+  const [ideOpenRouterPopoverOpen, setIdeOpenRouterPopoverOpen] = useState(false);
   const [idePeerPopoverOpen, setIdePeerPopoverOpen] = useState(false);
   const [idePeerPopoverPos, setIdePeerPopoverPos] = useState<{ top: number; left: number } | null>(null);
   type OnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
@@ -230,8 +239,159 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     setOnlineSortCol(col);
   };
   const ideBarRef = useRef<HTMLDivElement>(null);
+  const [beeSound, setBeeSound] = useState(() => localStorage.getItem('bee_sound_enabled') !== 'false');
+  const beeAudioCtx = useRef<AudioContext | null>(null);
+  const beeBuffer = useRef<AudioBuffer | null>(null);
+  const beeSource = useRef<AudioBufferSourceNode | null>(null);
+  const handleBeeEnter = async () => {
+    if (!beeSound) return;
+    if (!beeAudioCtx.current) beeAudioCtx.current = new AudioContext();
+    const ctx = beeAudioCtx.current;
+    if (ctx.state === 'suspended') await ctx.resume();
+    if (!beeBuffer.current) {
+      const resp = await fetch(beeSwarmUrl);
+      const ab = await resp.arrayBuffer();
+      beeBuffer.current = await ctx.decodeAudioData(ab);
+    }
+    try { beeSource.current?.stop(0); } catch (_) {}
+    const src = ctx.createBufferSource();
+    src.buffer = beeBuffer.current;
+    src.loop = true;
+    src.connect(ctx.destination);
+    src.start(0);
+    beeSource.current = src;
+  };
+  const handleBeeLeave = () => {
+    try { beeSource.current?.stop(0); } catch (_) {}
+    beeSource.current?.disconnect();
+    beeSource.current = null;
+  };
+  const toggleBeeSound = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !beeSound;
+    setBeeSound(next);
+    localStorage.setItem('bee_sound_enabled', String(next));
+    if (!next) handleBeeLeave();
+  };
+  useEffect(() => {
+    return () => {
+      try { beeSource.current?.stop(0); } catch (_) {}
+      beeSource.current?.disconnect();
+      beeAudioCtx.current?.close();
+    };
+  }, []);
   const ideOnlineBtnRef = useRef<HTMLButtonElement>(null);
+  const ideOpenRouterBtnRef = useRef<HTMLButtonElement>(null);
   const idePeerBtnRef = useRef<HTMLButtonElement>(null);
+  const ideLocalPanelRef = useRef<HTMLDivElement>(null);
+  const ideOnlinePanelRef = useRef<HTMLDivElement>(null);
+  const ideOpenRouterPanelRef = useRef<HTMLDivElement>(null);
+  const idePeerPanelRef = useRef<HTMLDivElement>(null);
+
+  // ── Named Swarm Presets ──
+  interface SwarmPresetSummary { id: string; name: string; member_count: number; created_at: string; updated_at: string; }
+  const [savedSwarms, setSavedSwarms] = useState<SwarmPresetSummary[]>([]);
+  const [activeSwarmId, setActiveSwarmId] = useState<string | null>(() => localStorage.getItem('ide_active_swarm_id'));
+  const [activeSwarmName, setActiveSwarmName] = useState<string | null>(() => localStorage.getItem('ide_active_swarm_name'));
+  // Snapshot of model IDs + counts at the time the swarm was loaded/saved — used to detect drift
+  const [loadedSwarmSnapshot, setLoadedSwarmSnapshot] = useState<{modelId: string; instanceCount: number}[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_swarm_snapshot') ?? '[]'); } catch { return []; }
+  });
+  const [swarmDropdownOpen, setSwarmDropdownOpen] = useState(false);
+  const [swarmCreateOpen, setSwarmCreateOpen] = useState(false);
+  const [swarmNameInput, setSwarmNameInput] = useState('');
+  const [swarmSaveError, setSwarmSaveError] = useState<string | null>(null);
+  const swarmBtnRef = useRef<HTMLButtonElement>(null);
+  const swarmDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Persist active swarm identity across refreshes
+  useEffect(() => {
+    if (activeSwarmId) localStorage.setItem('ide_active_swarm_id', activeSwarmId);
+    else localStorage.removeItem('ide_active_swarm_id');
+  }, [activeSwarmId]);
+  useEffect(() => {
+    if (activeSwarmName) localStorage.setItem('ide_active_swarm_name', activeSwarmName);
+    else localStorage.removeItem('ide_active_swarm_name');
+  }, [activeSwarmName]);
+  useEffect(() => {
+    localStorage.setItem('ide_swarm_snapshot', JSON.stringify(loadedSwarmSnapshot));
+  }, [loadedSwarmSnapshot]);
+
+  const fetchSwarms = useCallback(() => {
+    invoke<SwarmPresetSummary[]>('list_swarm_presets').then(setSavedSwarms).catch(console.error);
+  }, []);
+
+  useEffect(() => { fetchSwarms(); }, [fetchSwarms]);
+
+  // Refresh swarms when models change (a model may have been deleted from a preset)
+  useEffect(() => {
+    const unsub = listen('swarms:updated', () => fetchSwarms());
+    return () => { unsub.then(f => f()); };
+  }, [fetchSwarms]);
+
+  const loadSwarm = async (presetId: string) => {
+    try {
+      const detail = await invoke<{
+        id: string; name: string;
+        members: { model_id: string; instance_count: number; missing: boolean }[];
+      }>('get_swarm_preset', { id: presetId });
+
+      // Reset current selection then populate from preset
+      setSelectedLocalIdeIds(new Set());
+      setSelectedIdeOnlineIds(new Set());
+      setSelectedIdePeerId(null);
+      const newCounts: Record<string, number> = {};
+
+      for (const m of detail.members) {
+        if (m.missing) continue;
+        const model = allModels.find(mo => mo.id === m.model_id);
+        if (!model) continue;
+        if (model.source_class === 'local_llm') {
+          setSelectedLocalIdeIds(prev => { const n = new Set(prev); n.add(m.model_id); return n; });
+        } else {
+          setSelectedIdeOnlineIds(prev => { const n = new Set(prev); n.add(m.model_id); return n; });
+        }
+        newCounts[m.model_id] = m.instance_count;
+      }
+      setIdeInstanceCounts(prev => ({ ...prev, ...newCounts }));
+      setActiveSwarmId(presetId);
+      setActiveSwarmName(detail.name);
+      setLoadedSwarmSnapshot(detail.members.filter(m => !m.missing).map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      setSwarmDropdownOpen(false);
+    } catch (e) { console.error('loadSwarm failed', e); }
+  };
+
+  const saveNewSwarm = async () => {
+    setSwarmSaveError(null);
+    const name = swarmNameInput.trim();
+    if (!name) { setSwarmSaveError('Name is required'); return; }
+    const members = activeIdeModels.map((m, i) => ({ model_id: m.id, instance_count: ideInstanceCounts[m.id] ?? 1, sort_order: i }));
+    try {
+      const saved = await invoke<SwarmPresetSummary>('save_swarm_preset', { name, members });
+      setActiveSwarmId(saved.id);
+      setActiveSwarmName(saved.name);
+      setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      setSwarmCreateOpen(false);
+      setSwarmNameInput('');
+      fetchSwarms();
+    } catch (e: any) { setSwarmSaveError(String(e)); }
+  };
+
+  const updateCurrentSwarm = async () => {
+    if (!activeSwarmId) return;
+    const members = activeIdeModels.map((m, i) => ({ model_id: m.id, instance_count: ideInstanceCounts[m.id] ?? 1, sort_order: i }));
+    try {
+      await invoke('update_swarm_preset', { id: activeSwarmId, members });
+      setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
+      fetchSwarms();
+    } catch (e) { console.error('updateCurrentSwarm failed', e); }
+  };
+
+  const deleteSwarm = async (presetId: string) => {
+    await invoke('delete_swarm_preset', { id: presetId }).catch(console.error);
+    if (activeSwarmId === presetId) { setActiveSwarmId(null); setActiveSwarmName(null); setLoadedSwarmSnapshot([]); }
+    fetchSwarms();
+  };
 
   // ── Project Context Panel (Phase 27) ──
   const [projectContextPanelOpen, setProjectContextPanelOpen] = useState(false);
@@ -255,12 +415,23 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   // ── Debug Context ──
   const [debugContextAttached, setDebugContextAttached] = useState(false);
 
-  // Close popovers on outside click
+  // Close popovers on outside click — must also check portal panel refs since portals
+  // render in document.body, outside ideBarRef, so clicks inside them look like outside clicks.
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (ideBarRef.current && !ideBarRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inBar          = ideBarRef.current?.contains(target);
+      const inLocal        = ideLocalPanelRef.current?.contains(target);
+      const inOnline       = ideOnlinePanelRef.current?.contains(target);
+      const inOpenRouter   = ideOpenRouterPanelRef.current?.contains(target);
+      const inPeer         = idePeerPanelRef.current?.contains(target);
+      const inSwarm        = swarmDropdownRef.current?.contains(target);
+      if (!inBar && !inLocal && !inOnline && !inOpenRouter && !inPeer && !inSwarm) {
+        setIdeLocalPopoverOpen(false);
         setIdeOnlinePopoverOpen(false);
+        setIdeOpenRouterPopoverOpen(false);
         setIdePeerPopoverOpen(false);
+        setSwarmDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -492,6 +663,9 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const [allModels, setAllModels] = useState<ModelRecord[]>([]);
+  const modelsRef = useRef<ModelRecord[]>([]);
+  const [swarmActiveModelIds, setSwarmActiveModelIds] = useState<Set<string>>(new Set());
+  const swarmModelIdsRef = useRef<{ local: Set<string>; online: Set<string> }>({ local: new Set(), online: new Set() });
   const [ideMessages, setIdeMessages] = useState<IdeMessage[]>([]);
   const activeSessionModelIds = useRef<string[]>([]);
   const ideScrollRef = useRef<HTMLDivElement>(null);
@@ -504,7 +678,26 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [projectFileCount, setProjectFileCount] = useState(0);
   const [ideSaved, setIdeSaved] = useState(false);
 
-  // Conversation history for multi-turn context
+  // Persistent conversation ID — links all turns in swarm_messages DB (survives restarts)
+  const [ideConversationId, setIdeConversationId] = useState<string>(() => {
+    const stored = localStorage.getItem('ide_conversation_id');
+    if (stored) return stored;
+    const fresh = crypto.randomUUID();
+    localStorage.setItem('ide_conversation_id', fresh);
+    return fresh;
+  });
+  const ideConversationIdRef = useRef(ideConversationId);
+  ideConversationIdRef.current = ideConversationId;
+
+  const startNewIdeConversation = () => {
+    const fresh = crypto.randomUUID();
+    localStorage.setItem('ide_conversation_id', fresh);
+    setIdeConversationId(fresh);
+    setIdeMessages([]);
+    ideHistoryRef.current = [];
+  };
+
+  // Conversation history for multi-turn context (kept as fallback for first turn)
   const ideHistoryRef = useRef<{ role: string; content: string }[]>([]);
   // Accumulated response text per model for the current turn (keyed by modelId)
   const ideCurrentResponsesRef = useRef<Map<string, string>>(new Map());
@@ -519,12 +712,13 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   };
 
   // Auto-apply state — when on, every file write is saved to disk immediately without clicking Apply
-  const [autoApply, setAutoApply] = useState(false);
-  const autoApplyRef = useRef(false);
+  const [autoApply, setAutoApply] = useState(() => localStorage.getItem('ide_auto_apply') === '1');
+  const autoApplyRef = useRef(localStorage.getItem('ide_auto_apply') === '1');
   const toggleAutoApply = () => {
     const next = !autoApplyRef.current;
     autoApplyRef.current = next;
     setAutoApply(next);
+    localStorage.setItem('ide_auto_apply', next ? '1' : '0');
   };
 
   // Always-fresh workspace path ref for use inside stream effect closures
@@ -533,17 +727,23 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
 
   useEffect(() => {
     const load = () => invoke<ModelRecord[]>('list_models')
-      .then(models => setAllModels(models.filter(m => m.enabled)))
+      .then(models => {
+        const enabled = models.filter(m => m.enabled && m.health_status !== 'offline');
+        modelsRef.current = enabled;
+        setAllModels(enabled);
+      })
       .catch(console.error);
     load();
     const unlisten = listen('models:updated', load);
     return () => { unlisten.then(f => f()); };
   }, []);
 
+  useEffect(() => { modelsRef.current = allModels; }, [allModels]);
+
   // ── Persistence: save model selections to localStorage ──
   useEffect(() => {
-    localStorage.setItem('ide_coding_model_id', selectedCodingModelId);
-  }, [selectedCodingModelId]);
+    localStorage.setItem('ide_local_model_ids', JSON.stringify([...selectedLocalIdeIds]));
+  }, [selectedLocalIdeIds]);
 
   useEffect(() => {
     localStorage.setItem('ide_online_model_ids', JSON.stringify([...selectedIdeOnlineIds]));
@@ -567,11 +767,100 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   useEffect(() => {
     if (allModels.length === 0) return;
     const validIds = new Set(allModels.map(m => m.id));
-    if (selectedCodingModelId && !validIds.has(selectedCodingModelId)) setSelectedCodingModelId('');
+    const validLocal = new Set([...selectedLocalIdeIds].filter(id => validIds.has(id)));
+    if (validLocal.size !== selectedLocalIdeIds.size) setSelectedLocalIdeIds(validLocal);
     const validOnline = new Set([...selectedIdeOnlineIds].filter(id => validIds.has(id)));
     if (validOnline.size !== selectedIdeOnlineIds.size) setSelectedIdeOnlineIds(validOnline);
     if (selectedIdePeerId && !validIds.has(selectedIdePeerId)) setSelectedIdePeerId(null);
   }, [allModels]);
+
+  // ── Easy Swarm activation — resolve Ollama tags → registry IDs, update model bar ──
+  useEffect(() => {
+    const resolveOllaGpuTags = (tags: Set<string>, current: ModelRecord[]) => {
+      const localIds = new Set<string>();
+      const seenNames = new Set<string>();
+      for (const m of current) {
+        if (m.source_class === 'local_llm' && tags.has(m.model_name) && !seenNames.has(m.model_name)) {
+          seenNames.add(m.model_name);
+          localIds.add(m.id);
+        }
+      }
+      return localIds;
+    };
+    const pendingGpuTagsRef = { current: new Set<string>() };
+
+    const activatedP = listen<{ gpu_lanes: string[]; ram_lanes: string[]; llama_cpp_lane_model_ids?: string[]; api_lane_model_ids: string[] }>('swarm:activated', async (e) => {
+      const conf = e.payload;
+      try {
+        const fresh = await invoke<ModelRecord[]>('list_models');
+        const enabled = fresh.filter(m => m.enabled && m.health_status !== 'offline');
+        modelsRef.current = enabled;
+        setAllModels(enabled);
+      } catch { /* fall back to current list */ }
+      const current = modelsRef.current;
+      const ollaTags = new Set([...conf.gpu_lanes, ...conf.ram_lanes]);
+      pendingGpuTagsRef.current = ollaTags;
+      const localIds = resolveOllaGpuTags(ollaTags, current);
+      for (const id of conf.llama_cpp_lane_model_ids ?? []) localIds.add(id);
+      const onlineIds = new Set<string>(conf.api_lane_model_ids ?? []);
+      swarmModelIdsRef.current = { local: localIds, online: onlineIds };
+      setSwarmActiveModelIds(new Set([...localIds, ...onlineIds]));
+      setSelectedLocalIdeIds(prev => new Set([...prev, ...localIds]));
+      setSelectedIdeOnlineIds(prev => new Set([...prev, ...onlineIds]));
+    });
+
+    const downloadsCompleteP = listen('swarm:downloads_complete', async () => {
+      if (pendingGpuTagsRef.current.size === 0) return;
+      try {
+        const fresh = await invoke<ModelRecord[]>('list_models');
+        const enabled = fresh.filter(m => m.enabled && m.health_status !== 'offline');
+        modelsRef.current = enabled;
+        setAllModels(enabled);
+        const newIds = resolveOllaGpuTags(pendingGpuTagsRef.current, enabled);
+        if (newIds.size > 0) {
+          swarmModelIdsRef.current.local = new Set([...swarmModelIdsRef.current.local, ...newIds]);
+          setSwarmActiveModelIds(prev => new Set([...prev, ...newIds]));
+          setSelectedLocalIdeIds(prev => new Set([...prev, ...newIds]));
+        }
+      } catch { /* ignore */ }
+    });
+
+    const stoppedP = listen('swarm:stopped', () => {
+      pendingGpuTagsRef.current = new Set();
+      const { local, online } = swarmModelIdsRef.current;
+      setSelectedLocalIdeIds(prev => { const n = new Set(prev); local.forEach(id => n.delete(id)); return n; });
+      setSelectedIdeOnlineIds(prev => { const n = new Set(prev); online.forEach(id => n.delete(id)); return n; });
+      swarmModelIdsRef.current = { local: new Set(), online: new Set() };
+      setSwarmActiveModelIds(new Set());
+    });
+
+    // Circuit breaker: remove deprecated/gone model from IDE selection and add replacement.
+    const replacedP = listen<{ old_model_id: string; new_model_id: string; new_display_name: string; reason: string }>(
+      'swarm:model_replaced',
+      (e) => {
+        const { old_model_id, new_model_id } = e.payload;
+        setSelectedLocalIdeIds(prev => { const n = new Set(prev); n.delete(old_model_id); return n; });
+        setSelectedIdeOnlineIds(prev => {
+          const n = new Set(prev);
+          n.delete(old_model_id);
+          if (new_model_id) n.add(new_model_id);
+          return n;
+        });
+        invoke<ModelRecord[]>('list_models').then(models => {
+          const enabled = models.filter(m => m.enabled && m.health_status !== 'offline');
+          modelsRef.current = enabled;
+          setAllModels(enabled);
+        }).catch(() => {});
+      }
+    );
+
+    return () => {
+      activatedP.then(f => f());
+      downloadsCompleteP.then(f => f());
+      stoppedP.then(f => f());
+      replacedP.then(f => f());
+    };
+  }, []);
 
   // ── Persistence: auto-restore last workspace folder on mount ──
   useEffect(() => {
@@ -595,7 +884,6 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
 
   // Derived model groups for the IDE model bar
   const localModels = allModels.filter(m => m.source_class === 'local_llm');
-  const codeModels = localModels.filter(m => modelMatchesCategory(m.model_name, 'code'));
   const onlineModels = allModels.filter(m => m.source_class === 'online_api');
   const COST_ORDER: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
   const sortedOnlineModels = [...onlineModels].sort((a, b) => {
@@ -606,20 +894,37 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     else if (onlineSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
     return onlineSortDir === 'asc' ? cmp : -cmp;
   });
+  const openRouterModels = allModels.filter(m => m.provider_type === 'openrouter' || m.endpoint_url?.includes('openrouter.ai'));
   const peerModels = allModels.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
 
-  // Fallback: if no code-specific models, show all local models
-  const codingDropdownModels = codeModels.length > 0 ? codeModels : localModels;
+
 
   // Active model IDs for IDE execution
   const activeIdeModelIds: string[] = (() => {
     const ids: string[] = [];
-    if (selectedCodingModelId) ids.push(selectedCodingModelId);
+    ids.push(...selectedLocalIdeIds);
     ids.push(...selectedIdeOnlineIds);
     if (selectedIdePeerId) ids.push(selectedIdePeerId);
     // Fallback: if nothing selected in model bar but models exist, use all enabled models
     if (ids.length === 0) return allModels.map(m => m.id);
     return [...new Set(ids)];
+  })();
+
+  // Full model records for selected models (used by pill bar)
+  const activeIdeModels = [
+    ...allModels.filter(m => selectedLocalIdeIds.has(m.id)),
+    ...allModels.filter(m => selectedIdeOnlineIds.has(m.id)),
+    ...(selectedIdePeerId ? allModels.filter(m => m.id === selectedIdePeerId) : []),
+  ];
+
+  // Whether current pills differ from the loaded swarm snapshot
+  const swarmModified = activeSwarmId !== null && (() => {
+    const current = activeIdeModels.map(m => ({ modelId: m.id, instanceCount: ideInstanceCounts[m.id] ?? 1 }));
+    if (current.length !== loadedSwarmSnapshot.length) return true;
+    return current.some(c => {
+      const snap = loadedSwarmSnapshot.find(s => s.modelId === c.modelId);
+      return !snap || snap.instanceCount !== c.instanceCount;
+    });
   })();
 
   // Report state to Central Brain (must be after activeIdeModelIds is declared)
@@ -1020,27 +1325,32 @@ Rules:
         timestamp: new Date().toISOString(),
       });
 
-      // Snapshot history before this turn
-      const historySnapshot = ideHistoryRef.current.slice(-10);
-      // Record user turn in history
+      // Snapshot history as fallback (used only if swarm_messages has no rows yet for this conversation)
+      const historySnapshot = ideHistoryRef.current.slice(-6);
       ideHistoryRef.current.push({ role: 'user', content: executionPrompt });
       // Reset response accumulators for this turn
       ideCurrentResponsesRef.current = new Map();
 
-      // Build model_instances — covers online API models and local coding model (when count > 1)
+      // Limit history depth for local models — prevents context overflow on small quants.
+      // 20 turns matches ChatWorkspace's default localContextTurns slider value.
+      const hasLocalModel = activeIdeModelIds.some(id => allModels.find(m => m.id === id)?.source_class === 'local_llm');
+      const historyDepthOverride = hasLocalModel ? 20 : null;
+
+      // Build model_instances — covers online API models and local models (when count > 1)
       const ideOnlineSelected = [...selectedIdeOnlineIds];
       const allInstanceEntries: { id: string; count: number }[] = [
         ...ideOnlineSelected.map(id => ({ id, count: ideInstanceCounts[id] ?? 1 })),
-        ...(selectedCodingModelId && localCodingInstanceCount > 1
-          ? [{ id: selectedCodingModelId, count: localCodingInstanceCount }]
-          : []),
+        ...[...selectedLocalIdeIds].flatMap(id => {
+          const count = ideInstanceCounts[id] ?? 1;
+          return count > 1 ? [{ id, count }] : [];
+        }),
       ];
       const modelInstances = allInstanceEntries.length > 0 ? allInstanceEntries : null;
 
       // Unified instance count lookup covering all model types
       const allInstanceCountsMap: Record<string, number> = {
         ...ideInstanceCounts,
-        ...(selectedCodingModelId ? { [selectedCodingModelId]: localCodingInstanceCount } : {}),
+        ...[...selectedLocalIdeIds].reduce((acc, id) => ({ ...acc, [id]: ideInstanceCounts[id] ?? 1 }), {} as Record<string, number>),
       };
 
       // Expand active model IDs to include per-instance effective IDs for placeholders
@@ -1086,8 +1396,9 @@ Rules:
           session_id: sessionId,
           compliance_block: complianceBlock,
           history: historySnapshot.length > 0 ? historySnapshot : null,
-          conversation_id: null,
+          conversation_id: ideConversationIdRef.current,
           system_prompt_override: workspaceSysPrompt ?? null,
+          history_depth_override: historyDepthOverride,
         }
       });
 
@@ -1189,6 +1500,12 @@ Rules:
     setSelectedIdeOnlineIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   };
 
+  const removeIdePill = (id: string) => {
+    setSelectedLocalIdeIds(prev => { const next = new Set(prev); next.delete(id); return next; });
+    setSelectedIdeOnlineIds(prev => { const next = new Set(prev); next.delete(id); return next; });
+    if (selectedIdePeerId === id) setSelectedIdePeerId(null);
+  };
+
   const buildIdeChatMd = (): string => {
     const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
     const lines: string[] = [`# IDE Chat\n\n_Exported: ${date}_\n`];
@@ -1238,56 +1555,110 @@ Rules:
 
       {/* ── IDE Model Bar ── */}
       <div className="ide-model-bar" ref={ideBarRef}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginRight: '12px' }}
+          onMouseEnter={handleBeeEnter} onMouseLeave={handleBeeLeave} onClick={handleBeeLeave}>
+          <EasySwarmLocalButton workspaceContext="ide" />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0, alignItems: 'center' }}>
+            <img src={theBeeImg} alt="" style={{ width: 33, height: 33, objectFit: 'contain', pointerEvents: 'none' }} />
+            <img src={theBeeImg} alt="" style={{ width: 33, height: 33, objectFit: 'contain', pointerEvents: 'none', transform: 'scaleX(-1)' }} />
+            <button
+              title={beeSound ? t('chat.beeSoundOff', 'Mute swarm sound') : t('chat.beeSoundOn', 'Unmute swarm sound')}
+              onClick={toggleBeeSound}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, padding: 0, lineHeight: 1, opacity: beeSound ? 0.55 : 0.35, pointerEvents: 'all', userSelect: 'none' }}
+            >
+              {beeSound ? '🔊' : '🔇'}
+            </button>
+          </div>
+          <FullSwarmButton workspaceContext="ide" />
+        </div>
         <span className="ide-model-bar-label" title={t('idews.selectLlmTitle', 'Select the primary local LLM used for code generation and file writes')}>{t('idews.llmCodingModel', 'LLM Coding Model')}</span>
 
-        <select
-          className="ide-model-bar-select"
-          title={t('idews.llmSelectTitle', 'Primary local LLM for code generation — runs on your machine via Ollama')}
-          value={selectedCodingModelId}
-          onChange={async e => {
-            if (e.target.value === '__add__') { onNavigateToSettings?.(); return; }
-            if (e.target.value === '__ollama__') {
-              try {
-                const { openUrl } = await import('@tauri-apps/plugin-opener');
-                await openUrl('https://ollama.com/download');
-              } catch { window.open('https://ollama.com/download', '_blank'); }
-              return;
-            }
-            setSelectedCodingModelId(e.target.value);
-          }}
-        >
-          <option value="">{t('idews.selectModelPlaceholder', '— select model —')}</option>
-          {codingDropdownModels.map(m => {
-            const quant = parseQuant(m.model_name);
-            return (
-              <option key={m.id} value={m.id}>
-                {m.display_name}{quant ? ` · ${quant.label}` : ''}
-              </option>
-            );
-          })}
-          {codingDropdownModels.length === 0 && (
-            <option value="" disabled>{t('idews.noLocalModels', 'No local models — install Ollama first')}</option>
+        {/* Local model button — Chat-style popover */}
+        <div className="ide-model-bar-popover-wrap">
+          <button
+            className={`ide-model-bar-btn${selectedLocalIdeIds.size > 0 ? ' active' : ''}`}
+            title={t('idews.llmSelectTitle', 'Select local LLMs for code generation')}
+            onClick={() => { setIdeLocalPopoverOpen(v => !v); setIdeOnlinePopoverOpen(false); setIdePeerPopoverOpen(false); }}
+          >
+            {selectedLocalIdeIds.size === 0
+              ? t('idews.local', 'Local')
+              : selectedLocalIdeIds.size === 1
+                ? (() => { const m = localModels.find(x => x.id === [...selectedLocalIdeIds][0]); const quant = m ? parseQuant(m.model_name) : null; return m ? `${m.display_name}${quant ? ` · ${quant.label}` : ''}` : t('idews.local', 'Local'); })()
+                : `${t('idews.local', 'Local')} (${selectedLocalIdeIds.size})`}
+          </button>
+          {ideLocalPopoverOpen && createPortal(
+            <>
+              <div style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }} onClick={() => setIdeLocalPopoverOpen(false)} />
+              <div ref={ideLocalPanelRef} className="ide-model-bar-popover ide-model-bar-popover--fixed ide-model-bar-popover--online" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()}>
+                <div className="ide-online-popover-header">
+                  <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>{t('idews.localModels', 'Local Models')}</span>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <button className="ide-model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setIdeLocalPopoverOpen(false); }}>{t('idews.settings', 'Add / Settings')}</button>
+                    <button className="model-select-panel-close" onClick={() => setIdeLocalPopoverOpen(false)}>✕</button>
+                  </div>
+                </div>
+                {localModels.length === 0 ? (
+                  <div className="ide-model-bar-popover-empty">{t('idews.noLocalModels', 'No local models — install Ollama first')}</div>
+                ) : (
+                  <div className="ide-online-table-wrap">
+                    <table className="ide-online-table">
+                      <colgroup><col style={{ width: '60%' }} /><col style={{ width: '25%' }} /><col style={{ width: '15%' }} /></colgroup>
+                      <thead>
+                        <tr>
+                          <th className="ide-online-th">{t('chat.colModel', 'Model')}</th>
+                          <th className="ide-online-th">{t('chat.colType', 'Type')}</th>
+                          <th className="ide-online-th ide-online-th--c">{t('chat.colActive', 'Active')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {localModels.map(m => {
+                          const active = selectedLocalIdeIds.has(m.id);
+                          const quant = parseQuant(m.model_name);
+                          const typeLabel = m.provider_type === 'llama_cpp' ? 'llama.cpp' : 'LLM';
+                          return (
+                            <tr
+                              key={m.id}
+                              className={`ide-online-row${active ? ' ide-online-row--active' : ''}`}
+                              onClick={() => toggleLocalIdeModel(m.id)}
+                            >
+                              <td className="ide-online-td">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span className="chat-online-model-name">{m.display_name}</span>
+                                  {swarmActiveModelIds.has(m.id) && (
+                                    <span className="ms-quant-badge" style={{ background: 'var(--color-accent, #f59e0b)', color: '#000' }} title="Added by Easy Swarm">⚡ Swarm</span>
+                                  )}
+                                  {(m.provider_type === 'llama_cpp' || isBitNet(m.model_name)) && (
+                                    <span className="ms-quant-badge ms-quant-bitnet">{t('quant.bitnet.label', 'llama.cpp')}</span>
+                                  )}
+                                  {quant && (
+                                    <span className={`ms-quant-badge ms-quant-${quantClass(quant)}`}>{quant.label}</span>
+                                  )}
+                                </div>
+                                <span className="chat-online-model-id">{m.model_name}</span>
+                              </td>
+                              <td className="ide-online-td">
+                                <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
+                              </td>
+                              <td className="ide-online-td ide-online-td--c">
+                                <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
+                                  {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="ide-model-bar-popover-footer" style={{ fontSize: 11, color: 'var(--color-text-muted)', padding: '6px 12px' }}>
+                  {selectedLocalIdeIds.size > 0 ? `${selectedLocalIdeIds.size} local model${selectedLocalIdeIds.size !== 1 ? 's' : ''} active` : 'No local models selected'}
+                </div>
+              </div>
+            </>,
+            document.body
           )}
-          <option value="__add__">{t('idews.addModel', '+ Add model...')}</option>
-          <option value="__ollama__">{t('idews.downloadOllama', '⬇ Download Ollama...')}</option>
-        </select>
-
-        {/* Local model instance counter — visible when a local model is selected */}
-        {selectedCodingModelId && (
-          <span className="model-pill-instances ide-local-instance-counter" title={t('idews.instanceCountTitle', 'Run multiple parallel instances of this local model')}>
-            <button
-              className="model-pill-inst-btn"
-              onClick={() => adjustLocalInstanceCount(-1)}
-              disabled={localCodingInstanceCount <= 1}
-            >▼</button>
-            <span className="model-pill-inst-count">{localCodingInstanceCount}</span>
-            <button
-              className="model-pill-inst-btn"
-              onClick={() => adjustLocalInstanceCount(1)}
-              disabled={localCodingInstanceCount >= 8}
-            >▲</button>
-          </span>
-        )}
+        </div>
 
         {/* Online API popover */}
         <div className="ide-model-bar-popover-wrap">
@@ -1309,8 +1680,10 @@ Rules:
                 onClick={() => setIdeOnlinePopoverOpen(false)}
               />
             <div
+              ref={ideOnlinePanelRef}
               className="ide-model-bar-popover ide-model-bar-popover--fixed ide-model-bar-popover--online"
               style={{ background: '#000', backgroundColor: '#000' }}
+              onMouseDown={e => e.stopPropagation()}
             >
               <div className="ide-online-popover-header">
                 <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>{t('idews.onlineApiModels', 'Online API Models')}</span>
@@ -1392,6 +1765,86 @@ Rules:
           , document.body)}
         </div>
 
+        {/* OpenRouter popover */}
+        <div className="ide-model-bar-popover-wrap">
+          <button
+            ref={ideOpenRouterBtnRef}
+            className={`ide-model-bar-btn${[...selectedIdeOnlineIds].some(id => openRouterModels.find(m => m.id === id)) ? ' active' : ''}`}
+            title="Select OpenRouter models — access 200+ models through a single API key"
+            onClick={() => { setIdeOpenRouterPopoverOpen(v => !v); setIdeOnlinePopoverOpen(false); setIdePeerPopoverOpen(false); setIdeLocalPopoverOpen(false); }}
+          >
+            OpenRouter{(() => { const n = [...selectedIdeOnlineIds].filter(id => openRouterModels.find(m => m.id === id)).length; return n > 0 ? <span className="ide-model-bar-count">{n}</span> : null; })()}
+          </button>
+          {ideOpenRouterPopoverOpen && createPortal(
+            <>
+              <div style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }} onClick={() => setIdeOpenRouterPopoverOpen(false)} />
+              <div ref={ideOpenRouterPanelRef} className="ide-model-bar-popover ide-model-bar-popover--fixed ide-model-bar-popover--online" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()}>
+                <div className="ide-online-popover-header">
+                  <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>OpenRouter Models</span>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <button className="ide-model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setIdeOpenRouterPopoverOpen(false); }}>Add / Settings</button>
+                    <button className="model-select-panel-close" onClick={() => setIdeOpenRouterPopoverOpen(false)}>✕</button>
+                  </div>
+                </div>
+                {openRouterModels.length === 0 ? (
+                  <div className="ide-model-bar-popover-empty">No OpenRouter models — add an OpenRouter API key in Settings to access 200+ models.</div>
+                ) : (
+                  <div className="ide-online-table-wrap">
+                    <table className="ide-online-table">
+                      <colgroup><col /><col /><col /><col /><col /></colgroup>
+                      <thead>
+                        <tr>
+                          <th className="ide-online-th">Model</th>
+                          <th className="ide-online-th">Context</th>
+                          <th className="ide-online-th">Cost</th>
+                          <th className="ide-online-th">Latency</th>
+                          <th className="ide-online-th">Inst</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {openRouterModels.map(m => {
+                          const sel = selectedIdeOnlineIds.has(m.id);
+                          const ctxK = m.max_context_tokens ? (m.max_context_tokens >= 1000 ? `${Math.round(m.max_context_tokens / 1000)}K` : `${m.max_context_tokens}`) : '—';
+                          const knownTiers = ['free', 'cheap', 'mid', 'premium'];
+                          const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
+                          const costClass = tier === 'free' ? 'ide-online-badge--free' : tier === 'cheap' ? 'ide-online-badge--cheap' : tier === 'mid' ? 'ide-online-badge--mid' : tier === 'premium' ? 'ide-online-badge--premium' : 'ide-online-badge--unknown';
+                          const latencyLabel = m.last_latency_ms != null ? `${m.last_latency_ms}ms` : '—';
+                          return (
+                            <tr key={m.id} className={`ide-online-row${sel ? ' ide-online-row--sel' : ''}`} onClick={() => toggleIdeOnline(m.id)}>
+                              <td className="ide-online-td ide-online-td--name">
+                                <div className="ide-online-td--name-inner">
+                                  <input type="checkbox" checked={sel} onChange={() => toggleIdeOnline(m.id)} onClick={e => e.stopPropagation()} />
+                                  <div>
+                                    <div className="ide-online-model-name">{m.display_name}</div>
+                                    <div className="ide-online-model-id">{m.model_name}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="ide-online-td ide-online-td--num">{ctxK}</td>
+                              <td className="ide-online-td"><span className={`ide-online-badge ${costClass}`}>{tier || '?'}</span></td>
+                              <td className="ide-online-td ide-online-td--num">{latencyLabel}</td>
+                              <td className="ide-online-td ide-online-td--inst" onClick={e => e.stopPropagation()}>
+                                {sel && (
+                                  <span className="model-pill-instances">
+                                    <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustIdeInstanceCount(m.id, -1); }} disabled={(ideInstanceCounts[m.id] ?? 1) <= 1}>▼</button>
+                                    <span className="model-pill-inst-count">{ideInstanceCounts[m.id] ?? 1}</span>
+                                    <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustIdeInstanceCount(m.id, 1); }} disabled={(ideInstanceCounts[m.id] ?? 1) >= 8}>▲</button>
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>,
+            document.body
+          )}
+        </div>
+
         {/* Peer API popover (only if peers exist) */}
         {(peerModels.length > 0 || true) && (
           <div className="ide-model-bar-popover-wrap">
@@ -1404,14 +1857,17 @@ Rules:
                 if (rect) setIdePeerPopoverPos({ top: rect.bottom + 6, left: rect.left });
                 setIdePeerPopoverOpen(v => !v);
                 setIdeOnlinePopoverOpen(false);
+                setIdeOpenRouterPopoverOpen(false);
               }}
             >
               {t('idews.peerApi', 'Peer API')}{selectedIdePeerId && <span className="ide-model-bar-count">1</span>}
             </button>
             {idePeerPopoverOpen && (
               <div
+                ref={idePeerPanelRef}
                 className="ide-model-bar-popover ide-model-bar-popover--fixed"
                 style={idePeerPopoverPos ? { top: idePeerPopoverPos.top, left: idePeerPopoverPos.left } : undefined}
+                onMouseDown={e => e.stopPropagation()}
               >
                 <div className="ide-model-bar-popover-title">{t('idews.peerBridge', 'Peer / Bridge')}</div>
                 {peerModels.length === 0 ? (
@@ -1447,11 +1903,143 @@ Rules:
           🧠{activeProjectContext ? ` v${activeProjectContext.version}` : ' Context'}
         </button>
 
-        {/* Active model count badge */}
-        {activeIdeModelIds.length > 0 && (
-          <span className="ide-model-bar-active-count">{activeIdeModelIds.length} {activeIdeModelIds.length > 1 ? t('idews.modelsActive', 'models active') : t('idews.modelActive', 'model active')}</span>
-        )}
+        {/* Swarms button */}
+        <div style={{ position: 'relative' }}>
+          <button
+            ref={swarmBtnRef}
+            className={`ide-model-bar-btn${activeSwarmId ? ' active' : ''}`}
+            title="Load a saved swarm preset"
+            onClick={() => { setSwarmDropdownOpen(v => !v); }}
+          >
+            ⚡ Swarms{savedSwarms.length > 0 && <span className="ide-model-bar-count">{savedSwarms.length}</span>}
+          </button>
+          {swarmDropdownOpen && (
+            <div
+              ref={swarmDropdownRef}
+              style={{
+                position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 9999,
+                background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-active)',
+                borderRadius: 8, minWidth: 240, boxShadow: '0 8px 32px rgba(0,0,0,0.5)', overflow: 'hidden'
+              }}
+            >
+              {savedSwarms.length === 0 ? (
+                <div style={{ padding: '12px 14px', fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                  No saved swarms yet.<br />Select models and click <strong>+ Create Swarm</strong>.
+                </div>
+              ) : (
+                savedSwarms.map(s => (
+                  <div key={s.id} style={{ display: 'flex', alignItems: 'center', padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,0.04)', gap: 8 }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'rgba(91,110,245,0.08)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = '')}
+                  >
+                    <button
+                      style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', color: activeSwarmId === s.id ? 'var(--color-accent)' : 'var(--color-text-primary)', fontSize: 13, fontWeight: activeSwarmId === s.id ? 700 : 400 }}
+                      onClick={() => loadSwarm(s.id)}
+                    >
+                      {activeSwarmId === s.id ? '✓ ' : ''}{s.name}
+                      <span style={{ fontSize: 11, color: 'var(--color-text-dim)', marginLeft: 6 }}>{s.member_count} model{s.member_count !== 1 ? 's' : ''}</span>
+                    </button>
+                    <button
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-error)', fontSize: 13, padding: '0 4px', opacity: 0.6 }}
+                      title="Delete this swarm preset"
+                      onClick={e => { e.stopPropagation(); deleteSwarm(s.id); }}
+                    >×</button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
       </div>
+
+      {/* ── Active model pill bar ── */}
+      {activeIdeModels.length > 0 && (
+        <div className="model-active-pills" style={{ padding: '6px 14px', background: 'rgba(14,16,24,0.6)', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          {activeIdeModels.map(m => {
+            const isLocal = m.source_class === 'local_llm';
+            const srcKey = isLocal ? 'local' : m.source_class === 'online_api' ? 'api' : 'peer';
+            const srcLabel = isLocal ? (PROVIDER_LABELS[m.provider_type] ?? 'LOCAL')
+              : m.source_class === 'online_api'
+                ? (m.api_key_ref === 'openrouter_api_key' ? 'OpenRouter' : (PROVIDER_LABELS[m.provider_type] ?? 'API'))
+                : 'PEER';
+            return (
+              <span key={m.id} className={`model-pill model-pill--${srcKey}`}>
+                <span className="model-pill-source">{srcLabel}</span>
+                {m.display_name}
+                {srcKey !== 'peer' && (
+                  <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
+                    <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustIdeInstanceCount(m.id, -1); }} disabled={isExecuting || (ideInstanceCounts[m.id] ?? 1) <= 1}>▼</button>
+                    <span className="model-pill-inst-count">{ideInstanceCounts[m.id] ?? 1}</span>
+                    <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustIdeInstanceCount(m.id, 1); }} disabled={isExecuting || (ideInstanceCounts[m.id] ?? 1) >= (isLocal ? 3 : 8)}>▲</button>
+                  </span>
+                )}
+                <button className="model-pill-remove" onClick={() => removeIdePill(m.id)} title="Remove" disabled={isExecuting}>×</button>
+              </span>
+            );
+          })}
+          {activeIdeModels.length >= 2 && (
+            <span style={{ fontSize: 11, color: 'var(--color-text-dim)', alignSelf: 'center', marginLeft: 4 }}>⚡ Parallel</span>
+          )}
+          {/* Swarm active badge */}
+          {activeSwarmName && !swarmModified && (
+            <span style={{ fontSize: 11, color: 'var(--color-success)', alignSelf: 'center', marginLeft: 6, fontWeight: 600 }}>
+              ⚡ {activeSwarmName}
+            </span>
+          )}
+          {/* Update swarm button — shown when loaded swarm has drifted from current pills */}
+          {activeSwarmId && swarmModified && (
+            <button
+              className="ide-model-bar-btn"
+              style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px', background: 'rgba(251,191,36,0.15)', borderColor: 'rgba(251,191,36,0.4)', color: '#fbbf24' }}
+              title="Save current model lineup back to this swarm"
+              onClick={updateCurrentSwarm}
+              disabled={isExecuting}
+            >
+              Update "{activeSwarmName}"
+            </button>
+          )}
+          {/* Create swarm button — shown when pills populated and no swarm loaded */}
+          {!activeSwarmId && activeIdeModels.length > 0 && (
+            <button
+              className="ide-model-bar-btn"
+              style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px', background: 'rgba(91,110,245,0.15)', borderColor: 'rgba(91,110,245,0.4)', color: 'var(--color-accent)' }}
+              title="Save this model lineup as a named swarm preset"
+              onClick={() => { setSwarmCreateOpen(true); setSwarmNameInput(''); setSwarmSaveError(null); }}
+              disabled={isExecuting}
+            >
+              + Create Swarm
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ── Create Swarm dialog ── */}
+      {swarmCreateOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)' }}
+          onClick={e => { if (e.target === e.currentTarget) setSwarmCreateOpen(false); }}>
+          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-active)', borderRadius: 10, padding: 24, width: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--color-text-primary)' }}>Save Swarm Preset</div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+              {activeIdeModels.length} model{activeIdeModels.length !== 1 ? 's' : ''} will be saved: {activeIdeModels.map(m => m.display_name).join(', ')}
+            </div>
+            <input
+              autoFocus
+              type="text"
+              placeholder="Swarm name…"
+              value={swarmNameInput}
+              onChange={e => setSwarmNameInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') saveNewSwarm(); if (e.key === 'Escape') setSwarmCreateOpen(false); }}
+              style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '8px 10px', color: 'var(--color-text-primary)', fontSize: 13, outline: 'none' }}
+            />
+            {swarmSaveError && <div style={{ color: 'var(--color-error)', fontSize: 12 }}>{swarmSaveError}</div>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="ide-btn-secondary" onClick={() => setSwarmCreateOpen(false)}>Cancel</button>
+              <button className="ide-btn-primary" onClick={saveNewSwarm} disabled={!swarmNameInput.trim()}>Save Swarm</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Main IDE Content (sidebar + editor + prompt) ── */}
       <div className="ide-main-content">
@@ -1729,6 +2317,14 @@ Rules:
               <button className="ide-chat-export-btn ide-chat-export-btn--save" onClick={saveIdeChat} title={t('idews.saveConversationTitle', 'Save conversation as Markdown')}>
                 {ideSaved ? t('idews.savedMd', 'Saved!') : t('idews.saveMd', 'Save MD')}
               </button>
+              <button
+                className="ide-chat-export-btn"
+                onClick={() => { if (window.confirm('Start a new IDE conversation? Current session history will be archived in the DB.')) startNewIdeConversation(); }}
+                title="New Session — clears the visible conversation and starts a fresh context window. Previous turns are saved in the DB."
+                style={{ borderColor: 'rgba(248,113,113,0.35)', color: '#f87171' }}
+              >
+                + New
+              </button>
             </div>
           )}
         </div>
@@ -1951,6 +2547,10 @@ Rules:
                 {t('idews.addFile', '+ Add File')}
               </button>
             )}
+            <button className={`ide-btn-auto${autoApply ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoApply} title={autoApply ? t('idews.autoApplyOnTitle', 'Auto Apply ON — files are saved automatically') : t('idews.autoApplyTitle', 'Auto Apply: save files to disk automatically without clicking Apply')}>
+              <span className={`ide-auto-dot${autoApply ? ' ide-auto-dot--on' : ''}`} />
+              {autoApply ? `💾 ${t('idews.autoApplyOn', 'Auto Apply ON')}` : `💾 ${t('idews.autoApply', 'Auto Apply')}`}
+            </button>
             {isExecuting ? (
               <button className="ide-btn-cancel" onClick={handleCancelIde} title={t('idews.stopTitle', 'Stop generation (Esc)')}>■ {t('idews.stop', 'Stop')}</button>
             ) : (
@@ -1964,10 +2564,6 @@ Rules:
                     </button>
                   </>
                 )}
-                <button className={`ide-btn-auto${autoApply ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoApply} title={autoApply ? t('idews.autoApplyOnTitle', 'Auto Apply ON') : t('idews.autoApplyTitle', 'Auto Apply: save files automatically')}>
-                  <span className={`ide-auto-dot${autoApply ? ' ide-auto-dot--on' : ''}`} />
-                  {autoApply ? `💾 ${t('idews.autoApplyOn', 'Auto Apply ON')}` : `💾 ${t('idews.autoApply', 'Auto Apply')}`}
-                </button>
                 <DebugContextButton attached={debugContextAttached} onAttach={() => setDebugContextAttached(true)} onDetach={() => setDebugContextAttached(false)} />
                 <button
                   className="ide-btn-primary"

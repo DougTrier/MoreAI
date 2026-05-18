@@ -133,13 +133,107 @@ Compress-Archive -Path "$PyEmbedDir\*" -DestinationPath $ZipOut -CompressionLeve
 $SizeMB = [math]::Round((Get-Item $ZipOut).Length / 1MB, 0)
 Write-Host "      python_env.zip created ($SizeMB MB)" -ForegroundColor Green
 
-# -- Step 5: Run Tauri build with python_env.zip injected via --config -------
-# tauri.conf.json does NOT reference python_env.zip (so dev mode never needs it).
-# Write config to a temp file - PowerShell strips quotes from inline JSON args.
-Write-Host "[5/5] Running tauri build (injecting python_env.zip resource)..." -ForegroundColor Cyan
+# -- Step 5: Download BitNet engine binary (soft-fail) -----------------------
+# The bitnet.cpp llama-server.exe is bundled into the installer so users
+# never need to download the engine separately after install.
+# If Microsoft has not yet published a pre-built Windows binary this step
+# warns and continues — users will download via the in-app button instead.
+Write-Host "[5/6] Downloading BitNet engine binary..." -ForegroundColor Cyan
+$BitNetDir = "$ResourceDir\bitnet_engine"
+$BitNetExe = "$BitNetDir\llama-server.exe"
+$BitNetZip = "$Cache\bitnet_engine.zip"
+
+if (-not (Test-Path $BitNetExe)) {
+    New-Item -ItemType Directory -Force -Path $BitNetDir | Out-Null
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+        $releaseInfo = Invoke-RestMethod `
+            -Uri "https://api.github.com/repos/ggerganov/llama.cpp/releases/latest" `
+            -Headers @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "MoreAI-BuildScript/1.0" } `
+            -UseBasicParsing
+
+        # Priority: win-cpu-x64 > win-avx2-x64 > any win x64 (exclude GPU builds)
+        $winAsset = $releaseInfo.assets |
+            Where-Object { $_.name -match "win" -and $_.name -match "cpu" -and $_.name -match "x64" -and $_.name -match "\.zip$" } |
+            Select-Object -First 1
+
+        if (-not $winAsset) {
+            $winAsset = $releaseInfo.assets |
+                Where-Object { $_.name -match "win" -and $_.name -match "avx2" -and $_.name -match "x64" -and $_.name -match "\.zip$" } |
+                Select-Object -First 1
+        }
+
+        if (-not $winAsset) {
+            $winAsset = $releaseInfo.assets |
+                Where-Object { $_.name -match "win" -and ($_.name -match "x64|amd64") -and $_.name -match "\.zip$" -and $_.name -notmatch "cuda|vulkan|hip|sycl|cudart" } |
+                Select-Object -First 1
+        }
+
+        if ($winAsset) {
+            Write-Host "      Downloading $($winAsset.name)..." -ForegroundColor Gray
+            Invoke-WebRequest -Uri $winAsset.browser_download_url -OutFile $BitNetZip -UseBasicParsing
+
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($BitNetZip)
+            $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+            foreach ($entry in $zip.Entries) {
+                $name = $entry.Name.ToLower()
+                $isServer = ($name -eq "llama-server.exe" -or $name -eq "server.exe") -and $name -notmatch "rpc"
+                if ($isServer -or $name -match "\.dll$") {
+                    $destName = if ($isServer) { "llama-server.exe" } else { $entry.Name }
+                    $destPath = "$BitNetDir\$destName"
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
+                    Write-Host "      Extracted $destName" -ForegroundColor Gray
+                }
+            }
+            $zip.Dispose()
+
+            if (Test-Path $BitNetExe) {
+                # Write version.json alongside the binary so the in-app update checker
+                # has a baseline to compare against GitHub releases.
+                $tagName = $releaseInfo.tag_name
+                $versionJson = "{`"version`":`"$tagName`",`"installed_at`":`"`"}"
+                $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+                [System.IO.File]::WriteAllText("$BitNetDir\version.json", $versionJson, $utf8NoBom)
+                Write-Host "      Wrote version.json ($tagName)." -ForegroundColor Gray
+                $SizeMB = [math]::Round((Get-Item $BitNetExe).Length / 1MB, 1)
+                Write-Host "      BitNet engine ready (llama-server.exe ${SizeMB} MB)." -ForegroundColor Green
+            } else {
+                Write-Host "      WARNING: zip downloaded but llama-server.exe not found inside." -ForegroundColor Yellow
+                Write-Host "      Users will install the engine from within the app." -ForegroundColor Yellow
+                Remove-Item -Path $BitNetDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            $names = ($releaseInfo.assets | ForEach-Object { $_.name }) -join ", "
+            Write-Host "      No Windows x64 zip asset found. Available: $names" -ForegroundColor Yellow
+            Write-Host "      Users will install the engine from within the app." -ForegroundColor Yellow
+            Remove-Item -Path $BitNetDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Host "      WARNING: BitNet engine download failed: $_" -ForegroundColor Yellow
+        Write-Host "      Users will install the engine from within the app." -ForegroundColor Yellow
+        Remove-Item -Path $BitNetDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $BitNetZip) { Remove-Item $BitNetZip -Force }
+} else {
+    $SizeMB = [math]::Round((Get-Item $BitNetExe).Length / 1MB, 1)
+    Write-Host "[5/6] BitNet engine already cached (${SizeMB} MB)." -ForegroundColor Green
+}
+
+# -- Step 6: Run Tauri build with resources injected via --config ------------
+# tauri.conf.json does NOT reference python_env.zip or bitnet_engine (so dev
+# mode never needs them). Write config to a temp file — PS5.1 strips quotes
+# from inline JSON arguments.
+Write-Host "[6/6] Running tauri build (injecting bundled resources)..." -ForegroundColor Cyan
 Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
-[System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip"}}}')
+
+if (Test-Path $BitNetExe) {
+    [System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip","resources/bitnet_engine":"bitnet_engine"}}}')
+} else {
+    [System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip"}}}')
+}
+
 npx tauri build --config $TempConfig
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Tauri build failed" -ForegroundColor Red; exit 1

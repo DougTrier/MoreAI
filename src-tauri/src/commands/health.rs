@@ -25,6 +25,10 @@ pub struct BridgeHealthUpdate {
 
 pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
     tokio::spawn(async move {
+        // Install ring crypto provider for direct rustls usage (cert pinning, custom verifiers).
+        // Reqwest manages its own TLS; this only affects rustls::ClientConfig::builder() calls here.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
         // consecutive_failures[model_id] = count; determines next-poll delay
         let mut consecutive_failures: HashMap<String, u32> = HashMap::new();
         // skip_cycles[model_id] = remaining cycles to skip
@@ -61,7 +65,8 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                 }
 
                 let mut client_builder = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(5));
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(10));
 
                 if endpoint_url.starts_with("https://") {
                     if let Some(pinned) = cert_fingerprint.clone() {

@@ -19,20 +19,26 @@ use tauri::Emitter;
 /// Ports the application manages. Label is shown in the Services panel.
 /// Port 1420 (Vite dev server) is intentionally excluded — it is the app itself
 /// in dev mode and would always trigger a false positive zombie alert.
-const APP_PORTS: &[(u16, &str, &str)] = &[
-    (7861,  "Music Engine",     "MusicGen server — auto-started when you create a song"),
-    (7862,  "Video Engine",     "CogVideoX/Wan/LTX server — auto-started when you generate a video"),
-    (7864,  "Voice Server",     "Coqui XTTS Voice Cloning server"),
-    (7865,  "Voice Changer",    "Low-latency real-time voice changer pipeline"),
-    (7866,  "Sound FX Engine",  "AI Sound Effect Generator server"),
-    (7867,  "3D Studio",        "Local 3D mesh generation server (TRELLIS/Hunyuan3D)"),
-    (7868,  "Translation",      "Argostranslate offline translation server — auto-started on first use"),
-    (7869,  "Game Asset Studio","Stable Diffusion game asset server — auto-started on first use"),
-    (7870,  "Avatar Studio",   "AI talking avatar + motion capture server (SadTalker / MediaPipe)"),
-    (7871,  "Bridge Agent",    "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute"),
-    (7872,  "Doc Extractor",   "Document-to-Excel extraction server — auto-started when running an extraction job"),
-    (7873,  "DMARC Server",    "Email Reputation server — local DMARC analysis"),
-    (11434, "Ollama AI",        "Local AI server — managed via the Start/Stop button in the header"),
+///
+/// The third field is `exclusive: bool` — true means we ALWAYS own this port
+/// (Python servers) and the startup cleanup can safely kill any occupying process.
+/// false means the port is ours by convention but may be shared with external
+/// software (Ollama, BitNet); the cleanup only kills PIDs we explicitly started.
+const APP_PORTS: &[(u16, &str, &str, bool)] = &[
+    (7861,  "Music Engine",     "MusicGen server — auto-started when you create a song",                                true),
+    (7862,  "Video Engine",     "CogVideoX/Wan/LTX server — auto-started when you generate a video",                    true),
+    (7864,  "Voice Server",     "Coqui XTTS Voice Cloning server",                                                       true),
+    (7865,  "Voice Changer",    "Low-latency real-time voice changer pipeline",                                          true),
+    (7866,  "Sound FX Engine",  "AI Sound Effect Generator server",                                                      true),
+    (7867,  "3D Studio",        "Local 3D mesh generation server (TRELLIS/Hunyuan3D)",                                   true),
+    (7868,  "Translation",      "Argostranslate offline translation server — auto-started on first use",                 true),
+    (7869,  "Game Asset Studio","Stable Diffusion game asset server — auto-started on first use",                        true),
+    (7870,  "Avatar Studio",    "AI talking avatar + motion capture server (SadTalker / MediaPipe)",                     true),
+    (7871,  "Bridge Agent",     "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute",                  true),
+    (7872,  "Doc Extractor",    "Document-to-Excel extraction server — auto-started when running an extraction job",     true),
+    (7873,  "DMARC Server",     "Email Reputation server — local DMARC analysis",                                        true),
+    (11434, "Ollama AI",        "Local AI server — managed via the Start/Stop button in the header",                     false),
+    (11435, "BitNet Engine",    "bitnet.cpp llama-server — required for BitNet b1.58 1-bit models",                      false),
 ];
 
 #[derive(Serialize, Clone)]
@@ -75,7 +81,7 @@ fn get_occupied_pids() -> HashMap<u16, u32> {
         };
 
         let watched: std::collections::HashSet<u16> =
-            APP_PORTS.iter().map(|(p, _, _)| *p).collect();
+            APP_PORTS.iter().map(|(p, _, _, _)| *p).collect();
         let text = String::from_utf8_lossy(&out.stdout);
 
         for line in text.lines() {
@@ -105,7 +111,7 @@ fn get_occupied_pids() -> HashMap<u16, u32> {
     {
         // On Unix there are no visible CMD windows, so per-port lsof is fine.
         // Only query ports that are actually in use.
-        for (port, _, _) in APP_PORTS {
+        for (port, _, _, _) in APP_PORTS {
             if !port_in_use(*port) {
                 continue;
             }
@@ -150,14 +156,26 @@ fn kill_pid(pid: u32) -> bool {
 
 // ── Bulk kill (startup cleanup + window-close teardown) ───────────────────────
 
-/// Kill every app-owned server process currently holding a port.
-/// Called at startup (to evict stale processes from a crashed previous run)
-/// and at window close (to ensure nothing is left running after exit).
+/// Kill every exclusively-owned server process currently holding a port.
+/// Only kills ports where `exclusive == true` (our Python servers).
+/// Convention ports (Ollama 11434, BitNet 11435) are skipped — those may be
+/// legitimately owned by other software and are managed by their own rs modules.
+/// Called at startup (evict stale processes from a crashed previous run)
+/// and at window close (ensure nothing is left running after exit).
 /// Returns the count of PIDs successfully killed.
 pub fn kill_all_app_ports() -> usize {
+    let exclusive_ports: std::collections::HashSet<u16> = APP_PORTS
+        .iter()
+        .filter(|(_, _, _, exclusive)| *exclusive)
+        .map(|(p, _, _, _)| *p)
+        .collect();
+
     let pids = get_occupied_pids();
     let mut killed = 0;
     for (port, pid) in &pids {
+        if !exclusive_ports.contains(port) {
+            continue; // skip convention ports — don't kill foreign processes
+        }
         if kill_pid(*pid) {
             println!("[More AI] Killed PID {pid} on port {port}");
             killed += 1;
@@ -182,7 +200,7 @@ pub fn kill_all_servers(app: tauri::AppHandle) -> usize {
 #[tauri::command]
 pub fn check_all_ports() -> Vec<PortStatus> {
     // Step 1: instant bind-check for every port — zero subprocesses
-    let in_use_flags: Vec<bool> = APP_PORTS.iter().map(|(p, _, _)| port_in_use(*p)).collect();
+    let in_use_flags: Vec<bool> = APP_PORTS.iter().map(|(p, _, _, _)| port_in_use(*p)).collect();
 
     // Step 2: if any port is occupied, run ONE hidden netstat to resolve PIDs
     let pids: HashMap<u16, u32> = if in_use_flags.iter().any(|&b| b) {
@@ -194,7 +212,7 @@ pub fn check_all_ports() -> Vec<PortStatus> {
     APP_PORTS
         .iter()
         .zip(in_use_flags.iter())
-        .map(|((port, label, desc), &in_use)| PortStatus {
+        .map(|((port, label, desc, _exclusive), &in_use)| PortStatus {
             port:   *port,
             label:  label.to_string(),
             desc:   desc.to_string(),

@@ -386,6 +386,16 @@
   background: rgba(99,102,241,0.25);
 }
 
+.or-btn--test {
+  background: rgba(34,197,94,0.12);
+  color: #22c55e;
+  border-color: rgba(34,197,94,0.3);
+}
+
+.or-btn--test:hover:not(:disabled) {
+  background: rgba(34,197,94,0.22);
+}
+
 .or-btn--ghost {
   background: transparent;
   color: var(--color-text-secondary);

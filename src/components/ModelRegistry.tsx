@@ -53,6 +53,8 @@ export default function ModelRegistry() {
   const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<'registry' | 'performance'>('registry');
   const [refreshingPricing, setRefreshingPricing] = useState<Record<string, boolean>>({});
+  const [deleteProviderConfirmPt, setDeleteProviderConfirmPt] = useState<string | null>(null);
+  const [deletingProvider, setDeletingProvider] = useState<string | null>(null);
 
   const loadModels = useCallback(async () => {
     try {
@@ -183,6 +185,27 @@ export default function ModelRegistry() {
     } catch (e) {
       setError(String(e));
       setClearAllConfirm(false);
+    }
+  };
+
+  const handleDeleteProvider = async (pt: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (deleteProviderConfirmPt !== pt) {
+      setDeleteProviderConfirmPt(pt);
+      return;
+    }
+    setDeletingProvider(pt);
+    setDeleteProviderConfirmPt(null);
+    try {
+      const deleted = await invoke<number>('delete_provider_models', { providerType: pt });
+      setModels(prev => prev.filter(m => m.provider_type !== pt));
+      setTestResults({});
+      setClearAllResult(t('models.providerDeletedResult', `Removed ${deleted} model(s) from ${PROVIDER_LABELS[pt as ProviderType] ?? pt}.`));
+      setTimeout(() => setClearAllResult(null), 5000);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setDeletingProvider(null);
     }
   };
 
@@ -572,14 +595,44 @@ export default function ModelRegistry() {
                   <span className="registry-provider-count">
                     {enabledCount} / {providerModels.length} {t('common.enabled', 'Enabled').toLowerCase()}
                   </span>
-                  <button
-                    className="registry-provider-add"
-                    onClick={e => handleAddForProvider(providerType, e)}
-                    title={`${t('models.add', 'Add Model')} (${label})`}
-                    aria-label={`${t('models.add', 'Add Model')} (${label})`}
-                  >
-                    {t('models.addShort', '+ Add')}
-                  </button>
+                  <div className="registry-provider-actions" onClick={e => e.stopPropagation()}>
+                    <button
+                      className="registry-provider-add"
+                      onClick={e => handleAddForProvider(providerType, e)}
+                      title={`${t('models.add', 'Add Model')} (${label})`}
+                      aria-label={`${t('models.add', 'Add Model')} (${label})`}
+                    >
+                      {t('models.addShort', '+ Add')}
+                    </button>
+                    {deleteProviderConfirmPt === providerType ? (
+                      <>
+                        <button
+                          className="registry-provider-del registry-provider-del--confirm"
+                          onClick={e => handleDeleteProvider(providerType, e)}
+                          title={t('models.confirmDeleteProvider', 'Confirm — delete all')}
+                        >
+                          {t('models.confirmShort', 'Confirm')}
+                        </button>
+                        <button
+                          className="registry-provider-del-cancel"
+                          onClick={e => { e.stopPropagation(); setDeleteProviderConfirmPt(null); }}
+                          title={t('common.cancel', 'Cancel')}
+                        >
+                          ✕
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="registry-provider-del"
+                        onClick={e => handleDeleteProvider(providerType, e)}
+                        disabled={deletingProvider === providerType}
+                        title={`${t('models.deleteAllInProvider', 'Delete all')} (${label})`}
+                        aria-label={`${t('models.deleteAllInProvider', 'Delete all')} (${label})`}
+                      >
+                        {deletingProvider === providerType ? '…' : t('models.deleteAllShort', '🗑 Delete All')}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {!isCollapsed && (

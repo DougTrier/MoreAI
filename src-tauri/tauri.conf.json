@@ -33,7 +33,8 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../governance": "governance"
+      "../governance": "governance",
+      "resources/model_registry.json": "model_registry.json"
     },
     "publisher": "Trier OS",
     "copyright": "Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.",

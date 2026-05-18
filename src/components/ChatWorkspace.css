@@ -47,6 +47,46 @@
 }
 
 /* ── Context trim notice ── */
+/* Local model context budget gauge */
+.llm-ctx-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 1rem;
+  background: rgba(99, 102, 241, 0.06);
+  border-top: 1px solid rgba(99, 102, 241, 0.2);
+  flex-shrink: 0;
+}
+.llm-ctx-gauge--warn {
+  background: rgba(245, 158, 11, 0.07);
+  border-top-color: rgba(245, 158, 11, 0.3);
+}
+.llm-ctx-gauge--danger {
+  background: rgba(239, 68, 68, 0.08);
+  border-top-color: rgba(239, 68, 68, 0.35);
+}
+.llm-ctx-gauge-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.llm-ctx-gauge-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: #6366f1;
+  transition: width 0.3s ease;
+}
+.llm-ctx-gauge--warn .llm-ctx-gauge-fill  { background: #f59e0b; }
+.llm-ctx-gauge--danger .llm-ctx-gauge-fill { background: #ef4444; }
+.llm-ctx-gauge-text {
+  font-size: 10px;
+  color: var(--color-text-muted, #6b7280);
+  line-height: 1.4;
+}
+.llm-ctx-gauge--warn   .llm-ctx-gauge-text { color: #d97706; }
+.llm-ctx-gauge--danger .llm-ctx-gauge-text { color: #ef4444; font-weight: 600; }
+
 .chat-context-trim-notice {
   display: flex;
   align-items: center;
@@ -2021,6 +2061,19 @@
 .chat-online-badge--mid     { background: rgba(245,158,11,0.15); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
 .chat-online-badge--premium { background: rgba(239,68,68,0.15);  color: #f87171; border: 1px solid rgba(239,68,68,0.3); }
 .chat-online-badge--unknown { background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.4); border: 1px solid rgba(255,255,255,0.12); }
+
+.chat-swarm-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(250,204,21,0.15);
+  color: #facc15;
+  border: 1px solid rgba(250,204,21,0.35);
+  white-space: nowrap;
+}
 
 .chat-online-toggle {
   display: inline-block;

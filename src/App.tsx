@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * App.tsx — More AI by Trier OS — Root Application Component
@@ -50,6 +50,8 @@ import { BrainProvider, useBrainAction } from './lib/brainContext';
 import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, SHOW_OLLAMA_TOGGLE, type UIContextId } from './lib/uiContext';
 import AdversaryWorkspace from './components/AdversaryWorkspace';
 import PlaybooksWorkspace from './components/PlaybooksWorkspace';
+import AgentsHubWorkspace from './components/AgentsHubWorkspace';
+import CatalogWorkspace from './components/CatalogWorkspace';
 import DocExtractorWorkspace from './components/DocExtractorWorkspace';
 import EmailReputationWorkspace from './components/EmailReputationWorkspace';
 import NegotiationOverlay from './components/NegotiationPanel';
@@ -64,9 +66,11 @@ import ProfileBrowser from './components/ProfileBrowser';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
 import WorkflowCoachPanel from './components/WorkflowCoachPanel';
+import VramGuardToasts from './components/VramGuardToasts';
+import ResizeSizeIndicator from './components/ResizeSizeIndicator';
 import './App.css';
 
-type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks';
+type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
@@ -137,14 +141,10 @@ function AppInner() {
     {
       id: 'platform', label: t('app.cat.platform', 'Platform'),
       tabs: [
-        { id: 'apps',       label: t('app.tab.apps', 'Ext. Apps'),         sub: t('app.tab.appsSub', 'App Registry'),        title: 'Authorize external desktop apps as governed workers (Phase 30)'         },
-        { id: 'ai',         label: t('app.tab.ai', 'Connect AI'),          sub: t('app.tab.aiSub', 'Model Registry'),        title: 'Configure cloud and API model connections'                               },
-        { id: 'bridge',     label: t('app.tab.bridge', 'Bridge Agent'),    sub: t('app.tab.bridgeSub', 'Distributed'),       title: 'Run a local relay node or connect to remote bridge nodes across your LAN' },
-        { id: 'mcp',        label: t('app.tab.mcp', 'MCP Servers'),        sub: t('app.tab.mcpSub', 'Tool Integrations'),    title: 'Connect agents to external MCP tools: databases, APIs, GitHub, Slack, web search' },
-        { id: 'openrouter', label: t('app.tab.openrouter', 'Browse Models'), sub: t('app.tab.openrouterSub', 'OpenRouter'), title: 'Browse 200+ AI models, add to Chat, manage your OpenRouter API key'     },
-        { id: 'metrics',    label: t('app.tab.metrics', 'Usage & Cost'),   sub: t('app.tab.metricsSub', 'Metrics'),          title: 'View token usage, latency, cost estimates, and model performance'        },
-        { id: 'settings',   label: t('app.tab.settings', 'Settings'),      sub: '',                                          title: 'Manage API keys, local models, services, and application preferences'    },
-        { id: 'manual',     label: t('app.tab.manual', 'Manual'),          sub: '',                                          title: 'User manual and documentation'                                           },
+        { id: 'agents',   label: t('app.tab.agents', 'Agents LLM/API'), sub: t('app.tab.agentsSub', 'Connections'),  title: 'Configure AI model connections, MCP tools, bridge nodes, and external apps' },
+        { id: 'catalog',  label: t('app.tab.catalog', 'Catalog'),       sub: t('app.tab.catalogSub', 'Model Index'), title: 'Unified curated catalog of all supported API models with pricing and capabilities' },
+        { id: 'settings', label: t('app.tab.settings', 'Settings'),     sub: '',                                     title: 'Manage API keys, local models, services, and application preferences'    },
+        { id: 'manual',   label: t('app.tab.manual', 'Manual'),         sub: '',                                     title: 'User manual and documentation'                                           },
       ],
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -658,6 +658,16 @@ function AppInner() {
           <UnifiedAgentWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />
         </div>
 
+        <div style={{ display: activeTab === 'agents' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <AgentsHubWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />
+        </div>
+
+        {activeTab === 'catalog' && (
+          <div style={{ width: '100%', height: '100%' }}>
+            <CatalogWorkspace />
+          </div>
+        )}
+
         <div style={{ display: activeTab === 'apps' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
           <ExternalAppsWorkspace />
         </div>
@@ -748,6 +758,9 @@ function AppInner() {
         onClose={() => setBrainOpen(false)}
         onNavigate={tab => { setActiveTab(tab as TabId); setBrainOpen(false); }}
       />
+
+      <VramGuardToasts />
+      <ResizeSizeIndicator />
     </div>
   );
 }

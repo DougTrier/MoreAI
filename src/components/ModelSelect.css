@@ -1,4 +1,4 @@
-﻿/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
 /* Shared model-selection custom dropdown with capability badges. */
 
 .msel-root {
@@ -244,4 +244,26 @@
 .ms-quant-q6   { background: rgba(59,130,246,0.15);  border: 1px solid rgba(59,130,246,0.4);  color: #60a5fa; }
 .ms-quant-q8   { background: rgba(139,92,246,0.15);  border: 1px solid rgba(139,92,246,0.4);  color: #a78bfa; }
 .ms-quant-fp16 { background: rgba(245,158,11,0.15);  border: 1px solid rgba(245,158,11,0.4);  color: #fbbf24; }
+.ms-quant-bitnet { background: rgba(168,85,247,0.15); border: 1px solid rgba(168,85,247,0.4); color: #a855f7; }
 
+/* ── Status badges ──────────────────────────────────────────────────────── */
+.ms-status-badge {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.ms-status-badge.error {
+  background: rgba(239,68,68,0.15);
+  border: 1px solid rgba(239,68,68,0.4);
+  color: #ef4444;
+}
+.ms-status-badge.warn {
+  background: rgba(245,158,11,0.15);
+  border: 1px solid rgba(245,158,11,0.4);
+  color: #f59e0b;
+}

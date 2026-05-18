@@ -4,6 +4,98 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ---
 
+## [Unreleased] — 2026-05-17
+
+### API Catalog — Curated Model Registry
+
+- **`api_catalog` table** (`migration 0199`) — provider-agnostic reference catalog of the 27 best models across 7 providers: Anthropic, OpenAI, Google, DeepSeek, xAI, Mistral, Groq. Seeded and upserted at every app startup so pricing and ranking stay current without user action
+- **Stable key resolution** — catalog materializes model entries into the `models` table using a `direct_key_{provider}` stable reference that survives model deletion; direct API models (Anthropic, OpenAI, Google, DeepSeek) now auto-appear in swarm selection without requiring manual model setup
+- **`api_catalog.rs`** — `seed()`, `ensure_catalog_models_for_provider()`, `get_catalog_candidates()`, and `list_api_catalog` Tauri command (foundation for future catalog browser UI)
+
+### Model Score Index
+
+- **`model_scores.db`** — separate SQLite tracking inference performance independent of the main registry; tables: `model_runs`, `model_score_summary`, `audit_events`, `chain_checkpoints`
+- **Passive run logging** — `score_store::log_run()` records duration, token counts, success flag, and cost per run; fires rolling 90-day summary recalculation in background
+- **Summary statistics** — p50/p95 latency, success rate, mean audit score, tokens per second, cost efficiency (quality / cost ratio) aggregated per model; foundation for future score-weighted swarm selection
+- **Dual-auditor scaffold** — `audit_events` table ready to receive scores from two independent auditor models; `score_delta` and `consensus_score` columns enforce disagreement flagging before writing final score
+
+### Code Provenance
+
+- **`provenance.db`** — separate SQLite logging which AI model wrote which code block and all subsequent revisions; tables: `code_blocks`, `block_revisions`, `chain_checkpoints`
+- **Block signing** — every code block gets a SHA-256 content hash and a chain signature (hash of catalog_id + content_hash + timestamp + previous signature); tamper-evident at the block level
+- **Revision tracking** — `record_revision()` runs a line-by-line diff (inserted / deleted / changed counts) between original and revised content; `get_change_rate_for_catalog()` surfaces per-model revision pressure as a quality signal
+
+### Database Maintenance
+
+- **`db_maintenance_config` table** (`migration 0200`) — retention policy storage: 12-month rolling window for run logs, 24-month for audit events; configurable without code changes
+- **`maintenance.rs`** — checkpoint-before-prune pattern preserves hash chain integrity when old rows are deleted; VACUUM after each cleanup pass to reclaim disk space; `should_run_maintenance()` auto-triggers if > 30 days since last run
+- **Tauri commands** — `get_db_maintenance_stats` (row counts + last run timestamp), `run_db_maintenance_now` (manual trigger returning freed-space summary); foundation for Settings UI retention controls
+
+### Full Swarm — Provider & Model Selection Fixes
+
+- **Direct API providers now visible** — `list_configured_providers` rewritten to check key existence via the engine's fallback path (model_id when `api_key_ref` is empty); Anthropic, OpenAI, Google Gemini, and DeepSeek now appear as separate checkboxes in the Full Swarm popover
+- **Swarm builder uses catalog** — `build_swarm_config` now sources direct-provider candidates from `api_catalog` (never health-status-contaminated) and merges with OpenRouter candidates from the `models` table
+- **Provider family diversity** — `provider_family()` checks `provider_type` first so a direct Anthropic key and an OpenRouter Anthropic slug correctly bucket as the same family for deduplication
+- **Bee sound toggle** — 🔊/🔇 button placed adjacent to bee images in Chat and IDE workspaces; state persisted in `localStorage` key `bee_sound_enabled`; default on; survives app restarts
+
+---
+
+## [1.0.7] — 2026-05-16
+
+### i18n — Full Manual Sync (58 chapters, 11 languages)
+
+- **Manual body sync** — all 10 non-English manual body files brought to parity with English: 13 deprecated ghost chapter keys removed from every file, 20 missing chapters added with native translations (de, es, fr, pt, ja, ko, zh) and English-fallback content (hi, tr, ar); all 11 files now have exactly 58 chapters, 0 missing, 0 extra
+- **Orphaned i18n key removal** — `easyswarm.status.assistants` removed from all 11 locale files; key was never rendered in any component; `easyswarm.status.stop` preserved (still in active use)
+- **Manual English chat chapter** — Easy Swarm button documentation added to the chat workspace chapter: Local Swarm button (house icon), Full Swarm button (globe icon), bee audio hover behavior, green pulse active state, stop-on-click behavior
+- **i18n validation** — all 22 i18n JSON files (11 locale + 11 manual body) verified clean with Node.js parse check after all edits
+
+### Quantization Badges
+
+- **Quantization badges on all local model selectors** — quant tier (Q4, Q5, Q6, Q8) and BitNet badges shown on OllamaModelPickerModal, ModelSelect dropdown, and ChatWorkspace local models table
+- **BitNet detection** — `isBitNet()` utility in `quantUtils.ts` identifies 1-bit models by tag; purple-pink badge (`#a855f7`) distinguishes BitNet from standard quant tiers
+
+---
+
+## [1.0.6] — 2026-05-15
+
+### Chat Models Catalogue & Ollama Discovery
+
+- **Chat Models catalogue** — `catalogue.rs` command module; curated list of recommended chat models per provider with display name, context window, and cost tier metadata
+- **Ollama model discovery** — live Ollama model list fetched on picker open; models merged with catalogue data so locally-pulled models appear alongside recommendations
+- **Provider type routing** — fixed local LLM routing to correctly identify Ollama, LM Studio, vLLM, and llama.cpp models by source_class; prevents misrouted inference calls
+- **Pricing backfill migration** — `0198_reapply_model_pricing.sql`; re-applies known pricing data for Anthropic, OpenAI, DeepSeek, xAI, Google, Groq, Mistral models with `AND input_cost_per_mtok IS NULL` guard to avoid overwriting user overrides
+
+---
+
+## [1.0.5] — 2026-05-14
+
+### Resizable Panels
+
+- **ResizeSizeIndicator** — fixed `position: fixed; bottom: 60px; left: 50%` indicator showing `{width} × {height}` during panel resize; auto-dismisses 900ms after resize stops
+
+---
+
+## [1.0.4] — 2026-05-13
+
+### Easy Button & Auto-Swarm Orchestrator (Gates 1–9)
+
+- **Hardware scan** — `scan_hardware()` Tauri command; reads GPU VRAM total/available, system RAM, CPU core count, disk free space; persists `SystemProfile` to `system_profiles` table; graceful no-GPU path (has_gpu = false, zero VRAM)
+- **Headroom calculator** — `calculate_headroom()` command; applies fixed reserves (2 GB VRAM, 8 GB RAM, 2 CPU cores); selects best-fit models from `model_registry.json` for GPU lanes and BitNet RAM lanes; never exceeds budget
+- **model_registry.json** — bundled model catalog per intent (code / writing / general); quant VRAM estimates table; BitNet RAM estimates table; GPU and BitNet candidate lists ordered best-first; shipped in installer resources
+- **EasySwarmLocalButton** — red house+bee round button (65×65px, `LocalSwarm.png`); intent picker popover (Code / Writing / General); hardware scan → headroom calc → swarm activation flow; `createPortal` popover for z-index isolation; green pulse border when active
+- **FullSwarmButton** — globe+bee round button (65×65px, `GlobalSwarm.png`); API provider checklist sourced from `keys.db` (names only, never keys); local GPU + BitNet lanes always pre-checked; `createPortal` popover; green pulse border when active
+- **Bee audio** — `bee_swarm.wav` loaded via Web Audio API (AudioContext + BufferSourceNode, looping); unified audio zone on ChatWorkspace and IdeWorkspace wrapper divs; `onMouseEnter` starts audio, `onMouseLeave` stops, `onClick` stops; AudioContext closed on unmount
+- **Swarm configuration builder** — `build_swarm_config()` and `activate_easy_swarm()` Tauri commands; checks which selected models are already in local Ollama library; queues downloads for missing models; activates lanes independently (one failure does not block others)
+- **VRAM Guard** — background Tokio task polling available VRAM every 5 seconds; emits `vram_guard:pressure` when free VRAM drops below 600 MB; emits `vram_guard:recovered` after 30-second hold above 1.5 GB; non-blocking, runs only when swarm is active
+- **BitNet model browser** — `BitNetModelBrowser` component; curated BitNet models from `model_registry.json` with RAM estimates and download status; `pull_ollama_model()` Tauri command streams download progress via events
+- **Smart download queue** — GPU lanes downloaded first; disk pre-flight check against SystemProfile; one failed download does not block remaining queue
+- **Quick Resume** — `get_last_swarm_config()` returns most recent config; second Easy Button press offers Resume dialog; activates in <3 seconds when all models are already local
+- **Buttons placed in 4 workspaces** — Chat, IDE, Swarm, and Orchestra workspaces each have both Easy Swarm buttons in the model selection toolbar
+- **i18n** — 28 new keys across all 11 languages: `easyswarm.*`, `bitnet.*`, `vramguard.*`, `download.queue.*`
+- **Migrations** — `0181_system_profiles.sql`, `0182_swarm_configurations.sql`, `0197_named_swarm_presets.sql`
+
+---
+
 ## [1.0.3] — 2026-05-12
 
 ### Manual Overhaul — 46 → 58 Chapters

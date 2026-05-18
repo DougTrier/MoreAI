@@ -1,0 +1,317 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+.esb-local {
+  width: 65px;
+  height: 65px;
+  border-radius: 15px;
+  background: transparent;
+  border: 2px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out, border-color 0.15s ease-in-out;
+  padding: 0;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.esb-local:hover {
+  transform: scale(1.06);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+}
+
+.esb-local.active {
+  border-color: #16a34a;
+  animation: esb-pulse-green 2s infinite;
+}
+
+.esb-swarm-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 13px;
+  display: block;
+  pointer-events: none;
+}
+
+@keyframes esb-pulse-green {
+  0%   { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.8); }
+  70%  { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+.esb-status-active {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.esb-model-group {
+  margin-top: 6px;
+}
+
+.esb-model-group-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-muted, #666);
+  margin-bottom: 3px;
+  letter-spacing: 0.05em;
+}
+
+.esb-model-item {
+  font-size: 12px;
+  color: var(--text-primary, #eee);
+  padding: 2px 6px;
+  background: rgba(255,255,255,0.04);
+  border-radius: 3px;
+  margin-bottom: 2px;
+  font-family: var(--font-mono, monospace);
+}
+
+.esb-stop-full-btn {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #f87171;
+  border-radius: 4px;
+  padding: 7px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  margin-top: 8px;
+  transition: all 0.2s;
+  width: 100%;
+}
+
+.esb-stop-full-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: #f87171;
+}
+
+.esb-local-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-radius: 50%;
+  border-top-color: #fff;
+  animation: esb-spin 1s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes esb-spin {
+  to { transform: rotate(360deg); }
+}
+
+.esb-popover-container {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.esb-intent-popover {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: 8px;
+  background: var(--surface-1, #1a1a1a);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 13px;
+  padding: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+  z-index: 1000;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.esb-popover-title {
+  font-size: 13px;
+  color: var(--text-secondary, #aaa);
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+.esb-intent-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  color: var(--text-primary, #eee);
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.esb-intent-option:hover {
+  background: var(--surface-2, #222);
+}
+
+.esb-intent-option input {
+  cursor: pointer;
+}
+
+.esb-intent-go {
+  background: var(--brand-red, #CC0000);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 8px;
+  font-weight: bold;
+  cursor: pointer;
+  margin-top: 4px;
+  transition: filter 0.2s;
+}
+
+.esb-intent-go:hover {
+  filter: brightness(1.2);
+}
+
+/* Resume actions */
+.esb-resume-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.esb-resume-btn {
+  flex: 1;
+  padding: 6px;
+  border-radius: 4px;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.esb-resume-btn.primary {
+  background: var(--brand-red, #CC0000);
+  color: #fff;
+}
+
+.esb-resume-btn.secondary {
+  background: transparent;
+  border: 1px solid var(--border-color, #555);
+  color: var(--text-primary, #eee);
+}
+
+.esb-resume-btn:hover {
+  filter: brightness(1.2);
+}
+
+.esb-better-models-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  border-radius: 6px;
+  font-size: 11px;
+  color: #facc15;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.esb-better-models-banner span {
+  flex: 1;
+  min-width: 0;
+}
+
+.esb-better-dl-btn {
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #facc15;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.esb-better-dl-btn:hover {
+  background: rgba(250, 204, 21, 0.35);
+}
+
+.esb-better-skip-btn {
+  background: transparent;
+  border: 1px solid var(--border-color, #555);
+  color: var(--text-muted, #888);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.esb-better-skip-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Empty-state panel shown when no local models are available */
+.esb-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px 6px;
+  text-align: center;
+}
+
+.esb-empty-icon {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.esb-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #eee);
+}
+
+.esb-empty-body {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  line-height: 1.5;
+  max-width: 200px;
+}
+
+.esb-empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.esb-empty-nav-btn {
+  background: var(--brand-red, #CC0000);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+  width: 100%;
+  text-align: center;
+}
+
+.esb-empty-nav-btn:hover {
+  filter: brightness(1.2);
+}
+
+.esb-empty-nav-btn.secondary {
+  background: transparent;
+  border: 1px solid var(--border-color, #444);
+  color: var(--text-secondary, #aaa);
+}
+
+.esb-empty-nav-btn.secondary:hover {
+  background: rgba(255,255,255,0.06);
+  color: var(--text-primary, #eee);
+}

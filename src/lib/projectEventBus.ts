@@ -2,11 +2,9 @@
 
 import { emit, listen } from '@tauri-apps/api/event';
 
-export type ProjectEventName = 
+export type ProjectEventName =
   | 'project:switched'
   | 'asset:ready'
-  |'game:level:save'
-  | 'avatar:scene:create'
   | 'music:track:generated';
 
 export interface ProjectEventPayload<T = any> {

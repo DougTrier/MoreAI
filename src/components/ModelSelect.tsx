@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Shared model-selection dropdown with capability badges.
 // Replaces raw <select> elements across the app wherever a model is chosen.
 
@@ -9,7 +9,7 @@ import type { ModelKind } from '../utils/modelCapabilities';
 import { type ModelCapProfile, refreshProfileCache, getCachedProfile } from '../utils/modelProfileCache';
 import { COST_COLORS } from '../utils/costColors';
 import { useTranslation } from '../i18n';
-import { parseQuant, quantClass } from '../utils/quantUtils';
+import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import './ModelSelect.css';
 
 // Thin adaptor: converts a Rust-side ModelCapProfile into the ModelCap shape
@@ -66,6 +66,9 @@ const FILTER_TESTS: Array<(m: ModelRecord) => boolean> = [
   m => !resolveCapFor(m).isLocal,
 ];
 
+let globalTrustLabels: Record<string, string> = {};
+let hasFetchedTrustLabels = false;
+
 export default function ModelSelect({
   models, value, onChange, placeholder = '— select model —',
   allowNone = false, noneLabel = '— default —',
@@ -75,12 +78,22 @@ export default function ModelSelect({
   const [open, setOpen]     = useState(false);
   const [search, setSearch] = useState('');
   const [pill, setPill]     = useState(0); // index into FILTER_PILLS
+  const [showDeprecated, setShowDeprecated] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   // Warm the Rust profile cache whenever the model list changes.
   // Profiles are read synchronously from the cache during render via resolveCapFor/resolveCostFor.
   useEffect(() => {
     if (models.length > 0) refreshProfileCache();
+    
+    if (!hasFetchedTrustLabels) {
+      import('@tauri-apps/api/core').then(({ invoke }) => {
+        invoke<Record<string, string>>('get_all_trust_labels').then(labels => {
+          globalTrustLabels = labels;
+          hasFetchedTrustLabels = true;
+        }).catch(() => {});
+      });
+    }
   }, [models.length]);
 
   // Close on outside click or Escape
@@ -105,8 +118,11 @@ export default function ModelSelect({
       const q = search.toLowerCase();
       list = list.filter(m => m.display_name.toLowerCase().includes(q) || m.model_name.toLowerCase().includes(q));
     }
+    if (!showDeprecated) {
+      list = list.filter(m => m.selection_status !== 'hidden');
+    }
     return list;
-  }, [models, filterKinds, pill, search]);
+  }, [models, filterKinds, pill, search, showDeprecated]);
 
   const selected = models.find(m => m.id === value) ?? null;
   const selCap   = selected ? resolveCapFor(selected) : null;
@@ -129,6 +145,13 @@ export default function ModelSelect({
           )}
           <span className="ms-trigger-name">
             {selected ? selected.display_name : placeholder}
+            {selected && (
+              <span style={{ marginLeft: 6, color: '#94a3b8', fontSize: '12px' }} title={
+                globalTrustLabels[selected.id] === 'measured' ? 'Measured ●' : (globalTrustLabels[selected.id] === 'smoke' ? 'Smoke calibrated ◑' : 'Catalog priors only ○')
+              }>
+                {globalTrustLabels[selected.id] === 'measured' ? '●' : (globalTrustLabels[selected.id] === 'smoke' ? '◑' : '○')}
+              </span>
+            )}
           </span>
           {selCap && (() => {
             const cost = selected ? resolveCostFor(selected) : 0;
@@ -139,6 +162,11 @@ export default function ModelSelect({
                 <span className={`ms-kind-badge ms-kind-${selCap.kind}`}>
                   {KIND_LABEL[selCap.kind]}
                 </span>
+                {selected && isBitNet(selected.model_name) && (
+                  <span className="ms-quant-badge ms-quant-bitnet" title={t('quant.bitnet.title', '1-bit model — runs entirely on CPU/RAM. No GPU required.')}>
+                    BitNet
+                  </span>
+                )}
                 {selQuant && (
                   <span className={`ms-quant-badge ms-quant-${quantClass(selQuant)}`}
                     title={t(`quant.${selQuant.label.toLowerCase()}.title`, `${selQuant.bits}-bit`)}>
@@ -190,6 +218,10 @@ export default function ModelSelect({
                 {label}
               </button>
             ))}
+            <label className="ms-deprecated-toggle" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer', color: 'var(--text-muted)' }}>
+              <input type="checkbox" checked={showDeprecated} onChange={e => setShowDeprecated(e.target.checked)} />
+              Show deprecated
+            </label>
           </div>
 
           {/* Options list */}
@@ -209,18 +241,31 @@ export default function ModelSelect({
               const cc    = COST_COLORS[cost];
               const sel   = m.id === value;
               const quant = parseQuant(m.model_name);
+              const isDisabled = m.selection_status && m.selection_status !== 'selectable';
               return (
                 <div key={m.id}
-                  className={`ms-option${sel ? ' ms-selected' : ''}`}
-                  onClick={() => pick(m.id)}>
+                  className={`ms-option${sel ? ' ms-selected' : ''}${isDisabled ? ' ms-disabled' : ''}`}
+                  onClick={() => { if (!isDisabled) pick(m.id); }}>
                   <div className="ms-opt-row">
                     <span className={`ms-src-dot ms-src-${cap.isLocal ? 'local' : 'cloud'}`}
                       title={cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API')} />
-                    <span className="ms-opt-name">{m.display_name}</span>
+                    <span className="ms-opt-name">
+                      {m.display_name}
+                      <span style={{ marginLeft: 6, color: '#94a3b8', fontSize: '11px' }} title={
+                        globalTrustLabels[m.id] === 'measured' ? 'Measured ●' : (globalTrustLabels[m.id] === 'smoke' ? 'Smoke calibrated ◑' : 'Catalog priors only ○')
+                      }>
+                        {globalTrustLabels[m.id] === 'measured' ? '●' : (globalTrustLabels[m.id] === 'smoke' ? '◑' : '○')}
+                      </span>
+                    </span>
                     <span className="ms-opt-badges">
                       <span className={`ms-kind-badge ms-kind-${cap.kind}`}>
                         {KIND_LABEL[cap.kind]}
                       </span>
+                      {isBitNet(m.model_name) && (
+                        <span className="ms-quant-badge ms-quant-bitnet" title={t('quant.bitnet.title', '1-bit model — runs entirely on CPU/RAM. No GPU required.')}>
+                          BitNet
+                        </span>
+                      )}
                       {quant && (
                         <span className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
                           title={t(`quant.${quant.label.toLowerCase()}.title`, `${quant.bits}-bit`)}>
@@ -238,6 +283,18 @@ export default function ModelSelect({
                           title={`${t('modelsel.costTier', 'Cost tier')} ${cost}/5`}>
                           {'$'.repeat(cost)}
                         </span>
+                      )}
+                      {m.selection_status === 'blocked' && (
+                        <span className="ms-status-badge error" title="Model blocked">Blocked</span>
+                      )}
+                      {m.selection_status === 'temporarily_unavailable' && (
+                        <span className="ms-status-badge warn" title="Rate limited">Rate Limited</span>
+                      )}
+                      {m.selection_status === 'hidden' && (
+                        <span className="ms-status-badge warn" title="Deprecated">Deprecated</span>
+                      )}
+                      {(!m.last_verified_at || Date.now() - new Date(m.last_verified_at).getTime() > 60 * 60 * 1000) && m.health_status === 'unknown' && m.selection_status !== 'hidden' && (
+                        <span className="ms-status-badge warn" title="Status unknown or stale">⚠ Stale</span>
                       )}
                     </span>
                   </div>
