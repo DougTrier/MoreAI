@@ -20,6 +20,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .settings-nav {
@@ -29,6 +31,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .settings-nav-item {

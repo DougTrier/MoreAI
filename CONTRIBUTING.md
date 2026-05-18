@@ -1,6 +1,6 @@
 # Contributing to More AI by Trier OS
 
-More AI by Trier OS is a local-first AI orchestration platform. The codebase spans a Rust backend (Tauri 2), a React 19 frontend, 31 workspaces, a live governance engine, media generation pipelines, and a self-evolving IDE module system. If you're reading this to contribute, you probably already know what that means in terms of surface area. We appreciate you taking the time.
+More AI by Trier OS is a local-first AI orchestration platform. The codebase spans a Rust backend (Tauri 2), a React 19 frontend, 30 workspaces, a live governance engine, media generation pipelines, and a self-evolving IDE module system. If you're reading this to contribute, you probably already know what that means in terms of surface area. We appreciate you taking the time.
 
 ---
 

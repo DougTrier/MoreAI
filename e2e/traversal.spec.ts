@@ -191,12 +191,40 @@ test.describe('Build Category', () => {
       await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
     });
   });
+
+  test('Folder Watchers tab renders', async ({ page }) => {
+    await goToTab(page, 'Build', 'Folder Watchers');
+    await expect(page.locator('.folder-watcher-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
+      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
+    });
+  });
 });
 
 // ── Grow Category ─────────────────────────────────────────────────────────────
 
 test.describe('Grow Category', () => {
   test.beforeEach(async ({ page }) => { await setup(page); });
+
+  test('P2P Discover tab renders', async ({ page }) => {
+    await goToTab(page, 'Grow', 'P2P Discover');
+    await expect(page.locator('.profile-browser-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
+      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
+    });
+  });
+
+  test('Journal tab renders', async ({ page }) => {
+    await goToTab(page, 'Grow', 'Journal');
+    await expect(page.locator('.timeline-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
+      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
+    });
+  });
+
+  test('Briefing tab renders', async ({ page }) => {
+    await goToTab(page, 'Grow', 'Briefing');
+    await expect(page.locator('.briefing-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
+      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
+    });
+  });
 
   test('Knowledge Base tab renders', async ({ page }) => {
     await goToTab(page, 'Grow', 'Knowledge Base');
@@ -215,6 +243,13 @@ test.describe('Grow Category', () => {
   test('Grow Content tab renders', async ({ page }) => {
     await goToTab(page, 'Grow', 'Grow Content');
     await expect(page.locator('.grw-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
+      await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
+    });
+  });
+
+  test('Email Reputation tab renders', async ({ page }) => {
+    await goToTab(page, 'Grow', 'Email Reputation');
+    await expect(page.locator('.dmarc-workspace').first()).toBeVisible({ timeout: 5000 }).catch(async () => {
       await expect(page.locator('.app-nav-tab--active')).toBeVisible({ timeout: 2000 });
     });
   });

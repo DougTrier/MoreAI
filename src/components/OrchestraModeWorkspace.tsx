@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -8,6 +8,8 @@ import { type ModelRecord } from '../types/models';
 import ModelSelect from './ModelSelect';
 import './OrchestraModeWorkspace.css';
 import { useTranslation } from '../i18n';
+import EasySwarmLocalButton from './EasySwarmLocalButton';
+import FullSwarmButton from './FullSwarmButton';
 
 interface OrchestraRole { role: string; model_id: string | null; model_name: string | null; }
 interface OrchestraRun  { id: string; goal: string; status: string; step_count: number; created_at: string; }
@@ -166,12 +168,16 @@ export default function OrchestraModeWorkspace() {
 
   return (
     <div className="orchestra-workspace">
-      <div className="orchestra-header">
+      <div className="orchestra-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <h2>{t('orchestra.title', 'Orchestra Mode')}</h2>
           <p className="orchestra-subtitle">
             {t('orchestra.subtitle', 'Four specialised agents — Researcher → Writer → Critic → Publisher — run sequentially, each building on the previous output.')}
           </p>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <EasySwarmLocalButton workspaceContext="orchestra" />
+          <FullSwarmButton workspaceContext="orchestra" />
         </div>
       </div>
 

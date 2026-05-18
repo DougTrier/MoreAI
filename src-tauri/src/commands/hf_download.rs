@@ -58,6 +58,203 @@ struct HfFileMeta {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+// ── BitNet GGUF downloader ────────────────────────────────────────────────────
+
+/// Download a GGUF file from a HuggingFace repo, then import it into Ollama
+/// via `ollama create <local_name>`.  Progress is emitted as `ollama:pull_progress`
+/// events so the BitNet browser's existing progress bar works unchanged.
+///
+/// For gated models (401/403) the error message directs the user to accept the
+/// license on huggingface.co and store their token in Settings → Services.
+#[tauri::command]
+pub async fn download_bitnet_gguf(
+    app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    hf_repo: String,    // e.g. "microsoft/bitnet_b1_58-2B_2T-GGUF"
+    local_name: String, // e.g. "bitnet-2b-2t"  — becomes the Ollama model name
+) -> Result<(), String> {
+    // The model tag as the UI knows it — must match for progress listener to fire
+    let tag = format!("hf.co/{}", hf_repo);
+
+    let emit = |status: &str, percent: f64, done: bool, error: Option<String>| {
+        let _ = app.emit("ollama:pull_progress", crate::commands::ollama::PullProgress {
+            model: tag.clone(),
+            status: status.to_string(),
+            total: None,
+            completed: None,
+            percent: Some(percent),
+            done,
+            error,
+        });
+    };
+
+    // Retrieve stored HF token (empty string → None → unauthenticated)
+    let raw = crate::key_store::retrieve_key("__hf_token__").await.unwrap_or_default();
+    let hf_token: Option<String> = if raw.is_empty() { None } else { Some(raw) };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(7200))
+        .user_agent("MoreAI/1.0 (BitNet downloader)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    // 1. Fetch file list -------------------------------------------------------
+    emit("Fetching model info…", 0.0, false, None);
+    let api_url = format!("https://huggingface.co/api/models/{}?blobs=true", hf_repo);
+    let mut req = client.get(&api_url);
+    if let Some(ref tok) = hf_token { req = req.bearer_auth(tok); }
+
+    let resp = req.send().await
+        .map_err(|e| format!("Cannot reach HuggingFace: {}", e))?;
+
+    // 401/403 = invalid/missing token; 404 = valid token but license not yet accepted
+    // HF returns 404 (not 403) for gated repos to mask their existence from non-authorised callers
+    if matches!(resp.status().as_u16(), 401 | 403 | 404) {
+        let msg = format!(
+            "Gated model — accept the license at huggingface.co/{} then add your HF token in Settings → Services → HuggingFace Token.",
+            hf_repo
+        );
+        emit(&msg, 0.0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    if !resp.status().is_success() {
+        let msg = format!("HuggingFace API returned HTTP {}", resp.status());
+        emit(&msg, 0.0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+
+    let info: HfModelInfo = resp.json().await
+        .map_err(|e| format!("Cannot parse HuggingFace response: {}", e))?;
+
+    let gguf_files: Vec<_> = info.siblings.into_iter()
+        .filter(|f| f.rfilename.to_lowercase().ends_with(".gguf"))
+        .collect();
+
+    if gguf_files.is_empty() {
+        let msg = format!("No GGUF files found in {}", hf_repo);
+        emit(&msg, 0.0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+
+    // Prefer by format quality for ternary/BitNet models.
+    // TQ1_0 and TQ2_0 are native ternary formats (smallest AND highest quality for ternary
+    // architecture). For standard-quant repos, prefer Q4_K_M as the best quality/size tradeoff.
+    // Fall back to smallest if no preferred format matches.
+    let preferred_patterns = ["tq1_0", "tq2_0", "q4_k_m", "q4_k_s", "q4_0", "q2_k"];
+    let target = preferred_patterns.iter()
+        .find_map(|pat| {
+            gguf_files.iter().find(|f| f.rfilename.to_lowercase().contains(pat))
+        })
+        .unwrap_or_else(|| {
+            gguf_files.iter()
+                .min_by_key(|f| f.size.unwrap_or(u64::MAX))
+                .unwrap()
+        });
+
+    // 2. Download GGUF file ---------------------------------------------------
+    let save_dir = dirs::home_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(".more_ai").join("models").join("bitnet");
+    std::fs::create_dir_all(&save_dir)
+        .map_err(|e| format!("Cannot create save directory: {}", e))?;
+    let gguf_path = save_dir.join(format!("{}.gguf", local_name));
+
+    emit(&format!("Downloading {}…", target.rfilename), 1.0, false, None);
+
+    let dl_url = format!(
+        "https://huggingface.co/{}/resolve/main/{}",
+        hf_repo, target.rfilename
+    );
+    let mut dl_req = client.get(&dl_url);
+    if let Some(ref tok) = hf_token { dl_req = dl_req.bearer_auth(tok); }
+
+    let dl_resp = dl_req.send().await
+        .map_err(|e| { let m = format!("Download failed: {}", e); emit(&m, 0.0, false, Some(m.clone())); m })?;
+
+    if matches!(dl_resp.status().as_u16(), 401 | 403 | 404) {
+        let msg = format!(
+            "Gated model — accept the license at huggingface.co/{} then add your HF token in Settings → Services → HuggingFace Token.",
+            hf_repo
+        );
+        emit(&msg, 0.0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+    if !dl_resp.status().is_success() {
+        let msg = format!("HTTP {} while downloading model file", dl_resp.status());
+        emit(&msg, 0.0, false, Some(msg.clone()));
+        return Err(msg);
+    }
+
+    let total_bytes = dl_resp.content_length().or(target.size).unwrap_or(0);
+    let mut downloaded: u64 = 0;
+    let mut out = tokio::fs::File::create(&gguf_path).await
+        .map_err(|e| format!("Cannot create output file: {}", e))?;
+    let mut stream = dl_resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Stream error: {}", e))?;
+        out.write_all(&chunk).await.map_err(|e| format!("Write error: {}", e))?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed().as_millis() >= 300 {
+            let pct = if total_bytes > 0 {
+                (downloaded as f64 / total_bytes as f64) * 97.0 // reserve last 3% for ollama create
+            } else { 0.0 };
+            emit(&format!("Downloading… {:.1}%", pct), pct, false, None);
+            last_emit = std::time::Instant::now();
+        }
+    }
+    out.flush().await.ok();
+
+    // 3. Register in More AI models DB with the BitNet engine endpoint so
+    //     chat routes to llama-server (port 11435) instead of Ollama.
+    {
+        let now = chrono::Utc::now().to_rfc3339();
+        let endpoint = "http://127.0.0.1:11435/v1".to_string();
+        let tagged   = format!("{}:latest", local_name);
+        let display  = local_name.replace(['-', '_'], " ")
+            .split_whitespace()
+            .map(|w| {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        // Update existing entry if present; otherwise insert a new one.
+        let updated = sqlx::query!(
+            "UPDATE models SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
+             WHERE model_name = ? OR model_name = ?",
+            endpoint, now, local_name, tagged
+        )
+        .execute(&*state.pool)
+        .await
+        .map(|r| r.rows_affected())
+        .unwrap_or(0);
+
+        if updated == 0 {
+            let new_id = uuid::Uuid::new_v4().to_string();
+            let _ = sqlx::query!(
+                "INSERT OR IGNORE INTO models
+                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+                    model_name, enabled, supports_streaming, cert_fingerprint,
+                    cost_tier, shareable, max_context_tokens, created_at, updated_at)
+                 VALUES (?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?)",
+                new_id, display, endpoint, local_name, now, now
+            )
+            .execute(&*state.pool)
+            .await;
+        }
+
+        let _ = app.emit("models:updated", ());
+    }
+
+    // 4. Done -----------------------------------------------------------------
+    emit("success", 100.0, true, None);
+    Ok(())
+}
+
 /// Returns true for files that are worth downloading (weights + configs).
 /// Skips README, .gitattributes, images, etc.
 fn is_model_file(filename: &str) -> bool {

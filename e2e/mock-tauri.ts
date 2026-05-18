@@ -23,8 +23,8 @@ export function mockTauriIPC() {
       // ── Models / Registry ──────────────────────────────────────────────────
       case 'list_models':
         return [
-          { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge_node', enabled: true, model_name: 'bridge-1' },
-          { id: 'test-2', display_name: 'Local Llama', provider_type: 'local', source_class: 'local_llm', enabled: true, model_name: 'llama-3' },
+          { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge_node', enabled: true, model_name: 'bridge-1', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+          { id: 'test-2', display_name: 'Local Llama', provider_type: 'local', source_class: 'local_llm', enabled: true, model_name: 'llama-3', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
         ];
       case 'get_model_intelligence':
         return [
@@ -43,9 +43,9 @@ export function mockTauriIPC() {
       case 'list_catalogue_models':
         return [];
       case 'create_model':
-        return { id: `new-${Date.now()}`, display_name: args?.display_name ?? 'New Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o' };
+        return { id: `new-${Date.now()}`, display_name: args?.display_name ?? 'New Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       case 'update_model':
-        return { id: args?.id ?? 'upd-1', display_name: args?.display_name ?? 'Updated Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o' };
+        return { id: args?.id ?? 'upd-1', display_name: args?.display_name ?? 'Updated Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       case 'delete_model':
       case 'remove_model':
         return null;
@@ -179,7 +179,10 @@ export function mockTauriIPC() {
         return [];
       case 'get_swarm_runs':
       case 'list_swarm_runs':
+      case 'list_swarm_presets':
         return [];
+      case 'check_local_swarm_config':
+        return { available: false, model: null };
 
       // ── Scheduler ─────────────────────────────────────────────────────────
       case 'list_scheduled_jobs':

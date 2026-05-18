@@ -118,6 +118,52 @@ pub async fn pull_ollama_model(
     Err("Pull ended without confirmation from Ollama — model may not be available in the Ollama library.".to_string())
 }
 
+#[tauri::command]
+pub async fn pull_ollama_model_queue(
+    app: tauri::AppHandle,
+    models: Vec<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let pool = app.state::<crate::AppState>().pool.clone();
+
+    tokio::spawn(async move {
+        use tauri::Emitter;
+        let total = models.len();
+        let mut current = 0;
+
+        for model in models {
+            current += 1;
+            let payload = serde_json::json!({
+                "current": current,
+                "total": total,
+                "model": model.clone()
+            });
+            let _ = app.emit("ollama:pull:queue:progress", payload);
+
+            // AI-8: Sequential pull only (one at a time)
+            match pull_ollama_model(app.clone(), model.clone()).await {
+                Ok(()) => {
+                    // Register the freshly-pulled model in the DB so ChatWorkspace
+                    // auto-select can find it when swarm:downloads_complete fires.
+                    let _ = register_ollama_model_in_db(&pool, &model).await;
+                    let _ = app.emit("models:updated", ());
+                }
+                Err(e) => {
+                    let error_payload = serde_json::json!({
+                        "model": model,
+                        "error": e
+                    });
+                    let _ = app.emit("ollama:pull:error", error_payload);
+                }
+            }
+        }
+        let _ = app.emit("ollama:pull:queue:complete", ());
+        let _ = app.emit("swarm:downloads_complete", ());
+    });
+
+    Ok(())
+}
+
 /// Returns `"running"`, `"installed_not_running"`, or `"not_installed"`.
 #[tauri::command]
 pub async fn check_ollama_status() -> Result<String, String> {
@@ -227,6 +273,30 @@ pub struct OllamaLocalModel {
     pub modified_at: String,
 }
 
+/// Registers a freshly-pulled Ollama model in the models DB so ChatWorkspace
+/// auto-select can find it. Uses INSERT OR IGNORE so re-pulls are idempotent.
+async fn register_ollama_model_in_db(
+    pool: &sqlx::SqlitePool,
+    model_name: &str,
+) -> Result<(), String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let display = model_name.split(':').next().unwrap_or(model_name)
+        .replace(['-', '_'], " ");
+    let endpoint = "http://127.0.0.1:11434/v1";
+    sqlx::query!(
+        "INSERT OR IGNORE INTO models
+           (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+            model_name, enabled, supports_streaming, cost_tier, shareable, created_at, updated_at)
+         VALUES (?, ?, 'ollama', ?, 'local_llm', '', ?, 1, 1, 'free', 0, ?, ?)",
+        id, display, endpoint, model_name, now, now
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct OllamaTagsModel {
     name: String,
@@ -240,8 +310,8 @@ struct OllamaTagsResponse {
 }
 
 /// Returns all models installed in the local Ollama daemon.
-/// Returns an empty list (never errors) when Ollama is not running,
-/// so callers can degrade gracefully.
+/// Falls back to scanning the configured models directory from disk when
+/// Ollama is not running, so the "Installed Models" panel works offline.
 #[tauri::command]
 pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String> {
     let client = reqwest::Client::builder()
@@ -251,25 +321,141 @@ pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String>
 
     let response = match client.get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE)).send().await {
         Ok(r) => r,
-        Err(_) => return Ok(vec![]), // Ollama not running — degrade gracefully
+        Err(_) => return Ok(scan_ollama_models_from_disk()),
     };
 
     if !response.status().is_success() {
-        return Ok(vec![]);
+        return Ok(scan_ollama_models_from_disk());
     }
 
     let tags: OllamaTagsResponse = match response.json().await {
         Ok(t) => t,
-        Err(_) => return Ok(vec![]),
+        Err(_) => return Ok(scan_ollama_models_from_disk()),
     };
 
-    let models = tags.models.into_iter().map(|m| OllamaLocalModel {
+    let api_models: Vec<OllamaLocalModel> = tags.models.into_iter().map(|m| OllamaLocalModel {
         name: m.name,
         size_bytes: m.size,
         modified_at: m.modified_at,
     }).collect();
 
-    Ok(models)
+    // Always merge API results with a disk scan of the configured models path.
+    // This ensures models on the custom OLLAMA_MODELS path (F:\cache\ollama\models)
+    // appear even when the running Ollama daemon is using a different (default) path
+    // — which happens when the custom path was set after Ollama last restarted.
+    let disk_models = scan_ollama_models_from_disk();
+    let mut seen = std::collections::HashSet::new();
+    let mut merged: Vec<OllamaLocalModel> = Vec::new();
+    for m in api_models.into_iter().chain(disk_models.into_iter()) {
+        if seen.insert(m.name.clone()) {
+            merged.push(m);
+        }
+    }
+    merged.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(merged)
+}
+
+/// Scan the configured Ollama models directory on disk to discover installed models
+/// without requiring the Ollama daemon to be running.
+///
+/// Reads the manifest files under `<models_path>/manifests/registry.ollama.ai/library/`
+/// and returns one entry per model tag with its total layer size.
+fn scan_ollama_models_from_disk() -> Vec<OllamaLocalModel> {
+    let models_path = get_ollama_models_path();
+    let manifests_root = std::path::Path::new(&models_path)
+        .join("manifests")
+        .join("registry.ollama.ai")
+        .join("library");
+
+    if !manifests_root.exists() {
+        return vec![];
+    }
+
+    let mut out = Vec::new();
+
+    let family_dirs = match std::fs::read_dir(&manifests_root) {
+        Ok(d) => d,
+        Err(_) => return vec![],
+    };
+
+    for family_entry in family_dirs.flatten() {
+        let family_path = family_entry.path();
+        if !family_path.is_dir() { continue; }
+
+        let family_name = family_path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        if family_name.is_empty() { continue; }
+
+        let tag_files = match std::fs::read_dir(&family_path) {
+            Ok(d) => d,
+            Err(_) => continue,
+        };
+
+        for tag_entry in tag_files.flatten() {
+            let tag_path = tag_entry.path();
+            if !tag_path.is_file() { continue; }
+
+            let tag_name = tag_path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+
+            if tag_name.is_empty() { continue; }
+
+            let model_name = format!("{family_name}:{tag_name}");
+
+            // Read manifest JSON to get total layer size
+            let size_bytes = read_manifest_size(&tag_path);
+
+            // Use file modification time as modified_at (unix seconds string)
+            let modified_at = tag_path.metadata()
+                .and_then(|m| m.modified())
+                .map(|t| {
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| format!("{}", d.as_secs()))
+                        .unwrap_or_else(|_| "0".to_string())
+                })
+                .unwrap_or_else(|_| "0".to_string());
+
+            out.push(OllamaLocalModel {
+                name: model_name,
+                size_bytes,
+                modified_at,
+            });
+        }
+    }
+
+    // Sort by name for stable ordering
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Parse a manifest JSON file and return the total size of all layers in bytes.
+/// Returns 0 on any error (size unknown, but model still shows in the list).
+fn read_manifest_size(manifest_path: &std::path::Path) -> u64 {
+    #[derive(serde::Deserialize)]
+    struct Layer { size: Option<u64> }
+    #[derive(serde::Deserialize)]
+    struct Manifest { layers: Option<Vec<Layer>> }
+
+    let raw = match std::fs::read_to_string(manifest_path) {
+        Ok(r) => r,
+        Err(_) => return 0,
+    };
+
+    let manifest: Manifest = match serde_json::from_str(&raw) {
+        Ok(m) => m,
+        Err(_) => return 0,
+    };
+
+    manifest.layers
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.size.unwrap_or(0))
+        .sum()
 }
 
 // ── /api/generate — lyrics chat streaming ────────────────────────────────────
@@ -366,12 +552,26 @@ struct OllamaPsModel {
 }
 
 /// Returns the directory where Ollama stores downloaded models.
-/// Respects the OLLAMA_MODELS environment variable; falls back to ~/.ollama/models.
+/// Priority: (1) OLLAMA_MODELS process env → (2) OLLAMA_MODELS Windows registry user env →
+/// (3) ~/.ollama/models default. Reading from the registry means the correct path is
+/// returned even when the Tauri process was launched before the user configured a custom
+/// path (registry writes only take effect for new processes, not the current one).
 #[tauri::command]
 pub fn get_ollama_models_path() -> String {
     if let Ok(custom) = std::env::var("OLLAMA_MODELS") {
         if !custom.is_empty() {
             return custom;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::*;
+        if let Ok(env_key) = winreg::RegKey::predef(HKEY_CURRENT_USER).open_subkey("Environment") {
+            if let Ok(path) = env_key.get_value::<String, _>("OLLAMA_MODELS") {
+                if !path.is_empty() {
+                    return path;
+                }
+            }
         }
     }
     dirs::home_dir()
@@ -406,30 +606,24 @@ pub fn set_ollama_models_path(path: String) -> Result<(), String> {
     }
 }
 
-/// Opens the Ollama manifests folder in the OS file explorer.
-/// The manifests subfolder contains human-readable model names organized by registry/family/tag,
-/// whereas the blobs subfolder only shows SHA256 hash filenames.
-/// Tries manifests first, falls back to the models root, then .ollama root.
+/// Opens the configured Ollama models folder in the OS file explorer.
+/// Uses the user-configured path (OLLAMA_MODELS env / registry), falling back to ~/.ollama/models.
+/// Opens the library subfolder if it exists (clean model names), otherwise the models root.
 #[tauri::command]
 pub fn open_ollama_models_folder() -> Result<(), String> {
-    let ollama_root = dirs::home_dir()
-        .ok_or_else(|| "Could not resolve home directory".to_string())?
-        .join(".ollama");
+    let models_root = std::path::PathBuf::from(get_ollama_models_path());
 
-    // Open the library subfolder — shows clean model family folders (codellama, llama3.3, etc.)
-    // Fall back progressively if deeper paths don't exist yet.
     let path = [
-        ollama_root.join("models").join("manifests").join("registry.ollama.ai").join("library"),
-        ollama_root.join("models").join("manifests").join("registry.ollama.ai"),
-        ollama_root.join("models").join("manifests"),
-        ollama_root.join("models"),
-        ollama_root.clone(),
+        models_root.join("manifests").join("registry.ollama.ai").join("library"),
+        models_root.join("manifests").join("registry.ollama.ai"),
+        models_root.join("manifests"),
+        models_root.clone(),
     ]
     .into_iter()
     .find(|p| p.exists())
     .ok_or_else(|| format!(
-        "Ollama folder not found. Expected at: {}",
-        ollama_root.display()
+        "Ollama models folder not found at: {}",
+        models_root.display()
     ))?;
 
     #[cfg(target_os = "windows")]
@@ -450,6 +644,177 @@ pub fn open_ollama_models_folder() -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Failed to open folder: {e}"))?;
 
+    Ok(())
+}
+
+/// Spawns a terminal window to download a model.
+///
+/// For `hf.co/` tags: generates a PowerShell direct-download script that fetches
+/// the GGUF file from HuggingFace directly (bypassing Ollama's realm-host check)
+/// then imports it with `ollama create`.
+///
+/// For native Ollama tags: runs `ollama pull <tag>` directly.
+#[tauri::command]
+pub fn run_ollama_pull_in_terminal(model_name: String, local_name: String) -> Result<(), String> {
+    // Reject obviously malicious input — model tags are alphanumeric + . / : - _
+    for bad in &['"', '&', '|', ';', '`', '$', '(', ')'] {
+        if model_name.contains(*bad) || local_name.contains(*bad) {
+            return Err("Invalid model name".to_string());
+        }
+    }
+
+    let ps_command = if model_name.starts_with("hf.co/") {
+        // Strip "hf.co/" prefix to get the HuggingFace repo path
+        let hf_repo = model_name.trim_start_matches("hf.co/");
+        let safe_name = if local_name.is_empty() {
+            // Derive a clean name: take last path segment, strip -GGUF suffix, lowercase
+            let base = hf_repo.split('/').last().unwrap_or(hf_repo);
+            base.trim_end_matches("-GGUF")
+                .trim_end_matches("-gguf")
+                .to_lowercase()
+                .replace('_', "-")
+        } else {
+            local_name.clone()
+        };
+
+        // Build a self-contained PowerShell direct-download script
+        format!(r#"
+$ErrorActionPreference = 'Stop'
+$repo = '{hf_repo}'
+$modelName = '{safe_name}'
+$saveDir = "$env:USERPROFILE\.more_ai\models\bitnet"
+
+New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
+Write-Host ""
+Write-Host "=== BitNet Direct Download ===" -ForegroundColor Cyan
+Write-Host "Repo   : $repo" -ForegroundColor Gray
+Write-Host "Name   : $modelName" -ForegroundColor Gray
+Write-Host ""
+Write-Host "Fetching file list from HuggingFace..." -ForegroundColor Yellow
+
+try {{
+    $apiResult = Invoke-RestMethod "https://huggingface.co/api/models/$repo"
+}} catch {{
+    Write-Host "ERROR: Could not reach HuggingFace API." -ForegroundColor Red
+    Write-Host $_.Exception.Message
+    Read-Host "Press Enter to close"
+    exit 1
+}}
+
+$ggufFiles = @($apiResult.siblings | Where-Object {{ $_.rfilename -like '*.gguf' }})
+if ($ggufFiles.Count -eq 0) {{
+    Write-Host "ERROR: No GGUF files found in $repo" -ForegroundColor Red
+    Read-Host "Press Enter to close"
+    exit 1
+}}
+
+$target = ($ggufFiles | Sort-Object {{ $_.size }} | Select-Object -First 1)
+$sizeMB = [math]::Round($target.size / 1MB, 1)
+Write-Host "File   : $($target.rfilename) ($sizeMB MB)" -ForegroundColor Green
+Write-Host ""
+Write-Host "Downloading... (this may take several minutes)" -ForegroundColor Yellow
+
+$dlUrl = "https://huggingface.co/$repo/resolve/main/$($target.rfilename)"
+$savePath = Join-Path $saveDir "$modelName.gguf"
+
+try {{
+    Invoke-WebRequest -Uri $dlUrl -OutFile $savePath -UseBasicParsing
+}} catch {{
+    Write-Host "ERROR: Download failed." -ForegroundColor Red
+    Write-Host $_.Exception.Message
+    Read-Host "Press Enter to close"
+    exit 1
+}}
+
+Write-Host "Download complete." -ForegroundColor Green
+Write-Host "Registering with Ollama as '$modelName'..." -ForegroundColor Yellow
+
+$mfPath = Join-Path $env:TEMP "$modelName.Modelfile"
+"FROM $savePath" | Out-File -FilePath $mfPath -Encoding utf8
+ollama create $modelName -f $mfPath
+Remove-Item $mfPath -ErrorAction SilentlyContinue
+
+Write-Host ""
+Write-Host "SUCCESS: '$modelName' is ready in Ollama." -ForegroundColor Green
+Write-Host "Click Refresh in the More AI BitNet panel to see it as installed." -ForegroundColor Gray
+Write-Host ""
+Read-Host "Press Enter to close"
+"#, hf_repo = hf_repo, safe_name = safe_name)
+    } else {
+        format!("ollama pull {}", model_name)
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        // Write script to a temp .ps1 file and launch it
+        let tmp = std::env::temp_dir().join("more_ai_model_dl.ps1");
+        std::fs::write(&tmp, &ps_command)
+            .map_err(|e| format!("Could not write temp script: {e}"))?;
+        let tmp_str = tmp.to_string_lossy().into_owned();
+
+        // Try Windows Terminal first
+        let wt = std::process::Command::new("wt")
+            .args(["new-tab", "--", "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", &tmp_str])
+            .spawn();
+        if wt.is_ok() { return Ok(()); }
+
+        // Fall back to plain PowerShell window
+        std::process::Command::new("powershell")
+            .args(["-NoExit", "-ExecutionPolicy", "Bypass", "-File", &tmp_str])
+            .spawn()
+            .map_err(|e| format!("Could not open terminal: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            r#"tell application "Terminal" to do script "{}""#,
+            ps_command.replace('"', r#"\""#)
+        );
+        std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .spawn()
+            .map_err(|e| format!("Could not open Terminal: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let tmp = std::env::temp_dir().join("more_ai_model_dl.sh");
+        std::fs::write(&tmp, &ps_command)
+            .map_err(|e| format!("Could not write temp script: {e}"))?;
+        let tmp_str = tmp.to_string_lossy().into_owned();
+        for term in &["x-terminal-emulator", "gnome-terminal", "xterm"] {
+            if std::process::Command::new(term).args(["-e", &tmp_str]).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        return Err("No terminal emulator found".to_string());
+    }
+
+    #[allow(unreachable_code)]
+    Err("Terminal launch not supported on this platform".to_string())
+}
+
+/// Opens a URL in the system default browser.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .spawn()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
     Ok(())
 }
 

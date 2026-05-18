@@ -33,6 +33,8 @@ const PACK_FILES: &[&str] = &[
     "LICENSING.md",
     "PRIVACY.md",
     "INCIDENT.md",
+    "CALIBRATION.md",
+    "calibration/pack_v1.json",
 ];
 
 #[derive(Debug, Serialize, Clone)]
@@ -447,6 +449,8 @@ const ALL_GOVERNANCE_FILES: &[&str] = &[
     "LICENSING.md",
     "PRIVACY.md",
     "INCIDENT.md",
+    "CALIBRATION.md",
+    "calibration/pack_v1.json",
     "HASHES.json",
     "PACK_VERSION",
 ];
@@ -469,10 +473,19 @@ pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
 
     let src_dir = bundle_governance_dir(app);
 
+    // Files that are authoritative pack data — always overwrite to keep in sync with the bundle.
+    // User-authored execution rules live in ~/.more_ai/governance/ (not listed here).
+    const ALWAYS_OVERWRITE: &[&str] = &["HASHES.json", "PACK_VERSION", "MoreAI Governance.md"];
+
     for fname in ALL_GOVERNANCE_FILES {
         let dest = dest_dir.join(fname);
-        if dest.exists() {
+        let always_overwrite = ALWAYS_OVERWRITE.contains(fname);
+        if dest.exists() && !always_overwrite {
             continue; // Already present — do not overwrite user edits
+        }
+        // Ensure parent directory exists (handles calibration/pack_v1.json subdir)
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
         // Try bundle source first
         if let Some(ref src) = src_dir {
@@ -482,9 +495,11 @@ pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
                 continue;
             }
         }
-        // Binary const fallback for the main governance file only
+        // Binary const fallbacks — files baked into the binary at compile time
         if *fname == "MoreAI Governance.md" {
             let _ = std::fs::write(&dest, DEFAULT_GOVERNANCE_CONTENT);
+        } else if *fname == "calibration/pack_v1.json" {
+            let _ = std::fs::write(&dest, crate::score_store::CALIBRATION_PACK_V1.as_bytes());
         }
     }
 
@@ -570,6 +585,11 @@ pub async fn restore_governance_to_default(
         let dest = dest_dir.join(fname);
         let _ = std::fs::remove_file(&dest); // ignore error if file doesn't exist
 
+        // Ensure parent directory exists (handles calibration/pack_v1.json subdir)
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
         let mut deployed = false;
 
         // Bundle source (dev or production)
@@ -580,10 +600,14 @@ pub async fn restore_governance_to_default(
             }
         }
 
-        // DB / binary const fallback for main governance file
-        if !deployed && *fname == "MoreAI Governance.md" {
-            let content = get_default_content_from_db(&state.pool).await;
-            let _ = std::fs::write(&dest, &content);
+        // Binary const fallbacks
+        if !deployed {
+            if *fname == "MoreAI Governance.md" {
+                let content = get_default_content_from_db(&state.pool).await;
+                let _ = std::fs::write(&dest, &content);
+            } else if *fname == "calibration/pack_v1.json" {
+                let _ = std::fs::write(&dest, crate::score_store::CALIBRATION_PACK_V1.as_bytes());
+            }
         }
     }
 

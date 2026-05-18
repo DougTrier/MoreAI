@@ -81,6 +81,7 @@ pub mod intelligence_feed;
 pub mod learning_pathway;
 pub mod orchestra_mode;
 pub mod swarm;
+pub mod swarm_presets;
 pub mod execution_intelligence;
 pub mod scheduler;
 pub mod bootstrap;
@@ -120,7 +121,7 @@ pub mod trace_writer;
 // --- Pre-existing modules not previously declared ---
 pub mod email_reputation;
 pub mod doc_extractor;
-// --- Agent Performance Phase — Task List 5-7-2026 ---
+// --- Agent Performance Phase --- Task List 5-7-2026 ---
 pub mod model_profiler;
 pub mod execution_summary;
 pub mod flight_recorder;
@@ -152,7 +153,7 @@ pub mod provider_matrix;
 pub mod catalog_refresh;
 pub mod threed_pipeline;
 pub mod pricing;
-// ── Wiring audit additions ──────────────────────────────────────────────────
+// -- Wiring audit additions --
 pub mod agent_chatter;
 pub mod agent_router;
 pub mod causal_attribution;
@@ -160,12 +161,12 @@ pub mod code_brain;
 pub mod confidence_scorer;
 pub mod copilot;
 pub mod decision_ledger;
-// pub mod engine_head; // truncated file — excluded
+// pub mod engine_head; // truncated file -- excluded
 pub mod execution_replay;
 pub mod explainability;
 pub mod federated_pool;
-// pub mod governance_head; // truncated file — excluded
-// pub mod governance_new; // conflicts with governance.rs (same command names) — excluded
+// pub mod governance_head; // truncated file -- excluded
+// pub mod governance_new; // conflicts with governance.rs (same command names) -- excluded
 pub mod governance_pack;
 pub mod invariant_engine;
 pub mod learned_execution_engine;
@@ -173,7 +174,7 @@ pub mod local_sandbox;
 pub mod lsp_client;
 pub mod model_probe;
 pub mod playbook_parser;
-// pub mod project_workspace; // conflicts with project_memory.rs (same command names) — excluded
+// pub mod project_workspace; // conflicts with project_memory.rs (same command names) -- excluded
 pub mod recursive_orchestration;
 pub mod red_team_swarm;
 pub mod resource_governor;
@@ -183,4 +184,10 @@ pub mod skill_distiller;
 pub mod soft_budget_tracker;
 pub mod trusted_peer;
 pub mod unified_asset_graph;
-// pub mod worker_dispatch; // already declared at line 65 — excluded duplicate
+// pub mod worker_dispatch; // already declared above -- excluded duplicate
+// -- Easy Button / Auto-Swarm / BitNet (The Swarm Task List) --
+pub mod easy_swarm;
+pub mod hardware_scan;
+pub mod swarm_headroom;
+pub mod bitnet_server;
+pub mod provider_sync;

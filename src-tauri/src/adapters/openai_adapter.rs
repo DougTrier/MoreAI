@@ -103,6 +103,8 @@ struct Choice {
 #[derive(serde::Deserialize)]
 struct Delta {
     content: Option<String>,
+    // DeepSeek R1 / reasoning models emit chain-of-thought here before content.
+    reasoning_content: Option<String>,
 }
 
 // ── Anthropic Messages API types ──
@@ -163,6 +165,8 @@ struct AnthropicStreamEvent {
     delta: Option<AnthropicDelta>,
     message: Option<AnthropicStartMessage>,
     usage: Option<AnthropicUsageData>,
+    // Present when Anthropic sends an `error` event mid-stream (e.g. overload).
+    error: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -264,9 +268,16 @@ impl ModelAdapter for OpenAIAdapter {
         cancel_token: tokio_util::sync::CancellationToken,
         tx: Sender<AdapterEvent>,
     ) -> Result<(), String> {
-        let mut client_builder = reqwest::Client::builder();
-        if let Some(pinned) = cert_fingerprint {
+        let mut client_builder = reqwest::Client::builder()
+            // Connect within 30 s; no total timeout — streams can be long.
+            .connect_timeout(std::time::Duration::from_secs(30));
+        // Only apply cert pinning when the fingerprint is a non-empty string.
+        // OR catalog models store cert_fingerprint = "" (not NULL) — treating that
+        // as Some("") would spin up PinnedCertVerifier with an empty expected value,
+        // causing every TLS handshake to fail with "fingerprint mismatch".
+        if let Some(pinned) = cert_fingerprint.filter(|p| !p.is_empty()) {
             if endpoint_url.starts_with("https://") {
+                let _ = rustls::crypto::ring::default_provider().install_default();
                 let config = rustls::ClientConfig::builder()
                     .dangerous()
                     .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::PinnedCertVerifier {
@@ -435,6 +446,17 @@ impl ModelAdapter for OpenAIAdapter {
                                     }
                                 }
                                 "message_stop" => break,
+                                "error" => {
+                                    // Anthropic sends {"type":"error","error":{"type":"...","message":"..."}}
+                                    // mid-stream on overload or auth failures. Without this arm
+                                    // the loop waits forever for message_stop.
+                                    let msg = ev.error
+                                        .as_ref()
+                                        .and_then(|e| e.get("message"))
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or("Anthropic stream error");
+                                    return Err(format!("API error: {}", msg));
+                                }
                                 _ => {}
                             }
                         }
@@ -497,8 +519,16 @@ impl ModelAdapter for OpenAIAdapter {
                     req = req.bearer_auth(key);
                 }
             }
+            // Required by OpenRouter free-tier models; harmless for all other providers.
+            req = req
+                .header("HTTP-Referer", "https://more-ai.trier.os")
+                .header("X-Title", "More AI by Trier OS");
 
-            let response = req.send().await.map_err(|e| format!("HTTP request failed: {}", e))?;
+            let response = req.send().await.map_err(|e| {
+                // Log the full error chain so we can diagnose connection failures
+                eprintln!("[OAI_ADAPTER] send error: {:#?}", e);
+                format!("HTTP request failed: {}", e)
+            })?;
 
             if !response.status().is_success() {
                 let status = response.status();
@@ -509,10 +539,25 @@ impl ModelAdapter for OpenAIAdapter {
             let mut stream = response.bytes_stream().eventsource();
             let mut oai_usage: Option<(u32, u32)> = None;
 
-            while let Some(event_res) = stream.next().await {
+            loop {
                 if cancel_token.is_cancelled() {
                     return Err("Cancelled by user".to_string());
                 }
+                // 90-second idle timeout per chunk — converts silent hangs (rate limit,
+                // dropped connection, misconfigured OR model) into a visible error.
+                let next = tokio::time::timeout(
+                    std::time::Duration::from_secs(90),
+                    stream.next(),
+                ).await;
+                let event_res = match next {
+                    Err(_) => return Err(
+                        "Model did not respond within 90 s — possible rate limit, \
+                         network issue, or unsupported model. Check your API key and \
+                         try again.".to_string()
+                    ),
+                    Ok(None) => break,
+                    Ok(Some(r)) => r,
+                };
                 match event_res {
                     Ok(event) => {
                         let data = event.data;
@@ -525,11 +570,29 @@ impl ModelAdapter for OpenAIAdapter {
                                 ));
                             }
                             if let Some(choice) = chunk.choices.first() {
+                                // Reasoning models (DeepSeek R1, o3) emit chain-of-thought
+                                // in reasoning_content before populating content. Emit both
+                                // so the user sees something instead of a blank panel.
+                                if let Some(rc) = &choice.delta.reasoning_content {
+                                    if !rc.is_empty() && tx.send(AdapterEvent::Chunk(rc.clone())).await.is_err() {
+                                        return Err("Channel closed".to_string());
+                                    }
+                                }
                                 if let Some(content) = &choice.delta.content {
                                     if tx.send(AdapterEvent::Chunk(content.clone())).await.is_err() {
                                         return Err("Channel closed".to_string());
                                     }
                                 }
+                            }
+                        } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(&data) {
+                            // Not a valid ChatChunk — check for an error object embedded in
+                            // the stream (Google, DeepSeek, and others do this on auth/quota
+                            // failures). Without this we silently skip and hang waiting for [DONE].
+                            if let Some(err) = val.get("error") {
+                                let msg = err.get("message")
+                                    .and_then(|m| m.as_str())
+                                    .unwrap_or("API stream error");
+                                return Err(format!("API error: {}", msg));
                             }
                         }
                     }

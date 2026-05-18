@@ -1,0 +1,738 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+.bnb-container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+  padding: 20px;
+}
+
+/* Engine status notice */
+.bnb-engine-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: rgba(251, 191, 36, 0.06);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.bnb-engine-notice--running {
+  background: rgba(52, 211, 153, 0.06);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.bnb-engine-notice--ready {
+  background: rgba(99, 102, 241, 0.06);
+  border-color: rgba(99, 102, 241, 0.25);
+}
+
+.bnb-engine-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+.bnb-engine-dot--pending {
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.5);
+}
+
+.bnb-engine-dot--ready {
+  background: var(--color-success);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.5);
+}
+
+.bnb-engine-notice strong {
+  color: #fbbf24;
+  font-size: 12px;
+}
+
+.bnb-engine-notice--running strong,
+.bnb-engine-label--ready {
+  color: var(--color-success) !important;
+}
+
+.bnb-engine-notice--ready strong {
+  color: #818cf8;
+}
+
+.bnb-engine-sub {
+  margin-top: 3px;
+  color: var(--color-text-dim);
+}
+
+.bnb-engine-error {
+  margin-top: 6px;
+  color: #f87171;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.bnb-engine-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bnb-engine-btn {
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.bnb-engine-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bnb-engine-btn--install {
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
+}
+
+.bnb-engine-btn--install:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.22);
+}
+
+.bnb-engine-btn--start {
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: #818cf8;
+}
+
+.bnb-engine-btn--start:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.22);
+}
+
+.bnb-engine-btn--stop {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+.bnb-engine-btn--stop:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+/* Header row */
+.bnb-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bnb-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.bnb-links {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.bnb-link-btn {
+  background: none;
+  border: none;
+  color: var(--color-accent);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  text-decoration: underline;
+}
+
+.bnb-link-btn:hover {
+  opacity: 0.75;
+}
+
+.bnb-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+/* Dropdown */
+.bnb-select {
+  width: 100%;
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  outline: none;
+  appearance: auto;
+}
+
+.bnb-select:focus {
+  border-color: var(--color-border-active);
+}
+
+/* Detail panel */
+.bnb-detail {
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bnb-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bnb-size-badge {
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(168, 85, 247, 0.15);
+  color: #a855f7;
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  border-radius: 4px;
+  padding: 2px 8px;
+  letter-spacing: 0.04em;
+}
+
+.bnb-ram-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.bnb-detail-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+/* Error box */
+.bnb-error {
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #f87171;
+  line-height: 1.5;
+}
+
+.bnb-error strong {
+  color: #fca5a5;
+}
+
+/* Progress */
+.bnb-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bnb-progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--color-bg-elevated);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bnb-progress-fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 0.2s ease;
+}
+
+.bnb-progress-text {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+}
+
+.bnb-status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bnb-pct {
+  font-weight: 600;
+  color: var(--color-text-primary);
+  flex-shrink: 0;
+}
+
+/* Action row (Download + Run in Terminal) */
+.bnb-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bnb-error-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+/* Terminal button in error box */
+.bnb-terminal-btn {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bnb-terminal-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+.bnb-terminal-hint {
+  display: block;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: rgba(252, 165, 165, 0.7);
+  word-break: break-all;
+}
+
+/* Terminal button as secondary alongside Download */
+.bnb-terminal-btn-secondary {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bnb-terminal-btn-secondary:hover {
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+/* Download / installed */
+.bnb-dl-btn {
+  align-self: flex-start;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-active);
+  color: var(--color-text-primary);
+  border-radius: 6px;
+  padding: 7px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bnb-dl-btn:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.bnb-badge-installed {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-success);
+}
+
+.bnb-badge-ready {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 600;
+  color: #818cf8;
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+
+/* Custom tag row */
+.bnb-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bnb-input {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--glass-border);
+  padding: 8px 12px;
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  outline: none;
+}
+
+.bnb-input:focus {
+  border-color: var(--color-border-active);
+}
+
+.bnb-add-btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--color-bg-input);
+  border: 1px solid var(--glass-border);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bnb-add-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bnb-add-btn:not(:disabled):hover {
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+/* Update / rollback engine buttons */
+.bnb-engine-btn--update {
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #34d399;
+}
+
+.bnb-engine-btn--update:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.22);
+}
+
+.bnb-engine-btn--check {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.bnb-engine-btn--check:hover:not(:disabled) {
+  border-color: var(--color-border-active);
+  color: var(--color-text-primary);
+}
+
+.bnb-engine-btn--rollback {
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  color: rgba(251, 191, 36, 0.8);
+}
+
+.bnb-engine-btn--rollback:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.16);
+}
+
+/* Version badge inside engine panel */
+.bnb-version-badge {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(99, 102, 241, 0.12);
+  color: #818cf8;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 4px;
+  padding: 1px 6px;
+  vertical-align: middle;
+  letter-spacing: 0.03em;
+}
+
+/* Update available banner */
+.bnb-update-notice {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #34d399;
+}
+
+/* Import from disk section */
+.bnb-import-section {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.bnb-import-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.bnb-import-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.bnb-import-hint {
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+  margin-bottom: 6px;
+}
+
+/* Context size row */
+.bnb-ctx-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.bnb-ctx-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.bnb-ctx-hint {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--color-text-muted, #6b7280);
+}
+
+.bnb-ctx-select {
+  background: var(--color-bg-input, #1a1a2e);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  padding: 4px 8px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 180px;
+}
+
+.bnb-ctx-select:focus {
+  outline: none;
+  border-color: var(--color-accent, #6366f1);
+}
+
+/* Installed Models panel */
+.bnb-installed-section {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.bnb-installed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.bnb-installed-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+}
+
+.bnb-installed-empty {
+  font-size: 12px;
+  color: var(--color-text-dim);
+  font-style: italic;
+  padding: 4px 0;
+}
+
+.bnb-installed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bnb-installed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--color-bg-input);
+  border: 1px solid transparent;
+  transition: border-color 0.15s ease;
+}
+
+.bnb-installed-row--active {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: rgba(52, 211, 153, 0.05);
+}
+
+.bnb-installed-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+}
+
+.bnb-installed-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-success);
+  box-shadow: 0 0 5px rgba(52, 211, 153, 0.6);
+  flex-shrink: 0;
+}
+
+.bnb-installed-name {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.bnb-installed-size {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.bnb-installed-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bnb-badge-active {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-success);
+  white-space: nowrap;
+}
+
+.bnb-installed-status-label {
+  font-size: 11px;
+  color: var(--color-text-dim);
+  white-space: nowrap;
+}
+
+.bnb-installed-load-btn {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #818cf8;
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.bnb-installed-load-btn:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.2);
+}
+
+.bnb-installed-load-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Quick-start info panel */
+.bnb-info-panel {
+  background: rgba(99, 102, 241, 0.06);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.bnb-info-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #818cf8;
+  margin-bottom: 8px;
+}
+
+.bnb-info-steps {
+  margin: 0 0 10px 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bnb-info-steps li {
+  color: var(--color-text-secondary);
+}
+
+.bnb-info-steps strong {
+  color: var(--color-text-primary);
+}
+
+.bnb-info-steps em {
+  color: #a5b4fc;
+  font-style: normal;
+}
+
+.bnb-info-note {
+  border-top: 1px solid rgba(99, 102, 241, 0.15);
+  padding-top: 8px;
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.bnb-info-note strong {
+  color: #818cf8;
+}

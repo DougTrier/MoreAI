@@ -16,7 +16,7 @@ Run the installer — no administrator rights required, installs to your user pr
 git clone https://github.com/DougTrier/more-ai-trier-os.git
 cd "more-ai-trier-os"
 npm install
-npm run tauri build
+.\scripts\build-release.ps1
 # Installer output: src-tauri/target/release/bundle/
 ```
 
@@ -24,7 +24,7 @@ npm run tauri build
 ```bash
 # Prerequisites: Node.js 18+, Rust stable, Xcode Command Line Tools
 npm install
-npm run tauri build
+npx tauri build
 # Output: src-tauri/target/release/bundle/macos/
 ```
 
@@ -32,7 +32,7 @@ npm run tauri build
 ```bash
 # Prerequisites: Node.js 18+, Rust stable, webkit2gtk, libayatana-appindicator3
 npm install
-npm run tauri build
+npx tauri build
 # Output: src-tauri/target/release/bundle/deb/ or appimage/
 ```
 

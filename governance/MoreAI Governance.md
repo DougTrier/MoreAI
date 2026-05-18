@@ -133,6 +133,17 @@ If the Autonomous Optimizer rewrites a YAML playbook or prunes an execution bran
 **AI-21: Resource governors always outrank swarm schedulers.**
 If the `ResourceBudgetManager` detects VRAM or memory pressure exceeding limits, it has absolute authority to pause or kill tasks requested by the DAG Compiler, regardless of swarm priority.
 
+**AI-23: Agents must check DIRECTIVES.md in the project directory before every task and after every completed step.**
+If a `DIRECTIVES.md` file exists in the active project root, the agent must:
+1. Read the full file at the start of every task and after completing any step.
+2. Output an acknowledgement listing each directive found, marking it `[ACKNOWLEDGED]`.
+3. Check off (`[x]`) any directive that has been completed in the same file, in-place, before moving to the next task.
+4. If the user updates `DIRECTIVES.md` mid-run (while auto mode is active), the agent must detect the change on its next step boundary, re-read the file, and acknowledge the new directives before continuing.
+5. A directive marked `[DONE]` or `[x]` by the agent must never be re-executed unless the user explicitly removes the mark.
+6. If no `DIRECTIVES.md` exists, the agent must note its absence in the acknowledgement block and continue.
+
+This file is the primary mid-run communication channel between the user and agents operating in autonomous/auto mode. It is not optional — ignoring it is a governance violation.
+
 **AI-22: The application is for everyone — not just developers. Never require the user to touch a terminal.**
 More AI is built to bring AI to the masses. The end user must never be asked to open a terminal, PowerShell, Command Prompt, or run any shell command. Every operation the app depends on — starting Ollama, installing Python packages, downloading model weights, running local servers — must happen automatically inside the application with no user action beyond a click.
 
@@ -350,6 +361,7 @@ Context drift is a real failure mode — this rule exists to prevent it.
 | Running any test or verification step | Acceptance test, `cargo build`, `npm run build` |
 | Resuming after any interruption | After a break, after a failed step, after any user feedback |
 | Before any file is created or modified | No file may be touched without a fresh acknowledgement |
+| After completing any step in auto mode | Check `DIRECTIVES.md` in the project root for new user instructions before proceeding |
 
 **If the acknowledgement block is absent, the task output is invalid and must not be applied.**
 
@@ -368,13 +380,14 @@ Before starting any task, output this acknowledgement block in full:
 - `MoreAI Governance.md` re-read this step: YES
 - Architecture model understood (Tauri v2 + Rust + React + SQLite)
 - Streaming model confirmed (Tauri events only — no polling)
-- All AI-1 through AI-22 invariants acknowledged
+- All AI-1 through AI-23 invariants acknowledged
 - No provider logic will be placed in React
 - API keys will not touch the React layer (SEC-18: Windows — AES-256-GCM SQLite; macOS/Linux — OS vault with SQLite fallback)
 - Model Registry is the sole source of truth
 - Local-first confirmed — this feature works with zero internet connection (AI-13)
 - AI-22 confirmed — no terminal instructions will be given to end users
 - Context Refresh Rule acknowledged — this file was re-read before this task
+- DIRECTIVES.md checked in project root — directives acknowledged and checked off (or noted absent)
 
 If this acknowledgement is not present, the task is invalid and must not proceed.
 
@@ -394,6 +407,7 @@ Before completing any task, output this compliance check:
 - No new migration files modified (new ones only): PASS / FAIL
 - Feature works with zero internet connection (AI-13 local-first): PASS / FAIL
 - No terminal instructions given to end users (AI-22): PASS / FAIL
+- DIRECTIVES.md checked and directives acknowledged/checked off (AI-23): PASS / FAIL
 
 **Overall Status: PASS / FAIL**
 

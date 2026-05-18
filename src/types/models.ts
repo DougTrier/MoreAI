@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * models.ts — Model Registry TypeScript Types
@@ -98,6 +98,10 @@ export interface ModelRecord {
   output_cost_per_mtok: number | null;
   created_at: string;
   updated_at: string;
+  selection_status: 'selectable' | 'hidden' | 'blocked' | 'temporarily_unavailable' | string;
+  last_verified_at: string | null;
+  effective_context_tokens: number | null;
+  context_safety_margin_pct: number | null;
 }
 
 /**

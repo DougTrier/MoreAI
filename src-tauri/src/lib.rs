@@ -55,6 +55,15 @@ mod key_store;
 pub mod tls;
 pub mod antigravity_gate;
 pub mod telemetry;
+pub mod swarm_builder;
+pub mod vram_guard;
+pub mod api_catalog;
+pub mod score_store;
+pub mod provenance_store;
+pub mod maintenance;
+pub mod model_health;
+pub mod calibration;
+pub mod rolling_summary;
 
 use sqlx::SqlitePool;
 use tauri::{Emitter, Manager};
@@ -96,6 +105,46 @@ pub struct AppState {
     pub threed_pause_channels: std::sync::Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<commands::threed_pipeline::threed_job::ExpertApprovalResult>>>>,
     pub memory_pool: PoolSlot,
     pub memory_session_usage: std::sync::Arc<tokio::sync::Mutex<HashMap<String, u32>>>,
+    pub active_swarm_roles: std::sync::Arc<tokio::sync::Mutex<HashMap<String, String>>>,
+}
+
+/// At startup, disable models for any provider whose API key is not currently
+/// stored. This cleans up the `enabled = 1` rows left behind when a key was
+/// cleared via old code paths (before clear_direct_provider_key /
+/// clear_openrouter_key were taught to set enabled = 0).
+async fn reconcile_provider_enabled_flags(pool: &sqlx::SqlitePool) {
+    const DIRECT_PROVIDERS: &[&str] = &[
+        "anthropic", "openai", "google", "deepseek", "xai", "groq", "mistral",
+    ];
+    let now = chrono::Utc::now().to_rfc3339();
+
+    for &provider in DIRECT_PROVIDERS {
+        let key_ref = format!("direct_key_{provider}");
+        let key = key_store::retrieve_key(&key_ref).await.unwrap_or_default();
+        if key.is_empty() {
+            let _ = sqlx::query(
+                "UPDATE models SET enabled = 0, updated_at = ?
+                 WHERE provider_type = ? AND api_key_ref = ?",
+            )
+            .bind(&now)
+            .bind(provider)
+            .bind(&key_ref)
+            .execute(pool)
+            .await;
+        }
+    }
+
+    // OpenRouter: disable all OR-routed models if no key is stored.
+    let or_key = key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
+    if or_key.is_empty() {
+        let _ = sqlx::query(
+            "UPDATE models SET enabled = 0, updated_at = ?
+             WHERE api_key_ref = 'openrouter_api_key'",
+        )
+        .bind(&now)
+        .execute(pool)
+        .await;
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -131,6 +180,12 @@ pub fn run() {
             // Initialize Folder Watcher state
             app_handle.manage(commands::folder_watcher_service::WatcherState::new());
 
+            // Initialize VramGuard state
+            app_handle.manage(crate::vram_guard::VramGuardState::new());
+            
+            // Initialize SwarmRunStateStore
+            app_handle.manage(swarm_builder::SwarmRunStateStore::new());
+
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
             // the frontend takes 2+ s to mount, so the slot is always populated before
@@ -143,6 +198,7 @@ pub fn run() {
                 threed_pause_channels: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 memory_pool: PoolSlot::new(),
                 memory_session_usage: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                active_swarm_roles: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
 
             // IMPORTANT: DB init must NOT block the main thread via block_on.
@@ -173,6 +229,26 @@ pub fn run() {
                     }
                 }
 
+                match score_store::init_score_db(&app_handle).await {
+                    Ok(score_pool) => {
+                        score_store::set_score_pool(score_pool);
+                        println!("[More AI] Score database initialized successfully");
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] WARNING: Score database initialization failed: {e}");
+                    }
+                }
+
+                match provenance_store::init_provenance_db(&app_handle).await {
+                    Ok(prov_pool) => {
+                        provenance_store::set_provenance_pool(prov_pool);
+                        println!("[More AI] Provenance database initialized successfully");
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] WARNING: Provenance database initialization failed: {e}");
+                    }
+                }
+
                 match db::init_db(&app_handle).await {
                     Ok(pool) => {
                         // One-time migration: copy existing keys from main DB → keys.db
@@ -180,8 +256,14 @@ pub fn run() {
 
                         app_handle.state::<AppState>().pool.init(pool.clone());
                         println!("[More AI] Database initialized successfully");
+
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
+                        
+                        let pool_clone = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = crate::maintenance::run_session_state_transitions(&pool_clone).await;
+                        });
                         // Watchdog removed — Ollama must be started explicitly by the user.
                         // Auto-restart was causing race conditions when adding models.
 
@@ -218,8 +300,11 @@ pub fn run() {
                             // After cleanup, check if anything is still occupied (permission issue?)
                             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                             let statuses = commands::port_manager::check_all_ports();
+                            // Exclude user-managed services: Ollama (11434) and BitNet (11435) are
+                            // expected to survive app restarts — killing them just triggers auto-restart.
+                            const USER_MANAGED_PORTS: &[u16] = &[11434, 11435];
                             let still_blocked: Vec<u16> = statuses.iter()
-                                .filter(|s| s.in_use)
+                                .filter(|s| s.in_use && !USER_MANAGED_PORTS.contains(&s.port))
                                 .map(|s| s.port)
                                 .collect();
                             if !still_blocked.is_empty() {
@@ -227,6 +312,62 @@ pub fn run() {
                                 let _ = app_for_cleanup.emit("services:zombie_alert",
                                     serde_json::json!({ "ports": still_blocked }));
                             }
+                        });
+                        // Pre-extract bundled BitNet engine on first launch so the
+                        // engine is ready before the user opens the BitNet panel.
+                        let app_for_bitnet = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            match commands::bitnet_server::ensure_engine_available(&app_for_bitnet).await {
+                                Ok(()) => println!("[More AI] BitNet engine ready."),
+                                Err(e) => println!("[More AI] BitNet pre-extract (dev): {e}"),
+                            }
+                        });
+                        // Enforce correct routing for all BitNet/TriLM models.
+                        // Fixes any entries that were registered via Ollama instead of llama.cpp.
+                        let pool_for_bitnet_routing = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            commands::bitnet_server::enforce_bitnet_routing(&pool_for_bitnet_routing).await;
+                        });
+                        // Back-fill pricing for any API models still missing context/cost data.
+                        // Covers models added between migration runs; no-ops on already-priced rows.
+                        let pool_for_pricing = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let n = commands::models::apply_known_pricing_bulk(&pool_for_pricing).await;
+                            if n > 0 {
+                                println!("[More AI] Applied pricing to {n} previously unpriced model(s)");
+                            }
+                        });
+                        // Refresh OpenRouter catalog + re-price all OpenRouter models in the registry.
+                        // Runs in the background so startup isn't blocked. Updates cost_tier and
+                        // input/output_cost_per_mtok so the swarm budget selector picks correctly.
+                        let pool_for_or = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            match commands::openrouter::refresh_openrouter_pricing_pool(&pool_for_or).await {
+                                Ok(n) => println!("[More AI] OpenRouter pricing refresh: {n} model(s) updated"),
+                                Err(e) => println!("[More AI] OpenRouter pricing refresh skipped (offline?): {e}"),
+                            }
+                        });
+                        // Seed the curated API catalog so swarm builder always has fresh model data.
+                        let pool_for_catalog = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            api_catalog::seed(&pool_for_catalog).await;
+                        });
+                        // Reconcile model enabled flags with current key presence.
+                        // If a key was cleared without going through the clear command (e.g.
+                        // crash, manual DB edit, or old code path), disable those models now so
+                        // they don't appear as swarm candidates without a working key.
+                        let pool_for_reconcile = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            // Brief delay so key store migration completes first.
+                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                            reconcile_provider_enabled_flags(&pool_for_reconcile).await;
+                        });
+                        // Daily health probe — runs once per 23 hours to keep model status current.
+                        let pool_for_probe = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            // Brief delay so catalog seed + key migration complete first.
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            crate::model_health::run_daily_probe_if_due(&pool_for_probe).await;
                         });
                     }
                     Err(e) => {
@@ -249,10 +390,19 @@ pub fn run() {
         // If a command is implemented in Rust but not listed here, `invoke()` on the
         // frontend will return a "command not found" error at runtime.
         .invoke_handler(tauri::generate_handler![
+            calibration::estimate_calibration_cost,
+            calibration::run_smoke_calibration,
+            calibration::get_calibration_scores,
+            calibration::get_total_calibration_cost,
+            calibration::get_all_trust_labels,
+            model_health::ping_model_health,
+            model_health::get_model_health_status,
+            model_health::ping_all_models_health,
             commands::models::list_models,
             commands::models::create_model,
             commands::models::update_model,
             commands::models::delete_model,
+            commands::models::delete_provider_models,
             commands::models::clear_all_api_keys,
             commands::models::clear_all_models,
             commands::models::toggle_model_enabled,
@@ -262,10 +412,32 @@ pub fn run() {
             commands::models::store_hf_token,
             commands::models::get_hf_token_hint,
             commands::models::clear_hf_token,
+            commands::models::list_configured_providers,
+            commands::models::apply_known_model_pricing,
+            commands::easy_swarm::list_bitnet_browser_models,
+            commands::easy_swarm::list_bitnet_candidates,
+            commands::easy_swarm::check_local_swarm_config,
+            commands::easy_swarm::start_local_swarm,
+            commands::easy_swarm::stop_local_swarm,
+            commands::easy_swarm::resume_local_swarm,
+            commands::easy_swarm::start_full_swarm,
+            commands::easy_swarm::stop_full_swarm,
+            swarm_builder::build_swarm_config,
+            swarm_builder::activate_easy_swarm,
+            swarm_builder::stop_easy_swarm,
+            swarm_builder::restore_vram_lane,
+            swarm_builder::get_last_swarm_config,
+            swarm_builder::evaluate_lane_correction,
+            score_store::get_calibration_recommendations,
+            score_store::get_value_ledger_summary,
             commands::engine::execute_prompt,
+            commands::engine::estimate_local_prompt_tokens,
             commands::engine::evaluate_boundaries,
             commands::engine::retry_prompt,
             commands::engine::cancel_prompt,
+            commands::engine::record_correction_event,
+            commands::engine::mark_session_gate_passed,
+            commands::sessions::get_sessions_by_state,
             commands::sessions::list_sessions,
             commands::sessions::get_session_responses,
             commands::sessions::delete_session,
@@ -315,13 +487,17 @@ pub fn run() {
             commands::catalogue::refresh_catalogue_category,
             commands::catalogue::search_ollama_library,
             commands::hf_download::download_hf_model,
+            commands::hf_download::download_bitnet_gguf,
             commands::ollama::pull_ollama_model,
+            commands::ollama::pull_ollama_model_queue,
             commands::ollama::check_ollama_status,
             commands::ollama::launch_ollama,
             commands::ollama::list_local_ollama_models,
             commands::ollama::chat_ollama_model,
             commands::ollama::get_ollama_ps,
             commands::ollama::open_ollama_models_folder,
+            commands::ollama::open_external_url,
+            commands::ollama::run_ollama_pull_in_terminal,
             commands::ollama::get_ollama_models_path,
             commands::ollama::set_ollama_models_path,
             commands::gpu::list_gpu_adapters,
@@ -376,6 +552,11 @@ pub fn run() {
             commands::voice_trainer::delete_trained_voice_model,
             commands::video::generate_video,
             commands::video::stop_video_server,
+            commands::provider_sync::sync_provider_models,
+            commands::provider_sync::sync_all_provider_models,
+            commands::provider_sync::save_direct_provider_key,
+            commands::provider_sync::clear_direct_provider_key,
+            commands::provider_sync::get_provider_key_hints,
             commands::openrouter::sync_openrouter_catalog,
             commands::openrouter::get_openrouter_catalog,
             commands::openrouter::get_openrouter_catalog_count,
@@ -386,6 +567,10 @@ pub fn run() {
             commands::openrouter::get_openrouter_key_hint,
             commands::openrouter::clear_openrouter_key,
             commands::openrouter::test_model_key,
+            commands::openrouter::refresh_openrouter_pricing,
+            commands::openrouter::health_check_models,
+            commands::openrouter::smoke_test_openrouter,
+            commands::openrouter::smoke_test_my_models,
             commands::pricing::refresh_model_pricing,
             commands::pricing::set_pricing_url,
             commands::pricing::refresh_all_pricing,
@@ -558,6 +743,12 @@ pub fn run() {
             commands::swarm_gate::deactivate_swarm_gate,
             commands::swarm_gate::validate_swarm_path,
             commands::swarm_gate::get_swarm_gate_status,
+            commands::swarm_presets::list_swarm_presets,
+            commands::swarm_presets::get_swarm_preset,
+            commands::swarm_presets::save_swarm_preset,
+            commands::swarm_presets::update_swarm_preset,
+            commands::swarm_presets::rename_swarm_preset,
+            commands::swarm_presets::delete_swarm_preset,
             commands::executor::start_workflow_run,
             commands::executor::get_workflow_run,
             commands::executor::get_run_steps,
@@ -1305,8 +1496,6 @@ pub fn run() {
             // Rigor
             commands::rigor::get_rigor_level,
             commands::rigor::set_rigor_level,
-            // 3D Pipeline
-            commands::threed_pipeline::threed_model_manager::check_3d_cpu_fallback,
             // Trusted Peer
             commands::trusted_peer::list_trusted_peers,
             commands::trusted_peer::add_trusted_peer,
@@ -1347,6 +1536,27 @@ pub fn run() {
             memory::phase6_stubs::stub_p2p_memory_exchange,
             memory::phase6_stubs::stub_team_memory_sync,
             memory::phase6_stubs::stub_workflow_synthesis,
+            // Easy Button / Auto-Swarm (The Swarm Task List)
+            commands::hardware_scan::scan_hardware,
+            commands::swarm_headroom::calculate_headroom,
+            // BitNet Engine
+            commands::bitnet_server::get_bitnet_engine_status,
+            commands::bitnet_server::list_bitnet_model_files,
+            commands::bitnet_server::download_bitnet_engine,
+            commands::bitnet_server::start_bitnet_server,
+            commands::bitnet_server::stop_bitnet_server,
+            commands::bitnet_server::ensure_bitnet_engine,
+            commands::bitnet_server::update_bitnet_engine,
+            commands::bitnet_server::check_bitnet_engine_update,
+            commands::bitnet_server::rollback_bitnet_engine,
+            commands::bitnet_server::scan_local_bitnet_models,
+            commands::bitnet_server::import_gguf_file,
+            // API Catalog
+            api_catalog::list_api_catalog,
+            api_catalog::refresh_api_catalog_models,
+            // DB Maintenance
+            maintenance::get_db_maintenance_stats,
+            maintenance::run_db_maintenance_now,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

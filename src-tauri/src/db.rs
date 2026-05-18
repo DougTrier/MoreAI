@@ -77,6 +77,23 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
          WHERE status = 'streaming'"
     ).execute(&pool).await;
 
+    // Drop and recreate the view every startup so schema changes (e.g. user_deleted filter)
+    // are always applied. CREATE VIEW IF NOT EXISTS would silently keep the old definition.
+    let _ = sqlx::query("DROP VIEW IF EXISTS model_selection_view").execute(&pool).await;
+    let _ = sqlx::query(
+        "CREATE VIEW model_selection_view AS
+         SELECT *,
+           CASE
+             WHEN availability_status = 'deprecated'                        THEN 'hidden'
+             WHEN auth_status IN ('invalid', 'missing')                     THEN 'blocked'
+             WHEN health_status IN ('timeout', 'error')                     THEN 'blocked'
+             WHEN auth_status = 'rate_limited'                              THEN 'temporarily_unavailable'
+             ELSE 'selectable'
+           END AS selection_status
+         FROM models
+         WHERE COALESCE(user_deleted, 0) = 0;"
+    ).execute(&pool).await;
+
     Ok(pool)
 }
 

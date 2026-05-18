@@ -98,6 +98,26 @@ Then re-validate. Note: some files (de.json) legitimately use smart quotes as co
 
 ---
 
+## DATABASE INVENTORY
+
+The app uses four SQLite files. Each has its own connection pool managed by the module that owns it.
+
+| File | Pool owner | Purpose |
+|---|---|---|
+| `more_ai.db` | `AppState.pool` (via `db::init_db`) | Main registry: models, chats, migrations, api_catalog, swarm configs |
+| `keys.db` | `key_store` global pool | Encrypted API keys. Never in main DB. |
+| `model_scores.db` | `score_store` global pool | Inference run logs, quality summaries, audit events, hash-chain checkpoints |
+| `provenance.db` | `provenance_store` global pool | Code block authorship, revision diffs, hash-chain checkpoints |
+| `memory.db` | `AppState.memory_pool` | Project memory, conversation context |
+
+**Key architectural rules for the new DBs:**
+- `model_scores.db` and `provenance.db` are initialized in `lib.rs` before `init_db`, using the same `OnceLock<SqlitePool>` pattern as `key_store.rs`. Their schemas are created in Rust (not via sqlx migrations) since they are separate files.
+- Do NOT add model scoring or provenance tables to `more_ai.db` — they belong in their dedicated files.
+- The `api_catalog` table IS in `more_ai.db` (migration `0199_api_catalog.sql`). It is seeded at startup by `api_catalog::seed()` and never modified by user actions.
+- `direct_key_{provider_type}` (e.g. `direct_key_anthropic`) is a stable key reference stored in `keys.db` for catalog-materialized model entries. Never use a raw model UUID as the key ref for catalog models.
+
+---
+
 ## OTHER STANDING RULES
 
 - **No mock/fake data** in production code. `mockTauriIPC` in `e2e/` is IPC bridge infrastructure only.

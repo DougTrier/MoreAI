@@ -1,0 +1,966 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! swarm_builder.rs — Easy Button Swarm Configuration Builder
+//! ============================================================
+//! Assembles SwarmConfigurations based on headroom and local model availability.
+//! Handles automatically starting Ollama pulls for missing models.
+
+use crate::AppState;
+use crate::commands::hardware_scan::SystemProfile;
+use crate::commands::swarm_headroom::calculate_headroom_pure;
+use crate::commands::models::ModelRecord;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LaneContextMetadata {
+    pub model_id: String,
+    pub context_mode: String,         // "full" | "tight" | "compressed" | "utility"
+    pub context_tokens_seen: i64,
+    pub summary_used: bool,
+    pub effective_context_tokens: i64,
+    pub historical_claims_allowed: bool,  // false when context_mode = "utility"
+    pub context_confidence: String,   // "high" | "medium" | "low"
+}
+
+pub fn usable_context(model: &ModelRecord) -> i64 {
+    let effective = model.effective_context_tokens
+        .unwrap_or((model.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
+    let margin = model.context_safety_margin_pct.unwrap_or(0.85);
+    (effective as f64 * margin) as i64
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwarmRole {
+    pub model_id: String,
+    pub role_name: String,
+    pub role_directive: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwarmConfiguration {
+    pub mode: String,
+    pub intent: String,
+    pub gpu_lanes: Vec<String>,
+    pub ram_lanes: Vec<String>,
+    /// DB model IDs for installed llama.cpp models — used as CPU/RAM lane
+    /// when Ollama downloads would otherwise be queued for the same slot.
+    pub llama_cpp_lane_model_ids: Vec<String>,
+    pub api_lane_model_ids: Vec<String>,
+    pub role_assignments: Vec<SwarmRole>,
+    pub pending_downloads: Vec<String>,
+    pub vram_budget_mb: u64,
+    pub ram_budget_mb: u64,
+    pub disk_check_failed: bool,
+    pub context_metadata: Vec<LaneContextMetadata>,
+}
+
+/// Returns a stable provider family string for diversity bucketing.
+/// Checks provider_type first (direct API keys) then falls back to model_name slug prefix
+/// (OpenRouter models use provider_type='custom_openai' with slug like "anthropic/claude-opus-4").
+fn provider_family(model_name: &str, provider_type: &str) -> &'static str {
+    match provider_type {
+        "anthropic"                  => return "anthropic",
+        "openai" | "azure_openai"    => return "openai",
+        "google"                     => return "google",
+        "deepseek"                   => return "deepseek",
+        "mistral" | "mistralai"      => return "mistral",
+        "xai"                        => return "xai",
+        "groq"                       => return "groq",
+        "together"                   => return "together",
+        _ => {}
+    }
+    let lower = model_name.to_lowercase();
+    if lower.starts_with("anthropic/")               { return "anthropic"; }
+    if lower.starts_with("openai/")                  { return "openai"; }
+    if lower.starts_with("google/")                  { return "google"; }
+    if lower.starts_with("meta-llama/") || lower.starts_with("meta/") { return "meta"; }
+    if lower.starts_with("mistralai/") || lower.starts_with("mistral/") { return "mistral"; }
+    if lower.starts_with("deepseek/")                { return "deepseek"; }
+    if lower.starts_with("nvidia/")                  { return "nvidia"; }
+    if lower.starts_with("qwen/")                    { return "qwen"; }
+    if lower.starts_with("cohere/")                  { return "cohere"; }
+    if lower.starts_with("x-ai/")                    { return "xai"; }
+    "other"
+}
+
+/// Match a registry candidate tag against locally installed Ollama models using
+/// family+size prefix matching. Registry tags include quant suffixes like
+/// `qwen2.5:14b-instruct-q6_K`; Ollama stores them as `qwen2.5:14b`. If the
+/// local tag is a prefix of the candidate (up to the first hyphen after the
+/// size), return the local tag so the swarm uses what's installed.
+fn local_ollama_family_match(
+    local_tags: &std::collections::HashSet<String>,
+    candidate: &str,
+) -> Option<String> {
+    if local_tags.contains(candidate) {
+        return Some(candidate.to_string());
+    }
+    // Extract base: "qwen2.5:14b-instruct-q6_K" → "qwen2.5:14b"
+    let base = candidate.split('-').next().unwrap_or(candidate);
+    for local in local_tags {
+        if local.as_str() == base || candidate.starts_with(local.as_str()) {
+            return Some(local.clone());
+        }
+        // HuggingFace GGUF paths: "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF"
+        // Check if the candidate family+size appear in the normalized HF repo name.
+        // "llama3.2:3b" → fam_norm="llama32", sz_norm="3b" → matches "llama323bindruct..."
+        if local.starts_with("hf.co/") {
+            let local_norm: String = local.to_lowercase().chars()
+                .filter(|c| c.is_ascii_alphanumeric()).collect();
+            let candidate_lc = candidate.to_lowercase();
+            let (fam, sz) = candidate_lc.split_once(':').unwrap_or((candidate_lc.as_str(), ""));
+            let fam_norm: String = fam.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            let sz_norm: String = sz.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if !fam_norm.is_empty() && !sz_norm.is_empty()
+                && local_norm.contains(&fam_norm)
+                && local_norm.contains(&sz_norm)
+            {
+                return Some(local.clone());
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn build_swarm_config(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    profile: SystemProfile,
+    intent: String,
+    mode: String,
+    cost_preference: Option<String>,
+    api_agent_count: Option<u32>,
+    // IDs to exclude — used by the frontend backfill loop when health-checked models
+    // all failed and we need a fresh batch without repeating the same candidates.
+    exclude_model_ids: Option<Vec<String>>,
+) -> Result<SwarmConfiguration, String> {
+    let registry = crate::commands::easy_swarm::load_model_registry(&app)?;
+    let headroom = calculate_headroom_pure(&profile, &registry, &intent);
+
+    let mut pending_downloads: Vec<String> = Vec::new();
+    let mut pending_seen:      std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut gpu_lanes = Vec::new();
+    let mut gpu_lanes_seen:    std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut ram_lanes = Vec::new();
+    let mut api_lane_model_ids = Vec::new();
+
+    // Get local ollama library
+    let local_models = crate::commands::ollama::list_local_ollama_models().await.unwrap_or_default();
+    let local_tags: std::collections::HashSet<String> = local_models.into_iter().map(|m| m.name).collect();
+
+    // Get installed llama.cpp models from DB — these cover the CPU/RAM lane.
+    // Only ONE model is used: llama-server loads a single GGUF at a time.
+    // Prefer instruction-tuned models; deprioritize embedding/specialized models
+    // (trilm, embed) which are not suitable for open-ended chat.
+    let llama_cpp_rows = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT id, model_name FROM model_selection_view
+           WHERE provider_type = 'llama_cpp' AND selection_status = 'selectable'
+           ORDER BY
+             CASE
+               WHEN LOWER(model_name) LIKE '%instruct%' THEN 0
+               WHEN LOWER(model_name) LIKE '%chat%'     THEN 1
+               WHEN LOWER(model_name) LIKE '%trilm%'    THEN 9
+               WHEN LOWER(model_name) LIKE '%embed%'    THEN 9
+               ELSE 5
+             END,
+             model_name
+           LIMIT 1"#
+    )
+    .fetch_all(&*state.pool)
+    .await
+    .unwrap_or_default();
+    let llama_cpp_lane_model_ids: Vec<String> = llama_cpp_rows.into_iter().map(|(id, _)| id).collect();
+    let has_llama_cpp = !llama_cpp_lane_model_ids.is_empty();
+
+    let mut total_download_size_mb: u64 = 0;
+
+    // Check GPU lanes.
+    // Registry tags use specific quant suffixes (e.g. "qwen2.5:14b-instruct-q6_K").
+    // Ollama may store them without the quant suffix ("qwen2.5:14b"). Use prefix
+    // matching so locally installed variants are used instead of re-downloading.
+    // When a local match is found, register it in the models DB immediately so
+    // ChatWorkspace auto-select can find it by model_name.
+    let now_ts = chrono::Utc::now().to_rfc3339();
+    for tag in headroom.gpu_model_slots {
+        if let Some(local_match) = local_ollama_family_match(&local_tags, &tag) {
+            // Skip if this local model is already in a lane — two registry candidates
+            // (different quants) can resolve to the same installed model tag; running
+            // the same model twice adds no diversity and wastes VRAM.
+            if !gpu_lanes_seen.insert(local_match.clone()) {
+                continue;
+            }
+            gpu_lanes.push(local_match.clone());
+            // Ensure it's in the models DB — only insert if no row already exists
+            // for this model_name+provider_type combination, so repeated swarm
+            // activations never accumulate duplicate rows.
+            let reg_id = uuid::Uuid::new_v4().to_string();
+            let display = local_match.split(':').next().unwrap_or(&local_match)
+                .replace(['-', '_'], " ");
+            let _ = sqlx::query!(
+                "INSERT INTO models
+                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+                    model_name, enabled, supports_streaming, cost_tier, shareable, created_at, updated_at)
+                 SELECT ?, ?, 'ollama', 'http://127.0.0.1:11434/v1', 'local_llm', '', ?, 1, 1, 'free', 0, ?, ?
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM models WHERE model_name = ? AND provider_type = 'ollama'
+                 )",
+                reg_id, display, local_match, now_ts, now_ts, local_match
+            )
+            .execute(&*state.pool)
+            .await;
+        } else {
+            // Not installed — only queue one pending download per unique tag
+            if pending_seen.insert(tag.clone()) {
+                // Also skip if we already have a download queued that resolves to the
+                // same family (e.g., two quants of qwen2.5 — only download one)
+                let base = tag.split('-').next().unwrap_or(&tag).to_string();
+                let already_queued = pending_downloads.iter().any(|t| {
+                    t.split('-').next().unwrap_or(t) == base
+                });
+                if !already_queued {
+                    gpu_lanes.push(tag.clone());
+                    pending_downloads.push(tag.clone());
+                    if let Some(vram_mb) = crate::commands::easy_swarm::estimate_vram_for_tag(&registry, &tag) {
+                        total_download_size_mb += vram_mb as u64;
+                    }
+                }
+            }
+        }
+    }
+
+    // Check RAM lanes.
+    // If llama.cpp models are installed, they cover the CPU/RAM slot — skip
+    // any Ollama download for that tier to avoid downloading a duplicate copy
+    // of a model the user already has as a GGUF file.
+    if !has_llama_cpp {
+        for tag in headroom.ram_model_slots {
+            ram_lanes.push(tag.clone());
+            if !local_tags.contains(&tag) && pending_seen.insert(tag.clone()) {
+                pending_downloads.push(tag.clone());
+                let lower = tag.to_lowercase();
+                if let Some(re) = regex::Regex::new(r":(\d+)b").ok() {
+                    if let Some(cap) = re.captures(&lower) {
+                        let size_str = format!("{}b", &cap[1]);
+                        if let Some(&ram_mb) = registry.bitnet_ram_mb.get(&size_str) {
+                            total_download_size_mb += ram_mb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let disk_free_mb = (profile.disk_free_gb as u64).saturating_mul(1024);
+    let disk_check_failed = !pending_downloads.is_empty() && (total_download_size_mb > disk_free_mb);
+
+    // Reset health_status and auth_status for all direct-API catalog providers so a
+    // prior failed health check (e.g. before the user added their key) doesn't
+    // permanently exclude a model from future swarm runs. Also reset custom_openai
+    // auth_status so OR models blocked by an old health check with no key become
+    // selectable again once the key is configured.
+    {
+        let catalog_providers = crate::api_catalog::catalog_provider_types();
+        for pt in catalog_providers {
+            let _ = sqlx::query(
+                "UPDATE models SET health_status = NULL
+                 WHERE provider_type = ? AND health_status = 'offline'",
+            )
+            .bind(pt)
+            .execute(&*state.pool)
+            .await;
+        }
+        // Reset blocked auth_status for custom_openai models — the background health
+        // check may have marked them invalid before the OR key was configured.
+        let _ = sqlx::query(
+            "UPDATE models SET auth_status = NULL
+             WHERE provider_type = 'custom_openai' AND auth_status = 'invalid'",
+        )
+        .execute(&*state.pool)
+        .await;
+    }
+
+    // Check API lanes — only for "full" mode. "local" mode must never include
+    // cloud API models regardless of what api_agent_count is passed.
+    let pref = cost_preference.as_deref().unwrap_or("balanced");
+    let agent_limit = if mode == "local" {
+        0i64  // force zero API agents for local-only swarms
+    } else {
+        api_agent_count.unwrap_or(1).clamp(1, 10) as i64
+    };
+    eprintln!("[SWARM DEBUG] build_swarm_config: mode={mode} pref={pref} agent_limit={agent_limit}");
+    if agent_limit > 0 {
+        // ── Pre-step: clear stale 'offline' flags for providers with valid keys ─
+        // The "Test All Online" button marks models offline on transient failures.
+        // Before building swarm candidates, re-enable any catalog models whose
+        // provider key is currently available — they should always be swarm-eligible.
+        crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
+
+        // ── Source 1: API Catalog (auto-discovers all providers with keys) ─────
+        let catalog_candidates = crate::api_catalog::get_catalog_candidates(
+            pref,
+            &*state.pool,
+        ).await;
+        eprintln!("[SWARM DEBUG] catalog_candidates count={}", catalog_candidates.len());
+        for c in &catalog_candidates {
+            eprintln!("[SWARM DEBUG]   catalog: {}/{} (tier={} rank={})", c.provider_type, c.model_name, c.cost_tier, c.performance_rank);
+        }
+
+        // ── Source 2: OpenRouter / custom_openai from models table ────────────
+        // Include OR models if:
+        //   (a) the user has the dedicated openrouter_api_key set (covers Catalog-synced models), OR
+        //   (b) the user has custom_openai models added via Connect AI with their own key refs.
+        // Case (b) catches users who configured OR through Connect AI (UUID-based key ref)
+        // rather than via the Catalog sync flow that sets openrouter_api_key.
+        let or_key = crate::key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
+        let or_key_set = !or_key.is_empty();
+        eprintln!("[SWARM DEBUG] or_key_set={or_key_set}");
+
+        // When OR key IS set: any enabled custom_openai model may be used.
+        // When OR key is NOT set: only include models with their own key refs (not OR-synced ones).
+        let has_openrouter: bool = if or_key_set {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM models WHERE provider_type = 'custom_openai' AND enabled = 1"
+            )
+            .fetch_one(&*state.pool)
+            .await
+            .unwrap_or(0) > 0
+        } else {
+            // Look for custom_openai models added directly (not via OR catalog sync)
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM model_selection_view
+                 WHERE provider_type = 'custom_openai'
+                   AND selection_status = 'selectable'
+                   AND api_key_ref NOT IN ('', 'openrouter_api_key')"
+            )
+            .fetch_one(&*state.pool)
+            .await
+            .unwrap_or(0) > 0
+        };
+
+        let mut openrouter_rows: Vec<(String, String, String)> = Vec::new();
+        if has_openrouter {
+            let cost_order: String = match pref {
+                "budget" => concat!(
+                    "CASE cost_tier WHEN 'free' THEN 0 WHEN 'cheap' THEN 1 WHEN 'mid' THEN 2 ",
+                    "WHEN 'paid' THEN 2 WHEN 'premium' THEN 3 ELSE 4 END ASC, ",
+                    "COALESCE(input_cost_per_mtok, 999999.0) ASC"
+                ).to_owned(),
+                "performance" => concat!(
+                    "CASE WHEN LOWER(model_name) LIKE 'anthropic/%' AND (",
+                    "  LOWER(model_name) LIKE '%opus%' OR LOWER(model_name) LIKE '%claude-3-5%' ",
+                    "  OR LOWER(model_name) LIKE '%claude-3-7%' OR LOWER(model_name) LIKE '%claude-4%') THEN 0 ",
+                    "WHEN LOWER(model_name) LIKE 'openai/%' ",
+                    "  AND LOWER(model_name) NOT LIKE '%-mini%' AND LOWER(model_name) NOT LIKE '%-nano%' THEN 1 ",
+                    "WHEN LOWER(model_name) LIKE 'google/%' AND LOWER(model_name) LIKE '%-pro%' THEN 1 ",
+                    "WHEN LOWER(model_name) LIKE 'deepseek/%' AND (",
+                    "  LOWER(model_name) LIKE '%-r1%' OR LOWER(model_name) LIKE '%-v3%') THEN 2 ",
+                    "WHEN LOWER(model_name) LIKE 'anthropic/%' THEN 3 ",
+                    "WHEN LOWER(model_name) LIKE 'openai/%' OR LOWER(model_name) LIKE 'google/%' THEN 4 ",
+                    "ELSE 5 END ASC, ",
+                    "CASE cost_tier WHEN 'premium' THEN 0 WHEN 'mid' THEN 1 WHEN 'paid' THEN 1 ",
+                    "WHEN 'cheap' THEN 2 WHEN 'free' THEN 3 ELSE 4 END ASC, ",
+                    "COALESCE(input_cost_per_mtok, 999.0) DESC"
+                ).to_owned(),
+                _ => concat!(
+                    "CASE cost_tier WHEN 'mid' THEN 0 WHEN 'paid' THEN 0 WHEN 'cheap' THEN 1 ",
+                    "WHEN 'premium' THEN 2 WHEN 'free' THEN 3 ELSE 4 END ASC, ",
+                    "COALESCE(input_cost_per_mtok, 0.0) ASC"
+                ).to_owned(),
+            };
+            // Never hard-exclude free models from the candidate pool — the performance
+            // cost_order already ranks them last (ELSE 5). A hard exclusion means that if
+            // all premium-tier OR models fail health check (e.g. no OR credits), the backfill
+            // has nothing to fall back to and Top End produces 0 API agents.
+            let free_exclusion = "";
+            // When OR key is not set, restrict to models with their own key refs to avoid
+            // including 400+ bulk-imported OR models that would all fail the health check.
+            let key_filter = if !or_key_set {
+                " AND api_key_ref NOT IN ('', 'openrouter_api_key')"
+            } else {
+                ""
+            };
+            let fetch_limit = (agent_limit * 4).min(20);
+            let query = format!(
+                r#"SELECT id, model_name, provider_type FROM model_selection_view
+                   WHERE provider_type = 'custom_openai'
+                     AND selection_status = 'selectable'
+                     AND (health_status IS NULL OR health_status != 'offline')
+                     {free_exclusion}
+                     {key_filter}
+                   ORDER BY {cost_order}
+                   LIMIT {fetch_limit}"#
+            );
+            openrouter_rows = sqlx::query_as::<_, (String, String, String)>(&query)
+                .fetch_all(&*state.pool)
+                .await
+                .unwrap_or_default();
+        }
+
+        // ── Merge: catalog candidates + OpenRouter rows ───────────────────────
+        // Unified row type: (model_id, model_name, provider_type)
+        // Catalog candidates are already sorted by cost_preference rank.
+        // Interleave: catalog first (these are curated), then OpenRouter.
+        let mut all_rows: Vec<(String, String, String)> = catalog_candidates
+            .iter()
+            .map(|c| (c.model_id.clone(), c.model_name.clone(), c.provider_type.clone()))
+            .collect();
+        for row in openrouter_rows {
+            all_rows.push(row);
+        }
+
+        // Apply exclusion list (backfill loop: skip IDs already health-checked).
+        let exclude_set: std::collections::HashSet<String> = exclude_model_ids
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let rows: Vec<(String, String, String)> = if exclude_set.is_empty() {
+            all_rows
+        } else {
+            all_rows.into_iter().filter(|(id, _, _)| !exclude_set.contains(id)).collect()
+        };
+        let target = agent_limit as usize;
+        eprintln!("[SWARM DEBUG] merged rows={} target={target}", rows.len());
+        for (id, name, pt) in &rows {
+            eprintln!("[SWARM DEBUG]   row: {pt}/{name} id={id}");
+        }
+        if rows.len() <= target {
+            // Not enough candidates to apply diversity filtering — take all
+            for (id, _, _) in rows {
+                api_lane_model_ids.push(id);
+            }
+        } else {
+            // Group by provider family in sort-priority order, then round-robin so no
+            // single provider dominates. Uses both provider_type and model_name slug.
+            let mut family_order: Vec<&'static str> = Vec::new();
+            let mut by_family: std::collections::HashMap<&'static str, Vec<String>> =
+                std::collections::HashMap::new();
+            for (id, model_name, ptype) in &rows {
+                let fam = provider_family(model_name, ptype);
+                let bucket = by_family.entry(fam).or_insert_with(Vec::new);
+                if bucket.is_empty() { family_order.push(fam); }
+                bucket.push(id.clone());
+            }
+            // Diversity pass: for "performance" use 1 per provider family; for other
+            // modes fill to target. Track selected IDs so the fill pass avoids dupes.
+            let diversity_rounds = if pref == "performance" { 1usize } else { target };
+            let mut selected: std::collections::HashSet<String> = std::collections::HashSet::new();
+            'outer: for round in 0..diversity_rounds {
+                let mut any = false;
+                for &fam in &family_order {
+                    if let Some(bucket) = by_family.get(fam) {
+                        if round < bucket.len() {
+                            let id = bucket[round].clone();
+                            if selected.insert(id.clone()) {
+                                api_lane_model_ids.push(id);
+                                any = true;
+                                if api_lane_model_ids.len() >= target { break 'outer; }
+                            }
+                        }
+                    }
+                }
+                if !any { break; }
+            }
+            // Fill remaining slots from the best available models not yet selected.
+            // Handles the case where fewer provider families exist than agent_count.
+            if api_lane_model_ids.len() < target {
+                for (id, _, _) in &rows {
+                    if api_lane_model_ids.len() >= target { break; }
+                    if selected.insert(id.clone()) {
+                        api_lane_model_ids.push(id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    eprintln!("[SWARM DEBUG] api_lane_model_ids BEFORE health check: count={}", api_lane_model_ids.len());
+    for id in &api_lane_model_ids {
+        eprintln!("[SWARM DEBUG]   lane_id: {id}");
+    }
+
+    // ── Role assignment for API lane models ──────────────────────────────────
+    // Each API model is assigned a distinct role based on its task_strengths
+    // from the api_catalog. Models not in the catalog fall back to a cycle of
+    // default roles. Multiple instances of the same model get different roles.
+    let role_assignments = {
+        /// Role library: maps primary strength → (name, directive)
+        fn strength_to_role(strength: &str) -> Option<(&'static str, &'static str)> {
+            match strength {
+                "reasoning" => Some(("Analytical Reasoner",
+                    "Focus on logical decomposition, step-by-step analysis, and critically evaluating all claims. Challenge unsupported assumptions.")),
+                "code" => Some(("Code Specialist",
+                    "Focus on implementation quality, architecture decisions, and production-ready solutions. Write and critique code with precision.")),
+                "creative" => Some(("Creative Lead",
+                    "Focus on novel approaches, lateral thinking, and expressive output. Challenge conventional solutions and offer alternatives.")),
+                "factual" => Some(("Research Analyst",
+                    "Focus on factual accuracy, comprehensive coverage of sources, and identifying gaps in knowledge or reasoning.")),
+                "math" => Some(("Mathematical Reasoner",
+                    "Focus on quantitative analysis, formal verification, and precise calculation. Challenge any unverified numbers.")),
+                "multimodal" => Some(("Context Synthesizer",
+                    "Focus on integrating multiple streams of information and identifying cross-domain patterns.")),
+                "summarization" => Some(("Synthesis Specialist",
+                    "Focus on distilling consensus, identifying key insights, and producing actionable summaries from all perspectives.")),
+                "classification" => Some(("Decision Analyst",
+                    "Focus on structured categorization, comparative analysis, and clear decision frameworks.")),
+                _ => None,
+            }
+        }
+
+        const FALLBACK_ROLES: &[(&str, &str)] = &[
+            ("Analytical Reasoner",
+             "Focus on logical decomposition, step-by-step analysis, and critically evaluating all claims. Challenge unsupported assumptions."),
+            ("Code Specialist",
+             "Focus on implementation quality, architecture decisions, and production-ready solutions. Write and critique code with precision."),
+            ("Creative Lead",
+             "Focus on novel approaches, lateral thinking, and expressive output. Challenge conventional solutions and offer alternatives."),
+            ("Research Analyst",
+             "Focus on factual accuracy, comprehensive coverage of sources, and identifying gaps in knowledge or reasoning."),
+            ("Critical Reviewer",
+             "Focus on finding flaws, edge cases, and failure modes in any proposed solution. Be the devil's advocate."),
+        ];
+
+        // Build a lookup from model_id → (model_name, provider_type) using all_rows
+        let model_info_map: std::collections::HashMap<String, (String, String)> = {
+            // Reconstruct from the rows we already have (catalog + openrouter)
+            let mut m = std::collections::HashMap::new();
+            // Re-query models table for each api_lane_model_id to get model_name and provider_type
+            for mid in &api_lane_model_ids {
+                if let Ok(Some(row)) = sqlx::query!(
+                    "SELECT model_name, provider_type FROM models WHERE id = ?",
+                    mid
+                )
+                .fetch_optional(&*state.pool)
+                .await
+                {
+                    m.insert(mid.clone(), (row.model_name, row.provider_type));
+                }
+            }
+            m
+        };
+
+        let mut used_role_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // Track how many times each (provider_type, model_name) pair appears so duplicate
+        // instances of the same model get different roles.
+        let mut instance_index_map: std::collections::HashMap<(String, String), usize> =
+            std::collections::HashMap::new();
+        let mut fallback_cursor: usize = 0;
+        let mut assignments: Vec<SwarmRole> = Vec::new();
+
+        for model_id in &api_lane_model_ids {
+            let (model_name, provider_type) = model_info_map
+                .get(model_id)
+                .cloned()
+                .unwrap_or_default();
+
+            // Determine which instance index this is for this (provider_type, model_name) pair
+            let key = (provider_type.clone(), model_name.clone());
+            let inst_idx = instance_index_map.entry(key.clone()).or_insert(0);
+            let current_inst = *inst_idx;
+            *inst_idx += 1;
+
+            // Look up task_strengths from api_catalog (runtime query — api_catalog is seeded at startup)
+            let strengths: Vec<String> = if !model_name.is_empty() && !provider_type.is_empty() {
+                sqlx::query_as::<_, (Option<String>,)>(
+                    "SELECT task_strengths FROM api_catalog WHERE provider_type = ? AND model_name = ?"
+                )
+                .bind(&provider_type)
+                .bind(&model_name)
+                .fetch_optional(&*state.pool)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|(ts,)| ts)
+                .and_then(|ts| serde_json::from_str::<Vec<String>>(&ts).ok())
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
+            // Skip `current_inst` roles that were already tried for prior instances of this model
+            let strengths_to_try: Vec<&str> = strengths.iter().map(|s| s.as_str()).skip(current_inst).collect();
+
+            // Find first strength that maps to an unused role
+            let assigned = strengths_to_try
+                .iter()
+                .find_map(|s| {
+                    strength_to_role(s).and_then(|(name, directive)| {
+                        if !used_role_names.contains(name) {
+                            Some((name, directive))
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .or_else(|| {
+                    // Try all strengths (ignore current_inst skip) for any unused role
+                    strengths.iter().find_map(|s| {
+                        strength_to_role(s.as_str()).and_then(|(name, directive)| {
+                            if !used_role_names.contains(name) {
+                                Some((name, directive))
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                });
+
+            let (role_name, role_directive) = if let Some((name, directive)) = assigned {
+                used_role_names.insert(name.to_string());
+                (name.to_string(), directive.to_string())
+            } else {
+                // All preferred roles used — cycle through fallback list
+                // If all fallback names are also used, reset cycle
+                if used_role_names.len() >= FALLBACK_ROLES.len() {
+                    used_role_names.clear();
+                }
+                loop {
+                    let (name, directive) = FALLBACK_ROLES[fallback_cursor % FALLBACK_ROLES.len()];
+                    fallback_cursor += 1;
+                    if !used_role_names.contains(name) {
+                        used_role_names.insert(name.to_string());
+                        break (name.to_string(), directive.to_string());
+                    }
+                }
+            };
+
+            assignments.push(SwarmRole {
+                model_id: model_id.clone(),
+                role_name,
+                role_directive,
+            });
+        }
+
+        assignments
+    };
+
+    let mut context_metadata = Vec::new();
+    for role in &role_assignments {
+        let eff_tokens = if let Ok(Some(row)) = sqlx::query!("SELECT effective_context_tokens, max_context_tokens, context_safety_margin_pct FROM models WHERE id = ?", role.model_id).fetch_optional(&*state.pool).await {
+            let eff = row.effective_context_tokens.unwrap_or((row.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
+            let margin = row.context_safety_margin_pct.unwrap_or(0.85);
+            (eff as f64 * margin) as i64
+        } else {
+            3481 // 4096 * 0.85
+        };
+        
+        let mode = if eff_tokens > 8000 { "full" } else if eff_tokens > 4000 { "compressed" } else { "utility" };
+        let confidence = if mode == "full" { "high" } else if mode == "compressed" { "medium" } else { "low" };
+        
+        context_metadata.push(LaneContextMetadata {
+            model_id: role.model_id.clone(),
+            context_mode: mode.to_string(),
+            context_tokens_seen: 0,
+            summary_used: mode == "compressed",
+            effective_context_tokens: eff_tokens,
+            historical_claims_allowed: mode != "utility",
+            context_confidence: confidence.to_string(),
+        });
+    }
+
+    Ok(SwarmConfiguration {
+        mode,
+        intent,
+        gpu_lanes,
+        ram_lanes,
+        llama_cpp_lane_model_ids,
+        api_lane_model_ids,
+        role_assignments,
+        pending_downloads,
+        vram_budget_mb: headroom.usable_vram_mb as u64,
+        ram_budget_mb: headroom.usable_ram_mb as u64,
+        disk_check_failed,
+        context_metadata,
+    })
+}
+
+#[tauri::command]
+pub async fn activate_easy_swarm(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    config: SwarmConfiguration,
+    workspace: String,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    
+    let _ = workspace;
+
+    let config_id = uuid::Uuid::new_v4().to_string();
+    let created_at = chrono::Utc::now().to_rfc3339();
+    
+    let gpu_lanes_json = serde_json::to_string(&config.gpu_lanes).unwrap();
+    let ram_lanes_json = serde_json::to_string(&config.ram_lanes).unwrap();
+    let api_lanes_json = serde_json::to_string(&config.api_lane_model_ids).unwrap();
+    let vram_budget = config.vram_budget_mb as i64;
+    let ram_budget = config.ram_budget_mb as i64;
+    
+    sqlx::query!(
+        r#"
+        INSERT INTO swarm_configurations (
+            id, mode, intent, gpu_lanes, ram_lanes, api_lanes, vram_budget_mb, ram_budget_mb, created_at, last_used_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+        config_id,
+        config.mode,
+        config.intent,
+        gpu_lanes_json,
+        ram_lanes_json,
+        api_lanes_json,
+        vram_budget,
+        ram_budget,
+        created_at,
+        created_at
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if config.disk_check_failed {
+        let _ = app.emit("ollama:pull:disk_insufficient", ());
+        return Ok(());
+    }
+
+    // Do NOT auto-start downloads for pending_downloads. The swarm starts
+    // immediately with locally available models. The frontend notifies the user
+    // that better models are available and lets them choose to download or skip.
+    // (Downloads only start if the user explicitly triggers pull_ollama_model_queue.)
+    if config.pending_downloads.is_empty() {
+        use tauri::Emitter;
+        let _ = app.emit("swarm:downloads_complete", ());
+    }
+
+    // Auto-start the llama-server for the swarm's llama.cpp lane (if any).
+    // Must happen before swarm:activated so the server is ready when the
+    // frontend routes its first request.
+    if !config.llama_cpp_lane_model_ids.is_empty() {
+        let first_id = &config.llama_cpp_lane_model_ids[0];
+        if let Ok(Some(row)) = sqlx::query!(
+            "SELECT model_name FROM models WHERE id = ? AND provider_type = 'llama_cpp'",
+            first_id
+        )
+        .fetch_optional(&*state.pool)
+        .await
+        {
+            let _ = crate::commands::bitnet_server::start_bitnet_server(
+                app.clone(), Some(row.model_name), None
+            ).await;
+        }
+    }
+
+    let _ = app.emit("swarm:activated", config.clone());
+
+    // Store role assignments for engine injection
+    {
+        use tauri::Manager;
+        let app_state = app.state::<crate::AppState>();
+        let mut roles = app_state.active_swarm_roles.lock().await;
+        roles.clear();
+        for role in &config.role_assignments {
+            roles.insert(role.model_id.clone(), role.role_directive.clone());
+        }
+    }
+
+    let (_, _, has_gpu, _) = crate::commands::hardware_scan::read_gpu_info();
+    if let Some(guard) = crate::vram_guard::start_vram_guard(app.clone(), has_gpu) {
+        use tauri::Manager;
+        let guard_state = app.state::<crate::vram_guard::VramGuardState>();
+        let mut handle_lock = guard_state.handle.lock().await;
+        if let Some(old) = handle_lock.take() {
+            old.stop().await;
+        }
+        *handle_lock = Some(guard);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_easy_swarm(
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    use tauri::Manager;
+    
+    let guard_state = app.state::<crate::vram_guard::VramGuardState>();
+    if let Some(guard) = guard_state.handle.lock().await.take() {
+        guard.stop().await;
+    }
+    
+    let _ = app.emit("swarm:stopped", ());
+
+    // Clear role assignments
+    {
+        let app_state = app.state::<crate::AppState>();
+        app_state.active_swarm_roles.lock().await.clear();
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restore_vram_lane(
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    
+    // In the future this will trigger the coordinator to move a lane back to GPU.
+    // For now, we emit a signal that the UI or swarm coordinator can act upon.
+    let _ = app.emit("swarm:restore_lane", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_last_swarm_config(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<SwarmConfiguration>, String> {
+    let row = sqlx::query!(
+        r#"
+        SELECT id, mode, intent, gpu_lanes, ram_lanes, api_lanes, vram_budget_mb, ram_budget_mb
+        FROM swarm_configurations
+        ORDER BY last_used_at DESC
+        LIMIT 1
+        "#
+    )
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(r) = row {
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = sqlx::query!(
+            "UPDATE swarm_configurations SET last_used_at = ? WHERE id = ?",
+            now,
+            r.id
+        )
+        .execute(&*state.pool)
+        .await;
+
+        let gpu_lanes: Vec<String> = serde_json::from_str(&r.gpu_lanes).unwrap_or_default();
+        let ram_lanes: Vec<String> = serde_json::from_str(&r.ram_lanes).unwrap_or_default();
+        // Local mode configs must never restore API model lanes — strip them.
+        let api_lane_model_ids: Vec<String> = if r.mode == "local" {
+            Vec::new()
+        } else {
+            serde_json::from_str(&r.api_lanes).unwrap_or_default()
+        };
+
+        // Re-derive llama_cpp lane from current DB state — not persisted in swarm_configurations
+        // because installed GGUF files can change between sessions.
+        let llama_cpp_rows = sqlx::query_as::<_, (String,)>(
+            r#"SELECT id FROM model_selection_view
+               WHERE provider_type = 'llama_cpp' AND selection_status = 'selectable'
+               ORDER BY
+                 CASE
+                   WHEN LOWER(model_name) LIKE '%instruct%' THEN 0
+                   WHEN LOWER(model_name) LIKE '%chat%'     THEN 1
+                   WHEN LOWER(model_name) LIKE '%trilm%'    THEN 9
+                   WHEN LOWER(model_name) LIKE '%embed%'    THEN 9
+                   ELSE 5
+                 END,
+                 model_name
+               LIMIT 1"#
+        )
+        .fetch_all(&*state.pool)
+        .await
+        .unwrap_or_default();
+        let llama_cpp_lane_model_ids: Vec<String> = llama_cpp_rows.into_iter().map(|(id,)| id).collect();
+
+        Ok(Some(SwarmConfiguration {
+            mode: r.mode,
+            intent: r.intent,
+            gpu_lanes,
+            ram_lanes,
+            llama_cpp_lane_model_ids,
+            api_lane_model_ids,
+            role_assignments: Vec::new(),
+            pending_downloads: Vec::new(),
+            vram_budget_mb: r.vram_budget_mb as u64,
+            ram_budget_mb: r.ram_budget_mb as u64,
+            disk_check_failed: false,
+            context_metadata: Vec::new(),
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+pub struct SwarmRunState {
+    pub run_id: String,
+    pub lane_context_modes: std::collections::HashMap<String, String>,          // model_id → context_mode
+    pub lane_reliability_flags: std::collections::HashMap<String, bool>,        // model_id → is_reliable
+    pub correction_counts: std::collections::HashMap<String, u32>,              // "model_id:turn_id" → count
+    pub active_correction_payloads: std::collections::HashMap<String, String>,  // model_id → correction prompt
+    pub rolling_summary_token_est: i64,
+    pub excluded_lanes: Vec<String>,                                            // model_ids excluded this run
+}
+
+pub struct SwarmRunStateStore(pub std::sync::Mutex<std::collections::HashMap<String, SwarmRunState>>);
+
+impl SwarmRunStateStore {
+    pub fn new() -> Self {
+        Self(std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
+}
+
+#[tauri::command]
+pub async fn evaluate_lane_correction(
+    run_id: String,
+    turn_id: String,
+    model_id: String,
+    role_category: String,
+    failure_category: String,
+    contract_name: Option<String>,
+    context_mode: String,
+    state: tauri::State<'_, SwarmRunStateStore>,
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    let current_count = {
+        let mut store = state.0.lock().unwrap();
+        let entry = store.entry(run_id.clone()).or_insert_with(|| SwarmRunState {
+            run_id: run_id.clone(),
+            lane_context_modes: std::collections::HashMap::new(),
+            lane_reliability_flags: std::collections::HashMap::new(),
+            correction_counts: std::collections::HashMap::new(),
+            active_correction_payloads: std::collections::HashMap::new(),
+            rolling_summary_token_est: 0,
+            excluded_lanes: Vec::new(),
+        });
+
+        let key = format!("{}:{}", model_id, turn_id);
+        let count = entry.correction_counts.entry(key.clone()).or_insert(0);
+        *count += 1;
+        
+        let c = *count;
+        if c >= 3 {
+            entry.lane_reliability_flags.insert(model_id.clone(), false);
+            if !entry.excluded_lanes.contains(&model_id) {
+                entry.excluded_lanes.push(model_id.clone());
+            }
+        }
+        c
+    };
+
+    let _ = crate::score_store::log_lane_unreliable_event(
+        &model_id,
+        &run_id,
+        &turn_id,
+        &role_category,
+        &failure_category,
+        contract_name.as_deref(),
+        current_count as i32,
+        &context_mode,
+    ).await;
+
+    if current_count >= 3 {
+        use tauri::Emitter;
+        let _ = app.emit("lane:excluded", serde_json::json!({
+            "model_id": model_id,
+            "turn_id": turn_id,
+            "reason": "circuit_breaker"
+        }));
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+

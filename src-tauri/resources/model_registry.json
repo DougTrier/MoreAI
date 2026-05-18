@@ -1,0 +1,153 @@
+{
+  "version": "1.2.0",
+  "bitnet_models": [
+    {
+      "id": "llama32_3b_instruct",
+      "tag": "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF",
+      "local_name": "llama-3.2-3b-instruct",
+      "label": "Llama 3.2 3B Instruct · Q4_K_M",
+      "description": "Meta Llama 3.2 3B instruction-tuned model — fully capable of multi-turn chat, instruction following, and general reasoning. ~2.0 GB download. Runs entirely on CPU via llama.cpp. Best starting point for chat.",
+      "size_label": "3B Q4",
+      "ram_mb": 2000,
+      "source": "huggingface",
+      "category": "chat"
+    },
+    {
+      "id": "phi35_mini_instruct",
+      "tag": "hf.co/bartowski/Phi-3.5-mini-instruct-GGUF",
+      "local_name": "phi-3.5-mini-instruct",
+      "label": "Phi-3.5 Mini Instruct · Q4_K_M",
+      "description": "Microsoft Phi-3.5 Mini 3.8B instruction-tuned model. Punches above its weight on reasoning and system administration tasks. ~2.3 GB download. Excellent for structured logic and following complex prompts on CPU.",
+      "size_label": "3.8B Q4",
+      "ram_mb": 2300,
+      "source": "huggingface",
+      "category": "chat"
+    },
+    {
+      "id": "qwen25_coder_14b_bitnet",
+      "tag": "hf.co/tzervas/qwen2.5-coder-14b-bitnet-1.58b",
+      "local_name": "qwen2.5-coder-14b-bitnet",
+      "label": "Qwen 2.5 Coder 14B · BitNet TQ2_0",
+      "description": "Qwen 2.5 Coder 14B instruction-tuned for code generation, distilled to true BitNet 1.58-bit ternary weights (TQ2_0). Full 14B parameter quality at ~6.5 GB. Best choice for code generation and IDE use — instruction-tuned so it follows prompts precisely.",
+      "size_label": "14B TQ2_0",
+      "ram_mb": 6500,
+      "source": "huggingface",
+      "category": "code"
+    },
+    {
+      "id": "qwen25_coder_7b_instruct",
+      "tag": "hf.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
+      "local_name": "qwen2.5-coder-7b-instruct",
+      "label": "Qwen 2.5 Coder 7B Instruct · Q4_K_M",
+      "description": "Qwen 2.5 Coder 7B instruction-tuned model quantized to Q4_K_M. Specialized for code generation, debugging, and scripting across Python, Rust, PowerShell, and more. ~4.7 GB download. Fast on CPU, excellent accuracy for IDE tasks.",
+      "size_label": "7B Q4",
+      "ram_mb": 4700,
+      "source": "huggingface",
+      "category": "code"
+    },
+    {
+      "id": "llama3_8b_158bit",
+      "tag": "hf.co/brunopio/Llama3-8B-1.58-100B-tokens-GGUF",
+      "local_name": "llama3-8b-1.58bit",
+      "label": "Llama 3 8B · 1.58-bit Ternary · TQ1_0 (Research)",
+      "description": "Llama 3 8B trained natively with 1.58-bit ternary weights (BitNet b1.58 architecture) — matches full-precision quality in benchmarks while using ~3.5 GB RAM. Base model — not instruction-tuned. Best for text completion experiments rather than chat.",
+      "size_label": "8B TQ1_0",
+      "ram_mb": 3500,
+      "source": "huggingface",
+      "category": "research"
+    },
+    {
+      "id": "trilm_3b_tq1_0",
+      "tag": "hf.co/Green-Sky/TriLM_3.9B-GGUF",
+      "local_name": "trilm-3b",
+      "label": "TriLM 3.9B · TQ1_0 (Research Base Model)",
+      "description": "NolanoOrg TriLM 3.9B in native TQ1_0 (1-bit ternary) format. Weights are {-1, 0, +1}. ~948 MB download. Base model — not instruction-tuned. Produces text completions, not conversational responses. For ternary architecture research.",
+      "size_label": "3.9B TQ1_0",
+      "ram_mb": 950,
+      "source": "huggingface",
+      "category": "research"
+    }
+  ],
+  "quant_vram_mb": {
+    "q4_K_M": {
+      "7b":  4500,
+      "8b":  5000,
+      "13b": 7800,
+      "14b": 8500,
+      "32b": 19000,
+      "70b": 40000
+    },
+    "q5_K_M": {
+      "7b":  5200,
+      "8b":  5800,
+      "13b": 9000,
+      "14b": 9800,
+      "32b": 22000
+    },
+    "q6_K": {
+      "7b":  6000,
+      "8b":  6700,
+      "13b": 10500,
+      "14b": 11200,
+      "32b": 25000
+    },
+    "q8_0": {
+      "7b":  7700,
+      "8b":  8600,
+      "13b": 13500,
+      "14b": 14800
+    }
+  },
+  "bitnet_ram_mb": {
+    "1b":   150,
+    "2b":   400,
+    "3b":   600,
+    "7b":   900,
+    "14b":  1800,
+    "30b":  3800,
+    "70b":  8500,
+    "100b": 12000
+  },
+  "intents": {
+    "code": {
+      "gpu_candidates": [
+        "qwen2.5-coder:32b-instruct-q6_K",
+        "qwen2.5-coder:32b-instruct-q5_K_M",
+        "qwen2.5-coder:14b-instruct-q6_K",
+        "qwen2.5-coder:14b-instruct-q5_K_M",
+        "qwen2.5-coder:7b-instruct-q6_K",
+        "deepseek-coder-v2:16b-lite-instruct-q5_K_M",
+        "deepseek-coder-v2:16b-lite-instruct-q4_K_M"
+      ],
+      "bitnet_candidates": [
+        "hf.co/tzervas/qwen2.5-coder-14b-bitnet-1.58b",
+        "hf.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF"
+      ]
+    },
+    "writing": {
+      "gpu_candidates": [
+        "llama3.1:70b-instruct-q4_K_M",
+        "llama3.1:8b-instruct-q6_K",
+        "mistral:7b-instruct-q6_K",
+        "mistral:7b-instruct-q5_K_M"
+      ],
+      "bitnet_candidates": [
+        "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "hf.co/bartowski/Phi-3.5-mini-instruct-GGUF"
+      ]
+    },
+    "general": {
+      "gpu_candidates": [
+        "qwen2.5:14b-instruct-q6_K",
+        "qwen2.5:14b-instruct-q5_K_M",
+        "llama3.1:8b-instruct-q6_K",
+        "llama3.1:8b-instruct-q5_K_M",
+        "qwen2.5:7b-instruct-q6_K"
+      ],
+      "bitnet_candidates": [
+        "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "hf.co/bartowski/Phi-3.5-mini-instruct-GGUF"
+      ]
+    }
+  }
+}

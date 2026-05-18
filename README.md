@@ -2,7 +2,7 @@
 
 **The all-in-one governed AI execution platform for creators, builders, and enterprises.**
 
-More AI is a local-first desktop application (Windows, macOS, Linux) that unifies 28 AI workspaces under one roof — chat, code, music, voice, writing, knowledge, translation, orchestration, email security, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
+More AI is a local-first desktop application (Windows, macOS, Linux) that unifies 30 AI workspaces under one roof — chat, code, music, voice, knowledge, translation, orchestration, email security, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
 
 *Built by Doug Trier. Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
 
@@ -51,7 +51,6 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 | **Chat** | Multi-model parallel streaming. Chain Mode, Debate Mode, vision attachments, full transcript export |
 | **IDE** | Monaco editor (VS Code engine). File tree, terminal, directive inbox, live agent module system |
 | **Skill Builder** | Design, validate, compile, and run AI Skills. JSON DAG format with typed I/O and governance policies |
-| **Pipelines** | Multi-step AI workflow chains with budget caps, VRAM checks, and pre-flight approval gates |
 | **Orchestra Mode** | Sequential 4-role pipeline: Researcher → Writer → Critic → Publisher |
 | **Swarm Mode** | 2–20 parallel agent branches. Conductor merges outputs. Verifier scores 0–100 |
 | **Run Intelligence** | Diff, Simulate, Provenance, and Confidence tools for every run |
@@ -59,22 +58,26 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 | **Unified Agent** | Natural-language command bar routing intent to internal workers |
 | **Multi-App Pipeline** | Chain internal workers with registered external desktop applications |
 | **Red Team** | Deterministic security scan — prompt injection, CVE patterns, credential exposure, dependency risk |
+| **Folder Watchers** | Inbox folder → auto-trigger pipeline → output folder. Hands-free file processing |
+| **Playbooks** | Self-optimizing YAML workflow contracts. Compile, analyze, and auto-parallelize execution plans |
 
 ### Create
 | Workspace | Description |
 |-----------|-------------|
 | **Music Studio** | Local music generation via ACE-Step (3.5B). Reference audio, LoRA styles, AI lyric sidebar |
 | **Voice Studio** | Vocal extraction (Mel-Band RoFormer / MDX-Net). HuBERT + FAISS voice model training and conversion |
-| **Writing Studio** | Screenplay, presentation, blog, long-form, and book generation. DOCX/PDF/Markdown export |
+| **Doc Extractor** | 6-step AI pipeline: scan folder → Excel template → field map → extract → review grid → export |
 
 ### Grow
 | Workspace | Description |
 |-----------|-------------|
+| **P2P Discover** | Discover and import pipeline optimizations from peers on your LAN |
+| **Decision Journal** | Searchable audit trail of every AI run — metrics, model choices, quality scores, annotations |
+| **Morning Briefing** | Daily AI digest: attention items, pending workflows, changes while away, automation suggestions |
 | **Knowledge Base** | Local RAG over PDFs, notes, and code. FAISS embeddings, chat with source citation |
 | **Translation** | Offline translation via argostranslate. 50+ languages. Live meeting overlay mode |
 | **Content & Growth** | YouTube scripts, SEO articles, newsletters, Twitter/X threads, LinkedIn posts, email sequences |
 | **Email Reputation** | Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis |
-| **Document Extractor** | 6-step AI pipeline: scan folder → Excel template → field map → extract → review grid → export |
 
 ### Platform
 | Workspace | Description |
@@ -158,8 +161,9 @@ npm run tauri dev
 ```
 
 ### Build for production
-```bash
-npm run tauri build
+```powershell
+# Windows — use the release script (bundles Python + all pip packages)
+.\scripts\build-release.ps1
 ```
 
 See [INSTALL.md](INSTALL.md) for full installation and Bridge Agent setup instructions.

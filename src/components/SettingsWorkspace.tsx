@@ -17,8 +17,11 @@ import FirmwareRevivalPanel from './FirmwareRevivalPanel';
 import { useTranslation } from '../i18n';
 import SwarmGatePanel from './SwarmGatePanel';
 import GovernancePack from './Governance/GovernancePanel';
+import ModelHealthPanel from './ModelHealthPanel';
 import './SettingsWorkspace.css';
 import { OLLAMA_BASE_URL } from '../lib/constants';
+import BitNetModelBrowser from './BitNetModelBrowser';
+import ValueLedgerWorkspace from './ValueLedgerWorkspace';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -153,6 +156,9 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
 
   const [ollamaStatus, setOllamaStatus] = useState<'checking' | 'running' | 'installed_not_running' | 'not_installed'>('checking');
   const [installedModels, setInstalledModels] = useState<OllamaLocalModel[]>([]);
+  // Local names of models managed by the llama.cpp engine (downloaded via BitNet browser).
+  // These must be excluded from the Ollama section — they're in the BitNet section above.
+  const [llamaCppNames, setLlamaCppNames] = useState<Set<string>>(new Set());
   const [states, setStates] = useState<Record<string, CategoryState>>({});
   const [ollamaInstalling, setOllamaInstalling] = useState(false);
   const [ollamaInstallStage, setOllamaInstallStage] = useState('');
@@ -241,6 +247,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       let added = 0;
       let skipped = 0;
       for (const m of ollamaModels) {
+        if (/bitnet|trilm/i.test(m.name) || llamaCppNames.has(m.name.split(':')[0])) { skipped++; continue; }
         const key = `${m.name}|${OLLAMA_BASE_URL}`;
         if (registeredKeys.has(key)) { skipped++; continue; }
         const displayName = m.name;
@@ -343,6 +350,10 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     refreshRegistered();
     invoke<string>('get_ollama_models_path')
       .then(p => { setModelsPath(p); setPendingPath(p); })
+      .catch(() => {});
+    // Build exclusion list: all models stored in ~/.more_ai/models/bitnet/
+    invoke<{ local_name: string }[]>('scan_local_bitnet_models')
+      .then(models => setLlamaCppNames(new Set(models.map(m => m.local_name))))
       .catch(() => {});
 
     // Listen for in-app Ollama install progress
@@ -583,6 +594,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       }));
     }
   };
+
+  // BitNet/TriLM models live in the llama-server engine (port 11435), not in Ollama.
+  // They may appear in `list_local_ollama_models` if the user previously ran
+  // `ollama create bitnet-…`. Filter them out of the Ollama UI section so they
+  // don't show up twice (BitNetModelBrowser above already lists them).
+  const BITNET_PATTERN = /bitnet|trilm/i;
+  // A model belongs to the llama.cpp section if its name matches the BitNet pattern
+  // OR if it lives in ~/.more_ai/models/bitnet/ (tracked in llamaCppNames).
+  const isLlamaCpp = (name: string) =>
+    BITNET_PATTERN.test(name) || llamaCppNames.has(name.split(':')[0]);
+  const ollamaOnlyModels = installedModels.filter(m => !isLlamaCpp(m.name));
+  const bitnetInOllama   = installedModels.filter(m =>  isLlamaCpp(m.name));
 
   return (
     <>
@@ -834,14 +857,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
       </div>
 
+      <div style={{ marginBottom: 20, maxWidth: 680 }}>
+        <BitNetModelBrowser />
+      </div>
+
       {/* ── Installed Models ── */}
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 24 }}>
         <div className="gov-card-header">
           <h3>
             {t('settings.ollamaModelsOnMachine', 'Ollama Models on This Machine')}
-            {installedModels.length > 0 && (
+            {ollamaOnlyModels.length > 0 && (
               <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--color-text-dim)', marginLeft: 8 }}>
-                {installedModels.length} installed
+                {ollamaOnlyModels.length} installed
               </span>
             )}
           </h3>
@@ -863,7 +890,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             <button
               className="btn-download"
               style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-              disabled={syncStatus === 'syncing' || installedModels.length === 0}
+              disabled={syncStatus === 'syncing' || ollamaOnlyModels.length === 0}
               onClick={handleSyncAll}
             >
               {syncStatus === 'syncing' ? t('settings.syncing', 'Syncing…') : t('settings.syncAll', '⟳ Sync All')}
@@ -882,13 +909,21 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
 
         <div style={{ padding: '14px 20px' }}>
-          {installedModels.length === 0 ? (
-            <p style={{ color: 'var(--color-text-dim)', fontSize: 13, fontStyle: 'italic', margin: 0 }}>
-              {ollamaStatus === 'running' ? t('settings.noModelsInstalled', 'No models installed yet. Download one below.') : t('settings.startOllamaToSee', 'Start Ollama to see installed models.')}
-            </p>
+          {ollamaOnlyModels.length === 0 ? (
+            bitnetInOllama.length > 0 ? (
+              <div style={{ padding: '10px 14px', background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: 8, fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                <strong style={{ color: '#818cf8' }}>⚡ {bitnetInOllama.length} BitNet model{bitnetInOllama.length !== 1 ? 's' : ''} detected in Ollama</strong>
+                <br />
+                {bitnetInOllama.map(m => m.name.split(':')[0]).join(', ')} — these run on the llama.cpp engine and are managed by the <strong style={{ color: 'var(--color-text-primary)' }}>BitNet Models</strong> section above. They will not appear here.
+              </div>
+            ) : (
+              <p style={{ color: 'var(--color-text-dim)', fontSize: 13, fontStyle: 'italic', margin: 0 }}>
+                {ollamaStatus === 'running' ? t('settings.noModelsInstalled', 'No models installed yet. Download one below.') : t('settings.startOllamaToSee', 'Start Ollama to see installed models.')}
+              </p>
+            )
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {installedModels.map(m => {
+              {ollamaOnlyModels.map(m => {
                 const sizeGb = (m.size_bytes / 1e9).toFixed(1);
                 const [family, tag] = m.name.includes(':') ? m.name.split(':') : [m.name, 'latest'];
                 const isRegistered = registeredModelNames.has(m.name);
@@ -918,6 +953,11 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                   </div>
                 );
               })}
+              {bitnetInOllama.length > 0 && (
+                <div style={{ marginTop: 4, padding: '8px 12px', background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.18)', borderRadius: 7, fontSize: 11, color: 'var(--color-text-dim)' }}>
+                  ⚡ {bitnetInOllama.map(m => m.name.split(':')[0]).join(', ')} — BitNet model{bitnetInOllama.length !== 1 ? 's' : ''} managed by the BitNet engine above.
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2570,7 +2610,122 @@ function AgentTokensPanel() {
 
 // ── Root component ────────────────────────────────────────────────────────────
 
-type Section = 'governance' | 'models' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile';
+type Section = 'governance' | 'models' | 'diagnostics' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile' | 'database' | 'valueledger';
+
+function DatabasePanel() {
+  const { t: _t } = useTranslation();
+  const [stats, setStats] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanResult, setCleanResult] = useState<string | null>(null);
+
+  const loadStats = useCallback(async () => {
+    setLoading(true);
+    try {
+      const st = await invoke('get_db_maintenance_stats');
+      setStats(st);
+    } catch (e) {
+      console.error('Failed to load db stats', e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  const handleCleanup = async () => {
+    setCleaning(true);
+    setCleanResult(null);
+    try {
+      const res = await invoke<string>('run_db_maintenance_now');
+      setCleanResult(res);
+      await loadStats();
+    } catch (e) {
+      setCleanResult(`Error: ${String(e)}`);
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const getBarWidth = (mb: number, max: number) => {
+    const minW = 2;
+    const w = Math.max(minW, Math.min(100, (mb / max) * 100));
+    return `${w}%`;
+  };
+
+  const totalMb = stats ? (stats.more_ai_db_mb + stats.score_db_mb + stats.keys_db_mb + stats.provenance_db_mb + (stats.memory_db_mb ?? 0)) : 0;
+  const maxMb = Math.max(10, totalMb);
+
+  return (
+    <div className="settings-header">
+      <h2>Database Storage</h2>
+      <p className="settings-description">
+        Manage your local ledger and state.
+      </p>
+
+      {loading && !stats ? (
+        <div style={{ marginTop: 20 }}>Loading...</div>
+      ) : stats ? (
+        <div className="gov-card" style={{ maxWidth: 680, marginTop: 20 }}>
+          <div className="gov-card-header">
+            <h3>Database Files</h3>
+          </div>
+          <div style={{ padding: '16px 20px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 24 }}>
+              {[
+                { name: 'more_ai.db', mb: stats.more_ai_db_mb, desc: 'sessions, models, chats' },
+                { name: 'model_scores.db', mb: stats.score_db_mb, desc: 'telemetry, calibration, summaries' },
+                { name: 'keys.db', mb: stats.keys_db_mb, desc: 'API keys (encrypted)' },
+                { name: 'provenance.db', mb: stats.provenance_db_mb, desc: 'code provenance' },
+                { name: 'memory.db', mb: stats.memory_db_mb ?? 0, desc: 'project memory' },
+              ].map(db => (
+                <div key={db.name} style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                  <div style={{ width: 140, fontSize: 13, fontWeight: 500 }}>{db.name}</div>
+                  <div style={{ width: 60, fontSize: 13, textAlign: 'right', color: 'var(--color-text-secondary)' }}>
+                    {db.mb.toFixed(1)} MB
+                  </div>
+                  <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
+                    <div style={{ width: '100%', height: 12, background: 'var(--color-bg-input)', borderRadius: 2, overflow: 'hidden' }}>
+                      <div style={{ width: getBarWidth(db.mb, maxMb), height: '100%', background: 'var(--color-accent)' }} />
+                    </div>
+                  </div>
+                  <div style={{ width: 180, fontSize: 12, color: 'var(--color-text-dim)' }}>{db.desc}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>
+              Total: {totalMb.toFixed(1)} MB
+            </div>
+
+            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5, marginBottom: 8 }}>
+              Raw session data older than 90 days is rolled up into monthly summaries before deletion. Historical evidence is never lost.
+            </p>
+            <p style={{ fontSize: 13, color: 'var(--color-text-dim)', marginBottom: 20 }}>
+              Last cleanup: {stats.last_maintenance_at}
+            </p>
+
+            <button
+              className="btn-secondary"
+              onClick={handleCleanup}
+              disabled={cleaning}
+              style={{ fontSize: 13, padding: '8px 16px' }}
+            >
+              {cleaning ? 'Cleaning...' : 'Run Cleanup Now'}
+            </button>
+            {cleanResult && (
+              <div style={{ marginTop: 12, fontSize: 13, color: cleanResult.startsWith('Error') ? 'var(--color-danger)' : 'var(--color-accent)' }}>
+                {cleanResult}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function LanguagePanel() {
   const { lang, setLang, t, LANGUAGES } = useTranslation();
@@ -2727,10 +2882,28 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
             {t('settings.nav.localLlm', 'Local LLM')}
           </li>
           <li
+            className={`settings-nav-item ${activeSection === 'diagnostics' ? 'active' : ''}`}
+            onClick={() => setActiveSection('diagnostics')}
+          >
+            {t('settings.nav.modelDiagnostics', 'Model Diagnostics')}
+          </li>
+          <li
             className={`settings-nav-item ${activeSection === 'performance' ? 'active' : ''}`}
             onClick={() => setActiveSection('performance')}
           >
             {t('settings.nav.performance', 'Performance')}
+          </li>
+          <li
+            className={`settings-nav-item ${activeSection === 'database' ? 'active' : ''}`}
+            onClick={() => setActiveSection('database')}
+          >
+            {t('settings.nav.database', 'Database')}
+          </li>
+          <li
+            className={`settings-nav-item ${activeSection === 'valueledger' ? 'active' : ''}`}
+            onClick={() => setActiveSection('valueledger')}
+          >
+            {t('settings.nav.valueledger', 'Value Ledger')}
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'services' ? 'active' : ''}`}
@@ -2856,6 +3029,7 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
       <div className="settings-content">
         {activeSection === 'governance'   && <GovernancePack />}
         {activeSection === 'models'       && <ModelDownloaderPanel onNavigate={onNavigate} gpuVram={gpuVram} />}
+        {activeSection === 'diagnostics'  && <ModelHealthPanel />}
         {activeSection === 'performance'  && <GpuPanel />}
         {activeSection === 'services'     && <ServicesPanel />}
         {activeSection === 'terminal'     && <TerminalPanel />}
@@ -2876,6 +3050,8 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
         {activeSection === 'language'         && <LanguagePanel />}
         {activeSection === 'swarmgate'        && <SwarmGatePanel />}
         {activeSection === 'myprofile'        && <MyProfilePanel />}
+        {activeSection === 'database'         && <DatabasePanel />}
+        {activeSection === 'valueledger'      && <ValueLedgerWorkspace />}
       </div>
     </div>
   );

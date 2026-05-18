@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * engine.ts — Execution Engine Types
@@ -62,6 +62,9 @@ export interface ConversationRecord {
   first_prompt: string;
   last_updated: string;
   session_count: number;
+  total_cost_usd?: number;
+  total_corrections?: number;
+  all_first_pass?: boolean;
 }
 
 export interface SessionResponseRecord {
@@ -76,3 +79,19 @@ export interface SessionResponseRecord {
   completed_at: string | null;
 }
 
+
+export interface SessionStateRow {
+  id: string;
+  title: string | null;
+  session_state: string;
+  last_activity_at: string | null;
+  closed_at: string | null;
+  session_cost_usd: number;
+  correction_count: number;
+  first_pass: number | null;
+  gate_passed: number | null;
+  created_at: string;
+  governance_hash?: string | null;
+  governance_files?: string | null;
+  boundary_decision?: string | null;
+}

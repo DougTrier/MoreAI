@@ -79,6 +79,10 @@ export default function OpenRouterWorkspace() {
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
+  // Smoke test
+  const [testing, setTesting]         = useState(false);
+  const [testMsg, setTestMsg]         = useState<string | null>(null);
+
   // Per-row feedback
   const [rowMsg, setRowMsg]           = useState<Record<string, string>>({});
 
@@ -209,6 +213,25 @@ export default function OpenRouterWorkspace() {
     }
   };
 
+  const handleSmokeTest = async () => {
+    if (!keyHint) {
+      setTestMsg('No API key configured — add a key first.');
+      return;
+    }
+    setTesting(true);
+    setTestMsg(null);
+    try {
+      const result = await invoke<{ tested: number; ok: number; failed: number }>(
+        'smoke_test_openrouter', { limit: 10 }
+      );
+      setTestMsg(`Tested ${result.tested} models — ${result.ok} OK, ${result.failed} failed`);
+    } catch (e) {
+      setTestMsg(`Error: ${e}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const handleAdd = async (row: OrModelRow) => {
     const label = `${row.name} (OpenRouter)`;
     try {
@@ -252,6 +275,15 @@ export default function OpenRouterWorkspace() {
           )}
         </div>
         <div className="or-topbar-right">
+          <button
+            className="or-btn or-btn--test"
+            onClick={handleSmokeTest}
+            disabled={testing || syncing}
+            title="Send a test request to 10 models to verify your API key works"
+          >
+            {testing ? t('or.testing', 'Testing…') : t('or.testKey', 'Test Key')}
+          </button>
+          {testMsg && <span className="or-sync-msg">{testMsg}</span>}
           <button
             className="or-btn or-btn--sync"
             onClick={handleSync}

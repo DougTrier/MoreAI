@@ -48,7 +48,6 @@ Open **More AI by Trier OS**. On first launch the app initializes your local dat
 | Run multiple agents in parallel | **Swarm Mode** |
 | Generate music locally | **Music Studio** |
 | Clone or convert a voice | **Voice Studio** |
-| Generate 3D models | **3D Studio** |
 | Search your own documents with AI | **Knowledge Base** |
 | Translate text or meetings | **Translation** |
 | Schedule recurring AI jobs | **Scheduler** |

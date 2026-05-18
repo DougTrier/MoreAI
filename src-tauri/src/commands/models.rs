@@ -57,6 +57,10 @@ pub struct ModelRecord {
     pub output_cost_per_mtok: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
+    pub selection_status: String,
+    pub last_verified_at: Option<String>,
+    pub effective_context_tokens: Option<i64>,
+    pub context_safety_margin_pct: Option<f64>,
 }
 
 /// Result of a test connection attempt.
@@ -94,12 +98,13 @@ pub struct ModelInput {
 /// List all models in the registry. Keys are never included.
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>, String> {
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         "SELECT id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
                  model_name, enabled, supports_streaming, cert_fingerprint, health_status, last_seen_at, last_latency_ms, cost_tier, shareable, max_context_tokens, supports_vision,
                  pricing_url, input_cost_per_mtok, output_cost_per_mtok,
-                 created_at, updated_at
-         FROM models
+                 created_at, updated_at, selection_status, last_verified_at,
+                 effective_context_tokens, context_safety_margin_pct
+         FROM model_selection_view
          ORDER BY COALESCE(input_cost_per_mtok, 999) ASC, display_name ASC"
     )
     .fetch_all(&*state.pool)
@@ -108,32 +113,38 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
 
     let mut records = Vec::new();
     for row in rows {
-        let hint = key_store::get_key_hint(&row.id).await;
+        use sqlx::Row;
+        let id: String = row.get("id");
+        let hint = key_store::get_key_hint(&id).await;
 
         records.push(ModelRecord {
-            id: row.id,
-            display_name: row.display_name,
-            provider_type: row.provider_type,
-            endpoint_url: row.endpoint_url,
-            source_class: row.source_class,
-            api_key_ref: row.api_key_ref,
+            id,
+            display_name: row.get("display_name"),
+            provider_type: row.get("provider_type"),
+            endpoint_url: row.get("endpoint_url"),
+            source_class: row.get("source_class"),
+            api_key_ref: row.get("api_key_ref"),
             key_hint: hint,
-            model_name: row.model_name,
-            enabled: row.enabled != 0,
-            supports_streaming: row.supports_streaming != 0,
-            cert_fingerprint: row.cert_fingerprint,
-            health_status: row.health_status,
-            last_seen_at: row.last_seen_at,
-            last_latency_ms: row.last_latency_ms,
-            cost_tier: row.cost_tier,
-            shareable: row.shareable != 0,
-            max_context_tokens: row.max_context_tokens,
-            supports_vision: row.supports_vision != 0,
-            pricing_url: row.pricing_url,
-            input_cost_per_mtok: row.input_cost_per_mtok,
-            output_cost_per_mtok: row.output_cost_per_mtok,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
+            model_name: row.get("model_name"),
+            enabled: row.get::<i64, _>("enabled") != 0,
+            supports_streaming: row.get::<i64, _>("supports_streaming") != 0,
+            cert_fingerprint: row.get("cert_fingerprint"),
+            health_status: row.get("health_status"),
+            last_seen_at: row.get("last_seen_at"),
+            last_latency_ms: row.get("last_latency_ms"),
+            cost_tier: row.get("cost_tier"),
+            shareable: row.get::<i64, _>("shareable") != 0,
+            max_context_tokens: row.get("max_context_tokens"),
+            supports_vision: row.get::<i64, _>("supports_vision") != 0,
+            pricing_url: row.get("pricing_url"),
+            input_cost_per_mtok: row.get("input_cost_per_mtok"),
+            output_cost_per_mtok: row.get("output_cost_per_mtok"),
+            created_at: row.try_get("created_at").unwrap_or_default(),
+            updated_at: row.try_get("updated_at").unwrap_or_default(),
+            selection_status: row.try_get("selection_status").unwrap_or_else(|_| "selectable".to_string()),
+            last_verified_at: row.get("last_verified_at"),
+            effective_context_tokens: row.get("effective_context_tokens"),
+            context_safety_margin_pct: row.get("context_safety_margin_pct"),
         });
     }
     Ok(records)
@@ -157,7 +168,7 @@ pub async fn create_model(
 
     let shareable_int = if input.shareable { 1 } else { 0 };
 
-    sqlx::query!(
+    let insert_result = sqlx::query!(
         "INSERT INTO models
            (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
             model_name, enabled, supports_streaming, cert_fingerprint, cost_tier, shareable, max_context_tokens, created_at, updated_at)
@@ -178,8 +189,59 @@ pub async fn create_model(
         now
     )
     .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("Failed to create model: {e}"))?;
+    .await;
+
+    // For Ollama models, a UNIQUE constraint hit means the model is already registered.
+    // Return the existing record instead of failing — the UI's stale state caused the
+    // duplicate attempt; silently succeeding keeps the flow intact.
+    if let Err(ref e) = insert_result {
+        let msg = e.to_string();
+        if input.provider_type == "ollama" && msg.contains("UNIQUE constraint failed") {
+            if let Ok(Some(existing)) = sqlx::query!(
+                r#"SELECT id, display_name, provider_type, endpoint_url, source_class,
+                          model_name, enabled, supports_streaming, cert_fingerprint,
+                          cost_tier, shareable, max_context_tokens, created_at, updated_at
+                   FROM models WHERE model_name = ? AND provider_type = 'ollama' LIMIT 1"#,
+                input.model_name
+            )
+            .fetch_optional(&*state.pool)
+            .await
+            {
+                let _ = app.emit("models:updated", ());
+                return Ok(ModelRecord {
+                    id: existing.id.clone(),
+                    display_name: existing.display_name,
+                    provider_type: existing.provider_type,
+                    endpoint_url: existing.endpoint_url,
+                    source_class: existing.source_class,
+                    api_key_ref: existing.id,
+                    key_hint: String::new(),
+                    model_name: existing.model_name,
+                    enabled: existing.enabled != 0,
+                    supports_streaming: existing.supports_streaming != 0,
+                    cert_fingerprint: existing.cert_fingerprint,
+                    health_status: None,
+                    last_seen_at: None,
+                    last_latency_ms: None,
+                    cost_tier: existing.cost_tier,
+                    shareable: existing.shareable != 0,
+                    max_context_tokens: existing.max_context_tokens,
+                    supports_vision: false,
+                    pricing_url: None,
+                    input_cost_per_mtok: None,
+                    output_cost_per_mtok: None,
+                    created_at: existing.created_at,
+                    updated_at: existing.updated_at,
+                    selection_status: "selectable".to_string(),
+                    last_verified_at: None,
+                    effective_context_tokens: None,
+                    context_safety_margin_pct: None,
+                });
+            }
+        }
+    }
+    insert_result.map_err(|e| format!("Failed to create model: {e}"))?;
+    patch_model_pricing(&*state.pool, &id, &input.provider_type, &input.model_name).await;
 
     let key_hint = if let Some(ref key) = input.api_key {
         if !key.is_empty() {
@@ -216,6 +278,10 @@ pub async fn create_model(
         output_cost_per_mtok: None,
         created_at: now.clone(),
         updated_at: now,
+        selection_status: "selectable".to_string(),
+        last_verified_at: None,
+        effective_context_tokens: None,
+        context_safety_margin_pct: None,
     };
     let _ = app.emit("models:updated", ());
     Ok(record)
@@ -303,6 +369,10 @@ pub async fn update_model(
         output_cost_per_mtok: None,
         created_at: String::new(),
         updated_at: now,
+        selection_status: "selectable".to_string(),
+        last_verified_at: None,
+        effective_context_tokens: None,
+        context_safety_margin_pct: None,
     };
     let _ = app.emit("models:updated", ());
     Ok(record)
@@ -334,22 +404,92 @@ pub async fn clear_all_models(state: State<'_, AppState>, app: tauri::AppHandle)
     Ok(deleted)
 }
 
+/// Delete all models for a provider type and their associated API keys.
+/// Handles both per-model keys (manually added) and shared stable catalog key refs.
+#[tauri::command]
+pub async fn delete_provider_models(
+    provider_type: String,
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u64, String> {
+    let pool = &*state.pool;
+
+    // Collect all model IDs and their api_key_refs for this provider.
+    let rows = sqlx::query!(
+        "SELECT id, api_key_ref FROM models WHERE provider_type = ?",
+        provider_type
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    // Delete each model's individual key record (covers manually-added models).
+    for row in &rows {
+        let _ = crate::key_store::delete_key(&row.id).await;
+    }
+
+    // Also delete the shared catalog stable key (e.g. direct_key_anthropic) if present.
+    let stable_ref = format!("direct_key_{provider_type}");
+    let _ = crate::key_store::delete_key(&stable_ref).await;
+
+    // Delete all model rows for this provider.
+    let deleted = sqlx::query!(
+        "DELETE FROM models WHERE provider_type = ?",
+        provider_type
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Failed to delete models: {e}"))?
+    .rows_affected();
+
+    let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
+    Ok(deleted)
+}
+
 /// Delete a model and its associated API key from all backends.
+/// For catalog-seeded online_api models, uses a soft-delete (user_deleted = 1) so the
+/// tombstone row blocks api_catalog::ensure_catalog_models_for_provider from re-inserting
+/// the model on the next startup or catalog refresh. Non-catalog models are hard-deleted.
 #[tauri::command]
 pub async fn delete_model(id: String, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
-    // Delete key first (CASCADE will also remove api_keys row, but belt + suspenders)
+    let source_class: Option<String> = sqlx::query_scalar(
+        "SELECT source_class FROM models WHERE id = ?"
+    )
+    .bind(&id)
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    // Delete key regardless of delete strategy
     let _ = key_store::delete_key(&id).await;
 
-    let rows_affected = sqlx::query!("DELETE FROM models WHERE id = ?", id)
+    let now = chrono::Utc::now().to_rfc3339();
+    let rows_affected = if matches!(source_class.as_deref(), Some("online_api")) {
+        // Soft-delete: tombstone prevents catalog re-seeding this model
+        sqlx::query(
+            "UPDATE models SET user_deleted = 1, enabled = 0, updated_at = ? WHERE id = ?"
+        )
+        .bind(&now)
+        .bind(&id)
         .execute(&*state.pool)
         .await
         .map_err(|e| format!("Failed to delete model: {e}"))?
-        .rows_affected();
+        .rows_affected()
+    } else {
+        sqlx::query("DELETE FROM models WHERE id = ?")
+            .bind(&id)
+            .execute(&*state.pool)
+            .await
+            .map_err(|e| format!("Failed to delete model: {e}"))?
+            .rows_affected()
+    };
 
     if rows_affected == 0 {
         return Err(format!("Model not found: {id}"));
     }
     let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
     Ok(())
 }
 
@@ -704,7 +844,9 @@ async fn probe_one(
     } else if is_azure {
         req = req.header("api-key", api_key.as_str());
     } else {
-        req = req.bearer_auth(api_key.as_str());
+        req = req.bearer_auth(api_key.as_str())
+                 .header("HTTP-Referer", "https://more-ai.trier.os")
+                 .header("X-Title", "More AI by Trier OS");
     }
 
     let resp = match req.send().await {
@@ -841,6 +983,7 @@ pub async fn test_model_connection(
     let extracted_fingerprint = std::sync::Arc::new(std::sync::Mutex::new(None));
 
     if row.provider_type == "bridge" && row.endpoint_url.starts_with("https://") {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         if let Some(pinned) = &row.cert_fingerprint {
             let config = rustls::ClientConfig::builder()
                 .dangerous()
@@ -978,7 +1121,9 @@ pub async fn test_model_connection(
                 } else if is_azure {
                     req = req.header("api-key", key.as_str());
                 } else {
-                    req = req.bearer_auth(key);
+                    req = req.bearer_auth(key)
+                             .header("HTTP-Referer", "https://more-ai.trier.os")
+                             .header("X-Title", "More AI by Trier OS");
                 }
             }
         }
@@ -1009,6 +1154,39 @@ pub async fn test_model_connection(
                 reachable: Some(false),
                 status_code: None,
                 error: Some(format!("Endpoint unreachable: {e}")),
+            }),
+        };
+    }
+
+    // Ollama: HEAD /v1 returns 404 — use GET /api/tags on the base host instead.
+    // Extract base (strip /v1 or any sub-path) and probe the Ollama-native endpoint.
+    if row.provider_type == "ollama" {
+        let base = {
+            let url = row.endpoint_url.trim_end_matches('/');
+            if let Some(pos) = url.find("/v1") {
+                &url[..pos]
+            } else {
+                url
+            }
+        };
+        let tags_url = format!("{}/api/tags", base);
+        return match client.get(&tags_url).send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                Ok(ConnectionTestResult {
+                    model_id: id,
+                    valid_config: true,
+                    reachable: Some(true),
+                    status_code: Some(status),
+                    error: None,
+                })
+            }
+            Err(e) => Ok(ConnectionTestResult {
+                model_id: id,
+                valid_config: true,
+                reachable: Some(false),
+                status_code: None,
+                error: Some(format!("Ollama not running at {base}: {e}")),
             }),
         };
     }
@@ -1107,4 +1285,367 @@ fn validate_url(url: &str) -> Result<(), String> {
         return Err(format!("URL must use http or https scheme, got: '{}'", parsed.scheme()));
     }
     Ok(())
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ProviderInfo {
+    pub name: String,
+    pub provider_type: String,
+}
+
+#[tauri::command]
+pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>) -> Result<Vec<ProviderInfo>, String> {
+    // Fetch one candidate row per provider_type so we can verify key existence.
+    // The engine resolves the key via api_key_ref when non-empty, otherwise falls back
+    // to the model's own UUID (same logic as engine.rs key_lookup). We replicate that
+    // here so direct-API models (anthropic, openai, google, deepseek) with api_key_ref=''
+    // are included when a key is stored by model_id in keys.db.
+    let rows = sqlx::query!(
+        "SELECT id, provider_type, api_key_ref FROM models
+         WHERE provider_type NOT IN ('ollama', 'llama_cpp', 'local_diffusion', 'bridge', 'test_adapter')
+         AND enabled = 1
+         ORDER BY provider_type, CASE WHEN api_key_ref != '' THEN 0 ELSE 1 END"
+    )
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to list configured providers: {}", e))?;
+
+    // For each provider_type, check if at least one model has a usable key.
+    // Stop checking a provider once we've found one working key.
+    let mut confirmed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut checked: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for row in &rows {
+        let pt = &row.provider_type;
+        if confirmed.contains(pt) { continue; }
+        // Only check one candidate per provider (the one with non-empty api_key_ref first)
+        if checked.contains(pt) { continue; }
+        checked.insert(pt.clone());
+        let key_ref = if row.api_key_ref.is_empty() { &row.id } else { &row.api_key_ref };
+        if let Ok(k) = crate::key_store::retrieve_key(key_ref).await {
+            if !k.is_empty() {
+                confirmed.insert(pt.clone());
+            }
+        }
+    }
+
+    let mut providers = Vec::new();
+    for pt in confirmed {
+        let name = match pt.as_str() {
+            "openai"       => "OpenAI".to_string(),
+            "anthropic"    => "Anthropic (Claude)".to_string(),
+            "xai"          => "xAI (Grok)".to_string(),
+            "google"       => "Google Gemini".to_string(),
+            "mistral"      => "Mistral".to_string(),
+            "deepseek"     => "DeepSeek".to_string(),
+            "together"     => "Together AI".to_string(),
+            "openrouter"   => "OpenRouter".to_string(),
+            "groq"         => "Groq".to_string(),
+            "perplexity"   => "Perplexity".to_string(),
+            "lm_studio"    => "LM Studio".to_string(),
+            "vllm"         => "vLLM".to_string(),
+            "custom_openai"=> "OpenRouter / Custom".to_string(),
+            "azure_openai" => "Azure OpenAI".to_string(),
+            "cohere"       => "Cohere".to_string(),
+            _ => {
+                let mut c = pt.chars();
+                match c.next() {
+                    None => String::new(),
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                }
+            }
+        };
+        providers.push(ProviderInfo { name, provider_type: pt });
+    }
+
+    providers.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(providers)
+}
+
+// ── Static pricing / context lookup ──────────────────────────────────────────
+
+/// Returns (input_cost_per_mtok, output_cost_per_mtok, max_context_tokens, cost_tier, supports_vision)
+/// for well-known provider + model_name combinations. Returns None when unknown.
+/// Pricing sourced from official provider pages, May 2026.
+pub fn known_pricing(provider_type: &str, model_name: &str) -> Option<(f64, f64, i64, &'static str, bool)> {
+    let m = model_name.to_lowercase();
+    match provider_type {
+        "anthropic" => {
+            // Claude 4 Haiku — $1.00/$5.00, 200K
+            if m.starts_with("claude-haiku-4") {
+                return Some((1.00, 5.00, 200_000, "mid", true));
+            }
+            // Claude Opus 4 family — $15/$75, 200K
+            if m.starts_with("claude-opus-4") {
+                return Some((15.00, 75.00, 200_000, "premium", true));
+            }
+            // Claude 4 Sonnet (4-6 → 1M ctx; everything else 200K)
+            if m.starts_with("claude-sonnet-4-6") {
+                return Some((3.00, 15.00, 1_000_000, "mid", true));
+            }
+            if m.starts_with("claude-sonnet-4") {
+                return Some((3.00, 15.00, 200_000, "mid", true));
+            }
+            // Claude 3.x family (legacy)
+            if m.starts_with("claude-3-haiku") || m.starts_with("claude-3.haiku") {
+                return Some((0.25, 1.25, 200_000, "cheap", true));
+            }
+            if m.starts_with("claude-3-5") || m.starts_with("claude-3.5") || m.starts_with("claude-3-sonnet") {
+                return Some((3.00, 15.00, 200_000, "mid", true));
+            }
+            if m.starts_with("claude-3-opus") {
+                return Some((15.00, 75.00, 200_000, "premium", true));
+            }
+            None
+        }
+        "openai" => {
+            if m.starts_with("gpt-4o-mini") {
+                return Some((0.15, 0.60, 128_000, "cheap", true));
+            }
+            if m.starts_with("gpt-4.1-nano") {
+                return Some((0.10, 0.40, 128_000, "cheap", false));
+            }
+            if m.starts_with("gpt-4.1-mini") {
+                return Some((0.40, 1.60, 128_000, "cheap", false));
+            }
+            if m == "gpt-4.1" || m.starts_with("gpt-4.1-2") {
+                return Some((2.00, 8.00, 1_000_000, "mid", true));
+            }
+            if m.starts_with("gpt-4o") {
+                return Some((2.50, 10.00, 128_000, "mid", true));
+            }
+            if m.starts_with("o1") {
+                return Some((15.00, 60.00, 200_000, "premium", true));
+            }
+            if m.starts_with("o3") || m.starts_with("o4-mini") {
+                return Some((1.10, 4.40, 200_000, "mid", true));
+            }
+            if m.starts_with("gpt-5-nano") {
+                return Some((0.05, 0.40, 128_000, "cheap", false));
+            }
+            if m.starts_with("gpt-5") {
+                return Some((1.25, 10.00, 128_000, "mid", true));
+            }
+            None
+        }
+        "deepseek" => {
+            if m.contains("reasoner") || m.contains("v4-pro") {
+                return Some((0.55, 2.19, 1_000_000, "mid", false));
+            }
+            // deepseek-chat / v4-flash / default
+            Some((0.14, 0.28, 1_000_000, "cheap", false))
+        }
+        "xai" => {
+            if m.contains("grok-2-vision") {
+                return Some((2.00, 10.00, 8_192, "mid", true));
+            }
+            if m.starts_with("grok-2") {
+                return Some((2.00, 10.00, 131_072, "mid", false));
+            }
+            if m.starts_with("grok-3-mini") {
+                return Some((0.30, 0.50, 131_072, "cheap", false));
+            }
+            if m.starts_with("grok-3") {
+                return Some((3.00, 15.00, 131_072, "mid", false));
+            }
+            if m.starts_with("grok-beta") {
+                return Some((5.00, 15.00, 131_072, "mid", false));
+            }
+            None
+        }
+        "google" => {
+            // Strip "models/" prefix that Google adds
+            let mn = m.trim_start_matches("models/");
+            if mn.starts_with("gemini-2.5-flash-lite") {
+                return Some((0.10, 0.40, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-2.5-flash") {
+                return Some((0.30, 2.50, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-2.5-pro") {
+                return Some((1.25, 10.00, 1_000_000, "mid", true));
+            }
+            if mn.starts_with("gemini-2.0-flash") {
+                return Some((0.10, 0.40, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-3.1-flash-lite") || mn.starts_with("gemini-3-flash-lite") {
+                return Some((0.25, 1.50, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-3.1-flash") || mn.starts_with("gemini-3-flash") {
+                return Some((0.25, 1.50, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-3.1-pro") || mn.starts_with("gemini-3-pro") {
+                return Some((2.00, 12.00, 1_000_000, "mid", true));
+            }
+            if mn.starts_with("gemini-1.5-flash") {
+                return Some((0.075, 0.30, 1_000_000, "cheap", true));
+            }
+            if mn.starts_with("gemini-1.5-pro") {
+                return Some((1.25, 5.00, 1_000_000, "mid", true));
+            }
+            None
+        }
+        "groq" => {
+            let ctx = if m.contains("llama") { 128_000i64 } else { 32_768 };
+            Some((0.05, 0.08, ctx, "cheap", false))
+        }
+        "mistral" => {
+            if m.contains("large") || m.contains("medium") {
+                return Some((2.00, 6.00, 128_000, "mid", false));
+            }
+            if m.contains("small") || m.starts_with("mistral-7b") || m.starts_with("open-mistral") {
+                return Some((0.10, 0.30, 32_000, "cheap", false));
+            }
+            if m.starts_with("codestral") {
+                return Some((0.30, 0.90, 32_000, "cheap", false));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Apply known pricing to a single model row by ID. Runs only when pricing data is known.
+pub async fn patch_model_pricing(pool: &sqlx::SqlitePool, id: &str, provider_type: &str, model_name: &str) {
+    if let Some((input_cost, output_cost, max_ctx, cost_tier, vision)) = known_pricing(provider_type, model_name) {
+        let vision_int = if vision { 1i64 } else { 0 };
+        let _ = sqlx::query!(
+            "UPDATE models SET
+               input_cost_per_mtok  = ?,
+               output_cost_per_mtok = ?,
+               max_context_tokens   = COALESCE(NULLIF(max_context_tokens, 0), ?),
+               cost_tier            = ?,
+               supports_vision      = ?
+             WHERE id = ? AND input_cost_per_mtok IS NULL",
+            input_cost,
+            output_cost,
+            max_ctx,
+            cost_tier,
+            vision_int,
+            id
+        )
+        .execute(pool)
+        .await;
+    }
+}
+
+/// Pool-accepting inner implementation — called from lib.rs startup task and from
+/// the Tauri command wrapper below.
+pub async fn apply_known_pricing_bulk(pool: &sqlx::SqlitePool) -> usize {
+    apply_known_pricing_inner(pool, false).await.unwrap_or(0)
+}
+
+/// Re-apply static known pricing to ALL models in the registry.
+/// Safe to call multiple times — only overwrites rows where pricing is still NULL
+/// (i.e. models added after 0178 ran). Pass force=true to overwrite existing data.
+#[tauri::command]
+pub async fn apply_known_model_pricing(
+    state: tauri::State<'_, crate::AppState>,
+    force: Option<bool>,
+) -> Result<usize, String> {
+    apply_known_pricing_inner(&*state.pool, force.unwrap_or(false)).await
+}
+
+async fn apply_known_pricing_inner(pool: &sqlx::SqlitePool, overwrite: bool) -> Result<usize, String> {
+
+    // Run a single parameterised UPDATE per pattern group — safe, no string injection.
+    // The `null_guard` expression is evaluated at compile time via the `if` below, not embedded in SQL.
+    macro_rules! price_update {
+        ($pattern:expr, $provider:expr, $input:expr, $output:expr, $ctx:expr, $tier:expr, $vision:expr) => {{
+            let vision_val: i64 = if $vision { 1 } else { 0 };
+            if overwrite {
+                sqlx::query(&format!(
+                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=? WHERE provider_type=? AND ({})",
+                    $pattern
+                ))
+                .bind($input as f64).bind($output as f64).bind($ctx as i64)
+                .bind($tier).bind(vision_val).bind($provider)
+                .execute(pool).await.map_err(|e| e.to_string())?
+            } else {
+                sqlx::query(&format!(
+                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=? WHERE provider_type=? AND ({}) AND input_cost_per_mtok IS NULL",
+                    $pattern
+                ))
+                .bind($input as f64).bind($output as f64).bind($ctx as i64)
+                .bind($tier).bind(vision_val).bind($provider)
+                .execute(pool).await.map_err(|e| e.to_string())?
+            }
+        }};
+    }
+
+    let mut total = 0usize;
+
+    // ── Anthropic ──────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'claude-haiku-4%'",  "anthropic", 1.00,  5.00,  200_000,   "mid",     true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-opus-4%'",   "anthropic", 15.00, 75.00, 200_000,   "premium", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-sonnet-4-6%' OR model_name='claude-sonnet-4-6'",
+                           "anthropic", 3.00, 15.00, 1_000_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-sonnet-4%' AND model_name NOT LIKE 'claude-sonnet-4-6%' AND model_name != 'claude-sonnet-4-6'",
+                           "anthropic", 3.00, 15.00, 200_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-3-haiku%'",  "anthropic", 0.25, 1.25,  200_000, "cheap",   true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-3-5%' OR model_name LIKE 'claude-3.5%' OR model_name LIKE 'claude-3-sonnet%'",
+                           "anthropic", 3.00, 15.00, 200_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'claude-3-opus%'",   "anthropic", 15.00, 75.00, 200_000, "premium", true).rows_affected() as usize;
+
+    // ── OpenAI ─────────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'gpt-4o-mini%'",  "openai", 0.15,  0.60,  128_000, "cheap", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'gpt-4.1-nano%'", "openai", 0.10,  0.40,  128_000, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'gpt-4.1-mini%'", "openai", 0.40,  1.60,  128_000, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name='gpt-4.1' OR model_name LIKE 'gpt-4.1-2%'", "openai", 2.00, 8.00, 1_000_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'gpt-4o%' AND model_name NOT LIKE 'gpt-4o-mini%'", "openai", 2.50, 10.00, 128_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'o1%'",        "openai", 15.00, 60.00, 200_000, "premium", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'o3%' OR model_name LIKE 'o4-mini%'", "openai", 1.10, 4.40, 200_000, "mid", true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'gpt-5-nano%'", "openai", 0.05, 0.40, 128_000, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'gpt-5%' AND model_name NOT LIKE 'gpt-5-nano%'", "openai", 1.25, 10.00, 128_000, "mid", true).rows_affected() as usize;
+
+    // ── DeepSeek ───────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'deepseek-reasoner%' OR model_name LIKE 'deepseek-v4-pro%'",
+                           "deepseek", 0.55, 2.19, 1_000_000, "mid", false).rows_affected() as usize;
+    total += price_update!("model_name NOT LIKE 'deepseek-reasoner%' AND model_name NOT LIKE 'deepseek-v4-pro%'",
+                           "deepseek", 0.14, 0.28, 1_000_000, "cheap", false).rows_affected() as usize;
+
+    // ── xAI Grok ───────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'grok-2-vision%'",                       "xai", 2.00,  10.00, 8_192,   "mid",   true).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'grok-2%' AND model_name NOT LIKE 'grok-2-vision%'", "xai", 2.00, 10.00, 131_072, "mid", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'grok-3-mini%'",                         "xai", 0.30,  0.50,  131_072, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'grok-3%' AND model_name NOT LIKE 'grok-3-mini%'", "xai", 3.00, 15.00, 131_072, "mid", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'grok-beta%'",                            "xai", 5.00,  15.00, 131_072, "mid",   false).rows_affected() as usize;
+
+    // ── Google Gemini ──────────────────────────────────────────────────────────
+    total += price_update!(
+        "model_name LIKE 'gemini-2.5-flash-lite%' OR model_name LIKE 'models/gemini-2.5-flash-lite%'",
+        "google", 0.10, 0.40, 1_000_000, "cheap", true).rows_affected() as usize;
+    total += price_update!(
+        "(model_name LIKE 'gemini-2.5-flash%' OR model_name LIKE 'models/gemini-2.5-flash%') AND model_name NOT LIKE '%flash-lite%'",
+        "google", 0.30, 2.50, 1_000_000, "cheap", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-2.5-pro%' OR model_name LIKE 'models/gemini-2.5-pro%'",
+        "google", 1.25, 10.00, 1_000_000, "mid", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-2.0-flash%' OR model_name LIKE 'models/gemini-2.0-flash%'",
+        "google", 0.10, 0.40, 1_000_000, "cheap", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-3.1-flash%' OR model_name LIKE 'models/gemini-3.1-flash%' OR model_name LIKE 'gemini-3-flash%' OR model_name LIKE 'models/gemini-3-flash%'",
+        "google", 0.25, 1.50, 1_000_000, "cheap", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-3.1-pro%' OR model_name LIKE 'models/gemini-3.1-pro%' OR model_name LIKE 'gemini-3-pro%' OR model_name LIKE 'models/gemini-3-pro%'",
+        "google", 2.00, 12.00, 1_000_000, "mid", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-1.5-flash%' OR model_name LIKE 'models/gemini-1.5-flash%'",
+        "google", 0.075, 0.30, 1_000_000, "cheap", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gemini-1.5-pro%' OR model_name LIKE 'models/gemini-1.5-pro%'",
+        "google", 1.25, 5.00, 1_000_000, "mid", true).rows_affected() as usize;
+
+    // ── Groq ───────────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'llama%'",       "groq", 0.05, 0.08, 128_000, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name NOT LIKE 'llama%'",   "groq", 0.05, 0.08,  32_768, "cheap", false).rows_affected() as usize;
+
+    // ── Mistral ────────────────────────────────────────────────────────────────
+    total += price_update!("model_name LIKE 'mistral-large%' OR model_name LIKE 'mistral-medium%'",
+                           "mistral", 2.00, 6.00, 128_000, "mid", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'mistral-small%' OR model_name LIKE 'mistral-7b%' OR model_name LIKE 'open-mistral%'",
+                           "mistral", 0.10, 0.30, 32_000, "cheap", false).rows_affected() as usize;
+    total += price_update!("model_name LIKE 'codestral%'",   "mistral", 0.30, 0.90, 32_000, "cheap", false).rows_affected() as usize;
+
+    Ok(total)
 }

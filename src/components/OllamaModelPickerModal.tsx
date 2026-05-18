@@ -1,11 +1,11 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './OllamaModelPickerModal.css';
 import { OLLAMA_BASE_URL } from '../lib/constants';
 import { useTranslation } from '../i18n';
-import { parseQuant, quantClass } from '../utils/quantUtils';
+import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 
 interface OllamaLocalModel {
   name: string;
@@ -135,6 +135,14 @@ export default function OllamaModelPickerModal({ isOpen, onClose, onModelAdded }
                     <div className="omp-row-info">
                       <span className="omp-row-family">{family}</span>
                       <span className="omp-row-tag">{tag}</span>
+                      {isBitNet(m.name) && (
+                        <span
+                          className="omp-quant-badge omp-quant-bitnet"
+                          title={t('quant.bitnet.title', '1-bit model — runs entirely on CPU/RAM. No GPU required.')}
+                        >
+                          BitNet
+                        </span>
+                      )}
                       {quant && (
                         <span
                           className={`omp-quant-badge omp-quant-${quantClass(quant)}`}
