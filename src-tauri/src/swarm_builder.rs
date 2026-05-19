@@ -261,19 +261,32 @@ pub async fn build_swarm_config(
     // selectable again once the key is configured.
     {
         let catalog_providers = crate::api_catalog::catalog_provider_types();
-        for pt in catalog_providers {
+        for pt in &catalog_providers {
+            // Clear all bad health_status flags: 'offline' from failed checks and
+            // 'error'/'timeout' from probe runs that hit APIs without auth (false negatives).
+            // The fillApiLanes health check immediately re-verifies so this is safe.
             let _ = sqlx::query(
                 "UPDATE models SET health_status = NULL
-                 WHERE provider_type = ? AND health_status = 'offline'",
+                 WHERE provider_type = ? AND health_status IN ('offline', 'error', 'timeout')",
             )
             .bind(pt)
             .execute(&*state.pool)
             .await;
         }
-        // Reset blocked auth_status for custom_openai models — the background health
-        // check may have marked them invalid before the OR key was configured.
+        // Reset blocked auth_status for ALL catalog provider types. The daily probe may have
+        // set 'invalid' due to unauthenticated 401 (probe bug with empty api_key_ref).
+        // fillApiLanes health-checks re-verify all candidates immediately after this.
+        for pt in &catalog_providers {
+            let _ = sqlx::query(
+                "UPDATE models SET auth_status = 'unknown'
+                 WHERE provider_type = ? AND auth_status = 'invalid'",
+            )
+            .bind(pt)
+            .execute(&*state.pool)
+            .await;
+        }
         let _ = sqlx::query(
-            "UPDATE models SET auth_status = NULL
+            "UPDATE models SET auth_status = 'unknown'
              WHERE provider_type = 'custom_openai' AND auth_status = 'invalid'",
         )
         .execute(&*state.pool)

@@ -1389,6 +1389,7 @@ export default function ChatWorkspace({
             ? (useAllHistory ? null : localContextTurns)
             : null;
 
+          console.log('[Chat] execute_prompt model_ids:', chatModels.map(m => `${m.display_name}(${m.id.slice(0,8)})`));
           await invoke<string>('execute_prompt', {
             input: {
               prompt: executionPrompt,
@@ -2442,7 +2443,7 @@ export default function ChatWorkspace({
                 <div style={{
                   position: 'fixed',
                   top: (swarmDropdownRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
-                  left: swarmDropdownRef.current?.getBoundingClientRect().left ?? 0,
+                  left: Math.max(8, Math.min(swarmDropdownRef.current?.getBoundingClientRect().left ?? 0, window.innerWidth - 260 - 8)),
                   zIndex: 9999,
                   background: 'var(--color-bg-surface)',
                   border: '1px solid var(--color-border-active)',

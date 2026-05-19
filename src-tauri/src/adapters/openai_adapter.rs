@@ -476,6 +476,7 @@ impl ModelAdapter for OpenAIAdapter {
             }
         } else {
             // ── OpenAI-compatible API ──
+            let is_google_compat = endpoint_url.contains("googleapis.com");
             let url = if endpoint_url.ends_with("/chat/completions") {
                 endpoint_url
             } else if endpoint_url.contains("/v1") {
@@ -506,8 +507,15 @@ impl ModelAdapter for OpenAIAdapter {
                 content: build_oai_content(prompt, &imgs, vision_ok),
             });
 
+            // Google's OpenAI-compat endpoint at /v1beta/openai/ expects model names
+            // WITHOUT the "models/" prefix that Google's own API returns when listing models.
+            let effective_model = if is_google_compat {
+                model_name.trim_start_matches("models/").to_string()
+            } else {
+                model_name
+            };
             let request_body = ChatRequest {
-                model: model_name,
+                model: effective_model,
                 messages,
                 stream: true,
                 stream_options: Some(StreamOptions { include_usage: true }),

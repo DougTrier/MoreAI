@@ -163,11 +163,30 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
     let snap    = model_snapshot_hash(&provider_type, &model_name, None, None, runtime, None);
 
     // Retrieve API key (empty string for local providers)
+    // When api_key_ref is empty, the key was stored under the model UUID (add_model flow).
+    // Fall back to model_id lookup so probe uses the same path as health_check_models.
     let api_key = if matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
         String::new()
     } else {
-        crate::key_store::retrieve_key(&api_key_ref).await.unwrap_or_default()
+        let key_lookup = if api_key_ref.is_empty() { &model_id } else { &api_key_ref };
+        crate::key_store::retrieve_key(key_lookup).await.unwrap_or_default()
     };
+
+    // No key available — probing without auth would yield a false 401 / 'invalid'.
+    // Return an 'unknown' result without writing to the DB.
+    if api_key.is_empty() && !matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
+        return Ok(HealthResult {
+            model_id: model_id.clone(),
+            availability_status: "unknown".into(),
+            auth_status: "unknown".into(),
+            health_status: "unknown".into(),
+            runtime_source: runtime.into(),
+            model_snapshot_hash: snap,
+            latency_ms: None,
+            deprecated_reason: None,
+            checked_at: now,
+        });
+    }
 
     let url = ping_url(&provider_type, &endpoint_url);
 
