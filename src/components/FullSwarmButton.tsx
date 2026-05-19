@@ -130,20 +130,32 @@ export default function FullSwarmButton({ workspaceContext }: FullSwarmButtonPro
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowPopover(false);
     };
+    const handleResize = () => {
+      if (containerRef.current) {
+        const r = containerRef.current.getBoundingClientRect();
+        const POPOVER_WIDTH = 260;
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8));
+        setPopoverPos({ top: r.bottom + 8, left });
+      }
+    };
     if (showPopover) {
       document.addEventListener('mousedown', handleClickOutside);
       document.addEventListener('keydown', handleEscape);
+      window.addEventListener('resize', handleResize);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('resize', handleResize);
     };
   }, [showPopover]);
 
   const capturePos = () => {
     if (containerRef.current) {
       const r = containerRef.current.getBoundingClientRect();
-      setPopoverPos({ top: r.bottom + 8, left: r.left });
+      const POPOVER_WIDTH = 260;
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8));
+      setPopoverPos({ top: r.bottom + 8, left });
     }
   };
 
@@ -207,6 +219,7 @@ export default function FullSwarmButton({ workspaceContext }: FullSwarmButtonPro
           .replace('{{count}}', String(fresh.length))
       );
       const results: ModelHealthResult[] = await invoke('health_check_models', { modelIds: fresh });
+      console.log('[FullSwarm] health_check results:', results.map(r => `${r.model_id.slice(0,8)}… healthy=${r.healthy} err=${r.error ?? '—'}`));
       for (const r of results) {
         if (r.healthy && healthyIds.length < targetCount) healthyIds.push(r.model_id);
       }
@@ -306,10 +319,12 @@ export default function FullSwarmButton({ workspaceContext }: FullSwarmButtonPro
         excludeModelIds: [],
       });
 
+      console.log('[FullSwarm] build_swarm_config returned api_lane_model_ids:', config.api_lane_model_ids?.length ?? 0, config.api_lane_model_ids);
       config.api_lane_model_ids = await fillApiLanes(
         profile, 'general', apiAgentCount,
         config.api_lane_model_ids ?? []
       );
+      console.log('[FullSwarm] After health check, activating with api_lane_model_ids:', config.api_lane_model_ids);
 
       await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
     } catch (e) {

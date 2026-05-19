@@ -555,31 +555,37 @@ pub async fn ensure_catalog_models_for_provider(
     }
 
     for entry in provider_entries {
-        // Check if a models row already exists for this (provider_type, model_name)
+        // Check if a models row already exists for this (provider_type, model_name).
+        // Google's live API returns names with a "models/" prefix, so check both forms.
+        let prefixed = format!("models/{}", entry.model_name);
         let exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM models WHERE provider_type = ? AND model_name = ?",
+            "SELECT COUNT(*) FROM models WHERE provider_type = ? AND (model_name = ? OR model_name = ?)",
         )
         .bind(entry.provider_type)
         .bind(entry.model_name)
+        .bind(&prefixed)
         .fetch_one(pool)
         .await
         .unwrap_or(0);
 
         if exists > 0 {
-            // Row exists — re-enable it and clear any stale 'offline' health status
-            // (set by a failed health check when the key was missing). Never touch
-            // user_deleted rows — those are intentional tombstones.
+            // Row exists — re-enable it, correct api_key_ref to the stable catalog ref
+            // (in case the row was previously inserted by OR sync or a different key flow),
+            // and clear any stale 'offline' health status. Never touch user_deleted rows.
             let now = chrono::Utc::now().to_rfc3339();
             let _ = sqlx::query(
                 "UPDATE models SET enabled = 1,
+                    api_key_ref = ?,
                     health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
                     updated_at = ?
-                 WHERE provider_type = ? AND model_name = ?
+                 WHERE provider_type = ? AND (model_name = ? OR model_name = ?)
                    AND COALESCE(user_deleted, 0) = 0",
             )
+            .bind(&stable_key_ref)
             .bind(&now)
             .bind(entry.provider_type)
             .bind(entry.model_name)
+            .bind(&prefixed)
             .execute(pool)
             .await;
             continue;
@@ -758,6 +764,10 @@ pub async fn get_catalog_candidates(
         // Catalog metadata (performance_rank, cost_tier) enriches matched entries.
         // Unmatched user models get rank 99 and fall back to their own cost_tier.
         let pt_str: &str = provider_type;
+        // Google's live API returns model names with a "models/" prefix (e.g.
+        // "models/gemini-2.5-flash"). The catalog stores the bare name ("gemini-2.5-flash").
+        // Strip the prefix in the JOIN condition so synced Google models still resolve
+        // to their catalog rank and cost tier.
         let rows = sqlx::query(
             "SELECT m.id AS model_id,
                     COALESCE(ac.id, '') AS catalog_id,
@@ -773,7 +783,10 @@ pub async fn get_catalog_candidates(
              FROM models m
              LEFT JOIN api_catalog ac
                 ON ac.provider_type = m.provider_type
-               AND ac.model_name    = m.model_name
+               AND ac.model_name = CASE
+                     WHEN m.model_name LIKE 'models/%' THEN SUBSTR(m.model_name, 8)
+                     ELSE m.model_name
+                   END
                AND ac.active = 1
              WHERE m.provider_type = ?
                AND m.enabled = 1
