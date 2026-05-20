@@ -1,7 +1,7 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-20 (v0.3 — adapter-pending markers on Copilot, ChatGPT Desktop, AntiGravity)  
+**Revised:** 2026-05-20 (v0.4 — Startup Config Injection as first-class pattern; Generate App Rules UI; integration type classification)  
 **Author:** Doug Trier / Trier OS  
 **Status:** Planning  
 
@@ -185,24 +185,44 @@ The toggle is not binary. Six operational modes give the user precise control ov
 │  │ OFF · LISTEN · APPROVAL · TRUSTED · FEDERATED · AUTO │    │
 │  └──────────────────────────────────────────────────────┘    │
 │                                                              │
-│  Per-transport:                                              │
+│  Live Bridges (real-time transport)                          │
 │  ├─ Internal Bus           [ ON  ]  always-on when mode≠OFF  │
 │  ├─ Operator Terminal      [ ON  ]  Port: 7876 socket        │
 │  ├─ Local WebSocket        [ ON  ]  ws://127.0.0.1:7876      │
 │  ├─ MCP Server             [ ON  ]  Port: 7875               │
 │  ├─ Claude Desktop         [ ON  ]  Connected ●  Mode: Coop  │
-│  ├─ Copilot Bridge         [ OFF ]  Not detected             │
-│  ├─ ChatGPT Desktop        [ OFF ]  Not detected             │
-│  ├─ AntiGravity Desktop    [ OFF ]  Not detected             │
 │  ├─ LM Studio              [ OFF ]  Not detected             │
 │  ├─ Ollama                 [ ON  ]  Connected ●  Mode: Deleg │
-│  ├─ Cursor                 [ OFF ]  Not detected             │
 │  └─ P2P CLI                [ ON  ]  2 peers · Mode: Shared   │
+│                                                              │
+│  Startup Config Injection (rules file, reloaded on launch)   │
+│  ├─ GitHub Copilot    [ ON  ]  Rules installed ●             │
+│  │  .github/copilot-instructions.md  [ Generate ] [ Remove ] │
+│  ├─ ChatGPT Desktop   [ ON  ]  Rules ready (manual paste)    │
+│  │  Custom Instructions Pack         [ Generate ] [ Copy  ]  │
+│  └─ AntiGravity       [ OFF ]  Not configured                │
+│     ~/.more_ai/cli/antigravity-rules.md  [ Generate ]        │
+│                                                              │
+│  VS Code / Editor Extensions                                 │
+│  ├─ Cursor            [ OFF ]  Not detected                  │
+│  └─ Continue.dev      [ OFF ]  Not detected                  │
 │                                                              │
 │  Auth Token:  ●●●●●●●●●●●●4f2a       [ Regenerate ]         │
 │  Command Log (last 50):               [ View Full Log ]      │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+**Generate App Rules button** — per-app actions in the Settings panel:
+
+| Action | What it does |
+|---|---|
+| **Generate Rules** | Writes (or overwrites) the rules file for that app with current CLI mode, capabilities, and auth token |
+| **Install Rules** | Places the file at the correct config path for that app |
+| **Remove Rules** | Deletes the file and resets the app's CLI registration |
+| **Verify Rules** | Reads the installed file and confirms it matches the current CLI config (flags if stale) |
+| **Copy** (ChatGPT) | Copies the rules block to clipboard so the user can paste into Custom Instructions |
+
+Rules files are regenerated automatically whenever CLI mode changes, capabilities change, or the auth token rotates.
 
 Mode and per-transport toggles persisted to `app_config` table. Auth token in `keys.db` (ref: `cli_auth_token`).
 
@@ -336,7 +356,27 @@ Commands typed here run through the full governance pipeline and stream output b
 
 ## 7. Phase 3 — External Desktop App Bridge
 
-> **Integration surface note:** Claude Desktop (7A), LM Studio (7E), Ollama (7F), and the coding tools (7G) have stable, public integration surfaces and will ship on schedule. Copilot (7B), ChatGPT Desktop (7C), and AntiGravity Desktop (7D) are designed but marked **⚠ Adapter Pending** — their public bridge surfaces are limited, undocumented, or subject to change. Those adapters will ship when the vendor provides a reliable external integration mechanism.
+Two integration patterns exist. Every app uses whichever fits its available surface:
+
+| Pattern | How it works | Apps |
+|---|---|---|
+| **Real-time Bridge** | Live bidirectional transport (MCP / WebSocket / REST) — full command envelope exchange | Claude Desktop, LM Studio, Ollama, Cursor, Continue.dev, Aider, Open Interpreter |
+| **Startup Config Injection** | More AI generates a rules file placed in the app's config directory — app loads CLI rules on startup, operates within them without a live bridge | Copilot, ChatGPT Desktop, AntiGravity |
+
+Both patterns go through the full governance pipeline. Startup Config Injection is not a degraded fallback — it is the correct integration surface for apps that load instructions at startup rather than accepting live protocol commands.
+
+### Integration Type Classification
+
+| Integration Type | Best for | Apps |
+|---|---|---|
+| **Startup rules file** | Repo-based AI agents, workspace-aware tools | Copilot (`.github/copilot-instructions.md`), Cursor, Continue.dev |
+| **MCP config injection** | MCP-native clients | Claude Desktop (`claude_desktop_config.json`) |
+| **Named pipe / local socket** | Desktop apps without official extension APIs | AntiGravity (future), ChatGPT Desktop (future) |
+| **WebSocket bridge** | Operator CLI, external tools that speak HTTP | More AI operator terminal, LM Studio |
+| **LSP / extension bridge** | VS Code ecosystem, live suggestion context | Copilot (future), Cursor, Windsurf |
+| **Custom instructions export** | Apps with account-level system prompt config | ChatGPT Desktop (copy-paste), any app without writable config |
+
+Each integration uses the type that fits its available surface. Where multiple types are possible, ship the simplest first.
 
 ### External App Modes
 
@@ -387,6 +427,60 @@ more-ai external capabilities claude-desktop
 more-ai external mode set claude-desktop cooperative
 ```
 
+### Startup Config Injection Pattern
+
+For apps that load instructions at startup (Copilot, ChatGPT Desktop, AntiGravity), More AI generates a **CLI rules file** and places it in the app's config path. The app picks it up on next launch and operates within the CLI framework without any live bridge.
+
+**Generated file: `more-ai-cli-rules.md`** (content varies per app):
+
+```markdown
+# More AI CLI Rules — [App Name]
+
+You are operating as a registered agent in the More AI CLI fabric.
+
+## Your trust domain
+External App — Cooperative mode. You may send and receive CLI commands.
+Your permission ceiling: transactional. You may never exceed this.
+
+## Command format
+When you want to invoke a More AI capability, output a fenced block:
+```cli-command
+{
+  "target_agent": "@more-ai/swarm",
+  "intent": "code_review",
+  "command": "run",
+  "flags": { "task": "<your request here>" }
+}
+```
+
+## What you may request
+- @more-ai/swarm — run a multi-model task
+- @more-ai/knowledge — query the knowledge base
+- @more-ai/ide — apply a code edit
+- @more-ai/translate — translate text
+
+## What you must not do
+- Do not request shell execution directly
+- Do not request access outside the current working directory
+- Do not bypass the approval gate for Destructive or External boundary actions
+
+## Audit
+Every command you issue is logged with your agent identity. The user can
+review the full log at Settings → CLI → Command Log.
+```
+
+More AI's output parser watches for ` ```cli-command ` blocks in the app's responses and routes them through the governance pipeline exactly as if they came from a live bridge.
+
+**Config file placement per app:**
+
+| App | Config path | How loaded |
+|---|---|---|
+| GitHub Copilot | `.github/copilot-instructions.md` (workspace) or `~/.config/github-copilot/instructions.md` (user) | Copilot loads custom instructions automatically |
+| ChatGPT Desktop | `%APPDATA%\ChatGPT\custom_instructions.md` or injected via Settings → Custom Instructions | Loaded as system prompt prefix on startup |
+| AntiGravity | `~/.more_ai/cli/antigravity-rules.md` + AntiGravity config hook | Same-vendor config path (defined jointly) |
+
+More AI regenerates and re-places these files whenever CLI rules change (mode change, capability change, token rotation). Detection path checked at startup; one-click setup offered in Settings → CLI.
+
 ---
 
 ### 7A — Claude Desktop (MCP Server)
@@ -420,46 +514,75 @@ Auto-configuration: When Claude Desktop detected at `%APPDATA%\Claude\`, More AI
 
 ---
 
-### 7B — GitHub Copilot ⚠ Adapter Pending
+### 7B — GitHub Copilot
 
-**Transport:** VS Code Language Server Protocol (port 7877) + extension API  
-**Default mode:** Passive → user upgrades to Cooperative  
+**Integration pattern:** Startup Config Injection (primary) + LSP Bridge (future enhancement)  
+**Default mode:** Cooperative  
 **Capability registry:** code-suggestion, code-review, inline-completion
 
-> **Status: Adapter Pending Available Bridge Surface.** GitHub Copilot does not currently expose a public API for programmatic integration outside VS Code's extension host. The LSP and extension-API approach requires a companion VS Code extension that GitHub may restrict at any time. The adapter is designed but will only ship when Copilot's external integration surface is stable enough to build against reliably.
+**Primary: Startup Config Injection**
 
-More AI registers as a VS Code Language Server. A companion VS Code extension (`more-ai-copilot`) bridges Copilot context into More AI's knowledge base and IDE workspace.
+More AI writes `.github/copilot-instructions.md` in the current workspace (and optionally `~/.config/github-copilot/instructions.md` for user-level scope). Copilot loads custom instructions automatically — no extension, no bridge required.
 
-In Passive mode: Copilot suggestions are observed and fed into the Code Brain index.  
-In Cooperative mode: `@more-ai code-review` works inside Copilot chat.
+Once the rules file is in place, Copilot:
+- Knows its trust domain and permission ceiling
+- Formats CLI command requests as ` ```cli-command ` blocks
+- More AI's output parser picks them up and routes through the governance pipeline
+
+Setup (one-click from Settings → CLI → Copilot):
+```bash
+more-ai external register copilot --pattern startup-config
+# writes .github/copilot-instructions.md
+# writes ~/.config/github-copilot/instructions.md
+```
+
+**Future enhancement: LSP Bridge**
+
+A companion VS Code extension (`more-ai-copilot`) registers as a Language Server on port 7877 for live bidirectional context sync — Copilot suggestions fed into the Code Brain index in real time. This is an enhancement; the config-injection integration ships first and works independently.
 
 Detection: `%USERPROFILE%\.vscode\extensions\github.copilot*`
 
 ---
 
-### 7C — ChatGPT Desktop ⚠ Adapter Pending
+### 7C — ChatGPT Desktop
 
-**Transport:** Windows Named Pipe `\\.\pipe\more-ai-chatgpt`  
-**Default mode:** Passive  
+**Integration pattern:** Startup Config Injection (primary) + Named Pipe (future enhancement)  
+**Default mode:** Cooperative  
 **Capability registry:** chat, reasoning, image-analysis
 
-> **Status: Adapter Pending Available Bridge Surface.** ChatGPT Desktop has no public programmatic API. The named-pipe bridge relies on a companion PowerShell script that either injects prompts via clipboard/UI automation or, if OpenAI ships a Desktop App Actions protocol, uses that. Neither integration point is stable. This adapter ships as best-effort; OpenAI may break or formalize the surface at any time.
+**Primary: Startup Config Injection**
 
-Settings → CLI → ChatGPT generates `chatgpt-more-ai-bridge.ps1` and places it on the Desktop. User configures it as a system prompt injection or runs it manually.
+ChatGPT Desktop supports Custom Instructions (Settings → Personalization → Custom Instructions) which are prepended to every conversation as a system prompt. More AI generates the CLI rules file and provides a one-click flow that copies it into the Custom Instructions field.
 
-Future: If OpenAI ships Desktop App Actions, the adapter is updated to use that protocol as the primary transport.
+Settings → CLI → ChatGPT Desktop:
+- Generates the rules block
+- Opens ChatGPT Desktop's Custom Instructions page (deep link)
+- User pastes (or More AI can inject via clipboard + UI automation)
+- Rules are then persistent across all ChatGPT Desktop sessions
+
+More AI's output parser watches Copilot/ChatGPT response panes for ` ```cli-command ` blocks the same way it does for Copilot.
+
+**Future enhancement: Named Pipe / Desktop App Actions**
+
+If OpenAI ships Desktop App Actions or another programmatic API, the adapter upgrades to a named pipe (`\\.\pipe\more-ai-chatgpt`) for live bidirectional exchange. The config-injection integration is fully functional without it.
 
 ---
 
-### 7D — AntiGravity Desktop ⚠ Adapter Pending
+### 7D — AntiGravity Desktop
 
-**Transport:** Named Pipe `\\.\pipe\more-ai-antigravity` (Windows) / Unix socket (macOS/Linux)  
+**Integration pattern:** Startup Config Injection (primary) + Native Named Pipe (same-vendor, when available)  
 **Default mode:** Federated (same-vendor, shared governance)  
 **Capability registry:** full — shares the same CLICommand envelope natively
 
-> **Status: Adapter Pending Available Bridge Surface.** AntiGravity Desktop's IPC surface is not yet publicly documented or stable. The architecture is designed for first-party integration once AntiGravity exposes a named-pipe or socket API. This is a same-vendor integration — the CLI envelope will be native rather than translated — but cannot be built until AntiGravity's bridge surface is available.
+**Primary: Startup Config Injection**
 
-Deep integrations planned (no translation layer needed):
+More AI writes `~/.more_ai/cli/antigravity-rules.md` and registers it via AntiGravity's config hook (same-vendor path, defined jointly). AntiGravity loads the rules on startup and operates within the CLI framework natively — no translation layer needed since both apps share the same CLICommand envelope design.
+
+**Native Named Pipe (same-vendor enhancement)**
+
+When AntiGravity exposes its IPC surface, the integration upgrades to a named pipe (`\\.\pipe\more-ai-antigravity` on Windows, `~/.more_ai/sockets/antigravity.sock` on macOS/Linux) for live bidirectional exchange. Because both apps share the same trust architecture and envelope format, the upgrade from config-injection to live bridge is a transport swap — no protocol translation required.
+
+Deep integrations (active once native bridge ships):
 - Shared `~/.more_ai/governance/` folder → same ANTIGRAVITY compliance hash
 - AntiGravity skill definitions importable into More AI Skill Builder
 - Model registry read-only sync via the pipe
@@ -735,21 +858,23 @@ Unix sockets (macOS/Linux):
 
 ## 13. Build Order
 
-| Phase | What | Unlocks |
-|---|---|---|
-| **1** | Internal Agent CLI Bus (cli_bus.rs, CLIBusState, all internal handlers) | Foundation for all other phases |
-| **2** | Human Operator Terminal (WebSocket bridge + terminal binary) | Operator control surface; foundation for external apps |
-| **3A** | Claude Desktop MCP Server | Highest external value; MCP is already supported |
-| **3E** | LM Studio + Ollama bridges | Already have REST endpoints; adapter is thin |
-| **4** | P2P CLI Federation (DataChannel + trust negotiation) | Needs Phase 1; extends existing P2P |
-| **3G** | Cursor / Continue.dev / Aider / OI | Higher complexity; deliver after foundation stable |
-| **3B** | Copilot LSP Bridge ⚠ | Adapter pending available bridge surface — ship when Copilot's extension API is stable |
-| **3C** | ChatGPT Desktop (Named Pipe) ⚠ | Adapter pending available bridge surface — ship if/when OpenAI ships Desktop App Actions |
-| **3D** | AntiGravity Desktop bridge ⚠ | Adapter pending available bridge surface — ship when AntiGravity exposes named-pipe API |
-| **5** | AI Application Mesh (roster + routing + discovery) | Needs all transports to be meaningful |
-| **6** | Governed Autonomous Execution (contracts + FULL AUTO) | Endgame; needs all prior phases |
-| **Terminal** | `more-ai` CLI binary | Thin wrapper on WebSocket; deliver with Phase 2 |
-| **Browser ext** | Chrome/Edge extension | Separate project; connects via WebSocket |
+| Phase | What | Integration type | Unlocks |
+|---|---|---|---|
+| **1** | Internal Agent CLI Bus (cli_bus.rs, CLIBusState, all internal handlers) | Internal | Foundation for all other phases |
+| **2** | Human Operator Terminal (WebSocket bridge + terminal binary) | WebSocket | Operator control surface; foundation for external apps |
+| **3A** | Claude Desktop MCP Server | MCP config injection | Highest external value; MCP already supported |
+| **3B-config** | Copilot + ChatGPT Desktop startup rules files + "Generate App Rules" UI | Startup config injection | Ships immediately after Phase 2; no bridge needed |
+| **3D-config** | AntiGravity startup rules file | Startup config injection | Same-vendor; thin to implement |
+| **3E** | LM Studio + Ollama bridges | WebSocket / REST | Already have REST endpoints; adapter is thin |
+| **4** | P2P CLI Federation (DataChannel + trust negotiation) | P2P DataChannel | Needs Phase 1; extends existing P2P |
+| **3G** | Cursor / Continue.dev / Aider / OI | Startup rules + LSP/extension | Higher complexity; deliver after foundation stable |
+| **3B-lsp** | Copilot LSP Bridge (live context sync) | LSP / VS Code extension | Enhancement over config injection; ships when extension API stable |
+| **3C-pipe** | ChatGPT Desktop Named Pipe | Named pipe | Ships if/when OpenAI adds Desktop App Actions |
+| **3D-pipe** | AntiGravity Native Named Pipe | Named pipe | Ships when AntiGravity exposes IPC surface |
+| **5** | AI Application Mesh (roster + routing + discovery) | All transports | Needs all integrations to be meaningful |
+| **6** | Governed Autonomous Execution (contracts + FULL AUTO) | — | Endgame; needs all prior phases |
+| **Terminal** | `more-ai` CLI binary | WebSocket wrapper | Thin wrapper; deliver with Phase 2 |
+| **Browser ext** | Chrome/Edge extension | WebSocket | Separate project; connects via WebSocket |
 
 ---
 
@@ -761,5 +886,5 @@ The measure of this system's quality is not how much agents can do. It is how pr
 
 ---
 
-*CLI Roadmap v0.3 — More AI by Trier OS — 2026-05-20*  
+*CLI Roadmap v0.4 — More AI by Trier OS — 2026-05-20*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
