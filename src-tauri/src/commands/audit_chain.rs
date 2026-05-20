@@ -81,7 +81,13 @@ pub async fn append_audit_entry(
     state: State<'_, AppState>,
     input: AppendEntryInput,
 ) -> Result<AuditEntry, String> {
-    let pool: &sqlx::SqlitePool = &*state.pool;
+    append_internal(&*state.pool, input).await
+}
+
+pub async fn append_internal(
+    pool: &sqlx::SqlitePool,
+    input: AppendEntryInput,
+) -> Result<AuditEntry, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let timestamp = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let payload_hash = sha256(&input.payload);

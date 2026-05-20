@@ -1,0 +1,517 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+/**
+ * P2PCollaborateWorkspace.tsx — P2P Collaborative Session Workspace
+ * ==================================================================
+ * Manages invite code generation/joining, dual-channel chat (Human vs Agent),
+ * cursor presence overlay, push-to-talk audio, and trusted peer friend list.
+ *
+ * -- TAURI EVENTS CONSUMED --
+ *   p2p:connected           — WebRTC DataChannel opened
+ *   p2p:disconnected        — DataChannel closed
+ *   p2p:human_message       — Incoming human-channel message from peer
+ *   p2p:agent_message       — Incoming agent-channel message from peer
+ *   p2p:cursor_moved        — Incoming cursor position from peer
+ *   p2p:audio_state_changed — Peer or local audio mute state changed
+ *   p2p:invite_expired      — Invite code TTL elapsed
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import '../p2p-collaborate.css';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
+import { useTranslation } from '../i18n';
+import './P2PCollaborateWorkspace.css';
+import { P2PSharedDocumentEditor } from './P2PSharedDocumentEditor';
+
+interface ChatMsg {
+  message_id: string;
+  sender_peer_id: string;
+  channel: string;
+  content: string;
+  timestamp: string;
+}
+
+interface CursorState {
+  peer_id: string;
+  peer_abbrev: string;
+  color: string;
+  x: number;
+  y: number;
+}
+
+interface TrustedPeer {
+  peer_id: string;
+  display_name: string;
+  public_key: string;
+}
+
+interface AudioDevice {
+  id: string;
+  name: string;
+}
+
+interface ResourceRequest {
+  requesting_peer_id: string;
+  model_name: string;
+  task_description: string;
+  session_id: string;
+}
+
+export const P2PCollaborateWorkspace: React.FC = () => {
+  const { t } = useTranslation();
+
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [joinCode, setJoinCode] = useState('');
+  const [connected, setConnected] = useState(false);
+  const [sessionId] = useState(() => {
+    let id = localStorage.getItem('p2p_session_id');
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem('p2p_session_id', id);
+    }
+    return id;
+  });
+  const [trustedPeers, setTrustedPeers] = useState<TrustedPeer[]>([]);
+  const [devices, setDevices] = useState<AudioDevice[]>([]);
+  const [selectedDevice, setSelectedDevice] = useState('0');
+  const [cursors, setCursors] = useState<Record<string, CursorState>>({});
+  const [humanMessages, setHumanMessages] = useState<ChatMsg[]>([]);
+  const [agentMessages, setAgentMessages] = useState<ChatMsg[]>([]);
+  const [humanInput, setHumanInput] = useState('');
+  const [agentInput, setAgentInput] = useState('');
+  const [pttActive, setPttActive] = useState(false);
+  const [alwaysOn, setAlwaysOn] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [resourceRequest, setResourceRequest] = useState<ResourceRequest | null>(null);
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
+  const [syncProgress, setSyncProgress] = useState<string | null>(null);
+  const cursorThrottleRef = useRef<number>(0);
+
+  const showError = (msg: string) => {
+    setError(msg);
+    setTimeout(() => setError(null), 5000);
+  };
+
+  useEffect(() => {
+    invoke<AudioDevice[]>('p2p_get_audio_devices')
+      .then(setDevices)
+      .catch(() => showError('Could not enumerate audio devices.'));
+
+    invoke<TrustedPeer[]>('get_trusted_peers')
+      .then(setTrustedPeers)
+      .catch(() => showError('Could not load trusted peers.'));
+
+    const unlisteners = [
+      listen('p2p:connected', () => setConnected(true)),
+      listen('p2p:disconnected', () => setConnected(false)),
+      listen<string>('p2p:invite_expired', () =>
+        showError('Invite code expired. Generate a new one.')
+      ),
+      listen<ChatMsg>('p2p:human_message', (e) =>
+        setHumanMessages((prev) => [...prev, e.payload])
+      ),
+      listen<ChatMsg>('p2p:agent_message', (e) =>
+        setAgentMessages((prev) => [...prev, e.payload])
+      ),
+      listen<CursorState>('p2p:cursor_moved', (e) =>
+        setCursors((prev) => ({ ...prev, [e.payload.peer_id]: e.payload }))
+      ),
+      listen<{ doc_id: string; session_id: string; title: string }>('p2p:create_doc', (e) => {
+        if (e.payload.session_id === sessionId) {
+          setActiveDocId(e.payload.doc_id);
+        }
+      }),
+      listen<string>('p2p:resource_request', (e) => {
+        try { setResourceRequest(JSON.parse(e.payload)); } catch {}
+      }),
+    ];
+
+    return () => {
+      unlisteners.forEach((p) => p.then((f) => f()));
+    };
+  }, [sessionId]);
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!connected) return;
+    const now = Date.now();
+    if (now - cursorThrottleRef.current < 16) return; // ~60fps
+    cursorThrottleRef.current = now;
+    invoke('broadcast_cursor_position', {
+      x: e.clientX,
+      y: e.clientY,
+      workspaceId: 'p2p',
+      filePath: '',
+    }).catch(() => {}); // cursor errors are non-fatal
+  };
+
+  const generateInvite = async () => {
+    try {
+      const code = await invoke<string>('generate_invite_code');
+      setInviteCode(code);
+    } catch (e: any) {
+      showError(`Failed to generate invite: ${e}`);
+    }
+  };
+
+  const joinSession = async () => {
+    if (!joinCode.trim()) return;
+    try {
+      await invoke('decode_invite_code', { code: joinCode.trim().toUpperCase() });
+      setConnected(true);
+    } catch (e: any) {
+      showError(`Could not join session: ${e}`);
+    }
+  };
+
+  const connectToPeer = async (peerId: string) => {
+    try {
+      await invoke('connect_to_trusted_peer', { peerId });
+    } catch (e: any) {
+      showError(String(e));
+    }
+  };
+
+  const handleCreateDoc = async () => {
+    try {
+      const doc = await invoke<{ doc_id: string }>('create_shared_document', {
+        sessionId,
+        title: 'New Shared Document',
+      });
+      setActiveDocId(doc.doc_id);
+    } catch (e: any) {
+      showError(String(e));
+    }
+  };
+
+  const handleSyncToLocal = async () => {
+    try {
+      const selectedPath = await open({
+        directory: true,
+        multiple: false,
+        title: 'Select Destination Folder for Sync',
+      });
+      if (selectedPath) {
+        setSyncProgress('Copying files...');
+        await invoke('sync_sandbox_to_guest_local', {
+          sessionId,
+          localPath: selectedPath,
+        });
+        setSyncProgress('Sync complete & watching for changes!');
+        setTimeout(() => setSyncProgress(null), 3000);
+      }
+    } catch (e: any) {
+      showError(String(e));
+      setSyncProgress(null);
+    }
+  };
+
+  const sendHuman = async () => {
+    if (!humanInput.trim()) return;
+    try {
+      await invoke('send_human_message', { sessionId, content: humanInput.trim() });
+      setHumanInput('');
+    } catch (e: any) {
+      showError(`Failed to send message: ${e}`);
+    }
+  };
+
+  const sendAgent = async () => {
+    if (!agentInput.trim()) return;
+    try {
+      await invoke('send_agent_message', { sessionId, content: agentInput.trim() });
+      setAgentInput('');
+    } catch (e: any) {
+      showError(`Failed to send agent prompt: ${e}`);
+    }
+  };
+
+  const handleDeviceChange = async (id: string) => {
+    setSelectedDevice(id);
+    await invoke('set_audio_device', { deviceId: id }).catch(() =>
+      showError('Could not set audio device.')
+    );
+  };
+
+  const handlePttMouseDown = () => {
+    invoke('enable_ptt_audio').catch(() => showError('Could not start microphone.'));
+    setPttActive(true);
+  };
+
+  const handlePttMouseUp = () => {
+    if (!alwaysOn) {
+      invoke('disable_ptt_audio').catch(() => {});
+      setPttActive(false);
+    }
+  };
+
+  const handleAlwaysOnToggle = async (checked: boolean) => {
+    setAlwaysOn(checked);
+    await invoke('set_audio_mode', { mode: checked ? 'always_on' : 'push_to_talk' });
+    if (checked) {
+      await invoke('enable_ptt_audio').catch(() => showError('Could not start microphone.'));
+      setPttActive(true);
+    } else {
+      await invoke('disable_ptt_audio').catch(() => {});
+      setPttActive(false);
+    }
+  };
+
+  const handleGrantResource = async () => {
+    if (!resourceRequest) return;
+    try {
+      await invoke('grant_peer_resource', { sessionId: resourceRequest.session_id });
+    } catch (e: any) { showError(`Failed to grant resource: ${e}`); }
+    setResourceRequest(null);
+  };
+
+  const handleDenyResource = async () => {
+    if (!resourceRequest) return;
+    try {
+      await invoke('deny_peer_resource', { sessionId: resourceRequest.session_id });
+    } catch (e: any) { showError(`Failed to deny resource: ${e}`); }
+    setResourceRequest(null);
+  };
+
+  return (
+    <div className="p2p-workspace-container" onMouseMove={handleMouseMove}>
+
+      {/* Error Toast */}
+      {error && (
+        <div className="p2p-error-toast" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* Resource Consent Modal */}
+      {resourceRequest && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000 }}>
+          <div style={{ background: 'var(--bg-color, #1e1e2e)', border: '1px solid var(--border-color, #444)', borderRadius: 10, padding: '2rem', maxWidth: 420, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
+            <h3 style={{ margin: '0 0 1rem', fontSize: '1.1rem' }}>Resource Sharing Request</h3>
+            <p style={{ margin: '0 0 0.5rem', fontSize: '0.9rem', color: 'var(--text-secondary, #aaa)' }}>
+              Peer <strong style={{ color: 'var(--text-color, #fff)' }}>{resourceRequest.requesting_peer_id.slice(0, 12)}…</strong> wants to use your local model:
+            </p>
+            <div style={{ background: 'rgba(255,255,255,0.05)', borderRadius: 6, padding: '0.75rem 1rem', margin: '0.75rem 0', fontFamily: 'monospace', fontSize: '0.9rem' }}>
+              {resourceRequest.model_name}
+            </div>
+            <p style={{ margin: '0 0 1.5rem', fontSize: '0.8rem', color: 'var(--text-secondary, #aaa)' }}>
+              Task: {resourceRequest.task_description}
+            </p>
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+              <button
+                onClick={handleDenyResource}
+                style={{ padding: '0.5rem 1.25rem', borderRadius: 6, border: '1px solid var(--border-color, #444)', background: 'transparent', color: 'var(--text-color, #fff)', cursor: 'pointer', fontSize: '0.9rem' }}
+              >
+                Deny
+              </button>
+              <button
+                onClick={handleGrantResource}
+                style={{ padding: '0.5rem 1.25rem', borderRadius: 6, border: 'none', background: 'var(--accent-color, #3b82f6)', color: '#fff', cursor: 'pointer', fontSize: '0.9rem', fontWeight: 600 }}
+              >
+                Allow
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <header className="p2p-header">
+        <h2>{t('p2p.title')}</h2>
+        <div className="p2p-status-bar">
+          <div className={`status-dot ${connected ? 'green' : 'red'}`} />
+          <span>{connected ? t('p2p.connected') : t('p2p.disconnected')}</span>
+        </div>
+      </header>
+
+      <main className="p2p-main">
+        <aside className="p2p-sidebar">
+          {/* Start Session */}
+          <div className="p2p-panel">
+            <h3>{t('p2p.startSession')}</h3>
+            <button onClick={generateInvite}>{t('p2p.generateCode')}</button>
+            {inviteCode && (
+              <div className="invite-code-block">
+                <strong className="invite-code-text">{inviteCode}</strong>
+                <p className="invite-code-ttl">{t('p2p.expiresIn')}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Join Session */}
+          <div className="p2p-panel">
+            <h3>{t('p2p.joinSession')}</h3>
+            <div className="input-group">
+              <input
+                type="text"
+                placeholder={t('p2p.codePlaceholder')}
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && joinSession()}
+                maxLength={6}
+              />
+              <button onClick={joinSession}>{t('p2p.joinBtn')}</button>
+            </div>
+          </div>
+
+          {/* Friend List */}
+          <div className="p2p-panel">
+            <h3>{t('p2p.friendList')}</h3>
+            {trustedPeers.length === 0 ? (
+              <p className="muted">{t('p2p.noTrustedPeers')}</p>
+            ) : (
+              <ul className="peer-list">
+                {trustedPeers.map((p) => (
+                  <li key={p.peer_id} className="peer-list-item">
+                    <span>{p.display_name}</span>
+                    <button onClick={() => connectToPeer(p.peer_id)}>
+                      {t('p2p.connectBtn')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Shared Documents */}
+          <div className="p2p-panel">
+            <h3>Shared Documents</h3>
+            <button onClick={handleCreateDoc} disabled={!connected}>
+              + New Document
+            </button>
+          </div>
+
+          {/* Sync to Local */}
+          <div className="p2p-panel">
+            <h3>Workspace Sync</h3>
+            <button onClick={handleSyncToLocal} disabled={!connected}>
+              Sync to My Machine
+            </button>
+            {syncProgress && <p className="muted" style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>{syncProgress}</p>}
+          </div>
+        </aside>
+
+        <section className="p2p-chat-area">
+          {activeDocId && (
+            <P2PSharedDocumentEditor
+              sessionId={sessionId}
+              docId={activeDocId}
+              onClose={() => setActiveDocId(null)}
+            />
+          )}
+          {/* Human Chat — NEVER exposed to agent context */}
+          <div className="chat-box human-chat">
+            <div className="chat-header">
+              <span>👤</span> {t('p2p.humanChat')}
+            </div>
+            <div className="chat-messages">
+              {humanMessages.map((m) => (
+                <div key={m.message_id} className="chat-message">
+                  <span className="chat-sender">{m.sender_peer_id.slice(0, 8)}</span>
+                  <span className="chat-content">{m.content}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Agent Chat */}
+          <div className="chat-box agent-chat">
+            <div className="chat-header">
+              <span>🤖</span> {t('p2p.agentChat')}
+            </div>
+            <div className="chat-messages">
+              {agentMessages.map((m) => (
+                <div key={m.message_id} className="chat-message">
+                  <span className="chat-sender">{m.sender_peer_id.slice(0, 8)}</span>
+                  <span className="chat-content">{m.content}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="p2p-footer">
+        {/* Human prompt — routes to human channel only */}
+        <div className="input-group">
+          <input
+            type="text"
+            placeholder={t('p2p.humanPlaceholder')}
+            value={humanInput}
+            onChange={(e) => setHumanInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && sendHuman()}
+          />
+          <button onClick={sendHuman}>{t('p2p.send')}</button>
+        </div>
+
+        {/* Agent prompt — routes to agent channel */}
+        <div className="input-group">
+          <input
+            type="text"
+            placeholder={t('p2p.agentPlaceholder')}
+            value={agentInput}
+            onChange={(e) => setAgentInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && sendAgent()}
+          />
+          <button onClick={sendAgent}>{t('p2p.askAgent')}</button>
+        </div>
+
+        {/* Audio controls */}
+        <div className="audio-controls">
+          <select
+            title="Audio Device"
+            value={selectedDevice}
+            onChange={(e) => handleDeviceChange(e.target.value)}
+          >
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
+
+          <button
+            className={`ptt-btn ${pttActive ? 'active' : 'muted'}`}
+            onMouseDown={handlePttMouseDown}
+            onMouseUp={handlePttMouseUp}
+            onTouchStart={handlePttMouseDown}
+            onTouchEnd={handlePttMouseUp}
+          >
+            {pttActive ? '🎤' : '🔇'} {t('p2p.holdToTalk')}
+          </button>
+
+          <label className="always-on-label">
+            <input
+              type="checkbox"
+              checked={alwaysOn}
+              onChange={(e) => handleAlwaysOnToggle(e.target.checked)}
+            />
+            {t('p2p.alwaysOn')}
+          </label>
+        </div>
+      </footer>
+
+      {/* Peer cursor overlay — fixed position, full-app coverage */}
+      {Object.values(cursors).map((c) => (
+        <div
+          key={c.peer_id}
+          className="peer-cursor"
+          style={{
+            position: 'fixed',
+            left: 0,
+            top: 0,
+            transform: `translate(${c.x}px, ${c.y}px)`,
+            color: c.color,
+            pointerEvents: 'none',
+            zIndex: 9999,
+          }}
+        >
+          <div className="cursor-pointer">▲</div>
+          <div className="cursor-label" style={{ background: c.color }}>
+            {c.peer_abbrev}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export default P2PCollaborateWorkspace;

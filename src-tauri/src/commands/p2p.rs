@@ -4,6 +4,25 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use tauri::{AppHandle, Emitter};
 
+pub mod audio;
+pub mod chat;
+pub mod crdt;
+pub mod discovery;
+pub mod encryption;
+pub mod handshake;
+pub mod identity;
+pub mod pooling;
+pub mod presence;
+pub mod sandbox;
+pub mod session;
+pub mod sync;
+pub mod transport;
+pub mod documents;
+pub mod snapshot;
+pub mod merge;
+pub mod streaming;
+pub mod recording;
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct BridgeInvite {
     pub endpoint: String,

@@ -13,6 +13,7 @@
     "dialog:default",
     "fs:allow-read-file",
     "fs:allow-write-file",
+    "fs:allow-write-text-file",
     "fs:allow-mkdir",
     "fs:allow-exists",
     "fs:allow-stat",
@@ -22,7 +23,13 @@
         { "path": "$HOME/.more_ai/**" },
         { "path": "$HOME/.cache/more_ai/**" },
         { "path": "$APPDATA/more-ai-by-trier-os/**" },
-        { "path": "$APPDATA/com.trieross.more-ai/**" }
+        { "path": "$APPDATA/com.trieross.more-ai/**" },
+        { "path": "$DOWNLOAD/**" },
+        { "path": "$DOCUMENT/**" },
+        { "path": "$DESKTOP/**" },
+        { "path": "$HOME/Downloads/**" },
+        { "path": "$HOME/Documents/**" },
+        { "path": "$HOME/Desktop/**" }
       ]
     }
   ]

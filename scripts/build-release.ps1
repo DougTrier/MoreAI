@@ -20,11 +20,13 @@
 # Use Continue so native exe stderr does not throw in PS5.1
 $ErrorActionPreference = "Continue"
 
-$Root        = Split-Path $PSScriptRoot -Parent
-$Cache       = "$Root\.build-cache"
-$PyEmbedDir  = "$Cache\python_embed"
-$ResourceDir = "$Root\src-tauri\resources"
-$ZipOut      = "$ResourceDir\python_env.zip"
+$Root              = Split-Path $PSScriptRoot -Parent
+$Cache             = "$Root\.build-cache"
+$PyEmbedDir        = "$Cache\python_embed"
+$ResourceDir       = "$Root\src-tauri\resources"
+$ZipOut            = "$ResourceDir\python_env.zip"
+$PlaywrightBrowsersDir = "$Cache\playwright_browsers"
+$PlaywrightZipOut  = "$ResourceDir\playwright_browsers.zip"
 
 $PyVersion  = "3.11.9"
 $PyEmbedUrl = "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip"
@@ -119,9 +121,33 @@ Write-Host "      Installing audio, ML, translation, and server packages..." -Fo
     fastapi uvicorn pydantic `
     Pillow pyttsx3 `
     dnspython `
-    requests
+    playwright playwright-stealth requests
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Package installation failed" -ForegroundColor Red; exit 1
+}
+
+Write-Host "      Installing Chromium binaries for Playwright..." -ForegroundColor Gray
+# Direct browsers into the build cache so they can be zipped into the installer.
+# PLAYWRIGHT_BROWSERS_PATH tells playwright where to store/find browser binaries.
+New-Item -ItemType Directory -Force -Path $PlaywrightBrowsersDir | Out-Null
+$env:PLAYWRIGHT_BROWSERS_PATH = $PlaywrightBrowsersDir
+& $PyExe -m playwright install chromium
+$playwrightOk = ($LASTEXITCODE -eq 0)
+Remove-Item Env:\PLAYWRIGHT_BROWSERS_PATH -ErrorAction SilentlyContinue
+if (-not $playwrightOk) {
+    Write-Host "WARNING: Playwright Chromium install failed - browser agent will not work offline" -ForegroundColor Yellow
+} else {
+    $sizeMB = [math]::Round((Get-ChildItem $PlaywrightBrowsersDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB, 0)
+    Write-Host "      Playwright Chromium ready (~$sizeMB MB)" -ForegroundColor Green
+}
+
+# Package playwright browsers into a zip for bundling in the installer
+if ($playwrightOk -and (Test-Path $PlaywrightBrowsersDir)) {
+    Write-Host "      Packaging playwright_browsers.zip..." -ForegroundColor Gray
+    if (Test-Path $PlaywrightZipOut) { Remove-Item $PlaywrightZipOut -Force }
+    Compress-Archive -Path "$PlaywrightBrowsersDir\*" -DestinationPath $PlaywrightZipOut -CompressionLevel Fastest
+    $sizeMB = [math]::Round((Get-Item $PlaywrightZipOut).Length / 1MB, 0)
+    Write-Host "      playwright_browsers.zip created ($sizeMB MB)" -ForegroundColor Green
 }
 
 Write-Host "      All packages installed." -ForegroundColor Green
@@ -228,11 +254,17 @@ Write-Host "[6/6] Running tauri build (injecting bundled resources)..." -Foregro
 Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
 
-if (Test-Path $BitNetExe) {
-    [System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip","resources/bitnet_engine":"bitnet_engine"}}}')
-} else {
-    [System.IO.File]::WriteAllText($TempConfig, '{"bundle":{"resources":{"resources/python_env.zip":"python_env.zip"}}}')
-}
+$hasBitNet     = Test-Path $BitNetExe
+$hasPlaywright = Test-Path $PlaywrightZipOut
+
+$resources = @{ "resources/python_env.zip" = "python_env.zip" }
+if ($hasBitNet)     { $resources["resources/bitnet_engine"]          = "bitnet_engine" }
+if ($hasPlaywright) { $resources["resources/playwright_browsers.zip"] = "playwright_browsers.zip" }
+
+# Build JSON manually — PS5.1 ConvertTo-Json adds BOM and wraps values weirdly
+$resJson = ($resources.Keys | ForEach-Object { "`"$_`":`"$($resources[$_])`"" }) -join ","
+$configJson = "{`"bundle`":{`"resources`":{$resJson}}}"
+[System.IO.File]::WriteAllText($TempConfig, $configJson, (New-Object System.Text.UTF8Encoding $false))
 
 npx tauri build --config $TempConfig
 if ($LASTEXITCODE -ne 0) {

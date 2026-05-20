@@ -923,6 +923,31 @@ pub async fn execute_prompt(
             }
         }
 
+        // Apply compression middleware
+        let in_cost = run.input_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0;
+        let (compressed_prompt, stats) = crate::commands::compression::compress_and_log(&prompt_adapter, &session_id_adapter, &m_id_adapter, in_cost);
+        prompt_adapter = compressed_prompt;
+
+        let sid_stats = session_id_adapter.clone();
+        let mid_stats = m_id_adapter.clone();
+        let app_for_compression = app.clone();
+        tokio::spawn(async move {
+            let score_pool = crate::score_store::get_score_pool();
+            let now = chrono::Utc::now().to_rfc3339();
+            let id = uuid::Uuid::new_v4().to_string();
+            let o_tokens = stats.original_tokens as i64;
+            let c_tokens = stats.compressed_tokens as i64;
+            let cost_saved = stats.estimated_cost_saved;
+            let ok = sqlx::query!(
+                "INSERT INTO compression_stats (id, session_id, model_id, original_tokens, compressed_tokens, estimated_cost_saved, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id, sid_stats, mid_stats, o_tokens, c_tokens, cost_saved, now
+            ).execute(score_pool).await;
+            if ok.is_ok() {
+                let _ = app_for_compression.emit("compression:updated", ());
+            }
+        });
+
         // ── Clean Execution Mode pipeline (Task 8.3) ─────────────────────────
         // When Clean Mode is enabled, run: context compressor → intent classifier
         // → dynamic router → structured output enforcement.

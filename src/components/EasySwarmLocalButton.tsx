@@ -163,20 +163,32 @@ export default function EasySwarmLocalButton({ workspaceContext }: EasySwarmLoca
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowPopover(false);
     };
+    const handleResize = () => {
+      if (containerRef.current) {
+        const r = containerRef.current.getBoundingClientRect();
+        const POPOVER_WIDTH = 260;
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8));
+        setPopoverPos({ top: r.bottom + 8, left });
+      }
+    };
     if (showPopover) {
       document.addEventListener('mousedown', handleClickOutside);
       document.addEventListener('keydown', handleEscape);
+      window.addEventListener('resize', handleResize);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('resize', handleResize);
     };
   }, [showPopover]);
 
   const capturePos = () => {
     if (containerRef.current) {
       const r = containerRef.current.getBoundingClientRect();
-      setPopoverPos({ top: r.bottom + 8, left: r.left });
+      const POPOVER_WIDTH = 260;
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8));
+      setPopoverPos({ top: r.bottom + 8, left });
     }
   };
 

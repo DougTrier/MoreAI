@@ -19,10 +19,19 @@
 
 use crate::AppState;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Row, SqlitePool};
 use tauri::{Emitter, State};
 
 // ── Public return types ──────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Clone)]
+pub struct SwarmTemplate {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub lanes_json: String,
+    pub created_at: String,
+}
 
 #[derive(Debug, Serialize, Clone)]
 pub struct SwarmPresetSummary {
@@ -319,4 +328,49 @@ async fn insert_members(
         .map_err(|e| format!("insert_members failed for {}: {e}", m.model_id))?;
     }
     Ok(())
+}
+
+pub async fn ensure_swarm_templates_seeded(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let count: i64 = sqlx::query("SELECT COUNT(*) as count FROM swarm_configurations WHERE is_template = 1")
+        .fetch_one(pool)
+        .await?
+        .get("count");
+
+    if count == 0 {
+        let seed_sql = include_str!("../../migrations/0210_swarm_template_seeds.sql");
+        let statements: Vec<&str> = seed_sql.split(';').collect();
+        for statement in statements {
+            let stmt = statement.trim();
+            if !stmt.is_empty() {
+                sqlx::query(stmt).execute(pool).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_swarm_templates(
+    state: State<'_, AppState>,
+) -> Result<Vec<SwarmTemplate>, String> {
+    let rows = sqlx::query(
+        r#"SELECT id, name, description, lanes_json, created_at
+           FROM swarm_configurations
+           WHERE is_template = 1
+           ORDER BY created_at ASC"#,
+    )
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| format!("get_swarm_templates failed: {e}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| SwarmTemplate {
+            id:          r.get("id"),
+            name:        r.get("name"),
+            description: r.get("description"),
+            lanes_json:  r.get("lanes_json"),
+            created_at:  r.get("created_at"),
+        })
+        .collect())
 }
