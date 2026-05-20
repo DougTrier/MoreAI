@@ -12,6 +12,7 @@
 
 ## Table of Contents
 
+0. [Pre-Build Audit Rule](#pre-build-audit-rule--read-before-you-write-a-single-line)
 1. [I1 — Execution DNA](#i1--execution-dna)
 2. [I2 — Shadow Swarm](#i2--shadow-swarm)
 3. [I3 — Execution Topology Map](#i3--execution-topology-map)
@@ -23,6 +24,44 @@
 9. [I9 — Cognitive Load Balancing](#i9--cognitive-load-balancing)
 10. [Build Order](#build-order)
 11. [Database Schema](#database-schema)
+
+---
+
+## Pre-Build Audit Rule — Read Before You Write a Single Line
+
+> **This rule applies to every phase in this roadmap without exception.**
+
+This codebase is 192,000+ lines across 265+ Rust files, 175+ TypeScript files, 210+ migrations, and 1,100+ registered Tauri commands. The building blocks for almost every phase in this roadmap already exist somewhere in that codebase. Before writing any new code for any phase here, audit what already exists — because reimplementing something that already works introduces duplicate logic, divergent behavior, and maintenance debt. The goal is to build **on top of** existing infrastructure, not **beside it**.
+
+### What to check before starting any phase
+
+| What you need | Where to look first |
+|---|---|
+| A new Tauri command | Grep `src-tauri/src/commands/` for similar commands. Check `mod.rs` for what's already registered. 1,100+ commands exist — the pattern you need is likely already there. |
+| A new SQLite table | Read `src-tauri/migrations/` — 222 migrations already exist. Check if the data you need is already captured in an existing table before adding a new one. |
+| A new React component | Check `src/components/` — 145+ components. The UI pattern you need (streaming output, approval dialog, settings toggle, toolbar, workspace panel) almost certainly already exists. |
+| Swarm / agent execution | Read `src-tauri/src/commands/engine.rs` and `swarm.rs`. The streaming, multi-model, and session infrastructure is already built. |
+| Context / memory storage | Check `memory.db` (`AppState.memory_pool`), `model_scores.db`, and `provenance.db`. Read the existing schema before adding columns or tables. |
+| Audit / provenance logging | Read `src-tauri/src/commands/provenance.rs` and `score_store.rs`. The hash chain and run logging infrastructure already exists. |
+| P2P / WebRTC | Read `src-tauri/src/commands/p2p/`. Discovery, signaling, DataChannel, PTT, session state — all built. |
+| Browser / WebView | Read `src-tauri/src/commands/ai_webview.rs`. W1+W2 already implemented including the eval callback bridge. |
+| Skill execution | Read `src-tauri/src/commands/skills.rs`. The 73-skill catalog with Auto/Ask/Blocked tiers already exists. |
+| Local Python model server | Check `src-tauri/src/commands/servers.rs` and the existing server startup pattern before writing a new one. |
+| i18n strings | All 11 locale files must be updated together. Validate JSON after every write (see CLAUDE.md). |
+
+### The audit process for each phase
+
+1. **Read the phase spec** — understand what it needs to do.
+2. **Grep for related terms** in `src-tauri/src/` and `src/` before writing anything.
+3. **Read the relevant existing files** in full — not just the function signatures.
+4. **Identify reuse points** — what existing commands, tables, components, or state can this phase call or extend rather than replace?
+5. **Write only the delta** — the new logic that genuinely does not exist yet.
+6. **Register new commands** in `lib.rs` immediately — never leave a command unregistered.
+7. **Add the migration** as a new numbered `.sql` file — never edit an existing migration.
+
+### Why this matters at this codebase's scale
+
+A codebase of this size has inevitably solved most common sub-problems already. An audit that takes 30 minutes saves hours of rework and prevents the kind of logic divergence that creates subtle, hard-to-diagnose bugs. Every phase in this roadmap was designed with existing infrastructure in mind — but the specifics of what to reuse will only be visible by reading the code, not by reading this roadmap.
 
 ---
 

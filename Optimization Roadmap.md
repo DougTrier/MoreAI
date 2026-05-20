@@ -15,6 +15,8 @@
 
 ## Table of Contents
 
+0. [Pre-Build Audit Rule](#pre-build-audit-rule--read-before-you-write-a-single-line)
+
 **Make It Smarter**
 1. [O1 — Intent Decomposer + Parallel Router](#o1--intent-decomposer--parallel-router)
 2. [O2 — Failure Pattern Memory](#o2--failure-pattern-memory)
@@ -37,6 +39,46 @@
 15. [O15 — Inference Result Micro-Cache](#o15--inference-result-micro-cache)
 
 [Build Order](#build-order) · [Database Schema](#database-schema)
+
+---
+
+## Pre-Build Audit Rule — Read Before You Write a Single Line
+
+> **This rule applies to every phase in this roadmap without exception.**
+
+This codebase is 192,000+ lines across 265+ Rust files, 175+ TypeScript files, 210+ migrations, and 1,100+ registered Tauri commands. The building blocks for almost every optimization phase here already exist somewhere in that codebase. Before writing any new code, audit what already exists — because reimplementing something that already works introduces duplicate logic, divergent behavior, and maintenance debt. The goal is to build **on top of** existing infrastructure, not **beside it**.
+
+### What to check before starting any phase
+
+| What you need | Where to look first |
+|---|---|
+| A new Tauri command | Grep `src-tauri/src/commands/` for similar commands. Check `mod.rs` for what's already registered. 1,100+ commands exist — the pattern you need is likely already there. |
+| A new SQLite table | Read `src-tauri/migrations/` — 222 migrations already exist. Check if the data you need is already captured in an existing table before adding a new one. |
+| A new React component | Check `src/components/` — 145+ components. The UI pattern you need (streaming output, approval dialog, settings toggle, toolbar, workspace panel) almost certainly already exists. |
+| Prompt assembly / API calls | Read the existing provider command handlers in `src-tauri/src/commands/`. The request builder, token tracking, and streaming pipeline are already built — O7 (Prompt Cache Maximizer) extends this, not replaces it. |
+| Swarm / multi-model execution | Read `src-tauri/src/commands/engine.rs` and `swarm.rs`. Session management, streaming, and result merging already exist. O1, O2, O8, O10 all extend this engine. |
+| Model scoring / outcome data | Read `model_scores.db` schema and `src-tauri/src/commands/scores.rs`. The run-log infrastructure for O11, O12, O14 is already collecting data. |
+| Provenance / audit logging | Read `provenance.db` and `src-tauri/src/commands/provenance.rs`. Accept/reject signals for O2, O4, O14 are already recorded here. |
+| Ollama / local model management | Read the existing Ollama command handlers before building O9 (Hot Cache). The model-list and pull commands already exist. |
+| Qwen 1.5B / local inference | Check the existing local server infrastructure before wiring up O3 (Semantic Distillation). The server pattern (FastAPI + `get_python()`) is already established. |
+| Skill catalog | Read `src-tauri/migrations/0220_agent_skills.sql` and the skills command handler. O4 (Dynamic Skill Specialization) extends the existing 73-skill catalog. |
+| i18n strings | All 11 locale files must be updated together. Validate JSON after every write (see CLAUDE.md). |
+
+### The audit process for each phase
+
+1. **Read the phase spec** — understand what it needs to do.
+2. **Grep for related terms** in `src-tauri/src/` and `src/` before writing anything.
+3. **Read the relevant existing files** in full — not just the function signatures.
+4. **Identify reuse points** — what existing commands, tables, components, or state can this phase call or extend rather than replace?
+5. **Write only the delta** — the new logic that genuinely does not exist yet.
+6. **Register new commands** in `lib.rs` immediately — never leave a command unregistered.
+7. **Add the migration** as a new numbered `.sql` file — never edit an existing migration.
+
+### Why this matters especially for optimization work
+
+Optimization phases are the most likely place to accidentally re-implement something. O7 (Prompt Cache) touches the same code path as every existing API call. O10 (Sub-Query Deduplication) needs to hook into the same I/O layer that all swarm agents already use. O13 (Context Budget Manager) extends the same context assembly pipeline that already exists. In every case, the right move is to read the existing code first, find the seam where the optimization fits, and insert exactly there — not to rewrite the surrounding system.
+
+The 30 minutes spent reading before writing will always save more than 30 minutes of rework.
 
 ---
 
