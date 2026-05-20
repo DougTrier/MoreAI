@@ -3323,7 +3323,7 @@
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
-  "p2p.expiresIn": "Expires in 10:00",
+  "p2p.expiresIn": "Süre doluyor",
   "p2p.joinSession": "Join Session",
   "p2p.codePlaceholder": "6-char code",
   "p2p.joinBtn": "Join",
@@ -3340,5 +3340,17 @@
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
   "p2p.disconnected": "Disconnected",
-  "app.tab.p2p": "İşbirliği"
+  "app.tab.p2p": "İşbirliği",
+  "p2p.shareHint": "Bu kodu iş arkanızla paylaşın",
+  "p2p.waitingForPeer": "Eş bekleniyor…",
+  "p2p.connecting": "Bağlanıyor…",
+  "p2p.sharedDocs": "Paylaşılan Belgeler",
+  "p2p.newDoc": "Yeni Belge",
+  "p2p.workspaceSync": "Çalışma Alanı Senkronizasyonu",
+  "p2p.syncBtn": "Makineme Senkronize Et",
+  "p2p.syncDone": "Senkronizasyon tamamlandı!",
+  "p2p.syncCopying": "Dosyalar kopyalanıyor…",
+  "p2p.resourceRequestTitle": "Kaynak Paylaşım İsteği",
+  "p2p.deny": "Reddet",
+  "p2p.allow": "İzin Ver"
 }

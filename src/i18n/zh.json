@@ -3323,7 +3323,7 @@
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
-  "p2p.expiresIn": "Expires in 10:00",
+  "p2p.expiresIn": "剩余时间",
   "p2p.joinSession": "Join Session",
   "p2p.codePlaceholder": "6-char code",
   "p2p.joinBtn": "Join",
@@ -3340,5 +3340,17 @@
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
   "p2p.disconnected": "Disconnected",
-  "app.tab.p2p": "协作"
+  "app.tab.p2p": "协作",
+  "p2p.shareHint": "将此代码分享给您的协作者",
+  "p2p.waitingForPeer": "等待对方…",
+  "p2p.connecting": "连接中…",
+  "p2p.sharedDocs": "共享文档",
+  "p2p.newDoc": "新建文档",
+  "p2p.workspaceSync": "工作区同步",
+  "p2p.syncBtn": "同步到我的机器",
+  "p2p.syncDone": "同步完成！",
+  "p2p.syncCopying": "正在复制文件…",
+  "p2p.resourceRequestTitle": "资源共享请求",
+  "p2p.deny": "拒绝",
+  "p2p.allow": "允许"
 }
