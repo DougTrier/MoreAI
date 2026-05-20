@@ -123,7 +123,6 @@ function AppInner() {
         { id: 'skills',     label: t('app.tab.skills', 'Build a Skill'), sub: t('app.tab.skillsSub', 'Skill Builder'),          title: 'Build, validate, compile, and run reusable AI Skill programs'             },
 { id: 'orchestra',  label: t('app.tab.orchestra', 'Orchestra'),  sub: t('app.tab.orchestraSub', 'Sequential Roles'),   title: 'Four specialised agents — Researcher, Writer, Critic, Publisher — run sequentially, each building on the last' },
         { id: 'swarm',      label: t('app.tab.swarm', 'Swarm Mode'),     sub: t('app.tab.swarmSub', '20+ Parallel'),           title: 'Decompose a goal into 2–20+ parallel agent branches; Conductor merges; Verifier scores' },
-        { id: 'webagent',   label: 'Web Agent',                          sub: 'Browser AI',                                   title: 'AI agent that browses the web with a real Chromium browser — research, price compare, job search, and more' },
         { id: 'scheduler',  label: t('app.tab.scheduler', 'Scheduler'),  sub: t('app.tab.schedulerSub', 'Calendar & Cron'),   title: 'Schedule workflows on a recurring cron expression; model-update policy, approval gates, circuit breaker' },
         { id: 'multiapp',   label: t('app.tab.multiapp', 'Multi-App'),   sub: t('app.tab.multiappSub', 'Pipeline Engine'),    title: 'Chain internal workers and external apps into governed, SHA-256-hashed workflows (Phase 31)' },
         { id: 'folderwatchers', label: 'Folder Watchers', sub: 'Automated Drops', title: 'Automated pipelines from local file system drops' },
