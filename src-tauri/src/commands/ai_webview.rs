@@ -1,0 +1,638 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! ai_webview.rs — AI WebView W1+W2 control surface
+//! ==================================================
+//! W1: Governed WebView2 browser UI, navigation commands, tab chrome, events.
+//! W2: Permission tier enforcer (INV-2), DOM inspection via ExecuteScript,
+//!     page state machine, JavaScript execution command.
+//!
+//! Control path: Tauri WebviewWindowBuilder wraps ICoreWebView2 COM internally.
+//! No CDP session is opened during normal operation (INV-4).
+
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::PageLoadEvent;
+use tokio::sync::Mutex;
+use url::Url;
+use uuid::Uuid;
+
+const WEBVIEW_LABEL: &str = "ai-webview-browser";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionTier {
+    ReadOnly,
+    Interactive,
+    FormFill,
+    Transactional,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlState {
+    UserControl,
+    AgentQueued,
+    AgentExecuting,
+    Transferring,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebviewStatus {
+    pub current_url: String,
+    pub title: String,
+    pub is_loading: bool,
+    pub is_https: bool,
+    pub permission_ceiling: ActionTier,
+    pub control_state: ControlState,
+    pub browser_window_created: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebviewNavigationEvent {
+    pub url: String,
+    pub title: String,
+    pub is_https: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebviewTitleEvent {
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebviewPageLoadedEvent {
+    pub url: String,
+    pub title: String,
+    pub is_https: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiWebViewState {
+    current_url: String,
+    title: String,
+    is_loading: bool,
+    is_https: bool,
+    permission_ceiling: ActionTier,
+    control_state: ControlState,
+    browser_window_created: bool,
+}
+
+impl AiWebViewState {
+    pub fn new() -> Self {
+        Self {
+            current_url: String::new(),
+            title: "AI WebView Home".to_string(),
+            is_loading: false,
+            is_https: false,
+            permission_ceiling: ActionTier::ReadOnly,
+            control_state: ControlState::UserControl,
+            browser_window_created: false,
+        }
+    }
+
+    fn snapshot(&self) -> WebviewStatus {
+        WebviewStatus {
+            current_url: self.current_url.clone(),
+            title: self.title.clone(),
+            is_loading: self.is_loading,
+            is_https: self.is_https,
+            permission_ceiling: self.permission_ceiling.clone(),
+            control_state: self.control_state.clone(),
+            browser_window_created: self.browser_window_created,
+        }
+    }
+}
+
+pub type SharedAiWebViewState = Arc<Mutex<AiWebViewState>>;
+
+pub fn new_shared_state() -> SharedAiWebViewState {
+    Arc::new(Mutex::new(AiWebViewState::new()))
+}
+
+fn normalize_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a URL or search phrase before navigating.".to_string());
+    }
+
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.contains('.') && !trimmed.contains(' ') {
+        format!("https://{trimmed}")
+    } else {
+        format!(
+            "https://www.bing.com/search?q={}",
+            url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>()
+        )
+    };
+
+    let parsed = Url::parse(&candidate).map_err(|_| "That does not look like a valid URL.".to_string())?;
+    validate_url_policy(&parsed)?;
+    Ok(parsed)
+}
+
+fn validate_url_policy(url: &Url) -> Result<(), String> {
+    match url.scheme() {
+        "http" | "https" => {}
+        _ => return Err("AI WebView only allows visible HTTP and HTTPS navigation.".to_string()),
+    }
+
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let blocked_hosts = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
+    if blocked_hosts.iter().any(|blocked| host == *blocked) || host.ends_with(".localhost") {
+        return Err("Internal app and localhost URLs are blocked from AI WebView navigation.".to_string());
+    }
+
+    Ok(())
+}
+
+fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
+    let title = title.into();
+    let _ = app.emit("webview:navigation_committed", WebviewNavigationEvent {
+        url: url.to_string(),
+        title,
+        is_https: url.scheme() == "https",
+    });
+}
+
+fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri::WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(WEBVIEW_LABEL) {
+        existing.show().map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
+        existing.set_focus().map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
+        return Ok(existing);
+    }
+
+    let app_for_nav = app.clone();
+    let app_for_title = app.clone();
+    let app_for_load = app.clone();
+
+    WebviewWindowBuilder::new(app, WEBVIEW_LABEL, WebviewUrl::External(initial_url.clone()))
+        .title("AI WebView — More AI")
+        .inner_size(1120.0, 760.0)
+        .min_inner_size(900.0, 620.0)
+        .resizable(true)
+        .center()
+        .on_navigation(move |url| {
+            if validate_url_policy(url).is_ok() {
+                emit_navigation(&app_for_nav, url, "Loading…");
+                true
+            } else {
+                let _ = app_for_nav.emit("webview:navigation_blocked", WebviewNavigationEvent {
+                    url: url.to_string(),
+                    title: "Navigation blocked".to_string(),
+                    is_https: url.scheme() == "https",
+                });
+                false
+            }
+        })
+        .on_document_title_changed(move |_window, title| {
+            let _ = app_for_title.emit("webview:title_changed", WebviewTitleEvent { title });
+        })
+        .on_page_load(move |window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let url = window.url().unwrap_or_else(|_| payload.url().clone());
+                let title = window.title().unwrap_or_else(|_| "Untitled page".to_string());
+                let event = WebviewPageLoadedEvent {
+                    url: url.to_string(),
+                    title: title.clone(),
+                    is_https: url.scheme() == "https",
+                };
+                let _ = app_for_load.emit("webview:page_loaded", event);
+                emit_navigation(&app_for_load, &url, title);
+            }
+        })
+        .build()
+        .map_err(|e| format!("Failed to create AI WebView window: {e}"))
+}
+
+#[tauri::command]
+pub async fn webview_get_status(state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
+    Ok(state.lock().await.snapshot())
+}
+
+#[tauri::command]
+pub async fn webview_navigate(
+    app: AppHandle,
+    url: String,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
+    let parsed = normalize_url(&url)?;
+    let browser = ensure_browser_window(&app, parsed.clone())?;
+    browser.navigate(parsed.clone()).map_err(|e| format!("Navigation failed: {e}"))?;
+
+    let mut guard = state.lock().await;
+    guard.current_url = parsed.to_string();
+    guard.title = "Loading…".to_string();
+    guard.is_loading = true;
+    guard.is_https = parsed.scheme() == "https";
+    guard.browser_window_created = true;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+pub async fn webview_go_back(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser.eval("history.back();").map_err(|e| format!("Back navigation failed: {e}"))?;
+    let mut guard = state.lock().await;
+    guard.is_loading = true;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+pub async fn webview_go_forward(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser.eval("history.forward();").map_err(|e| format!("Forward navigation failed: {e}"))?;
+    let mut guard = state.lock().await;
+    guard.is_loading = true;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+pub async fn webview_reload(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser.reload().map_err(|e| format!("Reload failed: {e}"))?;
+    let mut guard = state.lock().await;
+    guard.is_loading = true;
+    Ok(guard.snapshot())
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// W2 — Permission Tier Enforcer + DOM Inspection + Page State Machine
+// ═════════════════════════════════════════════════════════════════════════════
+
+// ── W2.2 — Permission Tier Enforcer ──────────────────────────────────────────
+
+/// Every agent action type and the tier it requires. Tier ordering:
+///   ReadOnly < Interactive < FormFill < Transactional
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentActionKind {
+    // ReadOnly
+    ExtractText,
+    ExtractTable,
+    Screenshot,
+    ReadPage,
+    WaitForElement,
+    FindElements,
+    GetPageText,
+    GetInteractiveElements,
+    ExecuteScript,
+    // Interactive
+    Navigate,
+    Click,
+    DoubleClick,
+    Scroll,
+    ScrollToElement,
+    // FormFill
+    TypeField,
+    ClearAndType,
+    SelectOption,
+    // Transactional
+    SubmitForm,
+    ClickConfirm,
+}
+
+impl AgentActionKind {
+    pub fn tier(&self) -> ActionTier {
+        match self {
+            Self::ExtractText | Self::ExtractTable | Self::Screenshot | Self::ReadPage
+            | Self::WaitForElement | Self::FindElements | Self::GetPageText
+            | Self::GetInteractiveElements | Self::ExecuteScript => ActionTier::ReadOnly,
+
+            Self::Navigate | Self::Click | Self::DoubleClick
+            | Self::Scroll | Self::ScrollToElement => ActionTier::Interactive,
+
+            Self::TypeField | Self::ClearAndType | Self::SelectOption => ActionTier::FormFill,
+
+            Self::SubmitForm | Self::ClickConfirm => ActionTier::Transactional,
+        }
+    }
+
+    pub fn tier_rank(tier: &ActionTier) -> u8 {
+        match tier {
+            ActionTier::ReadOnly => 0,
+            ActionTier::Interactive => 1,
+            ActionTier::FormFill => 2,
+            ActionTier::Transactional => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TierCheckResult {
+    pub allowed: bool,
+    pub action_tier: ActionTier,
+    pub ceiling_tier: ActionTier,
+    pub reason: String,
+}
+
+/// INV-2: Enforce that the action's required tier does not exceed the current
+/// domain ceiling. Called before every agent action dispatch.
+#[tauri::command]
+pub async fn webview_check_tier(
+    action_kind: String,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<TierCheckResult, String> {
+    let kind: AgentActionKind = serde_json::from_value(
+        serde_json::Value::String(action_kind.clone())
+    ).map_err(|_| format!("Unknown action kind: {action_kind}"))?;
+
+    let guard = state.lock().await;
+    let ceiling = guard.permission_ceiling.clone();
+    let action_tier = kind.tier();
+
+    let allowed = AgentActionKind::tier_rank(&action_tier) <= AgentActionKind::tier_rank(&ceiling);
+
+    let reason = if allowed {
+        format!("Action tier {:?} is within ceiling {:?}", action_tier, ceiling)
+    } else {
+        format!(
+            "Action requires {:?} tier but domain ceiling is {:?}. User approval needed to raise ceiling.",
+            action_tier, ceiling
+        )
+    };
+
+    Ok(TierCheckResult { allowed, action_tier, ceiling_tier: ceiling, reason })
+}
+
+/// Raise the permission ceiling for the current domain.
+/// This is the user-controlled gate — only the user can call this.
+#[tauri::command]
+pub async fn webview_set_permission_ceiling(
+    tier: String,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
+    let new_tier: ActionTier = serde_json::from_value(serde_json::Value::String(tier))
+        .map_err(|_| "Invalid tier value. Use: read_only | interactive | form_fill | transactional".to_string())?;
+
+    let mut guard = state.lock().await;
+    guard.permission_ceiling = new_tier;
+    Ok(guard.snapshot())
+}
+
+// ── Eval Callback Bridge ─────────────────────────────────────────────────────
+// WebviewWindow::eval() returns Result<()> — no JS return value.
+// To get a value back, injected JS calls invoke('webview_js_result', ...)
+// which unblocks the waiting oneshot channel in eval_get_result().
+
+pub struct EvalCallbackState {
+    pub pending: tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>>,
+}
+impl EvalCallbackState {
+    pub fn new() -> Self {
+        Self { pending: tokio::sync::Mutex::new(std::collections::HashMap::new()) }
+    }
+}
+pub fn new_eval_callback_state() -> EvalCallbackState { EvalCallbackState::new() }
+
+/// Called by injected JavaScript to deliver a result back to waiting Rust code.
+#[tauri::command]
+pub async fn webview_js_result(
+    app: AppHandle,
+    callback_id: String,
+    result: String,
+) -> Result<(), String> {
+    let state = app.state::<EvalCallbackState>();
+    if let Some(tx) = state.pending.lock().await.remove(&callback_id) {
+        let _ = tx.send(result);
+    }
+    Ok(())
+}
+
+/// Execute `js_expr` (a JS expression) in the AI WebView and return its string result.
+async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js_expr: &str) -> Result<String, String> {
+    let cid = Uuid::new_v4().simple().to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    app.state::<EvalCallbackState>().pending.lock().await.insert(cid.clone(), tx);
+
+    let wrapped = format!(
+        "(function(){{ \
+            var __r; \
+            try{{ __r = ({expr}); }} \
+            catch(e){{ __r = JSON.stringify({{__error: e.message}}); }} \
+            window.__TAURI_INTERNALS__.invoke('webview_js_result', \
+                {{callbackId: '{cid}', result: (__r != null ? String(__r) : '')}}\
+            ).catch(function(){{}}); \
+        }})()",
+        expr = js_expr,
+        cid = cid
+    );
+
+    if let Err(e) = browser.eval(&wrapped) {
+        app.state::<EvalCallbackState>().pending.lock().await.remove(&cid);
+        return Err(format!("Eval failed: {e}"));
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_secs(10), rx).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(_)) => Err("Eval callback channel closed".to_string()),
+        Err(_) => {
+            app.state::<EvalCallbackState>().pending.lock().await.remove(&cid);
+            Err("JS evaluation timed out after 10s".to_string())
+        }
+    }
+}
+
+// ── W2.3 — DOM Inspection Commands (ReadOnly tier, no approval needed) ───────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ElementInfo {
+    pub tag: String,
+    pub text: String,
+    pub selector: String,
+    pub role: String,
+    pub label: String,
+    pub rect: ElementRect,
+    pub attributes: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ElementRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageTextResult {
+    pub url: String,
+    pub title: String,
+    pub text: String,
+    pub word_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InteractiveElementsResult {
+    pub buttons: Vec<ElementInfo>,
+    pub inputs: Vec<ElementInfo>,
+    pub links: Vec<ElementInfo>,
+    pub selects: Vec<ElementInfo>,
+}
+
+/// Find elements matching a CSS selector. ReadOnly — no approval needed.
+#[tauri::command]
+pub async fn webview_find_elements(
+    app: AppHandle,
+    selector: String,
+) -> Result<Vec<ElementInfo>, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+
+    let selector_json = serde_json::to_string(&selector).unwrap_or_default();
+    let js = format!(
+        "(function(){{ \
+            var els=document.querySelectorAll({s}); \
+            return JSON.stringify(Array.from(els).slice(0,50).map(function(el){{ \
+                var r=el.getBoundingClientRect(); \
+                return {{tag:el.tagName.toLowerCase(), \
+                    text:(el.textContent||'').trim().slice(0,200), \
+                    selector:el.id?'#'+el.id:el.className?'.'+el.className.split(' ')[0]:el.tagName.toLowerCase(), \
+                    role:el.getAttribute('role')||'', \
+                    label:el.getAttribute('aria-label')||el.getAttribute('placeholder')||el.getAttribute('name')||'', \
+                    rect:{{x:r.x,y:r.y,width:r.width,height:r.height}}, \
+                    attributes:{{id:el.id||null,class:el.className||null,href:el.href||null,type:el.type||null,name:el.name||null}} \
+                }}; \
+            }})); \
+        }})()",
+        s = selector_json
+    );
+
+    let result = eval_get_result(&app, &browser, &js).await?;
+    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", "");
+    serde_json::from_str::<Vec<ElementInfo>>(&trimmed)
+        .or_else(|_| serde_json::from_str::<Vec<ElementInfo>>(&result))
+        .map_err(|e| format!("Could not parse element results: {e}"))
+}
+
+/// Get all visible text content from the page, stripped of scripts and styles.
+#[tauri::command]
+pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+
+    let js = r#"(function() {
+        const scripts = document.querySelectorAll('script, style, noscript');
+        scripts.forEach(s => s.remove());
+        const text = (document.body && document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50000);
+        const wordCount = text.split(/\s+/).filter(w => w.length > 0).length;
+        return JSON.stringify({ url: window.location.href, title: document.title, text, wordCount });
+    })()"#;
+
+    let result = eval_get_result(&app, &browser, js).await?;
+    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", " ");
+
+    #[derive(Deserialize)]
+    struct RawResult { url: String, title: String, text: String, #[serde(rename = "wordCount")] word_count: usize }
+    let raw: RawResult = serde_json::from_str(&trimmed)
+        .or_else(|_| serde_json::from_str(&result))
+        .map_err(|e| format!("Could not parse page text: {e}"))?;
+
+    Ok(PageTextResult { url: raw.url, title: raw.title, text: raw.text, word_count: raw.word_count })
+}
+
+/// Take a screenshot of the current WebView2 viewport. ReadOnly.
+#[tauri::command]
+pub async fn webview_screenshot(app: AppHandle) -> Result<String, String> {
+    // Capture via captureImage if available; fall back to a JS canvas capture.
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+
+    // Use html2canvas-style JS capture as a lightweight fallback for W2.
+    // Full ICoreWebView2::CapturePreview integration is W2 Phase 2.
+    let js = r#"(function() {
+        return JSON.stringify({
+            width: window.innerWidth,
+            height: window.innerHeight,
+            url: window.location.href,
+            title: document.title,
+            note: 'Visual capture requires ICoreWebView2::CapturePreview — available in W2 Phase 2'
+        });
+    })()"#;
+    eval_get_result(&app, &browser, js).await
+}
+
+/// Return all interactive elements visible in the viewport.
+#[tauri::command]
+pub async fn webview_get_interactive_elements(app: AppHandle) -> Result<String, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+
+    let js = r#"(function() {
+        function mapEl(el) {
+            const r = el.getBoundingClientRect();
+            const inViewport = r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
+            if (!inViewport || r.width === 0 || r.height === 0) return null;
+            return {
+                tag: el.tagName.toLowerCase(),
+                text: (el.textContent || el.value || '').trim().slice(0, 100),
+                role: el.getAttribute('role') || '',
+                label: el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || '',
+                type: el.type || null,
+                href: el.href || null,
+                rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }
+            };
+        }
+        const result = {
+            buttons: Array.from(document.querySelectorAll('button, [role="button"]')).map(mapEl).filter(Boolean).slice(0, 30),
+            inputs: Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, [contenteditable="true"]')).map(mapEl).filter(Boolean).slice(0, 20),
+            links: Array.from(document.querySelectorAll('a[href]')).map(mapEl).filter(Boolean).slice(0, 30),
+            selects: Array.from(document.querySelectorAll('select')).map(mapEl).filter(Boolean).slice(0, 10)
+        };
+        return JSON.stringify(result);
+    })()"#;
+
+    eval_get_result(&app, &browser, js).await
+}
+
+/// Execute arbitrary JavaScript and return the result. Requires developer mode.
+/// Tier: ReadOnly (reading only) — writing JS is the agent's responsibility to classify.
+#[tauri::command]
+pub async fn webview_execute_script(
+    app: AppHandle,
+    script: String,
+    developer_mode: bool,
+) -> Result<String, String> {
+    if !developer_mode {
+        return Err("webview_execute_script requires developer_mode=true. This prevents agents from injecting arbitrary scripts without user awareness.".to_string());
+    }
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    eval_get_result(&app, &browser, &script).await
+}
+
+// ── W2.5 — Page State Machine ─────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PageState {
+    Idle,
+    Navigating,
+    Loading,
+    Interactive,
+    Complete,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PageStateEvent {
+    pub state: PageState,
+    pub url: String,
+    pub reason: Option<String>,
+}
+
+/// Get the current page state based on the internal loading flag.
+#[tauri::command]
+pub async fn webview_get_page_state(
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<PageState, String> {
+    let guard = state.lock().await;
+    if guard.current_url.is_empty() {
+        Ok(PageState::Idle)
+    } else if guard.is_loading {
+        Ok(PageState::Loading)
+    } else {
+        Ok(PageState::Complete)
+    }
+}

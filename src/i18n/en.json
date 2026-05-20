@@ -3335,5 +3335,16 @@
   "p2p.syncCopying": "Copying files…",
   "p2p.resourceRequestTitle": "Resource Sharing Request",
   "p2p.deny": "Deny",
-  "p2p.allow": "Allow"
+  "p2p.allow": "Allow",
+  "p2p.negotiating": "Peer found — negotiating…",
+  "p2p.reconnectTitle": "wants to reconnect",
+  "p2p.accept": "Accept",
+  "p2p.ignore": "Ignore",
+  "p2p.peerMuted": "Peer muted",
+  "app.tab.webview": "AI WebView",
+  "webview.title": "AI WebView",
+  "webview.kicker": "Shared operational browser",
+  "webview.actionFeed": "Agent Action Feed",
+  "webview.addressPlaceholder": "Enter URL or search phrase",
+  "webview.homeSubtitle": "Local home page — enter a URL above to open the real WebView2 browser surface."
 }

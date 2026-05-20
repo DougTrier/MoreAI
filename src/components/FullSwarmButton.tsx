@@ -9,7 +9,8 @@ import globalSwarmImg from '../assets/GlobalSwarm.png';
 import './FullSwarmButton.css';
 
 interface FullSwarmButtonProps {
-  workspaceContext: 'chat' | 'ide' | 'swarm' | 'orchestra';
+  workspaceContext: 'chat' | 'ide' | 'swarm' | 'orchestra' | 'p2p';
+  onActivated?: (config: ActiveConfig) => void;
 }
 
 interface ActiveConfig {
@@ -28,7 +29,7 @@ interface ModelHealthResult {
   error?: string;
 }
 
-export default function FullSwarmButton({ workspaceContext }: FullSwarmButtonProps) {
+export default function FullSwarmButton({ workspaceContext, onActivated }: FullSwarmButtonProps) {
   const { t } = useTranslation();
   const [isActive, setIsActive] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
@@ -68,6 +69,7 @@ export default function FullSwarmButton({ workspaceContext }: FullSwarmButtonPro
       if (pending.length > 0) {
         setPendingBetterModels(pending);
       }
+      onActivated?.(conf);
     }).then((u: any) => unlisteners.push(u));
 
     listen('swarm:downloads_complete', () => {

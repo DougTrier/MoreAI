@@ -17,6 +17,7 @@ export const StreamingToolbar: React.FC = () => {
 
   const [recordingStatus, setRecordingStatus] = useState<'offline' | 'recording'>('offline');
   const [recordDuration, setRecordDuration] = useState(0);
+  const [lastRecordingPath, setLastRecordingPath] = useState<string | null>(null);
   
   useEffect(() => {
     // Initial status
@@ -58,7 +59,7 @@ export const StreamingToolbar: React.FC = () => {
     const unlistenRecStop = listen<any>('recording:stopped', (e) => {
       setRecordingStatus('offline');
       const fp: string = e.payload?.file_path ?? '';
-      if (fp) alert(`Recording saved to:\n${fp}`);
+      if (fp) setLastRecordingPath(fp);
     });
 
     return () => {
@@ -105,8 +106,10 @@ export const StreamingToolbar: React.FC = () => {
     try {
       await invoke('start_stream', { platform: selectedPlatform });
       setPickerOpen(false);
-    } catch (e) {
-      alert(`Failed to start stream: ${e}`);
+    } catch (e: any) {
+      // stream:platform_error event also fires with a friendly message — this alert is a fallback
+      console.error('[Stream] start_stream failed:', e);
+      setPickerOpen(false);
     }
   };
 
@@ -139,8 +142,8 @@ export const StreamingToolbar: React.FC = () => {
     if (!savePath) return;
     try {
       await invoke('start_recording', { savePath });
-    } catch (e) {
-      alert(`Failed to start recording: ${e}`);
+    } catch (e: any) {
+      console.error('[Recording] start_recording failed:', e);
     }
   };
 
@@ -204,6 +207,13 @@ export const StreamingToolbar: React.FC = () => {
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
           Record
         </button>
+      )}
+
+      {lastRecordingPath && (
+        <div style={{ position: 'fixed', bottom: '48px', right: '16px', background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', color: 'var(--color-text-secondary)', zIndex: 1001, maxWidth: '300px', wordBreak: 'break-all' }}>
+          Recording saved: {lastRecordingPath.split(/[\\/]/).pop()}
+          <button onClick={() => setLastRecordingPath(null)} style={{ marginLeft: 8, background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--color-text-dim)', fontSize: '11px' }}>×</button>
+        </div>
       )}
 
       {pickerOpen && (

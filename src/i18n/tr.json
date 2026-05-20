@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "Dosyalar kopyalanıyor…",
   "p2p.resourceRequestTitle": "Kaynak Paylaşım İsteği",
   "p2p.deny": "Reddet",
-  "p2p.allow": "İzin Ver"
+  "p2p.allow": "İzin Ver",
+  "p2p.negotiating": "Eş bulundu — müzakere ediliyor…",
+  "p2p.reconnectTitle": "yeniden bağlanmak istiyor",
+  "p2p.accept": "Kabul Et",
+  "p2p.ignore": "Yoksay",
+  "p2p.peerMuted": "Eş taraf sessize alındı",
+  "app.tab.webview": "AI WebView",
+  "webview.title": "AI WebView",
+  "webview.kicker": "Paylaşımlı operasyonel tarayıcı",
+  "webview.actionFeed": "Ajan Eylem Akışı",
+  "webview.addressPlaceholder": "URL veya arama ifadesi girin",
+  "webview.homeSubtitle": "Yerel ana sayfa — WebView2 tarayıcısını açmak için yukarıya bir URL girin."
 }

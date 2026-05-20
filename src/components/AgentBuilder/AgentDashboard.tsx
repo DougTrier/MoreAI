@@ -5,6 +5,7 @@ import { useTranslation } from '../../i18n';
 import { AgentRuntime } from './AgentRuntime';
 import { SkillCompiler } from './SkillCompiler';
 import { SkillLibrary } from './SkillLibrary';
+import { AgentSkillsPanel } from './AgentSkillsPanel';
 import { invoke } from '@tauri-apps/api/core';
 import './AgentDashboard.css';
 
@@ -31,7 +32,7 @@ interface RouterMatrixCell {
 
 export const AgentDashboard: React.FC = () => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'runtime' | 'compiler' | 'library' | 'matrix' | 'saved'>('runtime');
+  const [activeTab, setActiveTab] = useState<'runtime' | 'compiler' | 'library' | 'matrix' | 'saved' | 'skills'>('runtime');
   const [matrixData, setMatrixData] = useState<RouterMatrixCell[]>([]);
   const [savedAgents, setSavedAgents] = useState<SavedAgent[]>([]);
   const [savedAgentsLoading, setSavedAgentsLoading] = useState(false);
@@ -99,21 +100,29 @@ export const AgentDashboard: React.FC = () => {
         >
           {t('agent_builder.tab_matrix') || 'Quality Matrix'}
         </button>
-        <button 
+        <button
           className={`ad-tab ${activeTab === 'saved' ? 'active' : ''}`}
           onClick={() => setActiveTab('saved')}
         >
           {t('agent_builder.tab_saved') || 'Saved Agents'}
         </button>
+        <button
+          className={`ad-tab ${activeTab === 'skills' ? 'active' : ''}`}
+          onClick={() => setActiveTab('skills')}
+        >
+          {t('agent_builder.tab_skills') || 'Skills & Permissions'}
+        </button>
       </div>
 
       <div className="ad-content">
         {activeTab === 'runtime' && <AgentRuntime />}
-        
+
         {activeTab === 'compiler' && <SkillCompiler />}
-        
+
         {activeTab === 'library' && <SkillLibrary />}
-        
+
+        {activeTab === 'skills' && <AgentSkillsPanel />}
+
         {activeTab === 'matrix' && (
           <div className="ad-panel-container">
             <h2 className="ad-panel-heading">Router Quality Matrix</h2>

@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "正在复制文件…",
   "p2p.resourceRequestTitle": "资源共享请求",
   "p2p.deny": "拒绝",
-  "p2p.allow": "允许"
+  "p2p.allow": "允许",
+  "p2p.negotiating": "已找到对等方 — 正在协商…",
+  "p2p.reconnectTitle": "想要重新连接",
+  "p2p.accept": "接受",
+  "p2p.ignore": "忽略",
+  "p2p.peerMuted": "对端已静音",
+  "app.tab.webview": "AI 网页视图",
+  "webview.title": "AI WebView",
+  "webview.kicker": "共享操作浏览器",
+  "webview.actionFeed": "智能体动作记录",
+  "webview.addressPlaceholder": "输入 URL 或搜索词",
+  "webview.homeSubtitle": "本地主页 — 在上方输入网址以打开 WebView2 浏览器。"
 }

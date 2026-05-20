@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "फ़ाइलें कॉपी हो रही हैं…",
   "p2p.resourceRequestTitle": "संसाधन साझाकरण अनुरोध",
   "p2p.deny": "अस्वीकार करें",
-  "p2p.allow": "अनुमति दें"
+  "p2p.allow": "अनुमति दें",
+  "p2p.negotiating": "पीयर मिला — वार्ता जारी…",
+  "p2p.reconnectTitle": "पुनः कनेक्ट करना चाहता है",
+  "p2p.accept": "स्वीकार करें",
+  "p2p.ignore": "अनदेखा करें",
+  "p2p.peerMuted": "पीयर म्यूट",
+  "app.tab.webview": "AI वेबव्यू",
+  "webview.title": "AI WebView",
+  "webview.kicker": "साझा परिचालन ब्राउज़र",
+  "webview.actionFeed": "एजेंट एक्शन फ़ीड",
+  "webview.addressPlaceholder": "URL या खोज वाक्यांश दर्ज करें",
+  "webview.homeSubtitle": "स्थानीय होम पेज — ऊपर URL दर्ज करके WebView2 ब्राउज़र खोलें।"
 }

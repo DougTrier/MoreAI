@@ -72,7 +72,6 @@ pub async fn send_human_message(
 
 #[tauri::command]
 pub async fn send_agent_message(
-    app: AppHandle,
     state: State<'_, AppState>,
     ts: State<'_, Arc<Mutex<TransportState>>>,
     session_id: String,
@@ -113,8 +112,8 @@ pub async fn send_agent_message(
     };
     let _ = send_control_message(&*ts, &envelope).await;
 
-    // Self-emit so local UI shows the message and triggers local inference
-    let _ = app.emit("p2p:agent_message", &msg);
+    // No self-emit: the frontend adds user prompts and AI replies directly to state.
+    // Incoming peer agent messages are handled by transport.rs → p2p:agent_message.
 
     Ok(())
 }

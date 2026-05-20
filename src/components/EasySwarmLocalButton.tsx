@@ -9,7 +9,8 @@ import localSwarmImg from '../assets/LocalSwarm.png';
 import './EasySwarmLocalButton.css';
 
 interface EasySwarmLocalButtonProps {
-  workspaceContext: 'chat' | 'ide' | 'swarm' | 'orchestra';
+  workspaceContext: 'chat' | 'ide' | 'swarm' | 'orchestra' | 'p2p';
+  onActivated?: (config: ActiveConfig) => void;
 }
 
 interface ActiveConfig {
@@ -22,7 +23,7 @@ interface ActiveConfig {
   intent: string;
 }
 
-export default function EasySwarmLocalButton({ workspaceContext }: EasySwarmLocalButtonProps) {
+export default function EasySwarmLocalButton({ workspaceContext, onActivated }: EasySwarmLocalButtonProps) {
   const { t } = useTranslation();
   const [isActive, setIsActive] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
@@ -99,6 +100,7 @@ export default function EasySwarmLocalButton({ workspaceContext }: EasySwarmLoca
       if (pending.length > 0) {
         setPendingBetterModels(pending);
       }
+      onActivated?.(conf);
     }).then((u: any) => unlisteners.push(u));
 
     listen('swarm:downloads_complete', () => {

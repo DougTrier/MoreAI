@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::time::Instant;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Emitter};
@@ -40,6 +41,11 @@ struct PeerInferenceMsg {
 fn granted_inference_sessions() -> &'static std::sync::Mutex<HashSet<String>> {
     static GRANTED: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
     GRANTED.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+}
+
+fn ping_sent_at() -> &'static std::sync::Mutex<Option<Instant>> {
+    static PING_TS: OnceLock<std::sync::Mutex<Option<Instant>>> = OnceLock::new();
+    PING_TS.get_or_init(|| std::sync::Mutex::new(None))
 }
 
 pub fn add_granted_session(session_id: &str) {
@@ -126,8 +132,30 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
             "resource_request"       => { let _ = app.emit("p2p:resource_request",     &envelope.payload); }
             "resource_granted"       => { let _ = app.emit("p2p:resource_granted",     &envelope.payload); }
             "resource_denied"        => { let _ = app.emit("p2p:resource_denied",      &envelope.payload); }
+            // Latency measurement — respond to peer's ping with a pong
+            "ping" => {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let ts = app_clone.state::<Arc<Mutex<TransportState>>>();
+                    let _ = send_control_message(ts.inner(), &P2PEnvelope {
+                        msg_type: "pong".to_string(),
+                        payload: "".to_string(),
+                    }).await;
+                });
+            }
+            // Pong received — measure round-trip time and emit p2p:latency (ms)
+            "pong" => {
+                if let Ok(mut guard) = ping_sent_at().lock() {
+                    if let Some(sent_at) = guard.take() {
+                        let rtt_ms = sent_at.elapsed().as_millis() as u64;
+                        let _ = app.emit("p2p:latency", rtt_ms);
+                    }
+                }
+            }
             // PCM audio chunk from peer — emitted to React for Web Audio API playback
             "audio_chunk"            => { let _ = app.emit("p2p:audio_chunk",          &envelope.payload); }
+            // Peer mute state change — show/hide muted badge in UI
+            "audio_state"            => { let _ = app.emit("p2p:peer_audio_state",     &envelope.payload); }
             "peer_inference_request" => {
                 if let Ok(req) = serde_json::from_str::<PeerInferenceMsg>(&envelope.payload) {
                     if !is_inference_granted(&req.session_id) {
@@ -249,6 +277,23 @@ pub async fn webrtc_create_offer(
         let app = app_open.clone();
         Box::pin(async move {
             let _ = app.emit("p2p:connected", ());
+            // Start latency ping loop — 5-second interval, exits when DataChannel closes
+            let app_ping = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    if let Ok(mut guard) = ping_sent_at().lock() {
+                        *guard = Some(Instant::now());
+                    }
+                    let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
+                    if send_control_message(ts.inner(), &P2PEnvelope {
+                        msg_type: "ping".to_string(),
+                        payload: "".to_string(),
+                    }).await.is_err() {
+                        break;
+                    }
+                }
+            });
         })
     }));
 
@@ -330,6 +375,23 @@ pub async fn webrtc_create_answer(
                     let app = app_open.clone();
                     Box::pin(async move {
                         let _ = app.emit("p2p:connected", ());
+                        // Start latency ping loop for answerer side
+                        let app_ping = app.clone();
+                        tokio::spawn(async move {
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                                if let Ok(mut guard) = ping_sent_at().lock() {
+                                    *guard = Some(Instant::now());
+                                }
+                                let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
+                                if send_control_message(ts.inner(), &P2PEnvelope {
+                                    msg_type: "ping".to_string(),
+                                    payload: "".to_string(),
+                                }).await.is_err() {
+                                    break;
+                                }
+                            }
+                        });
                     })
                 }));
 

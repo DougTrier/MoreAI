@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "جارٌ نسخ الملفات…",
   "p2p.resourceRequestTitle": "طلب مشاركة الموارد",
   "p2p.deny": "رفض",
-  "p2p.allow": "سماح"
+  "p2p.allow": "سماح",
+  "p2p.negotiating": "تم العثور على النظير — جارٍ التفاوض…",
+  "p2p.reconnectTitle": "يريد إعادة الاتصال",
+  "p2p.accept": "قبول",
+  "p2p.ignore": "تجاهل",
+  "p2p.peerMuted": "الطرف الآخر كتم الصوت",
+  "app.tab.webview": "عرض ويب الذكاء الاصطناعي",
+  "webview.title": "AI WebView",
+  "webview.kicker": "متصفح تشغيلي مشترك",
+  "webview.actionFeed": "موجز إجراءات الوكيل",
+  "webview.addressPlaceholder": "أدخل رابطاً أو عبارة بحث",
+  "webview.homeSubtitle": "الصفحة الرئيسية المحلية — أدخل رابطاً أعلاه لفتح متصفح WebView2."
 }

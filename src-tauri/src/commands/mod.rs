@@ -193,3 +193,5 @@ pub mod swarm_headroom;
 pub mod bitnet_server;
 pub mod provider_sync;
 pub mod browser;
+pub mod ai_webview;
+pub mod agent_skills;
