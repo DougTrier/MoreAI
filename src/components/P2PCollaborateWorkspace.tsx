@@ -151,9 +151,18 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         setPeerFound(false);
         setLatency(null);
         setPeerMuted(false);
+        // Clean up any LAN SDP entries for the current invite code
+        const code = activeInviteCodeRef.current;
+        if (code) {
+          invoke('cleanup_lan_sdp', { inviteCode: code }).catch(() => {});
+        }
       }),
       listen<string>('p2p:invite_expired', () => {
         showError('Invite code expired. Generate a new one.');
+        const code = activeInviteCodeRef.current;
+        if (code) {
+          invoke('cleanup_lan_sdp', { inviteCode: code }).catch(() => {});
+        }
         setInviteCode(null);
         setInviteCountdown(null);
         activeInviteCodeRef.current = null;
@@ -340,7 +349,11 @@ export const P2PCollaborateWorkspace: React.FC = () => {
               inviteCode: code,
             });
             if (offerSdp) {
-              // LAN path: answer the offer and post answer directly
+              // LAN path: answer the offer and post answer to LAN server + Nostr.
+              // LAN server is used for low-latency delivery to the host's local HTTP poller.
+              // Nostr publish is required because the host ONLY listens for p2p:sdp_answer_received
+              // from Nostr — it never polls poll_lan_sdp_answer. Without this, the host never
+              // receives the SDP answer and the WebRTC negotiation hangs.
               setPeerFound(true);
               const answerSdp = await invoke<string>('webrtc_create_answer', { offerSdp });
               await invoke('post_lan_sdp_answer', {
@@ -349,9 +362,11 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 inviteCode: code,
                 sdpAnswer: answerSdp,
               });
-              // ICE candidates still flow via Nostr
+              // Connect to Nostr so ICE candidates and answer both route correctly
               await invoke('join_dht_room');
               await invoke('subscribe_to_signaling', { inviteCode: code });
+              // Publish answer via Nostr so the host receives it through its sdp_answer listener
+              await invoke('publish_sdp_answer', { inviteCode: code, sdpAnswer: answerSdp });
               return;
             }
           }
@@ -611,7 +626,20 @@ export const P2PCollaborateWorkspace: React.FC = () => {
 
       {/* Error Toast */}
       {error && (
-        <div className="p2p-error-toast" role="alert">{error}</div>
+        <div className="p2p-error-toast" role="alert">
+          <span>{error}</span>
+          <button
+            className="p2p-error-retry-btn"
+            onClick={() => {
+              setError(null);
+              setConnecting(false);
+              setPeerFound(false);
+            }}
+            aria-label="Dismiss and try again"
+          >
+            Try Again
+          </button>
+        </div>
       )}
 
       {/* Resource Consent Modal */}

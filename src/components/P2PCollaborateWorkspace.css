@@ -6,3 +6,27 @@
   color: #ef4444;
   font-weight: 600;
 }
+
+/* Error toast layout — message + retry button */
+.p2p-error-toast {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.p2p-error-retry-btn {
+  flex-shrink: 0;
+  padding: 0.25rem 0.75rem;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.p2p-error-retry-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
