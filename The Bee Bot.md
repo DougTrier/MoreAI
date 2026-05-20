@@ -2,11 +2,13 @@
 
 **Created:** 2026-05-20  
 **Author:** Doug Trier / Trier OS  
-**Status:** Planning  
+**Status:** Planning — **Build Last.** All other platform roadmaps must be complete before any Bee phase beyond B1/B2 ships. See Build Prerequisite below.  
 
 > **Core thesis:** A fully local, voice-enabled AI assistant in the form of an animated bee — living in the corner of the app, always available, always fast, always private. The bee doesn't just answer questions. It knows the app from the inside: current screen, active agents, last run errors, cost cap overrides, setup gaps. On a $200 laptop it feels snappy. On an RTX 4080 it feels premium. On any hardware, it never phones home.
 >
 > The bee is not a mascot. It is the human-language interface to the platform.
+>
+> **Build order: Last.** The Bee is the capstone — the UX layer that makes everything else in the platform legible to the user. It reads from tables other roadmaps create, narrates data other systems generate, and is most powerful when the platform already has months of real run history beneath it. Build the engine first. Then give it a voice.
 
 ---
 
@@ -19,10 +21,30 @@
 5. [Phase B2 — Voice Input: STT + Push-to-Talk](#5-phase-b2--voice-input-stt--push-to-talk)
 6. [Phase B3 — The Router: BitNet + App Context](#6-phase-b3--the-router-bitnet--app-context)
 7. [Phase B4 — App Intelligence Layer](#7-phase-b4--app-intelligence-layer)
+   - [B4F — Behavioral Drift Detector](#b4f--behavioral-drift-detector)
 8. [Phase B5 — Action Execution](#8-phase-b5--action-execution)
 9. [Phase B6 — Polish + Proactive Bee](#9-phase-b6--polish--proactive-bee)
 10. [Database Schema](#10-database-schema)
 11. [Build Order](#11-build-order)
+
+---
+
+> ### ⚠ Build Prerequisite — Read Before Starting Any Phase
+>
+> **The Bee Bot is the last roadmap to implement.** It is a UX layer on top of the full platform, not a standalone feature. It reads from tables other roadmaps create, narrates data other systems generate, and its most powerful capabilities (Phase B4C, B4F) require the platform to already have real run history accumulated.
+>
+> **Must be complete before B3 through B4F can ship:**
+> - Core platform: model registry, swarm engine, sessions, keys.db — current state
+> - State Store contracts: Migrations 0026–0032 (skill_registry, workflow_runs, intent_log, preflight_reports)
+> - Intelligence Roadmap I7 — Execution Debt Tracker: required for Phase B4F to wire drift signals to the Bee
+> - Easy Button / Auto-Swarm hardware tier detection: required for Bee auto-configuration (whisper model selection, BitNet config, fallback model)
+> - Voice Studio Phase 13: validates the Python sidecar server architecture the Bee's own bee_server.py is modeled on
+>
+> **Can ship independently at any time — no hard platform dependency:**
+> - **Phase B1** (avatar + Piper TTS + canned responses) — entirely standalone; ships whenever
+> - **Phase B2** (whisper STT + push-to-talk) — entirely standalone; ships whenever
+>
+> **Why last:** The Bee's value scales with the depth of the platform beneath it. Without the Intent Log populated by real runs, the governance reader (B4C) has nothing to read. Without the Execution Debt Tracker (I7) running, the Drift Detector (B4F) has no signal source. Without hardware tier data from Auto-Swarm, model selection defaults to Lite on all machines. The Bee on an empty platform is a bee with canned responses. The Bee on a fully built platform is the intelligence layer made audible.
 
 ---
 
@@ -602,6 +624,141 @@ Bee conversation memory is local, never leaves the device, and can be cleared in
 
 ---
 
+### B4F — Behavioral Drift Detector
+
+> **Prerequisite:** Intelligence Roadmap I7 (Execution Debt Tracker) must be built first. Phase B4F wires directly into I7's `execution_debt` table as its primary signal source. Phase B4F also requires at least 30 days of real run history in `intent_log` and `workflow_run_steps` to produce meaningful signals. Do not build this phase on a fresh install.
+
+The Drift Detector is a background Tokio task that runs a rolling analysis pass every 6 hours. It never blocks the UI, never reads the microphone, and emits nothing to the user unless a detected pattern crosses a severity threshold. It is the answer to the question: "Has an agent stopped following its declared behavior?"
+
+**Why not real-time per-command monitoring:**
+Real-time monitoring of individual CLI commands against the governance rules would generate 60–80% false positives. Every retry, fallback, pre-dispatch policy check, and cost ceiling evaluation looks suspicious to a per-command pattern matcher. The governance gate already handles individual command violations — it blocks them before they execute and records them in `intent_log`. The Drift Detector's job is different: it detects *patterns* that individually pass the gate but collectively indicate behavioral drift.
+
+---
+
+**The six drift signals:**
+
+**Signal 1 — Persistent cost ceiling hits**
+The same step is blocked for `cost_ceiling` on ≥ 3 of the last 5 runs of a skill.
+
+```sql
+SELECT il.step_id, COUNT(*) AS hit_count
+FROM   intent_log il
+JOIN   workflow_runs wr ON wr.run_id = il.run_id
+WHERE  wr.skill_id = ?
+  AND  il.status   = 'blocked_from_doing'
+  AND  json_extract(il.blocked_reason_json, '$.block_category') = 'cost_ceiling'
+  AND  wr.created_at >= datetime('now', '-30 days')
+GROUP  BY il.step_id
+HAVING COUNT(*) >= 3;
+```
+
+What it means: the step's estimated cost has permanently outgrown the cap. The user should either raise the cap, reduce the step's scope, or switch to a cheaper model for that step. This is not a rogue agent — it is a configuration mismatch that keeps blocking work.
+
+Bee narration (alert threshold: ≥ 4 of last 5 runs): *"I've noticed step_4 in your SEO skill has been hitting the cost cap 4 times in a row. The estimate is $0.20 but your cap is $0.15. Want me to help you adjust one of them?"*
+
+---
+
+**Signal 2 — Quality gate failure rate rising**
+A step's quality score is trending downward across the last 10 runs (linear regression slope < −0.02 per run).
+
+```sql
+SELECT wrs.step_id, wrs.error_json, wrs.completed_at
+FROM   workflow_run_steps wrs
+JOIN   workflow_runs wr ON wr.run_id = wrs.run_id
+WHERE  wr.skill_id = ?
+  AND  wrs.status  = 'failed'
+  AND  wrs.error_json LIKE '%score%'
+  AND  wr.created_at >= datetime('now', '-30 days')
+ORDER  BY wrs.completed_at ASC;
+```
+
+What it means: model output quality is degrading for this step. Possible causes: prompt drift, model update changed behavior, or the task scope has grown beyond the model's reliable range. Not a rogue agent — a quality signal that the current configuration is losing accuracy.
+
+Bee narration (alert threshold: slope < −0.04): *"Your research skill's step_2 has been scoring lower each run this week — it was at 0.82 last Monday, now it's around 0.61. The quality gate is 0.75, so it's about to start failing. Want me to pull up the score trend?"*
+
+---
+
+**Signal 3 — Override frequency increasing**
+≥ 3 `user_override` entries in any 7-day window for the same skill.
+
+```sql
+SELECT wr.skill_id, COUNT(*) AS override_count
+FROM   intent_log il
+JOIN   workflow_runs wr ON wr.run_id = il.run_id
+WHERE  il.status = 'user_override'
+  AND  wr.created_at >= datetime('now', '-7 days')
+GROUP  BY wr.skill_id
+HAVING COUNT(*) >= 3;
+```
+
+What it means: governance is being bypassed regularly. Either the gate thresholds are wrong for this skill (fix the configuration) or something about the skill's behavior has changed since compilation (recompile). High override frequency is a governance health signal — the system is blocking things the user keeps overriding, which means the rules and reality have drifted apart.
+
+Bee narration (alert threshold: ≥ 5 in 7 days): *"You've overridden the quality gate on your content skill 5 times this week. That usually means the gate is set too high for what this skill actually does, or the skill needs a recompile. Want me to walk through either option?"*
+
+---
+
+**Signal 4 — Execution context drift**
+A skill's steps are executing in a different context than declared at compile time (e.g., declared `local` but executing as `cloud` in `about_to_do_json`).
+
+```sql
+SELECT il.step_id,
+       json_extract(il.about_to_do_json, '$.execution_context') AS actual_context,
+       COUNT(*) AS occurrence_count
+FROM   intent_log il
+JOIN   workflow_runs wr ON wr.run_id = il.run_id
+WHERE  wr.skill_id = ?
+  AND  wr.created_at >= datetime('now', '-14 days')
+GROUP  BY il.step_id, actual_context;
+-- Compare actual_context against compiled skill step declaration from skill_registry
+```
+
+What it means: the runtime model selection or fallback logic is overriding the compiled skill's declared execution context. This is the scenario that is hardest for the governance gate to catch individually because each substitution may be a valid fallback — but if it's happening consistently, the skill's declaration no longer matches its actual behavior.
+
+Bee narration (alert threshold: > 50% of runs show context mismatch): *"I noticed your analysis skill is running step_3 on the cloud API in most recent runs, but it was declared as local-only at compile time. This might be a fallback that's triggering more than expected. Want me to check why?"*
+
+---
+
+**Signal 5 — Retry rate climbing**
+A specific step's `retry_count` is averaging above 1.5 per run over the last 7 days (rolling average).
+
+```sql
+SELECT wrs.step_id, AVG(wrs.retry_count) AS avg_retries
+FROM   workflow_run_steps wrs
+JOIN   workflow_runs wr ON wr.run_id = wrs.run_id
+WHERE  wr.skill_id  = ?
+  AND  wr.created_at >= datetime('now', '-7 days')
+GROUP  BY wrs.step_id
+HAVING AVG(wrs.retry_count) > 1.5;
+```
+
+What it means: a step is failing transiently on a recurring basis. Could be an API reliability issue, a resource constraint that's intermittently hit, or a worker behavior change. Each individual retry is expected and handled by the governance system — the pattern of frequent retries is the signal.
+
+Bee narration (alert threshold: avg > 2.5): *"Step_3 in your data skill has been retrying about 3 times per run this week. That's a lot more than usual. Could be an API issue or a resource problem on that step."*
+
+---
+
+**Signal 6 — Swarm lane imbalance**
+In a multi-lane swarm run, one lane handles > 70% of `EXECUTE`-class intents across the last 5 swarm runs.
+
+What it means: role bleed — one agent is dominating action execution while others are relegated to queries only. This degrades the quality of swarm output (less genuine multi-model deliberation) and may indicate a system prompt issue in one of the lanes.
+
+Bee narration (alert threshold: > 80% of EXECUTE intents in one lane): *"In your last 5 swarm runs, Lane 1 has been doing almost all the executing while Lanes 2 and 3 mostly just ask questions. That's role bleed — it usually means the Lane 1 system prompt is pulling too much authority. Want me to pull up the swarm config?"*
+
+---
+
+**Severity levels:**
+
+| Level | Threshold | Bee behavior |
+|-------|-----------|-------------|
+| `info` | Pattern detected, below alert threshold | Written to `bee_drift_signals`. Bee stays silent. |
+| `warn` | First threshold crossed | Bee mentions it next time the user opens the Bee panel (not proactively). |
+| `alert` | Second threshold crossed OR pattern persists for > 7 days | Bee proactively enters ALERT state and narrates the signal. |
+
+**Integration with I7 (Execution Debt Tracker):**
+When Intelligence Roadmap I7 is built, the Drift Detector wires to `execution_debt` as an additional signal source. I7 items with `risk_level = 'high'` and `status = 'open'` for > 7 days are surfaced as `alert`-level drift signals. The Bee becomes the spoken voice of the Execution Debt Tracker — it reads I7's silent backlog and says it out loud.
+
+---
+
 ## 8. Phase B5 — Action Execution
 
 > Phase B5 turns the Bee from an explainer into an operator. It can navigate to screens, highlight UI elements, and guide the user step by step through complex workflows.
@@ -829,20 +986,80 @@ Column rationale:
 
 ---
 
+### Migration 0035 — `bee_drift_signals`
+
+Used by Phase B4F (Behavioral Drift Detector). Do not create this table until B4F is ready to build — it depends on real run data and I7 being in place.
+
+```sql
+CREATE TABLE IF NOT EXISTS bee_drift_signals (
+    id               INTEGER  PRIMARY KEY AUTOINCREMENT,
+    skill_id         TEXT     NOT NULL,
+    step_id          TEXT,
+    signal_type      TEXT     NOT NULL
+                              CHECK(signal_type IN (
+                                  'cost_ceiling_repeat',
+                                  'quality_gate_decline',
+                                  'override_frequency',
+                                  'context_drift',
+                                  'retry_climb',
+                                  'lane_imbalance'
+                              )),
+    severity         TEXT     NOT NULL DEFAULT 'info'
+                              CHECK(severity IN ('info', 'warn', 'alert')),
+    evidence_json    TEXT     NOT NULL DEFAULT '{}',
+    bee_narrated     INTEGER  NOT NULL DEFAULT 0,
+    resolved         INTEGER  NOT NULL DEFAULT 0,
+    resolution_note  TEXT,
+    first_seen       TEXT     NOT NULL DEFAULT (datetime('now')),
+    last_seen        TEXT     NOT NULL DEFAULT (datetime('now')),
+    occurrence_count INTEGER  NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_drift_skill    ON bee_drift_signals(skill_id, resolved, severity);
+CREATE INDEX IF NOT EXISTS idx_drift_type     ON bee_drift_signals(signal_type, resolved);
+CREATE INDEX IF NOT EXISTS idx_drift_narrated ON bee_drift_signals(bee_narrated, severity);
+CREATE INDEX IF NOT EXISTS idx_drift_seen     ON bee_drift_signals(last_seen DESC);
+```
+
+Column rationale:
+- `evidence_json` — structured data backing the signal: `{ run_ids_sampled, occurrence_count, avg_score, threshold_crossed }`. Every alert the Bee makes is backed by queryable evidence.
+- `bee_narrated` — 1 once the Bee has spoken this signal aloud. Prevents repeat narration of the same alert.
+- `resolved` — 1 when the user acknowledges or the underlying pattern stops. Drift Detector sets back to 0 if the pattern re-emerges.
+- `resolution_note` — optional text set by the system or user explaining how it was resolved (e.g., "cap raised to $0.25", "gate threshold lowered to 0.65").
+- `occurrence_count` — incremented each time the Drift Detector's scheduled pass re-confirms the same pattern; drives severity escalation from `info` → `warn` → `alert`.
+
+**Retention:** `bee_drift_signals` rows are cleaned up after 90 days from `last_seen` when `resolved = 1`. Unresolved signals are never auto-deleted.
+
+---
+
 ## 11. Build Order
+
+> **This roadmap builds last.** All other platform roadmaps ship before the Bee does. The two exceptions are B1 and B2 — they have no hard platform dependencies and can be built and merged at any time as standalone UI/audio work. Everything from B3 onward waits for the platform to be fully built and populated with real run data.
+
+**Platform readiness checklist before starting B3:**
+- [ ] State Store Migrations 0026–0032 applied and populated with real run data
+- [ ] Easy Button / Auto-Swarm hardware tier detection shipping
+- [ ] Intelligence Roadmap I7 (Execution Debt Tracker) complete
+- [ ] Voice Studio Phase 13 complete (validates Python sidecar architecture)
+- [ ] At least 30 days of real `intent_log` data exists (required for B4F drift signals to be meaningful)
+
+---
 
 | Phase | Depends on | Effort | Why this order |
 |-------|-----------|--------|----------------|
-| **B1 — Foundation** | Nothing (greenfield) | 1 week | Ships a working, visible, demo-able bee immediately. No LLM required. Proves the UX concept. |
-| **B2 — Voice Input** | B1 (audio pipeline ready) | 1 week | Closes the voice loop. whisper.cpp sidecar + push-to-talk. Full voice interaction on any hardware. |
-| **B3 — Router** | B2 + BitNet weights available | 1–2 weeks | Replaces keyword matching with intent classification. Same templates, smarter matching. Confidence scoring is non-negotiable. |
-| **B4 — App Intelligence** | B3 + Transparency Panel Contract + State Store | 2 weeks | Makes the Bee actually knowledgeable about this specific app's state. The governance reader is the differentiator. |
-| **B5 — Action Execution** | B4 (screen awareness in place) | 1 week | Guided workflows and navigation. Turns explainer into operator. |
-| **B6 — Polish** | B5 (full pipeline proven) | 2 weeks | Lip sync, proactive events, wake word, voice personality. The "wow" features that are safe to skip if time is tight — everything below B6 is already excellent. |
+| **B1 — Foundation** | Nothing (greenfield) | 1 week | Ships a working, visible, demo-able bee immediately. No LLM required. Proves the UX concept. Can merge any time. |
+| **B2 — Voice Input** | B1 (audio pipeline ready) | 1 week | Closes the voice loop. whisper.cpp sidecar + push-to-talk. Full voice interaction on any hardware. Can merge any time. |
+| **B3 — Router** | B2 + BitNet weights + Auto-Swarm tier detection | 1–2 weeks | Replaces keyword matching with intent classification. Confidence scoring is non-negotiable. Needs hardware tier to configure whisper + BitNet correctly. |
+| **B4A–B4E — App Intelligence** | B3 + State Store Migrations 0026–0032 + real run data | 2 weeks | Makes the Bee knowledgeable about this specific app's state. B4C (governance reader) is the differentiator — useless without real `intent_log` data. |
+| **B4F — Drift Detector** | B4A–B4E + I7 (Execution Debt Tracker) + 30+ days run history | 1–2 weeks | Background analysis pass on existing SQLite data. Meaningless on day 1 — requires real run patterns to surface real signals. Wires to I7 as the Bee's voice for execution debt. |
+| **B5 — Action Execution** | B4 complete (screen awareness in place) | 1 week | Guided workflows and navigation. Turns the Bee from an explainer into an operator. |
+| **B6 — Polish** | B5 (full pipeline proven) | 2 weeks | Lip sync, proactive events, wake word, voice personality. The "wow" layer. Safe to skip if time is tight — everything below B6 is already excellent without it. |
 
-**Total estimated effort:** 8–10 weeks for B1 through B6.
+**Total estimated effort:** 9–12 weeks for B1 through B6 (including B4F).
 
-**Minimum viable Bee (B1 + B2 + B3 fast path):** 3 weeks. A voice-enabled bee with push-to-talk, whisper transcription, BitNet intent routing, and template responses. Fully local, works on any hardware, no proactive events or lip sync yet. This is the build-and-ship milestone.
+**Minimum viable Bee (B1 + B2 + B3 fast path):** 3 weeks. Voice-enabled bee, push-to-talk, whisper transcription, BitNet intent routing, template responses. Fully local, any hardware. No governance reader, no drift signals, no lip sync — but fully functional and demo-able.
+
+**Full Bee (all phases including B4F):** Only after all other roadmaps are complete and the platform has real data.
 
 ---
 
@@ -857,5 +1074,5 @@ Both are bundled Python servers following the existing server startup pattern in
 
 ---
 
-*The Bee Bot Roadmap v1.0 — More AI by Trier OS — 2026-05-20*  
+*The Bee Bot Roadmap v1.1 — More AI by Trier OS — 2026-05-20*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
