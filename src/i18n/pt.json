@@ -3319,8 +3319,7 @@
   "browser.export.trace": "Export Replay Trace",
   "browser.risk.low": "LOW",
   "browser.risk.medium": "MEDIUM",
-  "browser.risk.high": "HIGH"
-,
+  "browser.risk.high": "HIGH",
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
@@ -3340,5 +3339,6 @@
   "p2p.holdToTalk": "Hold to Talk",
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
-  "p2p.disconnected": "Disconnected"
+  "p2p.disconnected": "Disconnected",
+  "app.tab.p2p": "Colaborar"
 }

@@ -111,7 +111,6 @@ function AppInner() {
         { id: 'music',        label: t('app.tab.music', 'Music'),              sub: t('app.tab.musicSub', 'Music Studio'),            title: 'Generate AI music and audio using local or cloud models'                  },
         { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: 'Clone voices, generate speech, and manage voice profiles'                  },
         { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: 'Extract structured data from documents into Excel spreadsheets'            },
-        { id: 'p2p',          label: 'P2P Collaborate',                        sub: 'Shared Workspace',                               title: 'Invite a friend into your workspace — share agents, resources, IDE sessions, and swarm runs in real time' },
         { id: 'editor',       label: 'Video Editor',                           sub: 'Session Polish',                                 title: 'AI-assisted video editor for polishing and publishing recorded sessions' },
         { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
       ],
@@ -341,6 +340,14 @@ function AppInner() {
                 </button>
               );
             })}
+            <div className="app-nav-cats-divider" />
+            <button
+              className={`app-cat-pill${activeTab === 'p2p' ? ' app-cat-pill--active' : ''}`}
+              onClick={() => { setActiveTab('p2p'); setExpandedCat(null); }}
+              title="Collaborate — invite a friend into your workspace for real-time shared sessions, swarm runs, and resource pooling"
+            >
+              {t('app.tab.p2p', 'Collaborate')}
+            </button>
           </div>
 
           {/* ── Row 2: Sub-tabs for expanded / active category (always rendered for stable height) ── */}

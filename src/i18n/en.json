@@ -3322,5 +3322,6 @@
   "p2p.holdToTalk": "Hold to Talk",
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
-  "p2p.disconnected": "Disconnected"
+  "p2p.disconnected": "Disconnected",
+  "app.tab.p2p": "Collaborate"
 }

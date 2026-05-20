@@ -65,6 +65,10 @@ export const P2PCollaborateWorkspace: React.FC = () => {
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [inviteCountdown, setInviteCountdown] = useState<number | null>(null);
+  // tracks which invite code is active for ICE candidate publishing
+  const activeInviteCodeRef = useRef<string | null>(null);
   const [sessionId] = useState(() => {
     let id = localStorage.getItem('p2p_session_id');
     if (!id) {
@@ -104,11 +108,46 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       .catch(() => showError('Could not load trusted peers.'));
 
     const unlisteners = [
-      listen('p2p:connected', () => setConnected(true)),
-      listen('p2p:disconnected', () => setConnected(false)),
-      listen<string>('p2p:invite_expired', () =>
-        showError('Invite code expired. Generate a new one.')
-      ),
+      listen('p2p:connected', () => { setConnected(true); setConnecting(false); setInviteCountdown(null); }),
+      listen('p2p:disconnected', () => { setConnected(false); setConnecting(false); }),
+      listen<string>('p2p:invite_expired', () => {
+        showError('Invite code expired. Generate a new one.');
+        setInviteCode(null);
+        setInviteCountdown(null);
+        activeInviteCodeRef.current = null;
+      }),
+      // ── Nostr signaling events ──
+      listen<{ msg_type: string; peer_id: string; data: string; invite_code: string }>('p2p:sdp_offer_received', async (e) => {
+        // We are the joiner — received the host's SDP offer
+        if (e.payload.invite_code !== activeInviteCodeRef.current) return;
+        try {
+          await invoke('decode_invite_code', { code: e.payload.invite_code });
+          const answerSdp = await invoke<string>('webrtc_create_answer', { offerSdp: e.payload.data });
+          await invoke('publish_sdp_answer', { inviteCode: e.payload.invite_code, sdpAnswer: answerSdp });
+        } catch (err: any) {
+          setConnecting(false);
+          showError(`Could not complete join: ${err}`);
+        }
+      }),
+      listen<{ msg_type: string; peer_id: string; data: string; invite_code: string }>('p2p:sdp_answer_received', async (e) => {
+        // We are the host — received the joiner's SDP answer
+        if (e.payload.invite_code !== activeInviteCodeRef.current) return;
+        try {
+          await invoke('webrtc_set_remote_answer', { answerSdp: e.payload.data });
+        } catch (err: any) {
+          showError(`Failed to apply peer answer: ${err}`);
+        }
+      }),
+      listen<{ msg_type: string; peer_id: string; data: string; invite_code: string }>('p2p:ice_candidate_received', async (e) => {
+        if (e.payload.invite_code !== activeInviteCodeRef.current) return;
+        await invoke('webrtc_add_ice_candidate', { candidateJson: e.payload.data }).catch(() => {});
+      }),
+      // Own ICE candidates gathered by WebRTC — publish to relay
+      listen<string>('p2p:ice_candidate', async (e) => {
+        const code = activeInviteCodeRef.current;
+        if (!code) return;
+        await invoke('publish_ice_candidate', { inviteCode: code, candidateJson: e.payload }).catch(() => {});
+      }),
       listen<ChatMsg>('p2p:human_message', (e) =>
         setHumanMessages((prev) => [...prev, e.payload])
       ),
@@ -146,10 +185,35 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     }).catch(() => {}); // cursor errors are non-fatal
   };
 
+  // Countdown timer for invite code expiry
+  useEffect(() => {
+    if (inviteCountdown === null || inviteCountdown <= 0) return;
+    const timer = setTimeout(() => setInviteCountdown(v => (v !== null && v > 0 ? v - 1 : null)), 1000);
+    return () => clearTimeout(timer);
+  }, [inviteCountdown]);
+
   const generateInvite = async () => {
     try {
+      setConnecting(false);
+      // 1. Get 6-char invite code (stored in DB with 10-min TTL)
       const code = await invoke<string>('generate_invite_code');
       setInviteCode(code);
+      activeInviteCodeRef.current = code;
+
+      // 2. Create WebRTC offer on this machine
+      const sdpOffer = await invoke<string>('webrtc_create_offer');
+
+      // 3. Connect to Nostr relays
+      await invoke('join_dht_room');
+
+      // 4. Subscribe to events tagged with this invite code (to receive the answer)
+      await invoke('subscribe_to_signaling', { inviteCode: code });
+
+      // 5. Publish the SDP offer to the relay, tagged with the invite code
+      await invoke('publish_sdp_offer', { inviteCode: code, sdpOffer });
+
+      // 6. Start 10-minute countdown timer
+      setInviteCountdown(600);
     } catch (e: any) {
       showError(`Failed to generate invite: ${e}`);
     }
@@ -157,10 +221,20 @@ export const P2PCollaborateWorkspace: React.FC = () => {
 
   const joinSession = async () => {
     if (!joinCode.trim()) return;
+    const code = joinCode.trim().toUpperCase();
     try {
-      await invoke('decode_invite_code', { code: joinCode.trim().toUpperCase() });
-      setConnected(true);
+      setConnecting(true);
+      activeInviteCodeRef.current = code;
+
+      // 1. Connect to Nostr relays
+      await invoke('join_dht_room');
+
+      // 2. Subscribe to events for this invite code — the p2p:sdp_offer_received listener
+      //    handles the rest (create answer → publish answer → ICE exchange)
+      await invoke('subscribe_to_signaling', { inviteCode: code });
+
     } catch (e: any) {
+      setConnecting(false);
       showError(`Could not join session: ${e}`);
     }
   };
@@ -329,11 +403,19 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           {/* Start Session */}
           <div className="p2p-panel">
             <h3>{t('p2p.startSession')}</h3>
-            <button onClick={generateInvite}>{t('p2p.generateCode')}</button>
-            {inviteCode && (
+            <button onClick={generateInvite} disabled={connected || connecting}>
+              {t('p2p.generateCode')}
+            </button>
+            {inviteCode && !connected && (
               <div className="invite-code-block">
                 <strong className="invite-code-text">{inviteCode}</strong>
-                <p className="invite-code-ttl">{t('p2p.expiresIn')}</p>
+                {inviteCountdown !== null && (
+                  <p className={`invite-code-ttl${inviteCountdown < 60 ? ' invite-code-ttl--urgent' : ''}`}>
+                    Expires in {Math.floor(inviteCountdown / 60)}:{String(inviteCountdown % 60).padStart(2, '0')}
+                  </p>
+                )}
+                <p className="invite-code-hint muted">Share this code with your collaborator</p>
+                {connecting && <p className="muted" style={{ fontSize: '0.8rem' }}>Waiting for peer…</p>}
               </div>
             )}
           </div>
@@ -346,11 +428,14 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 type="text"
                 placeholder={t('p2p.codePlaceholder')}
                 value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value)}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                 onKeyDown={(e) => e.key === 'Enter' && joinSession()}
                 maxLength={6}
+                disabled={connected || connecting}
               />
-              <button onClick={joinSession}>{t('p2p.joinBtn')}</button>
+              <button onClick={joinSession} disabled={connected || connecting || !joinCode.trim()}>
+                {connecting ? 'Connecting…' : t('p2p.joinBtn')}
+              </button>
             </div>
           </div>
 
