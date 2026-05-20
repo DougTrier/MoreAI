@@ -69,6 +69,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
   const [inviteCountdown, setInviteCountdown] = useState<number | null>(null);
   // tracks which invite code is active for ICE candidate publishing
   const activeInviteCodeRef = useRef<string | null>(null);
+  // Web Audio context for playing peer audio
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [sessionId] = useState(() => {
     let id = localStorage.getItem('p2p_session_id');
     if (!id) {
@@ -147,6 +149,29 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         const code = activeInviteCodeRef.current;
         if (!code) return;
         await invoke('publish_ice_candidate', { inviteCode: code, candidateJson: e.payload }).catch(() => {});
+      }),
+      // Peer audio chunks — play via Web Audio API (16kHz mono i16 PCM, base64 encoded)
+      listen<string>('p2p:audio_chunk', (e) => {
+        try {
+          if (!audioCtxRef.current) {
+            audioCtxRef.current = new AudioContext({ sampleRate: 16000 });
+          }
+          const ctx = audioCtxRef.current;
+          const raw = atob(e.payload);
+          const i16 = new Int16Array(raw.length / 2);
+          for (let i = 0; i < i16.length; i++) {
+            i16[i] = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8);
+          }
+          const f32 = Float32Array.from(i16, s => s / 32768.0);
+          const buf = ctx.createBuffer(1, f32.length, 16000);
+          buf.copyToChannel(f32, 0);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(ctx.destination);
+          src.start(ctx.currentTime);
+        } catch {
+          // audio playback errors are non-fatal
+        }
       }),
       listen<ChatMsg>('p2p:human_message', (e) =>
         setHumanMessages((prev) => [...prev, e.payload])

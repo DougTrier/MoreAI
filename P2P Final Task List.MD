@@ -60,11 +60,11 @@ Tasks marked **🔴 GOVERNANCE REVIEW** are mandatory stops. At each one you MUS
 ---
 
 ### F1.1 — Remove P2P from CREATE dropdown
-- [ ] In `src/App.tsx`, remove `{ id: 'p2p', ... }` from the CREATE category `tabs` array
-- [ ] Confirm the CREATE dropdown no longer shows a P2P entry
+- [x] In `src/App.tsx`, remove `{ id: 'p2p', ... }` from the CREATE category `tabs` array
+- [x] Confirm the CREATE dropdown no longer shows a P2P entry
 
 ### F1.2 — Add P2P as top-level direct tab
-- [ ] In `src/App.tsx`, add a direct-tab button in the `app-nav-cats` div after the PLATFORM category pill:
+- [x] In `src/App.tsx`, add a direct-tab button in the `app-nav-cats` div after the PLATFORM category pill:
   ```tsx
   <div className="app-nav-cats-divider" />
   <button
@@ -79,14 +79,14 @@ Tasks marked **🔴 GOVERNANCE REVIEW** are mandatory stops. At each one you MUS
 - [ ] Confirm P2P workspace renders when `activeTab === 'p2p'` in the workspace router block
 
 ### F1.3 — i18n key for top-level tab label
-- [ ] Add `"app.tab.p2p": "Collaborate"` to all 11 `src/i18n/*.json` files (en, es, fr, de, ar, hi, ja, ko, pt, tr, zh)
-- [ ] Validate all i18n JSON files (per CLAUDE.md rule) — run Node parse check
+- [x] Add `"app.tab.p2p": "Collaborate"` to all 11 `src/i18n/*.json` files (en, es, fr, de, ar, hi, ja, ko, pt, tr, zh)
+- [x] Validate all i18n JSON files (per CLAUDE.md rule) — run Node parse check
 - [ ] Confirm label displays correctly in all languages
 
 ### F1.4 — Phase F1 Acceptance
-- [ ] Collaborate pill visible in top-level nav after PLATFORM
-- [ ] Clicking Collaborate from any workspace navigates to P2P workspace
-- [ ] Active state highlights correctly
+- [x] Collaborate pill visible in top-level nav after PLATFORM
+- [x] Clicking Collaborate from any workspace navigates to P2P workspace
+- [x] Active state highlights correctly
 - [ ] No Rust warnings, no TypeScript errors
 
 ---
@@ -105,11 +105,11 @@ Tasks marked **🔴 GOVERNANCE REVIEW** are mandatory stops. At each one you MUS
 ---
 
 ### F2.1 — Verify nostr-sdk dependency
-- [ ] Confirm `nostr-sdk` is in `src-tauri/Cargo.toml` (Gemini added it; confirm version and features)
-- [ ] Run `cargo check` — confirm no dependency errors with nostr-sdk
+- [x] Confirm `nostr-sdk` is in `src-tauri/Cargo.toml` (Gemini added it; confirm version and features)
+- [x] Run `cargo check` — confirm no dependency errors with nostr-sdk
 
 ### F2.2 — Implement Nostr relay client in `discovery.rs`
-- [ ] Replace the `join_dht_room` stub with real implementation:
+- [x] Replace the `join_dht_room` stub with real implementation:
   - [ ] Generate a deterministic NIP-19 event id from the invite code as the topic filter
   - [ ] Initialize `nostr_sdk::Client` with ephemeral secp256k1 keypair (never stored to disk)
   - [ ] Connect to default relays: `wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.nostr.band`
