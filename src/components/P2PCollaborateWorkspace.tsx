@@ -92,12 +92,12 @@ export const P2PCollaborateWorkspace: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [resourceRequest, setResourceRequest] = useState<ResourceRequest | null>(null);
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
-  const [syncProgress, setSyncProgress] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'copying' | 'done' | null>(null);
   const cursorThrottleRef = useRef<number>(0);
 
   const showError = (msg: string) => {
     setError(msg);
-    setTimeout(() => setError(null), 5000);
+    setTimeout(() => setError(null), 8000);
   };
 
   useEffect(() => {
@@ -126,9 +126,9 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           await invoke('decode_invite_code', { code: e.payload.invite_code });
           const answerSdp = await invoke<string>('webrtc_create_answer', { offerSdp: e.payload.data });
           await invoke('publish_sdp_answer', { inviteCode: e.payload.invite_code, sdpAnswer: answerSdp });
-        } catch (err: any) {
+        } catch {
           setConnecting(false);
-          showError(`Could not complete join: ${err}`);
+          showError('Could not complete connection. Check your internet connection and try again.');
         }
       }),
       listen<{ msg_type: string; peer_id: string; data: string; invite_code: string }>('p2p:sdp_answer_received', async (e) => {
@@ -136,8 +136,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         if (e.payload.invite_code !== activeInviteCodeRef.current) return;
         try {
           await invoke('webrtc_set_remote_answer', { answerSdp: e.payload.data });
-        } catch (err: any) {
-          showError(`Failed to apply peer answer: ${err}`);
+        } catch {
+          showError('Connection negotiation failed. Ask your collaborator to try again.');
         }
       }),
       listen<{ msg_type: string; peer_id: string; data: string; invite_code: string }>('p2p:ice_candidate_received', async (e) => {
@@ -239,8 +239,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
 
       // 6. Start 10-minute countdown timer
       setInviteCountdown(600);
-    } catch (e: any) {
-      showError(`Failed to generate invite: ${e}`);
+    } catch {
+      showError('Could not create invite. Check your internet connection and try again.');
     }
   };
 
@@ -258,17 +258,17 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       //    handles the rest (create answer → publish answer → ICE exchange)
       await invoke('subscribe_to_signaling', { inviteCode: code });
 
-    } catch (e: any) {
+    } catch {
       setConnecting(false);
-      showError(`Could not join session: ${e}`);
+      showError('Could not join session. Check the code and your internet connection.');
     }
   };
 
   const connectToPeer = async (peerId: string) => {
     try {
       await invoke('connect_to_trusted_peer', { peerId });
-    } catch (e: any) {
-      showError(String(e));
+    } catch {
+      showError('Could not connect to peer. They may be offline or unreachable.');
     }
   };
 
@@ -279,8 +279,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         title: 'New Shared Document',
       });
       setActiveDocId(doc.doc_id);
-    } catch (e: any) {
-      showError(String(e));
+    } catch {
+      showError('Could not create shared document. Make sure you are connected to a peer.');
     }
   };
 
@@ -292,17 +292,17 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         title: 'Select Destination Folder for Sync',
       });
       if (selectedPath) {
-        setSyncProgress('Copying files...');
+        setSyncStatus('copying');
         await invoke('sync_sandbox_to_guest_local', {
           sessionId,
           localPath: selectedPath,
         });
-        setSyncProgress('Sync complete & watching for changes!');
-        setTimeout(() => setSyncProgress(null), 3000);
+        setSyncStatus('done');
+        setTimeout(() => setSyncStatus(null), 3000);
       }
     } catch (e: any) {
-      showError(String(e));
-      setSyncProgress(null);
+      showError('Sync failed. Check that the destination folder is writable.');
+      setSyncStatus(null);
     }
   };
 
@@ -311,8 +311,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     try {
       await invoke('send_human_message', { sessionId, content: humanInput.trim() });
       setHumanInput('');
-    } catch (e: any) {
-      showError(`Failed to send message: ${e}`);
+    } catch {
+      showError('Message could not be sent. Check your connection and try again.');
     }
   };
 
@@ -321,8 +321,8 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     try {
       await invoke('send_agent_message', { sessionId, content: agentInput.trim() });
       setAgentInput('');
-    } catch (e: any) {
-      showError(`Failed to send agent prompt: ${e}`);
+    } catch {
+      showError('Agent prompt could not be sent. Check your connection and try again.');
     }
   };
 
@@ -361,7 +361,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     if (!resourceRequest) return;
     try {
       await invoke('grant_peer_resource', { sessionId: resourceRequest.session_id });
-    } catch (e: any) { showError(`Failed to grant resource: ${e}`); }
+    } catch { showError('Could not grant resource access. Try again.'); }
     setResourceRequest(null);
   };
 
@@ -369,7 +369,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     if (!resourceRequest) return;
     try {
       await invoke('deny_peer_resource', { sessionId: resourceRequest.session_id });
-    } catch (e: any) { showError(`Failed to deny resource: ${e}`); }
+    } catch { /* denial failure is non-fatal */ }
     setResourceRequest(null);
   };
 
@@ -387,7 +387,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       {resourceRequest && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000 }}>
           <div style={{ background: 'var(--bg-color, #1e1e2e)', border: '1px solid var(--border-color, #444)', borderRadius: 10, padding: '2rem', maxWidth: 420, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
-            <h3 style={{ margin: '0 0 1rem', fontSize: '1.1rem' }}>Resource Sharing Request</h3>
+            <h3 style={{ margin: '0 0 1rem', fontSize: '1.1rem' }}>{t('p2p.resourceRequestTitle', 'Resource Sharing Request')}</h3>
             <p style={{ margin: '0 0 0.5rem', fontSize: '0.9rem', color: 'var(--text-secondary, #aaa)' }}>
               Peer <strong style={{ color: 'var(--text-color, #fff)' }}>{resourceRequest.requesting_peer_id.slice(0, 12)}…</strong> wants to use your local model:
             </p>
@@ -402,13 +402,13 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 onClick={handleDenyResource}
                 style={{ padding: '0.5rem 1.25rem', borderRadius: 6, border: '1px solid var(--border-color, #444)', background: 'transparent', color: 'var(--text-color, #fff)', cursor: 'pointer', fontSize: '0.9rem' }}
               >
-                Deny
+                {t('p2p.deny', 'Deny')}
               </button>
               <button
                 onClick={handleGrantResource}
                 style={{ padding: '0.5rem 1.25rem', borderRadius: 6, border: 'none', background: 'var(--accent-color, #3b82f6)', color: '#fff', cursor: 'pointer', fontSize: '0.9rem', fontWeight: 600 }}
               >
-                Allow
+                {t('p2p.allow', 'Allow')}
               </button>
             </div>
           </div>
@@ -436,11 +436,11 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 <strong className="invite-code-text">{inviteCode}</strong>
                 {inviteCountdown !== null && (
                   <p className={`invite-code-ttl${inviteCountdown < 60 ? ' invite-code-ttl--urgent' : ''}`}>
-                    Expires in {Math.floor(inviteCountdown / 60)}:{String(inviteCountdown % 60).padStart(2, '0')}
+                    {t('p2p.expiresIn', 'Expires in')} {Math.floor(inviteCountdown / 60)}:{String(inviteCountdown % 60).padStart(2, '0')}
                   </p>
                 )}
-                <p className="invite-code-hint muted">Share this code with your collaborator</p>
-                {connecting && <p className="muted" style={{ fontSize: '0.8rem' }}>Waiting for peer…</p>}
+                <p className="invite-code-hint muted">{t('p2p.shareHint', 'Share this code with your collaborator')}</p>
+                {connecting && <p className="muted" style={{ fontSize: '0.8rem' }}>{t('p2p.waitingForPeer', 'Waiting for peer…')}</p>}
               </div>
             )}
           </div>
@@ -459,7 +459,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 disabled={connected || connecting}
               />
               <button onClick={joinSession} disabled={connected || connecting || !joinCode.trim()}>
-                {connecting ? 'Connecting…' : t('p2p.joinBtn')}
+                {connecting ? t('p2p.connecting', 'Connecting…') : t('p2p.joinBtn')}
               </button>
             </div>
           </div>
@@ -485,19 +485,23 @@ export const P2PCollaborateWorkspace: React.FC = () => {
 
           {/* Shared Documents */}
           <div className="p2p-panel">
-            <h3>Shared Documents</h3>
+            <h3>{t('p2p.sharedDocs', 'Shared Documents')}</h3>
             <button onClick={handleCreateDoc} disabled={!connected}>
-              + New Document
+              + {t('p2p.newDoc', 'New Document')}
             </button>
           </div>
 
           {/* Sync to Local */}
           <div className="p2p-panel">
-            <h3>Workspace Sync</h3>
+            <h3>{t('p2p.workspaceSync', 'Workspace Sync')}</h3>
             <button onClick={handleSyncToLocal} disabled={!connected}>
-              Sync to My Machine
+              {t('p2p.syncBtn', 'Sync to My Machine')}
             </button>
-            {syncProgress && <p className="muted" style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>{syncProgress}</p>}
+            {syncStatus && (
+              <p className="muted" style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
+                {syncStatus === 'copying' ? t('p2p.syncCopying', 'Copying files…') : t('p2p.syncDone', 'Sync complete!')}
+              </p>
+            )}
           </div>
         </aside>
 

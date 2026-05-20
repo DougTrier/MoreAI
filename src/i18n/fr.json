@@ -3323,7 +3323,7 @@
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
-  "p2p.expiresIn": "Expires in 10:00",
+  "p2p.expiresIn": "Expire dans",
   "p2p.joinSession": "Join Session",
   "p2p.codePlaceholder": "6-char code",
   "p2p.joinBtn": "Join",
@@ -3340,5 +3340,17 @@
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
   "p2p.disconnected": "Disconnected",
-  "app.tab.p2p": "Collaborer"
+  "app.tab.p2p": "Collaborer",
+  "p2p.shareHint": "Partagez ce code avec votre collaborateur",
+  "p2p.waitingForPeer": "En attente du pair…",
+  "p2p.connecting": "Connexion en cours…",
+  "p2p.sharedDocs": "Documents partagés",
+  "p2p.newDoc": "Nouveau document",
+  "p2p.workspaceSync": "Synchronisation de l'espace de travail",
+  "p2p.syncBtn": "Synchroniser sur ma machine",
+  "p2p.syncDone": "Synchronisation terminée !",
+  "p2p.syncCopying": "Copie des fichiers…",
+  "p2p.resourceRequestTitle": "Demande de partage de ressources",
+  "p2p.deny": "Refuser",
+  "p2p.allow": "Autoriser"
 }

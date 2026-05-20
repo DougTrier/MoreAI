@@ -3323,7 +3323,7 @@
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
-  "p2p.expiresIn": "Expires in 10:00",
+  "p2p.expiresIn": "만료까지",
   "p2p.joinSession": "Join Session",
   "p2p.codePlaceholder": "6-char code",
   "p2p.joinBtn": "Join",
@@ -3340,5 +3340,17 @@
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
   "p2p.disconnected": "Disconnected",
-  "app.tab.p2p": "협업"
+  "app.tab.p2p": "협업",
+  "p2p.shareHint": "이 코드를 협력자와 공유하세요",
+  "p2p.waitingForPeer": "피어 대기 중…",
+  "p2p.connecting": "연결 중…",
+  "p2p.sharedDocs": "공유 문서",
+  "p2p.newDoc": "새 문서",
+  "p2p.workspaceSync": "워크스페이스 동기화",
+  "p2p.syncBtn": "내 컴퓨터에 동기화",
+  "p2p.syncDone": "동기화 완료!",
+  "p2p.syncCopying": "파일 복사 중…",
+  "p2p.resourceRequestTitle": "리소스 공유 요청",
+  "p2p.deny": "거부",
+  "p2p.allow": "허용"
 }

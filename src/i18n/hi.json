@@ -3323,7 +3323,7 @@
   "p2p.title": "P2P Collaborate",
   "p2p.startSession": "Start Session",
   "p2p.generateCode": "Generate Invite Code",
-  "p2p.expiresIn": "Expires in 10:00",
+  "p2p.expiresIn": "समाप्त होता है",
   "p2p.joinSession": "Join Session",
   "p2p.codePlaceholder": "6-char code",
   "p2p.joinBtn": "Join",
@@ -3340,5 +3340,17 @@
   "p2p.alwaysOn": "Always On",
   "p2p.connected": "Connected to Peer",
   "p2p.disconnected": "Disconnected",
-  "app.tab.p2p": "सहयोग करें"
+  "app.tab.p2p": "सहयोग करें",
+  "p2p.shareHint": "यह कोड अपने सहयोगी के साथ साझा करें",
+  "p2p.waitingForPeer": "पीयर का इंतजार है…",
+  "p2p.connecting": "कनेक्ट हो रहा है…",
+  "p2p.sharedDocs": "साझा दस्तावेज़",
+  "p2p.newDoc": "नया दस्तावेज़",
+  "p2p.workspaceSync": "कार्यक्षेत्र सिंक",
+  "p2p.syncBtn": "मेरी मशीन पर सिंक करें",
+  "p2p.syncDone": "सिंक पूर्ण!",
+  "p2p.syncCopying": "फ़ाइलें कॉपी हो रही हैं…",
+  "p2p.resourceRequestTitle": "संसाधन साझाकरण अनुरोध",
+  "p2p.deny": "अस्वीकार करें",
+  "p2p.allow": "अनुमति दें"
 }
