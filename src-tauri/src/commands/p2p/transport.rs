@@ -400,6 +400,20 @@ pub async fn webrtc_add_ice_candidate(
     Ok(())
 }
 
+/// Set the remote SDP answer on the offerer side after the joiner has responded.
+/// Called from React when `p2p:sdp_answer_received` fires on the host machine.
+#[tauri::command]
+pub async fn webrtc_set_remote_answer(
+    ts: State<'_, Arc<Mutex<TransportState>>>,
+    answer_sdp: String,
+) -> Result<(), String> {
+    let state = ts.lock().await;
+    let pc = state.peer_connection.as_ref().ok_or("No active PeerConnection")?;
+    let desc = RTCSessionDescription::answer(answer_sdp).map_err(|e| e.to_string())?;
+    pc.set_remote_description(desc).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // Called by route_envelope when the peer asks us to run inference locally.
 // Streams Ollama tokens back over the DataChannel as peer_inference_chunk messages.
 async fn handle_peer_inference_inner(
