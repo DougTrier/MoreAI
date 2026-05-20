@@ -126,6 +126,8 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
             "resource_request"       => { let _ = app.emit("p2p:resource_request",     &envelope.payload); }
             "resource_granted"       => { let _ = app.emit("p2p:resource_granted",     &envelope.payload); }
             "resource_denied"        => { let _ = app.emit("p2p:resource_denied",      &envelope.payload); }
+            // PCM audio chunk from peer — emitted to React for Web Audio API playback
+            "audio_chunk"            => { let _ = app.emit("p2p:audio_chunk",          &envelope.payload); }
             "peer_inference_request" => {
                 if let Ok(req) = serde_json::from_str::<PeerInferenceMsg>(&envelope.payload) {
                     if !is_inference_granted(&req.session_id) {

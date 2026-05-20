@@ -1,12 +1,20 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-//! audio.rs — Push-to-Talk Audio Backend for P2P
+//! audio.rs — Push-to-Talk audio capture and playback for P2P sessions.
+//!
+//! Audio path: cpal capture → downsample to 16 kHz mono → i16 PCM →
+//!             base64 encode → send over WebRTC DataChannel.
+//! Receive:    DataChannel "audio_chunk" → Tauri event → React Web Audio API.
 
-use cpal::traits::{DeviceTrait, HostTrait};
+use base64::engine::{general_purpose::STANDARD as B64, Engine};
+use bytes::Bytes;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::Mutex;
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::commands::p2p::transport::TransportState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AudioDevice {
@@ -14,15 +22,11 @@ pub struct AudioDevice {
     pub name: String,
 }
 
-/// Persistent audio session state managed by Tauri.
 pub struct AudioState {
-    /// Index into the cpal device list.
     pub device_idx: usize,
-    /// "push_to_talk" or "always_on"
     pub mode: String,
-    /// Whether the mic is currently transmitting.
     pub ptt_active: bool,
-    /// Stop signal for the active capture task. Drop to stop.
+    /// Drop this sender to stop the capture task.
     pub stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -36,6 +40,8 @@ impl AudioState {
         }
     }
 }
+
+// ── Commands ──────────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn p2p_get_audio_devices() -> Result<Vec<AudioDevice>, String> {
@@ -52,7 +58,7 @@ pub async fn p2p_get_audio_devices() -> Result<Vec<AudioDevice>, String> {
 
 #[tauri::command]
 pub async fn set_audio_device(
-    audio: State<'_, Arc<Mutex<AudioState>>>,
+    audio: State<'_, Arc<AsyncMutex<AudioState>>>,
     device_id: String,
 ) -> Result<(), String> {
     let idx: usize = device_id.parse().map_err(|_| "Invalid device id".to_string())?;
@@ -61,14 +67,17 @@ pub async fn set_audio_device(
     Ok(())
 }
 
+/// Start capturing from the selected input device.
+/// Captured PCM is sent to the connected peer over the WebRTC DataChannel.
 #[tauri::command]
 pub async fn enable_ptt_audio(
     app: AppHandle,
-    audio: State<'_, Arc<Mutex<AudioState>>>,
+    audio: State<'_, Arc<AsyncMutex<AudioState>>>,
+    ts: State<'_, Arc<AsyncMutex<TransportState>>>,
 ) -> Result<(), String> {
     let mut a = audio.lock().await;
     if a.ptt_active {
-        return Ok(()); // Already active
+        return Ok(());
     }
 
     let host = cpal::default_host();
@@ -83,35 +92,121 @@ pub async fn enable_ptt_audio(
         .default_input_config()
         .map_err(|e| format!("Audio config error: {}", e))?;
 
+    let input_sample_rate: u32 = config.sample_rate();
+    let input_channels = config.channels() as usize;
+    let target_sample_rate: u32 = 16_000;
+
+    // Accumulate cpal samples in a shared buffer
+    let sample_buf: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let sample_buf_cpal = Arc::clone(&sample_buf);
+
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
 
-    // Spawn a task that holds the cpal stream alive until stopped.
-    // TODO: Route captured PCM samples to the WebRTC audio track via Opus encoding.
-    //       Requires: opus crate + TrackLocalStaticSample::write_sample.
+    // cpal stream runs in a blocking thread
+    let ts_arc = Arc::clone(&*ts);
     tokio::task::spawn_blocking(move || {
-        use cpal::traits::StreamTrait;
-        let stream = device
-            .build_input_stream(
-                &config.into(),
-                move |_data: &[f32], _: &cpal::InputCallbackInfo| {
-                    // Placeholder: audio captured but not yet routed to WebRTC
-                },
-                move |err| eprintln!("cpal stream error: {}", err),
-                None,
-            )
-            .ok();
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => {
+                let buf = Arc::clone(&sample_buf_cpal);
+                device.build_input_stream(
+                    &config.into(),
+                    move |data: &[f32], _| {
+                        // Downsample: mix to mono, then decimate to target rate
+                        let step = (input_sample_rate as f64 / target_sample_rate as f64).max(1.0);
+                        let mut buf = buf.lock().unwrap();
+                        let mut i = 0.0_f64;
+                        while i < data.len() as f64 {
+                            let idx = i as usize;
+                            // Mix channels to mono
+                            let mono: f32 = if input_channels > 1 {
+                                let frame_start = (idx / input_channels) * input_channels;
+                                (0..input_channels.min(data.len() - frame_start))
+                                    .map(|c| data[frame_start + c])
+                                    .sum::<f32>() / input_channels as f32
+                            } else {
+                                data[idx]
+                            };
+                            buf.push(mono);
+                            i += step * input_channels as f64;
+                        }
+                    },
+                    move |err| eprintln!("cpal input error: {}", err),
+                    None,
+                )
+            }
+            cpal::SampleFormat::I16 => {
+                let buf = Arc::clone(&sample_buf_cpal);
+                device.build_input_stream(
+                    &config.into(),
+                    move |data: &[i16], _| {
+                        let step = (input_sample_rate as f64 / target_sample_rate as f64).max(1.0);
+                        let mut buf = buf.lock().unwrap();
+                        let mut i = 0.0_f64;
+                        while i < data.len() as f64 {
+                            let idx = i as usize;
+                            let frame_start = (idx / input_channels) * input_channels;
+                            let mono: f32 = (0..input_channels.min(data.len() - frame_start))
+                                .map(|c| data[frame_start + c] as f32 / 32768.0)
+                                .sum::<f32>() / input_channels as f32;
+                            buf.push(mono);
+                            i += step * input_channels as f64;
+                        }
+                    },
+                    move |err| eprintln!("cpal input error: {}", err),
+                    None,
+                )
+            }
+            _ => return, // unsupported format — silently skip
+        };
 
-        if let Some(s) = stream {
-            let _ = s.play();
-            // Block until stop signal received
-            let rt = tokio::runtime::Handle::current();
-            rt.block_on(async { stop_rx.await.ok() });
-        }
+        let stream = match stream {
+            Ok(s) => s,
+            Err(e) => { eprintln!("Failed to build cpal stream: {}", e); return; }
+        };
+        let _ = stream.play();
+
+        // Drain buffer and send every 20ms in a separate async task
+        let chunk_size = (target_sample_rate / 50) as usize; // 20ms = 320 samples at 16kHz
+        let rt = tokio::runtime::Handle::current();
+        rt.block_on(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_millis(20));
+            let mut _stop = stop_rx;
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        let chunk: Vec<f32> = {
+                            let mut buf = sample_buf.lock().unwrap();
+                            if buf.len() < chunk_size { continue; }
+                            buf.drain(..chunk_size).collect()
+                        };
+
+                        // f32 → i16 LE bytes
+                        let pcm_bytes: Vec<u8> = chunk.iter()
+                            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
+                            .flat_map(|s| s.to_le_bytes())
+                            .collect();
+
+                        let b64 = B64.encode(&pcm_bytes);
+                        let dc_opt = {
+                            let ts = ts_arc.lock().await;
+                            ts.control_dc.clone()
+                        };
+                        if let Some(dc) = dc_opt {
+                            let envelope = serde_json::json!({
+                                "msg_type": "audio_chunk",
+                                "payload": b64
+                            }).to_string();
+                            let _ = dc.send(&Bytes::from(envelope)).await;
+                        }
+                    }
+                    _ = &mut _stop => break,
+                }
+            }
+        });
     });
 
     a.ptt_active = true;
     a.stop_tx = Some(stop_tx);
-
     let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": true, "mode": a.mode}));
     Ok(())
 }
@@ -119,7 +214,7 @@ pub async fn enable_ptt_audio(
 #[tauri::command]
 pub async fn disable_ptt_audio(
     app: AppHandle,
-    audio: State<'_, Arc<Mutex<AudioState>>>,
+    audio: State<'_, Arc<AsyncMutex<AudioState>>>,
 ) -> Result<(), String> {
     let mut a = audio.lock().await;
     if let Some(tx) = a.stop_tx.take() {
@@ -133,7 +228,7 @@ pub async fn disable_ptt_audio(
 #[tauri::command]
 pub async fn set_audio_mode(
     app: AppHandle,
-    audio: State<'_, Arc<Mutex<AudioState>>>,
+    audio: State<'_, Arc<AsyncMutex<AudioState>>>,
     mode: String,
 ) -> Result<(), String> {
     if mode != "push_to_talk" && mode != "always_on" {
@@ -141,15 +236,6 @@ pub async fn set_audio_mode(
     }
     let mut a = audio.lock().await;
     a.mode = mode.clone();
-
-    // If switching to always_on and not already active, start capture
-    if mode == "always_on" && !a.ptt_active {
-        drop(a); // release lock before calling enable
-        // Note: enable_ptt_audio will be called by the frontend after this returns.
-        // Emitting an event so React can trigger it.
-        let _ = app.emit("p2p:audio_mode_changed", serde_json::json!({"mode": "always_on"}));
-    } else {
-        let _ = app.emit("p2p:audio_mode_changed", serde_json::json!({"mode": mode}));
-    }
+    let _ = app.emit("p2p:audio_mode_changed", serde_json::json!({"mode": mode}));
     Ok(())
 }
