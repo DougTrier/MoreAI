@@ -1,5 +1,15 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+/**
+ * ValueLedgerWorkspace.tsx — Value Ledger
+ * ========================================
+ * Displays session value metrics: spend, task completion rates, gate pass rates,
+ * and compression savings. Reads from model_scores.db via Rust commands.
+ * All data fetched via invoke — no direct DB access in React (AI-1).
+ */
+
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from '../i18n';
 import './ValueLedgerWorkspace.css';
 
@@ -25,6 +35,7 @@ export default function ValueLedgerWorkspace() {
   const { t } = useTranslation();
   const [timeFilter, setTimeFilter] = useState<'7d' | '30d' | '90d' | 'all'>('all');
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
+  const [compressionStats, setCompressionStats] = useState<any>(null);
 
   useEffect(() => {
     let days: number | null = null;
@@ -36,6 +47,17 @@ export default function ValueLedgerWorkspace() {
       .then(setSummary)
       .catch(e => console.error('Failed to load ledger summary', e));
   }, [timeFilter]);
+
+  useEffect(() => {
+    const fetchCompression = () => {
+      invoke('get_compression_summary')
+        .then(setCompressionStats)
+        .catch(e => console.error('Failed to load compression stats', e));
+    };
+    fetchCompression();
+    const unlisten = listen('compression:updated', fetchCompression);
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
 
   const totalGates = summary ? summary.gate_passes + summary.gate_failures : 0;
   const gatePassRate = totalGates > 0 ? (summary!.gate_passes / totalGates) * 100 : 0;
@@ -84,6 +106,17 @@ export default function ValueLedgerWorkspace() {
               <div className="ledger-metric-value">{summary.gate_passes} / {totalGates} ({gatePassRate.toFixed(1)}%)</div>
               <div className="ledger-metric-sub">[{timeFilter === 'all' ? 'All time' : `Last ${timeFilter}`}]</div>
             </div>
+            {compressionStats && (
+              <div className="ledger-metric-card compression-savings-card">
+                <div className="ledger-metric-title">{t('ledger.compression_savings', 'Compression Savings')}</div>
+                <div className="ledger-metric-value">
+                  {compressionStats.alltime_tokens_saved.toLocaleString()} <span style={{ fontSize: 14, color: '#10b981', fontWeight: 'normal' }}>{t('ledger.tokens', 'Tokens')}</span>
+                </div>
+                <div className="ledger-metric-sub">
+                  {t('ledger.avg_ratio', 'Avg Ratio')}: {(compressionStats.avg_ratio * 100).toFixed(1)}% | {t('ledger.cost_saved', 'Cost Saved')}: ${compressionStats.alltime_cost_saved.toFixed(3)}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="ledger-table-container">

@@ -10,6 +10,16 @@ import './SwarmModeWorkspace.css';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
+import { SwarmTemplateSelector, type SwarmTemplate } from './SwarmTemplateSelector';
+
+interface PeerModelAdvertisement {
+  model_id: string;
+  display_name: string;
+  model_name: string;
+  provider_type: string;
+  vram_required_mb: number;
+  vram_available_mb: number;
+}
 
 interface SwarmBranch {
   id: string; role: string; task: string;
@@ -154,6 +164,48 @@ async function runModelStreaming(
   });
 }
 
+// ── Peer model streaming (P2P inference routed over DataChannel) ──────────────
+
+async function runPeerModelStreaming(
+  sessionId: string,
+  modelId: string,
+  prompt: string,
+  onChunk?: (chunk: string) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    const pChunk = listen<string>('p2p:peer_inference_chunk', e => {
+      try {
+        const msg = JSON.parse(e.payload);
+        if (msg.session_id !== sessionId) return;
+        const tok = msg.chunk ?? '';
+        output += tok;
+        onChunk?.(tok);
+      } catch {}
+    });
+    const pDone = listen<string>('p2p:peer_inference_done', e => {
+      try {
+        const msg = JSON.parse(e.payload);
+        if (msg.session_id !== sessionId) return;
+      } catch { return; }
+      Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+      resolve(output);
+    });
+    const pErr = listen<string>('p2p:peer_inference_error', e => {
+      try {
+        const msg = JSON.parse(e.payload);
+        if (msg.session_id !== sessionId) return;
+        Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+        reject(new Error(msg.error ?? 'Peer inference error'));
+      } catch {}
+    });
+    invoke('invoke_peer_inference', { sessionId, modelId, prompt }).catch(err => {
+      Promise.all([pChunk, pDone, pErr]).then(fns => fns.forEach(f => f()));
+      reject(err);
+    });
+  });
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 type SwarmTab = 'plan' | 'execute' | 'result' | 'history';
@@ -195,9 +247,45 @@ export default function SwarmModeWorkspace() {
   const [maxBranches, setMaxBranches] = useState(10);
   const [autoOptimize, setAutoOptimize] = useState(true);
 
+  const [peerModels, setPeerModels] = useState<PeerModelAdvertisement[]>([]);
+
+  // Merge peer model advertisements into the model list as synthetic selectable entries
+  const allModels: ModelRecord[] = [
+    ...models,
+    ...peerModels.map(pm => ({
+      id: `p2p::${pm.model_id}`,
+      display_name: `[Peer] ${pm.display_name}`,
+      model_name: pm.model_name,
+      provider_type: pm.provider_type as ModelRecord['provider_type'],
+      source_class: 'p2p_friend_share' as ModelRecord['source_class'],
+      selection_status: 'selectable',
+      endpoint_url: '',
+      api_key_ref: '',
+      key_hint: '',
+      enabled: true,
+      supports_streaming: true,
+      cert_fingerprint: null,
+      health_status: null,
+      last_seen_at: null,
+      last_latency_ms: null,
+      cost_tier: 'free',
+      shareable: false,
+      max_context_tokens: null,
+      supports_vision: false,
+      pricing_url: null,
+      input_cost_per_mtok: null,
+      output_cost_per_mtok: null,
+      created_at: '',
+      updated_at: '',
+      last_verified_at: null,
+      effective_context_tokens: null,
+      context_safety_margin_pct: null,
+    } satisfies ModelRecord)),
+  ];
+
   const loadModels = useCallback(async () => {
-    try { 
-      setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.selection_status === 'selectable')); 
+    try {
+      setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.selection_status === 'selectable'));
       setTrustLabels(await invoke<Record<string, string>>('get_all_trust_labels').catch(() => ({})));
     } catch {}
   }, []);
@@ -207,6 +295,28 @@ export default function SwarmModeWorkspace() {
   }, []);
 
   useEffect(() => { loadModels(); loadRuns(); }, [loadModels, loadRuns]);
+
+  // Listen for peer model advertisements and resource consent decisions
+  useEffect(() => {
+    const unlisteners = [
+      listen<string>('p2p:peer_models_updated', e => {
+        try { setPeerModels(JSON.parse(e.payload) as PeerModelAdvertisement[]); } catch {}
+      }),
+      listen<string>('p2p:resource_granted', e => {
+        try {
+          const msg = JSON.parse(e.payload) as { session_id: string };
+          console.info('[P2P] Resource access granted for session', msg.session_id);
+        } catch {}
+      }),
+      listen<string>('p2p:resource_denied', e => {
+        try {
+          const msg = JSON.parse(e.payload) as { session_id: string };
+          console.warn('[P2P] Resource access denied for session', msg.session_id);
+        } catch {}
+      }),
+    ];
+    return () => { unlisteners.forEach(p => p.then(f => f())); };
+  }, []);
 
   // Auto-pick first model as defaults
   useEffect(() => {
@@ -251,9 +361,8 @@ export default function SwarmModeWorkspace() {
 
   const resolveModelForBranch = (branch: SwarmBranch): ModelRecord => {
     const override = branchModels[branch.id];
-    if (override) return models.find(m => m.id === override) ?? models[0];
-    // Smart: first available
-    return models[0];
+    if (override) return allModels.find(m => m.id === override) ?? allModels[0];
+    return allModels[0];
   };
 
   // ── Execution ───────────────────────────────────────────────────────────────
@@ -292,14 +401,14 @@ export default function SwarmModeWorkspace() {
       const start = Date.now();
       const sessionId = `${rid}-${branch.id}`;
       try {
-        const output = await runModelStreaming(
-          sessionId, branch.model_id,
-          `## Goal\n${plan.goal}\n\n## Your Task\n${branch.task}`,
-          `You are a ${branch.role} agent. Complete your assigned task. Output only your work product.`,
-          (chunk) => {
-            setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, output: b.output + chunk } : b));
-          }
-        );
+        const branchPrompt = `## Goal\n${plan.goal}\n\n## Your Task\n${branch.task}`;
+        const branchSystem = `You are a ${branch.role} agent. Complete your assigned task. Output only your work product.`;
+        const onChunk = (chunk: string) => {
+          setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, output: b.output + chunk } : b));
+        };
+        const output = branch.model_id.startsWith('p2p::')
+          ? await runPeerModelStreaming(sessionId, branch.model_id.slice('p2p::'.length), branchPrompt + '\n\n' + branchSystem, onChunk)
+          : await runModelStreaming(sessionId, branch.model_id, branchPrompt, branchSystem, onChunk);
         const lat = Date.now() - start;
         setBranches(prev => prev.map(b => b.id === branch.id ? { ...b, status: 'complete', output, latency_ms: lat } : b));
         await invoke('record_branch_output', { runId: rid, branchRole: branch.role, output, latencyMs: lat });
@@ -382,8 +491,32 @@ export default function SwarmModeWorkspace() {
   const failedCount      = branches.filter(b => b.status === 'failed').length;
   const totalBranchCount = branches.length;
 
+  const handleCustomizeTemplate = (template: SwarmTemplate) => {
+    let roles: { role: string }[] = [];
+    try { roles = JSON.parse(template.lanes_json); } catch(e){}
+
+    const newBranches: SwarmBranch[] = roles.map((r, i) => ({
+      id: `t_${i}`,
+      role: r.role,
+      task: r.role,
+    }));
+
+    setPlan({ goal: '', branches: newBranches });
+    setGoal('');
+    setBranchModels({});
+    setActiveTab('plan');
+  };
+
+  const isSwarmActive = phase !== 'idle' && phase !== 'done';
+
   return (
     <div className="swarm-workspace">
+      <SwarmTemplateSelector
+        onLaunchTemplate={handleCustomizeTemplate}
+        onCustomizeTemplate={handleCustomizeTemplate}
+        forceCollapse={isSwarmActive}
+      />
+      
       <div className="swarm-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <h2>{t('swarm.title', 'Swarm Mode')}</h2>
@@ -450,15 +583,15 @@ export default function SwarmModeWorkspace() {
                     </div>
                     <p className="swarm-branch-task">{b.task}</p>
                     <ModelSelect
-                      models={models}
+                      models={allModels}
                       value={branchModels[b.id] ?? ''}
                       onChange={(id) => setBranchModels(prev => ({ ...prev, [b.id]: id }))}
                       allowNone
-                      noneLabel={`— smart assign (${models[0]?.display_name ?? 'default'}) —`}
+                      noneLabel={`— smart assign (${allModels[0]?.display_name ?? 'default'}) —`}
                       filterKinds={['chat', 'reasoning']}
                     />
                     {(() => {
-                      const m = models.find(x => x.id === (branchModels[b.id] || models[0]?.id));
+                      const m = allModels.find(x => x.id === (branchModels[b.id] || allModels[0]?.id));
                       if (!m) return null;
                       const eff = m.effective_context_tokens ?? ((m.max_context_tokens ?? 4096) * 0.85);
                       const mode = eff > 8000 ? 'FULL' : eff > 4000 ? 'COMPRESSED' : 'UTILITY';
@@ -471,7 +604,7 @@ export default function SwarmModeWorkspace() {
                         </div>
                       );
                     })()}
-                    {branchModels[b.id] && trustLabels[branchModels[b.id]] === 'smoke' === false && trustLabels[branchModels[b.id]] === 'measured' === false && (
+                    {branchModels[b.id] && !branchModels[b.id].startsWith('p2p::') && trustLabels[branchModels[b.id]] === 'smoke' === false && trustLabels[branchModels[b.id]] === 'measured' === false && (
                       <div className="swarm-uncalibrated-warning" style={{ fontSize: '11px', color: '#fb923c', marginTop: '6px', lineHeight: '1.4' }}>
                         This model has no deterministic calibration data. Role suitability is based purely on catalog priors. <a href="#settings/calibration" style={{ color: '#3b82f6', textDecoration: 'underline' }}>Run a 12-second Smoke Calibration</a> to verify capability.
                       </div>

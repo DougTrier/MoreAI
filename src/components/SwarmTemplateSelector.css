@@ -1,0 +1,214 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+/*
+ * SwarmTemplateSelector.css — Template Gallery Styles
+ * ====================================================
+ * Glassmorphism layout for the template gallery.
+ */
+
+.template-selector-container {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: 16px 24px;
+  gap: 16px;
+  animation: fade-in 0.2s ease-out;
+}
+
+.template-selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.template-selector-title {
+  font-family: var(--font-sans);
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-icon {
+  color: var(--color-accent);
+}
+
+.template-collapse-btn {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.template-collapse-btn:hover {
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-active);
+}
+
+.template-cards-scrollable {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  snap-type: x mandatory;
+  scroll-behavior: smooth;
+}
+
+.template-cards-scrollable::-webkit-scrollbar {
+  height: 6px;
+}
+
+.template-cards-scrollable::-webkit-scrollbar-track {
+  background: var(--color-bg-primary);
+  border-radius: 3px;
+}
+
+.template-cards-scrollable::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+
+.template-card {
+  flex: 0 0 300px;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scroll-snap-align: start;
+  transition: all 0.2s ease;
+}
+
+.template-card:hover {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 12px var(--color-accent-glow);
+  transform: translateY(-2px);
+}
+
+.template-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.template-card-name {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.template-card-badge {
+  font-size: 0.75rem;
+  background: var(--color-bg-elevated);
+  color: var(--color-accent);
+  padding: 2px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.template-card-body {
+  flex: 1;
+}
+
+.template-card-desc {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+  margin: 0;
+}
+
+.template-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.template-btn-primary, .template-btn-secondary {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: none;
+}
+
+.template-btn-primary {
+  background: var(--color-accent);
+  color: white;
+}
+
+.template-btn-primary:hover {
+  background: var(--color-accent-hover);
+}
+
+.template-btn-secondary {
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+}
+
+.template-btn-secondary:hover {
+  background: var(--color-border);
+}
+
+/* Collapsed State */
+.template-selector-collapsed {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: 8px 24px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.template-selector-collapsed:hover {
+  background: var(--color-bg-elevated);
+}
+
+.template-collapsed-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.template-collapsed-icon {
+  color: var(--color-accent);
+}
+
+.template-collapsed-hint {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.template-selector-loading {
+  padding: 24px;
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-style: italic;
+  border-bottom: 1px solid var(--color-border);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

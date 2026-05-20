@@ -33,7 +33,7 @@ const APP_PORTS: &[(u16, &str, &str, bool)] = &[
     (7867,  "3D Studio",        "Local 3D mesh generation server (TRELLIS/Hunyuan3D)",                                   true),
     (7868,  "Translation",      "Argostranslate offline translation server — auto-started on first use",                 true),
     (7869,  "Game Asset Studio","Stable Diffusion game asset server — auto-started on first use",                        true),
-    (7870,  "Avatar Studio",    "AI talking avatar + motion capture server (SadTalker / MediaPipe)",                     true),
+    (7870,  "Browser Agent",    "Playwright Chromium backend for autonomous web navigation",                             true),
     (7871,  "Bridge Agent",     "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute",                  true),
     (7872,  "Doc Extractor",    "Document-to-Excel extraction server — auto-started when running an extraction job",     true),
     (7873,  "DMARC Server",     "Email Reputation server — local DMARC analysis",                                        true),

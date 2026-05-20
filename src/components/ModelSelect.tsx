@@ -79,6 +79,7 @@ export default function ModelSelect({
   const [search, setSearch] = useState('');
   const [pill, setPill]     = useState(0); // index into FILTER_PILLS
   const [showDeprecated, setShowDeprecated] = useState(false);
+  const [peerModels, setPeerModels] = useState<ModelRecord[]>([]);
   const ref = useRef<HTMLDivElement>(null);
 
   // Warm the Rust profile cache whenever the model list changes.
@@ -94,6 +95,43 @@ export default function ModelSelect({
         }).catch(() => {});
       });
     }
+
+    // Listen for peer models from P2P network
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      const unlisten = listen<any[]>('p2p:peer_models_updated', event => {
+        const pms: ModelRecord[] = event.payload.map(pm => ({
+          id: `peer-${pm.model_id}`,
+          display_name: `[Peer] ${pm.display_name}`,
+          provider_type: 'bridge',
+          source_class: 'p2p_friend_share',
+          endpoint_url: '',
+          api_key_ref: '',
+          key_hint: '',
+          model_name: pm.model_name,
+          enabled: true,
+          supports_streaming: true,
+          cert_fingerprint: null,
+          health_status: 'ok',
+          last_seen_at: new Date().toISOString(),
+          last_latency_ms: null,
+          cost_tier: '0',
+          shareable: false,
+          max_context_tokens: null,
+          supports_vision: false,
+          pricing_url: null,
+          input_cost_per_mtok: null,
+          output_cost_per_mtok: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          selection_status: 'selectable',
+          last_verified_at: new Date().toISOString(),
+          effective_context_tokens: null,
+          context_safety_margin_pct: null,
+        }));
+        setPeerModels(pms);
+      });
+      return () => { unlisten.then(f => f()); };
+    }).catch(() => {});
   }, [models.length]);
 
   // Close on outside click or Escape
@@ -109,7 +147,7 @@ export default function ModelSelect({
   }, [open]);
 
   const visible = useMemo(() => {
-    let list = models;
+    let list = [...models, ...peerModels];
     if (filterKinds && filterKinds.length > 0) {
       list = list.filter(m => filterKinds.includes(resolveCapFor(m).kind));
     }
@@ -122,9 +160,10 @@ export default function ModelSelect({
       list = list.filter(m => m.selection_status !== 'hidden');
     }
     return list;
-  }, [models, filterKinds, pill, search, showDeprecated]);
+  }, [models, peerModels, filterKinds, pill, search, showDeprecated]);
 
-  const selected = models.find(m => m.id === value) ?? null;
+  const allAvailableModels = [...models, ...peerModels];
+  const selected = allAvailableModels.find(m => m.id === value) ?? null;
   const selCap   = selected ? resolveCapFor(selected) : null;
 
   const pick = (id: string) => { onChange(id); setOpen(false); setSearch(''); };
@@ -247,9 +286,9 @@ export default function ModelSelect({
                   className={`ms-option${sel ? ' ms-selected' : ''}${isDisabled ? ' ms-disabled' : ''}`}
                   onClick={() => { if (!isDisabled) pick(m.id); }}>
                   <div className="ms-opt-row">
-                    <span className={`ms-src-dot ms-src-${cap.isLocal ? 'local' : 'cloud'}`}
-                      title={cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API')} />
-                    <span className="ms-opt-name">
+                    <span className={`ms-src-dot ms-src-${m.source_class === 'p2p_friend_share' ? 'peer' : (cap.isLocal ? 'local' : 'cloud')}`}
+                      title={m.source_class === 'p2p_friend_share' ? 'Peer Model' : (cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API'))} />
+                    <span className="ms-opt-name" style={m.source_class === 'p2p_friend_share' ? { color: '#4ade80' } : {}}>
                       {m.display_name}
                       <span style={{ marginLeft: 6, color: '#94a3b8', fontSize: '11px' }} title={
                         globalTrustLabels[m.id] === 'measured' ? 'Measured ●' : (globalTrustLabels[m.id] === 'smoke' ? 'Smoke calibrated ◑' : 'Catalog priors only ○')
@@ -299,7 +338,7 @@ export default function ModelSelect({
                     </span>
                   </div>
                   <div className="ms-opt-sub">
-                    {m.model_name} · {cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API')}
+                    {m.model_name} · {m.source_class === 'p2p_friend_share' ? 'P2P Friend Share' : (cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API'))}
                   </div>
                 </div>
               );

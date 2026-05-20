@@ -43,6 +43,7 @@ interface IdeEditorProps {
   value: string;
   readOnly?: boolean;
   onChange?: (value: string) => void;
+  onChangeRaw?: (changes: monacoEditor.editor.IModelContentChange[]) => void;
   onSave?: () => void;
   onCursorChange?: (line: number, col: number) => void;
 }
@@ -52,6 +53,7 @@ export default function IdeEditor({
   value,
   readOnly = false,
   onChange,
+  onChangeRaw,
   onSave,
   onCursorChange,
 }: IdeEditorProps) {
@@ -67,6 +69,11 @@ export default function IdeEditor({
     // Cursor position → status bar
     editor.onDidChangeCursorPosition(e => {
       onCursorChange?.(e.position.lineNumber, e.position.column);
+    });
+
+    // Character-level change events for CRDT bridge
+    editor.onDidChangeModelContent(e => {
+      onChangeRaw?.(e.changes);
     });
   };
 

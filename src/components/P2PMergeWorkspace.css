@@ -1,0 +1,168 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+.p2p-merge-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+}
+
+.merge-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 2rem;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.merge-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.merge-actions {
+  display: flex;
+  gap: 1rem;
+}
+
+.merge-actions button {
+  padding: 0.5rem 1rem;
+  background: var(--color-accent);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.merge-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.merge-content {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.merge-sidebar {
+  width: 300px;
+  background: var(--color-bg-surface);
+  border-right: 1px solid var(--color-border);
+  padding: 1rem;
+  overflow-y: auto;
+}
+
+.conflict-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.conflict-item {
+  padding: 0.75rem;
+  margin-bottom: 0.5rem;
+  background: var(--color-bg-elevated);
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.conflict-item.active {
+  border-color: var(--color-accent);
+}
+
+.conflict-item.resolved {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.merge-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  gap: 1rem;
+  overflow-y: auto;
+}
+
+.merge-panels {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+
+.merge-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.merge-panel h3 {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: var(--color-bg-elevated);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.merge-panel textarea,
+.merge-panel pre {
+  flex: 1;
+  margin: 0;
+  padding: 1rem;
+  border: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  resize: none;
+  outline: none;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.merge-panel.mine pre { color: #4ade80; }
+.merge-panel.theirs pre { color: #f87171; }
+
+.resolution-actions {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  background: var(--color-bg-elevated);
+  border-top: 1px solid var(--color-border);
+}
+
+.resolution-actions button {
+  padding: 0.4rem 0.8rem;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.resolution-actions button:hover {
+  background: var(--color-bg-hover);
+}
+
+.resolution-actions .btn-mine { border-color: #4ade80; color: #4ade80; }
+.resolution-actions .btn-theirs { border-color: #f87171; color: #f87171; }
+.resolution-actions .btn-ai { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+
+.ai-suggestion {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: rgba(59, 130, 246, 0.1);
+  border-left: 4px solid var(--color-accent);
+  border-radius: 4px;
+}

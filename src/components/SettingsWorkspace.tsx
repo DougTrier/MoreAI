@@ -22,6 +22,7 @@ import './SettingsWorkspace.css';
 import { OLLAMA_BASE_URL } from '../lib/constants';
 import BitNetModelBrowser from './BitNetModelBrowser';
 import ValueLedgerWorkspace from './ValueLedgerWorkspace';
+import { P2PSettingsPanel } from './P2PSettingsPanel';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -1608,6 +1609,7 @@ interface Job {
 // Services with a restart command — kill clears the port, then the command brings it back up.
 const RESTARTABLE_PORTS: Record<number, { cmd: string; label: string }> = {
   11434: { cmd: 'start_ollama_server', label: 'Restart Ollama' },
+  7870:  { cmd: 'start_browser_server', label: 'Restart Browser Agent' },
 };
 
 function ServicesPanel() {
@@ -1707,6 +1709,7 @@ function ServicesPanel() {
   const autoRestartNote: Record<number, string> = {
     1420: 'Port cleared. Close and relaunch the app to start fresh.',
     7861: 'Will auto-restart next time you create a song in the Music tab.',
+    7870: 'Browser Agent (Playwright). Kill stops it; Restart brings it back up immediately.',
   };
 
   const handleSaveHfToken = async () => {
@@ -2610,7 +2613,7 @@ function AgentTokensPanel() {
 
 // ── Root component ────────────────────────────────────────────────────────────
 
-type Section = 'governance' | 'models' | 'diagnostics' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile' | 'database' | 'valueledger';
+type Section = 'governance' | 'models' | 'diagnostics' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile' | 'database' | 'valueledger' | 'p2p';
 
 function DatabasePanel() {
   const { t: _t } = useTranslation();
@@ -3021,6 +3024,12 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
           >
             {t('settings.nav.myProfile', 'My Profile')}
           </li>
+          <li
+            className={`settings-nav-item ${activeSection === 'p2p' ? 'active' : ''}`}
+            onClick={() => setActiveSection('p2p')}
+          >
+            P2P Streaming
+          </li>
           <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.dataBoundaries', 'Data Boundaries')}</li>
           <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.appearance', 'Appearance')}</li>
         </ul>
@@ -3052,6 +3061,7 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
         {activeSection === 'myprofile'        && <MyProfilePanel />}
         {activeSection === 'database'         && <DatabasePanel />}
         {activeSection === 'valueledger'      && <ValueLedgerWorkspace />}
+        {activeSection === 'p2p'              && <P2PSettingsPanel />}
       </div>
     </div>
   );

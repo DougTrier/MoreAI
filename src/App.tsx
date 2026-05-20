@@ -68,9 +68,12 @@ import { useTranslation } from './i18n';
 import WorkflowCoachPanel from './components/WorkflowCoachPanel';
 import VramGuardToasts from './components/VramGuardToasts';
 import ResizeSizeIndicator from './components/ResizeSizeIndicator';
+import BrowserWorkspace from './components/BrowserWorkspace';
+import { StreamingToolbar } from './components/StreamingToolbar';
+import { VideoEditorWorkspace } from './components/VideoEditorWorkspace';
 import './App.css';
 
-type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog';
+type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
@@ -105,9 +108,12 @@ function AppInner() {
     {
       id: 'create', label: t('app.cat.create', 'Create'),
       tabs: [
-        { id: 'music',       label: t('app.tab.music', 'Music'),             sub: t('app.tab.musicSub', 'Music Studio'),       title: 'Generate AI music and audio using local or cloud models'               },
-        { id: 'voice',       label: t('app.tab.voice', 'Voice'),             sub: t('app.tab.voiceSub', 'Voice Studio'),       title: 'Clone voices, generate speech, and manage voice profiles'               },
-{ id: 'docextractor',  label: t('app.tab.docextractor', 'Doc Extractor'),  sub: t('app.tab.docextractorSub', 'Folder → Excel'),   title: 'Extract structured data from documents into Excel spreadsheets'          },
+        { id: 'music',        label: t('app.tab.music', 'Music'),              sub: t('app.tab.musicSub', 'Music Studio'),            title: 'Generate AI music and audio using local or cloud models'                  },
+        { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: 'Clone voices, generate speech, and manage voice profiles'                  },
+        { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: 'Extract structured data from documents into Excel spreadsheets'            },
+        { id: 'p2p',          label: 'P2P Collaborate',                        sub: 'Shared Workspace',                               title: 'Invite a friend into your workspace — share agents, resources, IDE sessions, and swarm runs in real time' },
+        { id: 'editor',       label: 'Video Editor',                           sub: 'Session Polish',                                 title: 'AI-assisted video editor for polishing and publishing recorded sessions' },
+        { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
       ],
     },
     {
@@ -117,33 +123,21 @@ function AppInner() {
         { id: 'skills',     label: t('app.tab.skills', 'Build a Skill'), sub: t('app.tab.skillsSub', 'Skill Builder'),          title: 'Build, validate, compile, and run reusable AI Skill programs'             },
 { id: 'orchestra',  label: t('app.tab.orchestra', 'Orchestra'),  sub: t('app.tab.orchestraSub', 'Sequential Roles'),   title: 'Four specialised agents — Researcher, Writer, Critic, Publisher — run sequentially, each building on the last' },
         { id: 'swarm',      label: t('app.tab.swarm', 'Swarm Mode'),     sub: t('app.tab.swarmSub', '20+ Parallel'),           title: 'Decompose a goal into 2–20+ parallel agent branches; Conductor merges; Verifier scores' },
-        { id: 'execution',  label: t('app.tab.execution', 'Run Intel'),  sub: t('app.tab.executionSub', 'Diff · Sim · Prove'), title: 'Diff runs, simulate before dispatch, trace provenance, and compute deterministic confidence scores' },
+        { id: 'webagent',   label: 'Web Agent',                          sub: 'Browser AI',                                   title: 'AI agent that browses the web with a real Chromium browser — research, price compare, job search, and more' },
         { id: 'scheduler',  label: t('app.tab.scheduler', 'Scheduler'),  sub: t('app.tab.schedulerSub', 'Calendar & Cron'),   title: 'Schedule workflows on a recurring cron expression; model-update policy, approval gates, circuit breaker' },
-        { id: 'agent',      label: t('app.tab.agent', 'Unified Agent'),  sub: t('app.tab.agentSub', 'Tell it what you want'), title: 'Orchestrate all internal workers from a single natural-language command' },
         { id: 'multiapp',   label: t('app.tab.multiapp', 'Multi-App'),   sub: t('app.tab.multiappSub', 'Pipeline Engine'),    title: 'Chain internal workers and external apps into governed, SHA-256-hashed workflows (Phase 31)' },
-        { id: 'adversary',  label: t('app.tab.adversary', 'Red Team'),   sub: t('app.tab.adversarySub', 'Security Swarm'),    title: 'Adversarial Security Swarm — deterministic injection/CVE/credential scan before any output executes (Phase 34)' },
         { id: 'folderwatchers', label: 'Folder Watchers', sub: 'Automated Drops', title: 'Automated pipelines from local file system drops' },
         { id: 'playbooks',     label: t('app.tab.playbooks', 'Playbooks'),       sub: t('app.tab.playbooksSub', 'YAML Smart Contracts'), title: 'Self-optimizing YAML playbooks — compile, analyze, and auto-parallelize execution plans (Phase 6)' },
       ],
     },
-    {
-      id: 'grow', label: t('app.cat.grow', 'Grow'),
-      tabs: [
-        { id: 'p2p',         label: 'P2P Discover',  sub: 'Learn from Peers',    title: 'Discover and import pipeline optimizations from peers on your LAN' },
-        { id: 'journal',     label: 'Journal',       sub: 'Archaeology',         title: 'Decision Journal & Thinking Timeline' },
-        { id: 'briefing',    label: 'Briefing',      sub: 'Morning Digest',      title: 'Proactive Daily Briefing of system changes and workflow recommendations' },
-        { id: 'knowledge',   label: t('app.tab.knowledge', 'Knowledge Base'), sub: t('app.tab.knowledgeSub', 'RAG · Search'),      title: 'Index documents, chat with your files, semantic search, research reports' },
-        { id: 'translation', label: t('app.tab.translation', 'Translate'),    sub: t('app.tab.translationSub', 'AI Translation'),  title: 'Offline AI translation, 100+ language pairs, document translation'       },
-        { id: 'growth',      label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),        title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
-        { id: 'emailrep',    label: t('app.tab.emailrep', 'Email Reputation'), sub: t('app.tab.emailrepSub', 'DMARC Monitor'), title: 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis. Free and built in.' },
-      ],
-    },
+    // GROW category hidden — see _archive/Hidden Future Workspaces.md to restore
     {
       id: 'platform', label: t('app.cat.platform', 'Platform'),
       tabs: [
         { id: 'agents',   label: t('app.tab.agents', 'Agents LLM/API'), sub: t('app.tab.agentsSub', 'Connections'),  title: 'Configure AI model connections, MCP tools, bridge nodes, and external apps' },
         { id: 'catalog',  label: t('app.tab.catalog', 'Catalog'),       sub: t('app.tab.catalogSub', 'Model Index'), title: 'Unified curated catalog of all supported API models with pricing and capabilities' },
         { id: 'settings', label: t('app.tab.settings', 'Settings'),     sub: '',                                     title: 'Manage API keys, local models, services, and application preferences'    },
+        { id: 'emailrep', label: t('app.tab.emailrep', 'Email Reputation'), sub: t('app.tab.emailrepSub', 'DMARC Monitor'), title: 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis. Free and built in.' },
         { id: 'manual',   label: t('app.tab.manual', 'Manual'),         sub: '',                                     title: 'User manual and documentation'                                           },
       ],
     },
@@ -424,6 +418,7 @@ function AppInner() {
             </button>
           )}
           <OptimizationNotificationPanel onBadgeCountChange={_setOptimizationBadgeCount} />
+          <StreamingToolbar />
           <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
           <button
             className="btn-about"
@@ -538,6 +533,10 @@ function AppInner() {
 
         <div style={{ display: activeTab === 'briefing' ? 'block' : 'none', width: '100%', height: '100%' }}>
           <DailyBriefingWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'editor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <VideoEditorWorkspace />
         </div>
 
         <div style={{ display: activeTab === 'chat' ? 'block' : 'none', width: '100%', height: '100%' }}>
@@ -679,6 +678,12 @@ function AppInner() {
         <div style={{ display: activeTab === 'adversary' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
           <AdversaryWorkspace />
         </div>
+
+        {mountedTabs.has('webagent') && (
+          <div style={{ display: activeTab === 'webagent' ? 'flex' : 'none', flex: 1, overflow: 'hidden' }}>
+            <BrowserWorkspace />
+          </div>
+        )}
 
         <div style={{ display: activeTab === 'folderwatchers' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
           <FolderWatcherWorkspace />

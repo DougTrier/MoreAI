@@ -95,10 +95,11 @@ function stripFileBlocks(text: string): string {
 }
 
 function FileTreeNode({
-  entry, workspacePath, depth, activeFilePath, onFileSelect, onContextMenu
+  entry, workspacePath, depth, activeFilePath, peerPresence, onFileSelect, onContextMenu
 }: {
   entry: FileEntry; workspacePath: string; depth: number;
   activeFilePath: string | null;
+  peerPresence: Record<string, { peer_id: string; peer_abbrev: string; color: string }[]>;
   onFileSelect: (entry: FileEntry) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
 }) {
@@ -142,6 +143,16 @@ function FileTreeNode({
             <span className="ide-tree-arrow" style={{ visibility: 'hidden' }}>▶</span>
             <span className="ide-file-icon">📄</span>
             <span className="ide-file-name">{entry.name}</span>
+            {(() => {
+              const wsNorm = workspacePath.replace(/\\/g, '/');
+              const ptNorm = entry.path.replace(/\\/g, '/');
+              const rel = ptNorm.toLowerCase().startsWith(wsNorm.toLowerCase() + '/') ? ptNorm.slice(wsNorm.length + 1) : ptNorm;
+              return peerPresence[rel]?.map(p => (
+                <span key={p.peer_id} style={{ background: p.color, color: '#fff', borderRadius: '50%', width: 14, height: 14, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, marginLeft: 6, fontWeight: 'bold' }} title={`Viewing: ${p.peer_abbrev}`}>
+                  {p.peer_abbrev.charAt(0).toUpperCase()}
+                </span>
+              ));
+            })()}
           </>
         )}
       </div>
@@ -151,6 +162,7 @@ function FileTreeNode({
             <FileTreeNode
               key={child.path} entry={child} workspacePath={workspacePath}
               depth={depth + 1} activeFilePath={activeFilePath}
+              peerPresence={peerPresence}
               onFileSelect={onFileSelect} onContextMenu={onContextMenu}
             />
           ))}
@@ -169,6 +181,13 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const { reportTabContext } = useBrain();
   const [workspacePath, setWorkspacePath] = useState<string | null>(() => localStorage.getItem('ide_workspace_path'));
   const [rootEntries, setRootEntries] = useState<FileEntry[]>([]);
+  const [p2pConnected, setP2pConnected] = useState(false);
+  const [p2pSandboxPath, setP2pSandboxPath] = useState<string | null>(null);
+  const [p2pSessionId, setP2pSessionId] = useState<string | null>(null);
+  const prevWorkspacePathRef = useRef<string | null>(workspacePath);
+  const [peerPresence, setPeerPresence] = useState<Record<string, { peer_id: string; peer_abbrev: string; color: string }[]>>({});
+  // Guard: true while we are applying a remote CRDT update so our own onChange doesn't re-broadcast it
+  const crdtApplyingRef = useRef(false);
 
   const [govValid, setGovValid] = useState<boolean | null>(null);
 
@@ -532,6 +551,7 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
         setActiveFile(null);
         setFileContent('');
         setIsLoadingFolder(true);
+        setP2pSandboxPath(null); // Clear sandbox mode on manual open
         // Load any existing project context for this workspace
         invoke<ProjectContextRecord | null>('get_active_project_context', { projectPath: selected })
           .then(ctx => setActiveProjectContext(ctx))
@@ -592,6 +612,52 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const handleEditorChange = (value: string) => {
     editedContentRef.current = value;
     setIsDirty(value !== fileContent);
+  };
+
+  // Fires for every character-level Monaco change; sends CRDT delta to peer when in sandbox
+  const handleEditorChangeRaw = async (changes: import('monaco-editor').editor.IModelContentChange[]) => {
+    if (crdtApplyingRef.current) return; // skip: this change came from a remote CRDT update
+    const sid = p2pSessionId;
+    if (!sid || !p2pSandboxPath || !activeFile) return;
+    const filePath = activeFile.path.replace(/\\/g, '/');
+    for (const change of changes) {
+      try {
+        const delta = await invoke<number[][]>('splice_crdt_text', {
+          sessionId: sid,
+          filePath,
+          index: change.rangeOffset,
+          deleteCount: change.rangeLength,
+          insert: change.text,
+        });
+        if (delta.length > 0) {
+          await invoke('broadcast_crdt_changes', { sessionId: sid, filePath, changes: delta });
+        }
+      } catch (err) { console.error('CRDT splice error:', err); }
+    }
+  };
+
+  // Add a file or folder from the host filesystem into the active sandbox
+  const handleAddToWorkspace = async () => {
+    const sid = p2pSessionId;
+    if (!sid) return;
+    try {
+      const selected = await open({ multiple: false });
+      if (!selected || typeof selected !== 'string') return;
+      await invoke('add_to_workspace', { sessionId: sid, localPath: selected });
+      const entries = await invoke<FileEntry[]>('read_dir', { workspacePath: p2pSandboxPath!, targetPath: p2pSandboxPath! });
+      setRootEntries(entries);
+    } catch (e) { console.error('Add to workspace failed:', e); }
+  };
+
+  // Set the local folder that sandbox changes mirror into
+  const handleSetSyncTarget = async () => {
+    const sid = p2pSessionId;
+    if (!sid) return;
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (!selected || typeof selected !== 'string') return;
+      await invoke('set_sync_target', { sessionId: sid, localPath: selected });
+    } catch (e) { console.error('Set sync target failed:', e); }
   };
 
   const handleSaveFile = async () => {
@@ -724,6 +790,99 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   // Always-fresh workspace path ref for use inside stream effect closures
   const workspacePathRef = useRef<string | null>(null);
   workspacePathRef.current = workspacePath;
+
+  useEffect(() => {
+    const unlistens = [
+      listen('p2p:connected', async () => {
+        setP2pConnected(true);
+        const sid = localStorage.getItem('p2p_session_id');
+        if (sid) {
+          setP2pSessionId(sid);
+          try {
+            const sandboxPath = await invoke<string>('create_sandbox', { sessionId: sid });
+            prevWorkspacePathRef.current = workspacePathRef.current;
+            setWorkspacePath(sandboxPath);
+            setP2pSandboxPath(sandboxPath);
+            const entries = await invoke<FileEntry[]>('read_dir', { workspacePath: sandboxPath, targetPath: sandboxPath });
+            setRootEntries(entries);
+          } catch (e) { console.error('Failed to init sandbox', e); }
+        }
+      }),
+      listen('p2p:disconnected', () => {
+        setP2pConnected(false);
+        setP2pSessionId(null);
+        if (p2pSandboxPath && workspacePathRef.current === p2pSandboxPath) {
+          setWorkspacePath(prevWorkspacePathRef.current);
+          setP2pSandboxPath(null);
+        }
+      }),
+      listen<{ peer_id: string, peer_abbrev: string, color: string, file_path: string, workspace_id: string }>('p2p:cursor_moved', e => {
+        if (e.payload.workspace_id === 'ide' && e.payload.file_path) {
+          setPeerPresence(prev => {
+            const next = { ...prev };
+            for (const p of Object.keys(next)) {
+              next[p] = next[p].filter(x => x.peer_id !== e.payload.peer_id);
+              if (next[p].length === 0) delete next[p];
+            }
+            if (e.payload.file_path) {
+              next[e.payload.file_path] = next[e.payload.file_path] || [];
+              next[e.payload.file_path].push({
+                peer_id: e.payload.peer_id,
+                peer_abbrev: e.payload.peer_abbrev,
+                color: e.payload.color,
+              });
+            }
+            return next;
+          });
+        }
+      }),
+      // Receive raw CRDT delta from peer → apply via Rust
+      listen<string>('p2p:crdt_changes', async (e) => {
+        const sid = localStorage.getItem('p2p_session_id');
+        if (!sid) return;
+        try {
+          const payload = JSON.parse(e.payload) as { session_id: string; file_path: string; changes: number[][] };
+          if (payload.session_id !== sid) return;
+          await invoke('apply_crdt_change', {
+            sessionId: payload.session_id,
+            filePath: payload.file_path,
+            changes: payload.changes,
+          });
+        } catch (err) { console.error('CRDT apply error:', err); }
+      }),
+      // Rust resolved text after applying peer changes → push into editor
+      listen<{ session_id: string; file_path: string; text: string }>('p2p:crdt_text_updated', (e) => {
+        const sid = localStorage.getItem('p2p_session_id');
+        if (e.payload.session_id !== sid) return;
+        // Only update if this file is currently open
+        setActiveFile(prev => {
+          if (!prev) return prev;
+          const norm = (s: string) => s.replace(/\\/g, '/');
+          if (norm(prev.path).endsWith(norm(e.payload.file_path)) || norm(e.payload.file_path).endsWith(norm(prev.path))) {
+            crdtApplyingRef.current = true;
+            setFileContent(e.payload.text);
+            editedContentRef.current = e.payload.text;
+            // Clear flag after React re-render cycle
+            setTimeout(() => { crdtApplyingRef.current = false; }, 0);
+          }
+          return prev;
+        });
+      })
+    ];
+    return () => { unlistens.forEach(p => p.then(f => f())); };
+  }, [p2pSandboxPath]);
+
+  // Broadcast cursor position when active file changes
+  useEffect(() => {
+    if (p2pConnected && activeFile) {
+      const workspace = workspacePathRef.current?.replace(/\\/g, '/') ?? '';
+      const filePath = activeFile.path.replace(/\\/g, '/');
+      const rel = filePath.toLowerCase().startsWith(workspace.toLowerCase() + '/') ? filePath.slice(workspace.length + 1) : filePath;
+      invoke('broadcast_cursor_position', {
+        x: 0, y: 0, workspaceId: 'ide', filePath: rel
+      }).catch(() => {});
+    }
+  }, [p2pConnected, activeFile]);
 
   useEffect(() => {
     const load = () => invoke<ModelRecord[]>('list_models')
@@ -1028,6 +1187,13 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
       setContextFiles([]);
     }
   }, [contextScope, activeFile?.path, fileContent]);
+
+  // Block "Entire Project" scope when sandbox is active — guest must not read host filesystem
+  useEffect(() => {
+    if (p2pSandboxPath && contextScope === 'entire_project') {
+      handleScopeChange('current_file');
+    }
+  }, [p2pSandboxPath]);
 
   const [sendError, setSendError] = useState<string | null>(null);
 
@@ -1854,7 +2020,7 @@ Rules:
               title={t('idews.peerApiTitle', 'Select a peer/bridge model — another More AI instance shared via invite code')}
               onClick={() => {
                 const rect = idePeerBtnRef.current?.getBoundingClientRect();
-                if (rect) setIdePeerPopoverPos({ top: rect.bottom + 6, left: rect.left });
+                if (rect) setIdePeerPopoverPos({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 200 - 8)) });
                 setIdePeerPopoverOpen(v => !v);
                 setIdeOnlinePopoverOpen(false);
                 setIdeOpenRouterPopoverOpen(false);
@@ -2046,9 +2212,30 @@ Rules:
       {/* 📁 Far-Left File Explorer 📁 */}
       <aside className="ide-sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}>
         <div className="ide-sidebar-header" style={{ justifyContent: 'space-between' }}>
-          <span className="ide-sidebar-title">{t('idews.explorer', 'EXPLORER')}</span>
+          <span className="ide-sidebar-title">
+            {t('idews.explorer', 'EXPLORER')}
+            {p2pSandboxPath && workspacePath === p2pSandboxPath && (
+              <span className="ms-quant-badge ms-quant-bitnet" style={{ marginLeft: 8 }} title="Viewing sandbox — guest cannot access files outside this folder">Sandbox</span>
+            )}
+          </span>
           <div style={{ display: 'flex', gap: '4px' }}>
-            {workspacePath && (
+            {p2pSandboxPath && workspacePath === p2pSandboxPath && (
+              <>
+                <button
+                  className="ide-btn-secondary"
+                  style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+                  title="Copy a local file or folder into the shared sandbox"
+                  onClick={handleAddToWorkspace}
+                >+ Add</button>
+                <button
+                  className="ide-btn-secondary"
+                  style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+                  title="Set local folder to sync sandbox changes into"
+                  onClick={handleSetSyncTarget}
+                >Sync To…</button>
+              </>
+            )}
+            {workspacePath && !p2pSandboxPath && (
               <button
                 className="ide-btn-secondary"
                 style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
@@ -2056,9 +2243,11 @@ Rules:
                 onClick={() => { setNewFileParent(workspacePath); setNewFileName(''); }}
               >{t('idews.newFile', '+ File')}</button>
             )}
+            {!p2pSandboxPath && (
             <button className="ide-btn-secondary" style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }} onClick={handleOpenFolder} title={t('idews.openFolderTitle', 'Open a local folder as your workspace')}>
               {t('idews.openFolder', 'Open Folder')}
             </button>
+            )}
           </div>
         </div>
 
@@ -2090,6 +2279,7 @@ Rules:
                   workspacePath={workspacePath}
                   depth={0}
                   activeFilePath={activeFile?.path || null}
+                  peerPresence={peerPresence}
                   onFileSelect={handleFileSelect}
                   onContextMenu={(e, ent) => setContextMenu({ x: e.clientX, y: e.clientY, entry: ent })}
                 />
@@ -2258,6 +2448,7 @@ Rules:
                   filename={activeFile.name}
                   value={fileContent}
                   onChange={handleEditorChange}
+                  onChangeRaw={p2pConnected && p2pSandboxPath ? handleEditorChangeRaw : undefined}
                   onSave={handleSaveFile}
                   onCursorChange={(l, c) => { setCursorLine(l); setCursorCol(c); }}
                 />
@@ -2403,8 +2594,8 @@ Rules:
             <button
               className={`ide-scope-btn${contextScope === 'entire_project' ? ' active' : ''}`}
               onClick={() => handleScopeChange('entire_project')}
-              disabled={!workspacePath || isLoadingProject}
-              title={workspacePath ? t('idews.entireProjectTitle', 'Include all source files in the workspace as context') : t('idews.openFolderFirst', 'open a folder first')}
+              disabled={!workspacePath || isLoadingProject || !!p2pSandboxPath}
+              title={p2pSandboxPath ? t('idews.sandboxScopeBlocked', 'Entire-project context is blocked while in sandbox — guests may only see sandbox files') : workspacePath ? t('idews.entireProjectTitle', 'Include all source files in the workspace as context') : t('idews.openFolderFirst', 'open a folder first')}
             >
               {isLoadingProject ? '⏳' : '📁'} {t('idews.entireProject', 'Entire Project')}{projectFileCount > 0 ? ` (${projectFileCount})` : ''}
             </button>

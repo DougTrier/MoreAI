@@ -186,6 +186,18 @@ pub fn run() {
             // Initialize SwarmRunStateStore
             app_handle.manage(swarm_builder::SwarmRunStateStore::new());
 
+            // Initialize P2P DiscoveryState
+            app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::discovery::DiscoveryState::new())));
+
+            // Initialize P2P DhtState
+            app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::discovery::DhtState::new())));
+
+            // Initialize P2P TransportState
+            app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::transport::TransportState::new())));
+
+            // Initialize P2P AudioState
+            app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::audio::AudioState::new())));
+
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
             // the frontend takes 2+ s to mount, so the slot is always populated before
@@ -351,6 +363,7 @@ pub fn run() {
                         let pool_for_catalog = pool.clone();
                         tauri::async_runtime::spawn(async move {
                             api_catalog::seed(&pool_for_catalog).await;
+                            let _ = commands::swarm_presets::ensure_swarm_templates_seeded(&pool_for_catalog).await;
                         });
                         // Reconcile model enabled flags with current key presence.
                         // If a key was cleared without going through the clear command (e.g.
@@ -368,6 +381,13 @@ pub fn run() {
                             // Brief delay so catalog seed + key migration complete first.
                             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                             crate::model_health::run_daily_probe_if_due(&pool_for_probe).await;
+                        });
+                        let app_for_browser = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            if let Err(e) = commands::browser::start_browser_server(app_for_browser).await {
+                                eprintln!("[More AI] Browser server failed to start: {e}");
+                            }
                         });
                     }
                     Err(e) => {
@@ -465,6 +485,8 @@ pub fn run() {
             commands::governance::get_model_trust_state,
             commands::metrics::get_metrics_dashboard,
             commands::metrics::get_model_intelligence,
+            commands::compression::compress_preview,
+            commands::compression::get_compression_summary,
             commands::tasks::parse_workspace_task_list,
             commands::evidence::collect_file_exists,
             commands::evidence::collect_file_changed,
@@ -483,6 +505,52 @@ pub fn run() {
             commands::p2p::parse_bridge_invite,
             commands::p2p::import_bridge_invite,
             commands::p2p::revoke_bridge_pairing,
+            commands::p2p::crdt::apply_crdt_change,
+            commands::p2p::crdt::get_crdt_change,
+            commands::p2p::crdt::set_crdt_text,
+            commands::p2p::crdt::get_crdt_text,
+            commands::p2p::crdt::splice_crdt_text,
+            commands::p2p::crdt::broadcast_crdt_changes,
+            commands::p2p::documents::create_shared_document,
+            commands::p2p::documents::get_document_versions,
+            commands::p2p::documents::sync_document_change,
+            commands::p2p::documents::save_document_content,
+            commands::p2p::documents::export_shared_document_html,
+            commands::p2p::documents::export_shared_document_pdf,
+            commands::p2p::sandbox::create_sandbox,
+            commands::p2p::sandbox::add_to_workspace,
+            commands::p2p::sandbox::list_sandbox_files,
+            commands::p2p::sandbox::destroy_sandbox,
+            commands::p2p::sandbox::archive_sandbox,
+            commands::p2p::sync::set_sync_target,
+            commands::p2p::sync::get_sync_status,
+            commands::p2p::sync::sync_sandbox_to_guest_local,
+            commands::p2p::snapshot::save_session_snapshot,
+            commands::p2p::snapshot::get_snapshots_with_peer,
+            commands::p2p::merge::start_merge_session,
+            commands::p2p::merge::apply_merge_resolution,
+            commands::p2p::merge::finalize_merge,
+            commands::p2p::streaming::save_stream_key,
+            commands::p2p::streaming::get_configured_platforms,
+            commands::p2p::streaming::delete_stream_key,
+            commands::p2p::streaming::start_stream,
+            commands::p2p::streaming::stop_stream,
+            commands::p2p::streaming::get_stream_status,
+            commands::p2p::streaming::mute_stream_mic,
+            commands::p2p::streaming::unmute_stream_mic,
+            commands::p2p::streaming::get_app_hwnd,
+            commands::p2p::recording::start_recording,
+            commands::p2p::recording::stop_recording,
+            commands::p2p::recording::get_recording_status,
+            commands::p2p::recording::list_recordings,
+            commands::p2p::recording::transcribe_recording,
+            commands::p2p::recording::analyze_recording,
+            commands::p2p::recording::generate_instrumental_track,
+            commands::p2p::recording::apply_video_edits,
+            commands::p2p::recording::export_highlight_clip,
+            commands::p2p::recording::export_audio_only,
+            commands::p2p::recording::youtube_oauth_start,
+            commands::p2p::recording::upload_to_youtube,
             commands::catalogue::list_catalogue_models,
             commands::catalogue::refresh_catalogue_category,
             commands::catalogue::search_ollama_library,
@@ -749,6 +817,7 @@ pub fn run() {
             commands::swarm_presets::update_swarm_preset,
             commands::swarm_presets::rename_swarm_preset,
             commands::swarm_presets::delete_swarm_preset,
+            commands::swarm_presets::get_swarm_templates,
             commands::executor::start_workflow_run,
             commands::executor::get_workflow_run,
             commands::executor::get_run_steps,
@@ -1475,6 +1544,36 @@ pub fn run() {
             commands::p2p::parse_bridge_invite,
             commands::p2p::import_bridge_invite,
             commands::p2p::revoke_bridge_pairing,
+            commands::p2p::identity::get_p2p_public_key,
+            commands::p2p::identity::get_p2p_peer_id,
+            commands::p2p::discovery::start_lan_discovery,
+            commands::p2p::discovery::stop_lan_discovery,
+            commands::p2p::discovery::join_dht_room,
+            commands::p2p::discovery::leave_dht_room,
+            commands::p2p::session::generate_invite_code,
+            commands::p2p::session::decode_invite_code,
+            commands::p2p::transport::webrtc_create_offer,
+            commands::p2p::transport::webrtc_create_answer,
+            commands::p2p::transport::webrtc_add_ice_candidate,
+            commands::p2p::chat::send_human_message,
+            commands::p2p::chat::send_agent_message,
+            commands::p2p::presence::broadcast_cursor_position,
+            commands::p2p::audio::p2p_get_audio_devices,
+            commands::p2p::audio::set_audio_device,
+            commands::p2p::audio::enable_ptt_audio,
+            commands::p2p::audio::disable_ptt_audio,
+            commands::p2p::audio::set_audio_mode,
+            commands::p2p::identity::get_trusted_peers,
+            commands::p2p::identity::connect_to_trusted_peer,
+            commands::p2p::identity::remove_trusted_peer,
+            commands::p2p::identity::trust_peer,
+            commands::p2p::pooling::broadcast_available_models,
+            commands::p2p::pooling::get_vram_status,
+            commands::p2p::pooling::request_peer_resource,
+            commands::p2p::pooling::grant_peer_resource,
+            commands::p2p::pooling::deny_peer_resource,
+            commands::p2p::pooling::invoke_peer_inference,
+            commands::p2p::pooling::cancel_peer_inference,
             // P2P Knowledge
             commands::p2p_knowledge::export_optimization_profile,
             commands::p2p_knowledge::import_optimization_profile,
@@ -1557,6 +1656,32 @@ pub fn run() {
             // DB Maintenance
             maintenance::get_db_maintenance_stats,
             maintenance::run_db_maintenance_now,
+            // Browser Agent
+            commands::browser::start_browser_server,
+            commands::browser::stop_browser_server,
+            commands::browser::browser_open_url,
+            commands::browser::browser_observe_page,
+            commands::browser::browser_extract_text,
+            commands::browser::browser_screenshot,
+            commands::browser::browser_close,
+            commands::browser::browser_start_task,
+            commands::browser::browser_run_agent,
+            commands::browser::browser_stop_agent,
+            commands::browser::browser_install_playwright,
+            commands::browser::browser_scan_model,
+            commands::browser::get_download_dir,
+            commands::browser::browser_get_proof_report,
+            commands::browser::get_browser_sessions,
+            // Phase 2 Interactions
+            commands::browser::browser_click,
+            commands::browser::browser_type_text,
+            commands::browser::browser_press_key,
+            commands::browser::browser_scroll,
+            commands::browser::browser_download_file,
+            commands::browser::browser_save_session_profile,
+            commands::browser::browser_load_session_profile,
+            commands::browser::get_browser_session_profiles,
+            commands::browser::browser_export_trace,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
