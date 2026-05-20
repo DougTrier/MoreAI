@@ -22,6 +22,7 @@ pub mod snapshot;
 pub mod merge;
 pub mod streaming;
 pub mod recording;
+pub mod lan_server;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct BridgeInvite {

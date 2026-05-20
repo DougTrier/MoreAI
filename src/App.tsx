@@ -62,18 +62,19 @@ import WorkflowPrefsPanel from './components/WorkflowPrefsPanel';
 import DailyBriefingWorkspace from './components/DailyBriefingWorkspace';
 import LiveTokenMeters from './components/LiveTokenMeters';
 import ThinkingTimeline from './components/ThinkingTimeline';
-import ProfileBrowser from './components/ProfileBrowser';
+import { P2PCollaborateWorkspace } from './components/P2PCollaborateWorkspace';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
 import WorkflowCoachPanel from './components/WorkflowCoachPanel';
 import VramGuardToasts from './components/VramGuardToasts';
 import ResizeSizeIndicator from './components/ResizeSizeIndicator';
 import BrowserWorkspace from './components/BrowserWorkspace';
+import AIWebViewWorkspace from './components/AIWebViewWorkspace';
 import { StreamingToolbar } from './components/StreamingToolbar';
 import { VideoEditorWorkspace } from './components/VideoEditorWorkspace';
 import './App.css';
 
-type TabId = 'p2p' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
+type TabId = 'p2p' | 'webview' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
@@ -348,6 +349,13 @@ function AppInner() {
             >
               {t('app.tab.p2p', 'Collaborate')}
             </button>
+            <button
+              className={`app-cat-pill${activeTab === 'webview' ? ' app-cat-pill--active' : ''}`}
+              onClick={() => { setActiveTab('webview'); setExpandedCat(null); }}
+              title="AI WebView — shared operational browser for governed human-agent co-navigation"
+            >
+              {t('app.tab.webview', 'AI WebView')}
+            </button>
           </div>
 
           {/* ── Row 2: Sub-tabs for expanded / active category (always rendered for stable height) ── */}
@@ -534,7 +542,11 @@ function AppInner() {
         </div>
 
         <div style={{ display: activeTab === 'p2p' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <ProfileBrowser />
+          <P2PCollaborateWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'webview' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <AIWebViewWorkspace />
         </div>
 
         <div style={{ display: activeTab === 'briefing' ? 'block' : 'none', width: '100%', height: '100%' }}>

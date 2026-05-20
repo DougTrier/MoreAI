@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "Copiando arquivos…",
   "p2p.resourceRequestTitle": "Solicitação de compartilhamento de recursos",
   "p2p.deny": "Negar",
-  "p2p.allow": "Permitir"
+  "p2p.allow": "Permitir",
+  "p2p.negotiating": "Par encontrado — a negociar…",
+  "p2p.reconnectTitle": "quer reconectar",
+  "p2p.accept": "Aceitar",
+  "p2p.ignore": "Ignorar",
+  "p2p.peerMuted": "Par silenciado",
+  "app.tab.webview": "WebView de IA",
+  "webview.title": "AI WebView",
+  "webview.kicker": "Navegador operacional compartilhado",
+  "webview.actionFeed": "Feed de ações do agente",
+  "webview.addressPlaceholder": "Insira uma URL ou frase de busca",
+  "webview.homeSubtitle": "Página inicial local — insira uma URL acima para abrir o navegador WebView2."
 }

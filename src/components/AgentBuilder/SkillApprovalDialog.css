@@ -1,0 +1,175 @@
+/* SkillApprovalDialog.css */
+
+.sad-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  backdrop-filter: blur(2px);
+}
+
+.sad-dialog {
+  background: var(--bg-secondary, #1e1e2e);
+  border-radius: 12px;
+  width: 440px;
+  max-width: 95vw;
+  border-top: 4px solid;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.sad-external    { border-color: #e06c75; }
+.sad-destructive { border-color: #e5c07b; }
+.sad-internal    { border-color: #61afef; }
+
+.sad-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border-color, rgba(255,255,255,0.08));
+}
+
+.sad-icon {
+  font-size: 28px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sad-title-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.sad-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary, #e0e0e0);
+}
+
+.sad-agent-name {
+  font-size: 12px;
+  color: var(--text-muted, #888);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sad-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 20px;
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.sad-badge-external    { background: rgba(224,108,117,0.15); color: #e06c75; }
+.sad-badge-destructive { background: rgba(229,192,123,0.15); color: #e5c07b; }
+
+.sad-body {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sad-skill-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary, #e0e0e0);
+}
+
+.sad-context {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  background: var(--bg-tertiary, rgba(255,255,255,0.04));
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+
+.sad-context-label {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  flex-shrink: 0;
+}
+
+.sad-context-value {
+  font-family: 'Consolas', 'Fira Code', monospace;
+  font-size: 12px;
+  color: var(--text-secondary, #ccc);
+  word-break: break-all;
+}
+
+.sad-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: rgba(224,108,117,0.08);
+  border: 1px solid rgba(224,108,117,0.25);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-secondary, #ccc);
+  line-height: 1.5;
+}
+
+.sad-warning-icon { flex-shrink: 0; }
+
+.sad-reason {
+  font-size: 12px;
+  color: var(--text-muted, #888);
+  line-height: 1.5;
+  font-style: italic;
+}
+
+.sad-actions {
+  display: flex;
+  gap: 8px;
+  padding: 14px 20px 18px;
+  justify-content: flex-end;
+}
+
+.sad-btn {
+  padding: 9px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sad-btn-deny {
+  background: transparent;
+  border-color: var(--border-color, rgba(255,255,255,0.12));
+  color: var(--text-muted, #888);
+}
+.sad-btn-deny:hover {
+  border-color: #e06c75;
+  color: #e06c75;
+}
+
+.sad-btn-approve {
+  background: rgba(97,175,239,0.12);
+  border-color: rgba(97,175,239,0.4);
+  color: #61afef;
+}
+.sad-btn-approve:hover {
+  background: rgba(97,175,239,0.2);
+}
+
+.sad-btn-auto {
+  background: rgba(152,195,121,0.12);
+  border-color: rgba(152,195,121,0.4);
+  color: #98c379;
+}
+.sad-btn-auto:hover {
+  background: rgba(152,195,121,0.22);
+}

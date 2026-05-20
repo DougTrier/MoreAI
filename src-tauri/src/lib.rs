@@ -186,6 +186,17 @@ pub fn run() {
             // Initialize SwarmRunStateStore
             app_handle.manage(swarm_builder::SwarmRunStateStore::new());
 
+            // Initialize P2P LAN SDP server state + start the server
+            let lan_sdp_state = std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::lan_server::LanSdpState::new()));
+            let lan_sdp_state_task = std::sync::Arc::clone(&lan_sdp_state);
+            app_handle.manage(lan_sdp_state);
+            tauri::async_runtime::spawn(async move {
+                match commands::p2p::lan_server::start_lan_sdp_server(lan_sdp_state_task).await {
+                    Ok(port) => eprintln!("[P2P] LAN SDP server listening on port {}", port),
+                    Err(e) => eprintln!("[P2P] LAN SDP server failed to start: {}", e),
+                }
+            });
+
             // Initialize P2P DiscoveryState
             app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::discovery::DiscoveryState::new())));
 
@@ -197,6 +208,11 @@ pub fn run() {
 
             // Initialize P2P AudioState
             app_handle.manage(std::sync::Arc::new(tokio::sync::Mutex::new(commands::p2p::audio::AudioState::new())));
+
+            // Initialize AI WebView W1 state (governed WebView2 command surface)
+            app_handle.manage(commands::ai_webview::new_shared_state());
+            // JS→Rust eval result bridge (W2 DOM inspection commands)
+            app_handle.manage(commands::ai_webview::new_eval_callback_state());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -364,6 +380,13 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             api_catalog::seed(&pool_for_catalog).await;
                             let _ = commands::swarm_presets::ensure_swarm_templates_seeded(&pool_for_catalog).await;
+                        });
+                        // Seed agent skill definitions and default permissions.
+                        let pool_for_skills = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = commands::agent_skills::seed_skill_catalog(&pool_for_skills).await {
+                                eprintln!("[agent_skills] Seed failed: {e}");
+                            }
                         });
                         // Reconcile model enabled flags with current key presence.
                         // If a key was cleared without going through the clear command (e.g.
@@ -1239,6 +1262,15 @@ pub fn run() {
             commands::agent_contracts::upsert_agent_contract,
             commands::agent_contracts::validate_agent_tool_use,
             commands::agent_contracts::record_contract_violation,
+            // Agent Skills & Permissions
+            commands::agent_skills::list_skills_with_permissions,
+            commands::agent_skills::update_skill_default,
+            commands::agent_skills::update_agent_skill_override,
+            commands::agent_skills::remove_agent_skill_override,
+            commands::agent_skills::check_skill_permission,
+            commands::agent_skills::record_skill_approval,
+            commands::agent_skills::get_skill_approval_log,
+            commands::agent_skills::reset_skill_defaults,
             // Workflow Reflector
             commands::workflow_reflector::reflect_on_session,
             commands::workflow_reflector::get_workflow_lessons,
@@ -1572,6 +1604,15 @@ pub fn run() {
             commands::p2p::identity::connect_to_trusted_peer,
             commands::p2p::identity::remove_trusted_peer,
             commands::p2p::identity::trust_peer,
+            // P2P LAN fast path (F2.7)
+            commands::p2p::lan_server::register_lan_sdp_offer,
+            commands::p2p::lan_server::poll_lan_sdp_answer,
+            commands::p2p::lan_server::fetch_lan_sdp_offer,
+            commands::p2p::lan_server::post_lan_sdp_answer,
+            commands::p2p::lan_server::cleanup_lan_sdp,
+            commands::p2p::discovery::get_discovered_lan_peers,
+            // P2P trusted-peer reconnect (F3.6)
+            commands::p2p::discovery::send_reconnect_request,
             commands::p2p::pooling::broadcast_available_models,
             commands::p2p::pooling::get_vram_status,
             commands::p2p::pooling::request_peer_resource,
@@ -1687,6 +1728,22 @@ pub fn run() {
             commands::browser::browser_load_session_profile,
             commands::browser::get_browser_session_profiles,
             commands::browser::browser_export_trace,
+            // AI WebView W1
+            commands::ai_webview::webview_get_status,
+            commands::ai_webview::webview_navigate,
+            commands::ai_webview::webview_go_back,
+            commands::ai_webview::webview_go_forward,
+            commands::ai_webview::webview_reload,
+            commands::ai_webview::webview_js_result,
+            // W2 — Permission tier enforcer + DOM inspection + page state
+            commands::ai_webview::webview_check_tier,
+            commands::ai_webview::webview_set_permission_ceiling,
+            commands::ai_webview::webview_find_elements,
+            commands::ai_webview::webview_get_page_text,
+            commands::ai_webview::webview_screenshot,
+            commands::ai_webview::webview_get_interactive_elements,
+            commands::ai_webview::webview_execute_script,
+            commands::ai_webview::webview_get_page_state,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

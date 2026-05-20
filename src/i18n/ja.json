@@ -3352,5 +3352,16 @@
   "p2p.syncCopying": "ファイルをコピー中…",
   "p2p.resourceRequestTitle": "リソース共有リクエスト",
   "p2p.deny": "拒否",
-  "p2p.allow": "許可"
+  "p2p.allow": "許可",
+  "p2p.negotiating": "ピアが見つかりました — 交渉中…",
+  "p2p.reconnectTitle": "再接続を要求しています",
+  "p2p.accept": "承認",
+  "p2p.ignore": "無視",
+  "p2p.peerMuted": "相手がミュート中",
+  "app.tab.webview": "AI WebView",
+  "webview.title": "AI WebView",
+  "webview.kicker": "共有オペレーショナルブラウザ",
+  "webview.actionFeed": "エージェントアクションフィード",
+  "webview.addressPlaceholder": "URLまたは検索フレーズを入力",
+  "webview.homeSubtitle": "ローカルホームページ — 上のURLバーに入力してWebView2ブラウザを開いてください。"
 }

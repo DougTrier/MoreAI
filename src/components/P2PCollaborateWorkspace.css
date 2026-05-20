@@ -1,12 +1,6 @@
 /* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
 
-/* P2P Collaborate Workspace — supplemental styles */
-/* Primary styles are in src/p2p-collaborate.css */
-
-.invite-code-hint {
-  font-size: 0.78rem;
-  margin-top: 0.25rem;
-}
+/* P2PCollaborateWorkspace supplemental styles (primary: src/p2p-collaborate.css) */
 
 .invite-code-ttl--urgent {
   color: #ef4444;

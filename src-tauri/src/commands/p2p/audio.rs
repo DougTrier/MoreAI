@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::commands::p2p::transport::TransportState;
+use crate::commands::p2p::transport::{TransportState, P2PEnvelope, send_control_message};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AudioDevice {
@@ -208,6 +208,14 @@ pub async fn enable_ptt_audio(
     a.ptt_active = true;
     a.stop_tx = Some(stop_tx);
     let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": true, "mode": a.mode}));
+    // Notify connected peer of our mute state
+    let ts_notify = Arc::clone(&*ts);
+    tauri::async_runtime::spawn(async move {
+        let _ = send_control_message(&ts_notify, &P2PEnvelope {
+            msg_type: "audio_state".to_string(),
+            payload: serde_json::json!({"active": true}).to_string(),
+        }).await;
+    });
     Ok(())
 }
 
@@ -215,6 +223,7 @@ pub async fn enable_ptt_audio(
 pub async fn disable_ptt_audio(
     app: AppHandle,
     audio: State<'_, Arc<AsyncMutex<AudioState>>>,
+    ts: State<'_, Arc<AsyncMutex<TransportState>>>,
 ) -> Result<(), String> {
     let mut a = audio.lock().await;
     if let Some(tx) = a.stop_tx.take() {
@@ -222,6 +231,14 @@ pub async fn disable_ptt_audio(
     }
     a.ptt_active = false;
     let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": false, "mode": a.mode}));
+    // Notify connected peer of our mute state
+    let ts_notify = Arc::clone(&*ts);
+    tauri::async_runtime::spawn(async move {
+        let _ = send_control_message(&ts_notify, &P2PEnvelope {
+            msg_type: "audio_state".to_string(),
+            payload: serde_json::json!({"active": false}).to_string(),
+        }).await;
+    });
     Ok(())
 }
 
