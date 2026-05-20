@@ -1,7 +1,7 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-20 (v0.4 — Startup Config Injection as first-class pattern; Generate App Rules UI; integration type classification)  
+**Revised:** 2026-05-20 (v0.5 — Browser Intelligence Infrastructure, Other Integration Surfaces, Integration Security Model)  
 **Author:** Doug Trier / Trier OS  
 **Status:** Planning  
 
@@ -26,6 +26,9 @@
 11. [Database Schema](#11-database-schema)
 12. [Port Map](#12-port-map)
 13. [Build Order](#13-build-order)
+14. [Phase 7 — Browser Intelligence Infrastructure](#14-phase-7--browser-intelligence-infrastructure)
+15. [Phase 8 — Other Integration Surfaces](#15-phase-8--other-integration-surfaces)
+16. [Integration Security Model](#16-integration-security-model)
 
 ---
 
@@ -835,6 +838,10 @@ CREATE TABLE cli_integrations (
 );
 ```
 
+**Migration 0226 — `browser_governance_profiles`:** (defined inline in Phase 7.2 above)
+
+**Migration 0227 — `browser_session_memory`:** (defined inline in Phase 7.4 above)
+
 ---
 
 ## 12. Port Map
@@ -842,8 +849,9 @@ CREATE TABLE cli_integrations (
 | Port | Service | Active when |
 |---|---|---|
 | 7875 | CLI MCP Server (SSE) | CLI enabled + MCP transport ON |
-| 7876 | CLI WebSocket Bridge (Operator + External) | CLI enabled + WebSocket ON |
-| 7877 | Copilot / VS Code LSP Bridge | CLI enabled + Copilot transport ON |
+| 7876 | CLI WebSocket Bridge (Operator + External + Browser Extension) | CLI enabled + WebSocket ON |
+| 7877 | Copilot / VS Code LSP Bridge | CLI enabled + Copilot LSP transport ON |
+| 7878 | Local LLM Browser Proxy (OpenAI-compat) | Phase 7.9 — browser proxy enabled |
 
 Named pipes (Windows):
 - `\\.\pipe\more-ai-chatgpt` — ChatGPT Desktop
@@ -871,10 +879,466 @@ Unix sockets (macOS/Linux):
 | **3B-lsp** | Copilot LSP Bridge (live context sync) | LSP / VS Code extension | Enhancement over config injection; ships when extension API stable |
 | **3C-pipe** | ChatGPT Desktop Named Pipe | Named pipe | Ships if/when OpenAI adds Desktop App Actions |
 | **3D-pipe** | AntiGravity Native Named Pipe | Named pipe | Ships when AntiGravity exposes IPC surface |
+| **7.1** | Browser Extension (Chrome/Edge) — Passive + Cooperative | WebSocket bridge | Highest browser value; ships after Phase 2 |
+| **7.3** | Browser Skill Catalog — navigate, extract, capture, fill | Skill catalog entry | Thin layer on top of extension |
+| **7.2** | Browser Governance Profiles (per-domain permission tiers) | DB migration 0226 | Needed before Cooperative/Delegated modes |
+| **7.5** | Browser Action Replay (record + replay + simulate) | Browser playbooks | Needs extension + skill catalog |
+| **7.7** | Live Context Streaming (page-type parsers) | Extension event push | High value; builds on extension |
+| **7.4** | Browser Session Memory | DB migration 0227 | After extension + governance profiles |
+| **7.6** | Multi-Browser Mesh (Chrome/Edge/Firefox routing) | CLI roster entries | After extension is stable |
+| **7.8** | Browser AI Overlay / Side Panel | Extension side panel | After Cooperative mode stable |
+| **7.9** | Local LLM Browser Proxy (port 7878) | OpenAI-compat proxy | Long-term; after mesh routing |
+| **8.1** | GitHub + Outlook/Gmail integrations | API + OAuth | High value communication integrations |
+| **8.5** | OS integrations (tray, notifications, clipboard) | OS API | Low friction; ships alongside Phase 2 |
+| **8.3** | n8n / Zapier webhook bridges | Signed webhook | After Federated trust domain ships |
+| **8.2** | Jira / Linear / Notion / Figma | REST API | Mid-term development tool integrations |
+| **8.4** | Enterprise systems (ServiceNow, SAP, Salesforce) | REST/OData | Late-stage; enterprise customer milestone |
 | **5** | AI Application Mesh (roster + routing + discovery) | All transports | Needs all integrations to be meaningful |
 | **6** | Governed Autonomous Execution (contracts + FULL AUTO) | — | Endgame; needs all prior phases |
 | **Terminal** | `more-ai` CLI binary | WebSocket wrapper | Thin wrapper; deliver with Phase 2 |
-| **Browser ext** | Chrome/Edge extension | WebSocket | Separate project; connects via WebSocket |
+
+---
+
+## 14. Phase 7 — Browser Intelligence Infrastructure
+
+> The goal is not browser automation. It is turning browsers into governed execution peers, context providers, and agent surfaces inside the CLI fabric.
+
+More AI already has AI WebView (W1+W2) as an embedded governed browser. Phase 7 extends that outward — into the user's real browsers, with a full extension bridge, skill layer, memory layer, governance profiles, and eventually a multi-browser mesh.
+
+### 7.1 — Browser Extension Bridge (Highest Priority)
+
+A Chrome/Edge/Firefox extension that connects to the CLI Bus via local WebSocket. Chromium extensions cover Chrome, Edge, Brave, Arc, Opera, and Vivaldi in a single build.
+
+**Architecture:**
+```
+Browser Extension (content script + background worker)
+        │
+        ▼  chrome.runtime.sendMessage → background worker
+Background Worker
+        │
+        ▼  WebSocket ws://127.0.0.1:7876/browser (CLI auth token)
+CLI Bus
+        │
+        ▼  governance pipeline
+More AI agents / skills / swarm
+```
+
+**What the extension can see (content script):**
+- Current URL, page title, document metadata
+- Selected text
+- Visible code blocks, tables, structured data
+- Form metadata (field names, labels — never values unless explicitly approved)
+- Page load events, navigation events
+- Clipboard (read with permission prompt; write on agent request)
+
+**What the extension can do (on agent instruction, governed):**
+- Navigate to a URL
+- Extract structured content from a page
+- Fill form fields (Transactional tier, approval required)
+- Open new tabs
+- Capture a screenshot
+- Inject an overlay / notification into the page
+- Read current authentication context (cookies/headers — governed, audit logged)
+
+**Extension manifest permissions (minimum viable):**
+```json
+{
+  "permissions": ["activeTab", "storage", "notifications", "sidePanel"],
+  "optional_permissions": ["tabs", "history", "bookmarks"],
+  "host_permissions": [],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
+```
+`<all_urls>` is never declared. Per-site access requested at runtime only.
+
+**Modes:**
+| Mode | Behavior |
+|---|---|
+| **Passive** | Extension observes and sends context to More AI. No commands executed. |
+| **Cooperative** | More AI can suggest actions; user confirms in the sidebar panel. |
+| **Delegated** | Pre-approved action types execute automatically within governance. |
+| **Governed Auto** | Full browser skill execution within declared Execution Contract. |
+
+---
+
+### 7.2 — Browser Governance Profiles
+
+Per-domain permission tiers — the browser equivalent of the CLI trust domain system.
+
+```sql
+-- Migration 0226 — browser_governance_profiles
+CREATE TABLE browser_governance_profiles (
+    id              TEXT PRIMARY KEY,
+    domain_pattern  TEXT NOT NULL UNIQUE,   -- e.g. "*.github.com", "banking.example.com"
+    mode            TEXT NOT NULL DEFAULT 'listen',  -- listen|read_only|cooperative|approval|governed
+    permission_ceiling TEXT NOT NULL DEFAULT 'read_only',
+    note            TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+**Default profiles shipped out of the box:**
+
+| Domain Pattern | Default Mode | Reason |
+|---|---|---|
+| `*.bank*`, `*.financ*`, `*.paypal.com` | `listen` | Financial — observe only, never act |
+| `*.github.com`, `*.gitlab.com` | `cooperative` | Dev workflow — bidirectional approved |
+| `localhost`, `127.*` | `governed` | Local dev — full CLI fabric access |
+| `*.jira.*`, `*.atlassian.net` | `cooperative` | Tickets — read/write with approval |
+| `*.twitter.com`, `*.x.com`, `*.facebook.com` | `listen` | Social — passive only |
+| `*.openai.com`, `*.anthropic.com`, `*.huggingface.co` | `cooperative` | AI tooling — bidirectional |
+| Unknown | `listen` | Default safe: observe, never act |
+
+Profiles are editable in Settings → CLI → Browser Governance. The extension enforces locally; More AI enforces at the CLI bus gate.
+
+---
+
+### 7.3 — Browser Skill Injection
+
+Browser actions become first-class skills in the swarm skill catalog.
+
+**Built-in browser skills:**
+
+| Skill | Permission tier | What it does |
+|---|---|---|
+| `browser.navigate` | Interactive | Navigate to URL in governed browser |
+| `browser.extract` | ReadOnly | Extract structured content from current page |
+| `browser.extract_table` | ReadOnly | Pull all tables from a page as JSON |
+| `browser.compare` | ReadOnly | Diff two pages or two states of one page |
+| `browser.fill_form` | Transactional | Fill form fields (approval required) |
+| `browser.capture` | ReadOnly | Screenshot + metadata |
+| `browser.monitor` | ReadOnly | Watch a URL for changes, emit event on diff |
+| `browser.watch_dom` | ReadOnly | Watch a CSS selector for mutations |
+| `browser.wait_for` | ReadOnly | Wait until a condition is met, then continue |
+| `browser.knowledge_extract` | ReadOnly | Convert page content into a knowledge base entry |
+
+These live in the existing Skill Catalog (migration 0220) under `category: browser`. Swarm agents can call them the same way they call any other skill.
+
+---
+
+### 7.4 — Browser Session Memory
+
+The browser is the richest source of workflow context in the system. Most AI tools discard it immediately.
+
+More AI keeps a **browser intelligence layer** — a structured log of what the user does in the browser, queryable by agents.
+
+**What is tracked (opt-in per domain):**
+- URLs visited, page titles, visit timestamps
+- Content extracted during sessions
+- Forms encountered and their field schema (never values)
+- Navigation sequences that recur (workflow patterns)
+- Research trails (URL graph per task)
+
+**What is never tracked:**
+- Form values, passwords, credit card fields
+- Content on `listen`-mode domains
+- Any domain the user has explicitly excluded
+
+**Agents can query:**
+```
+@more-ai/browser recent-context        → last 10 pages
+@more-ai/browser research-trail        → URL graph for current task
+@more-ai/browser workflow-patterns     → recurring action sequences
+@more-ai/browser suggest-context       → proactive context injection
+```
+
+**Migration 0227 — `browser_session_memory`:**
+```sql
+CREATE TABLE browser_session_memory (
+    id              TEXT PRIMARY KEY,
+    domain          TEXT NOT NULL,
+    url             TEXT NOT NULL,
+    title           TEXT NOT NULL DEFAULT '',
+    content_summary TEXT NOT NULL DEFAULT '',
+    content_json    TEXT NOT NULL DEFAULT '{}',
+    governance_mode TEXT NOT NULL,
+    visited_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    session_id      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bsm_domain ON browser_session_memory(domain, visited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bsm_session ON browser_session_memory(session_id, visited_at DESC);
+```
+
+---
+
+### 7.5 — Browser Action Replay (Browser Playbooks)
+
+Record a browser workflow once. Replay it — governed, audited, diffable.
+
+```bash
+more-ai browser record payroll-workflow
+# user performs workflow in browser
+more-ai browser record stop
+
+more-ai browser replay payroll-workflow
+more-ai browser diff payroll-workflow  # compare recorded vs current page state
+more-ai browser simulate jira-ticket-closeout  # dry run without executing actions
+```
+
+Recordings stored in `app_config` as JSON action sequences. Each step: `{ action, target_selector, value, domain, timestamp, screenshot_hash }`. Replay passes through the full governance pipeline — every action requires the same approvals as if a human issued it.
+
+---
+
+### 7.6 — Multi-Browser Mesh
+
+Each browser instance (or profile) becomes a node in the AI mesh, with a declared role.
+
+| Browser / Profile | Suggested role |
+|---|---|
+| Chrome (personal) | Authenticated personal workflows |
+| Edge | Microsoft 365, Copilot, enterprise portals |
+| Firefox | Research (isolated, no auth context) |
+| Brave | Isolated automation (no cookies shared) |
+| WebView2 (embedded) | Governed execution inside More AI |
+
+The CLI Router sees each browser as a target — `@browser/chrome`, `@browser/edge`, `@browser/firefox` — and can route tasks to the most appropriate one based on the domain governance profile and authentication context.
+
+---
+
+### 7.7 — Live Context Streaming
+
+Instead of copy-pasting content into an agent, the browser streams structured context automatically when a page loads.
+
+When the extension detects a page on a `cooperative`+ domain, it extracts and pushes:
+
+```json
+{
+  "event": "page_loaded",
+  "url": "https://github.com/org/repo/pull/123",
+  "type": "github_pr",
+  "entities": {
+    "repo": "org/repo",
+    "pr_number": 123,
+    "title": "...",
+    "branch": "feature/...",
+    "files_changed": 4,
+    "status": "open"
+  }
+}
+```
+
+More AI's context parser recognizes the page type and pre-loads relevant swarm context — without the user typing anything.
+
+**Recognized page types (built-in parsers):**
+GitHub PR · GitHub Issue · Jira Ticket · Linear Issue · Confluence Page · StackOverflow Question · npm Package · Rust Crate (docs.rs) · HuggingFace Model Card · OpenRouter Model Page · Any page with `article`, `main`, or schema.org markup
+
+---
+
+### 7.8 — Browser AI Overlay / Side Panel
+
+A Chrome/Edge Side Panel (or floating overlay) showing:
+- Current page context extracted
+- Active swarm tasks related to this page
+- Pending approvals from browser skills
+- Suggested actions ("This PR has 4 merge conflicts — run swarm review?")
+- Research trail for the current task
+- CLI mode indicator + quick-toggle
+
+Side panel is injected via the extension's `sidePanel` API — no content script injection on the page itself.
+
+---
+
+### 7.9 — Local LLM Browser Proxy
+
+Long-term: instead of browser AI extensions hitting external APIs directly, they route through More AI.
+
+```
+Browser Extension (Copilot/ChatGPT extension/etc.)
+        ↓
+More AI Local Proxy (port 7878, OpenAI-compatible)
+        ↓
+Governance + routing
+        ↓
+Selected model (local Ollama / LM Studio / API)
+```
+
+Every AI call made from the browser passes through governance, gets logged to the audit chain, and can be routed to a local model instead of an external API. This is the privacy-first endgame for browser AI.
+
+---
+
+## 15. Phase 8 — Other Integration Surfaces
+
+> Not "More AI" — "More Integrations." Every surface the user works on is a potential agent context provider, execution target, or knowledge source.
+
+### 8.1 — Communication & Calendar
+
+| App | Integration type | What agents can do |
+|---|---|---|
+| **Outlook / Exchange** | Microsoft Graph API | Read emails (context), draft replies, create calendar events, read meeting context |
+| **Gmail** | Gmail API (OAuth, keys.db) | Same as Outlook; trigger swarm from email content |
+| **Slack** | Slack API + WebSocket | Read channels (context), post summaries, create tasks from messages |
+| **Microsoft Teams** | Teams API | Same as Slack; meeting transcripts as context |
+| **Outlook Calendar** | Microsoft Graph | Read schedule, create events, block time for agentic tasks |
+| **Google Calendar** | Google Calendar API | Same as Outlook Calendar |
+
+All communication integrations default to **ReadOnly** (context only). Write actions (send email, post message, create event) require **Transactional** tier and approval gate.
+
+---
+
+### 8.2 — Development & Project Tools
+
+| App | Integration type | What agents can do |
+|---|---|---|
+| **GitHub** | GitHub API + OAuth | Read PRs/issues (already done), create issues, post review comments (governed) |
+| **GitLab** | GitLab API | Same scope as GitHub |
+| **Jira** | Jira REST API | Read tickets as context, create/update tickets (Transactional) |
+| **Linear** | Linear API | Same as Jira; Linear's API is cleaner |
+| **Figma** | Figma API | Read design context, extract component names, sync design tokens to codebase |
+| **Postman / Insomnia** | Collection import | Import API collections into the Knowledge Base as structured schemas |
+| **Confluence** | Confluence API | Search + extract knowledge base entries from company wikis |
+| **Notion** | Notion API | Pages as knowledge sources; write meeting notes (Transactional) |
+
+---
+
+### 8.3 — Workflow Automation Bridges
+
+| Platform | Integration type | Purpose |
+|---|---|---|
+| **n8n** | REST API + webhook | Trigger More AI workflows from n8n; trigger n8n workflows from More AI CLI |
+| **Zapier** | Webhook (Zap → More AI) | External triggers into the CLI bus via signed webhook |
+| **Make (Integromat)** | Webhook + HTTP module | Same as Zapier |
+| **Power Automate** | HTTP connector | Microsoft ecosystem entry point |
+
+These are all **Federated** trust domain — signed webhook payload, HMAC verified at the CLI gate.
+
+**Example:** n8n detects a new Jira ticket → fires webhook to More AI → More AI swarm triages it → creates a GitHub issue → notifies via Slack. Fully governed, fully logged.
+
+---
+
+### 8.4 — Enterprise Systems
+
+| System | Integration | Trust domain |
+|---|---|---|
+| **ServiceNow** | REST API | Operator — read incident context, create changes (Transactional) |
+| **Salesforce** | Salesforce API | Operator — read CRM context, governed write |
+| **SAP** | OData / BAPI REST | Operator — read plant data, feed Digital Twin (Phase 35) |
+| **Active Directory / Entra ID** | LDAP / Graph API | ReadOnly — user/group context for governance policy |
+| **SharePoint** | Microsoft Graph | Knowledge source — document libraries as RAG corpus |
+
+---
+
+### 8.5 — Local OS Integrations
+
+| Integration | What it does |
+|---|---|
+| **Windows Notification Center** | More AI surfaces agent approvals and task completions as native Windows toasts |
+| **System Tray** | CLI mode indicator (colored icon), quick-toggle, pending approval count |
+| **File System Watcher (extended)** | Already exists — extended to emit CLI bus events when watched files change |
+| **Clipboard Monitor** | Opt-in: watch clipboard for code/data, offer swarm actions inline |
+| **Process Monitor** | Watch specified processes; emit CLI event on crash/high CPU/memory threshold |
+| **Windows Registry / WMI** | Read system/hardware context for governance policies and Digital Twin (Phase 35) |
+| **PowerShell Runspace** | `@more-ai/powershell` as a governed skill target — all PS commands through governance gate |
+
+---
+
+### 8.6 — Data & Analytics
+
+| Integration | Purpose |
+|---|---|
+| **SQLite / PostgreSQL / MySQL** | `@more-ai/db` skill target — governed read/write with schema awareness |
+| **REST API catalog** | Import OpenAPI specs → Knowledge Base → agents can call any catalogued API |
+| **Prometheus / Grafana** | Metrics stream as agent context; alert conditions trigger CLI bus events |
+| **Elasticsearch / OpenSearch** | External knowledge corpus via search API |
+| **CSV / Excel via Doc Extractor** | Already exists (Doc Extractor workspace) — extended as a CLI skill |
+| **MQTT / OPC-UA** | Industrial sensor streams as CLI bus events (feeds Phase 35 Digital Twin) |
+
+---
+
+### 8.7 — Integration Registry
+
+All integrations — browser, communication, dev tools, enterprise, OS — are registered in the CLI roster (`cli_roster` table, migration 0224) with:
+- `transport` type
+- `capabilities_json`
+- `trust_domain`
+- `mode`
+- `online` status
+
+One unified view in **Settings → CLI → All Integrations**:
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  All Integrations                                            │
+│  [ Search... ]           [ + Add Integration ]              │
+│                                                              │
+│  Browser                                                     │
+│  ├─ Chrome Extension     [ ON  ]  Passive  ● 3 tabs active  │
+│  ├─ Edge Extension       [ ON  ]  Cooperative               │
+│  └─ WebView2 (embedded)  [ ON  ]  Governed                  │
+│                                                              │
+│  Communication                                               │
+│  ├─ Outlook              [ ON  ]  ReadOnly ● Connected       │
+│  ├─ Slack                [ OFF ]  Not configured             │
+│  └─ Teams                [ OFF ]  Not configured             │
+│                                                              │
+│  Development                                                 │
+│  ├─ GitHub               [ ON  ]  Cooperative ● Connected   │
+│  ├─ Jira                 [ OFF ]  Not configured             │
+│  └─ Linear               [ OFF ]  Not configured             │
+│                                                              │
+│  Automation                                                  │
+│  ├─ n8n                  [ OFF ]  Not configured             │
+│  └─ Zapier               [ OFF ]  Not configured             │
+│                                                              │
+│  OS                                                          │
+│  ├─ Notifications        [ ON  ]  Active                     │
+│  ├─ System Tray          [ ON  ]  Active                     │
+│  └─ Clipboard Monitor    [ OFF ]  Opt-in                     │
+└──────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 16. Integration Security Model
+
+Every integration — browser extension, external app, API, webhook, OS bridge — passes through the same security gates. Security is not per-integration; it is a property of the CLI bus itself.
+
+### Token Security
+
+| Token type | Storage | Rotation |
+|---|---|---|
+| CLI auth token (extension ↔ app) | `keys.db` (AES-256-GCM) | On-demand + auto-rotate every 30 days |
+| Integration API keys (GitHub, Slack, etc.) | `keys.db` | User-managed; rotation reminder at 90 days |
+| HMAC signing key (webhooks) | `keys.db` | Per-integration; rotated on compromise |
+| P2P identity key (Ed25519) | `keys.db` | Persistent; rotatable via Settings |
+
+CLI auth token is **never written to a config file in plaintext**. External app config files (e.g. `copilot-instructions.md`) receive only a non-secret reference string; the actual token is presented only in the Settings panel.
+
+### Browser Extension Security
+
+- WebSocket server listens on `127.0.0.1` only — never `0.0.0.0`
+- `Origin` header of every WebSocket connection is validated: only `chrome-extension://` origins accepted
+- Extension ID is allowlisted — connections from unknown extension IDs rejected
+- Content scripts run in isolated world — no access to page JavaScript context
+- `<all_urls>` manifest permission is never declared; per-site access requested at runtime
+- All extension→app messages carry the CLI auth token; unsigned messages rejected
+- Extension storage uses `chrome.storage.local` (not `sync`) — data never leaves device
+
+### Command Envelope Security
+
+| Property | How enforced |
+|---|---|
+| Replay protection | `command_id` stored on receipt; duplicate IDs rejected |
+| Expiry | `expires_at` checked; commands older than 60s rejected |
+| Permission ceiling | Never elevated by any downstream handler |
+| Trust domain isolation | Internal commands cannot be issued by External domain; enforced at routing |
+| Provenance signature | Required for P2P and Federated; verified before governance pipeline |
+| Audit chain | Every dispatched command appended to SHA-256 hash chain (Phase 37 infrastructure) |
+
+### External API Security
+
+- All outbound API calls use TLS 1.2+ (enforced by `reqwest` with `danger_accept_invalid_certs = false`)
+- OAuth tokens stored in `keys.db`, never in `app_config` or environment variables
+- Webhook payloads verified with HMAC-SHA256 before acceptance
+- Rate limiting: 60 inbound commands/minute per trust domain (configurable)
+- Failed auth attempts logged to audit chain; 5 failures in 60s blocks the source for 10 minutes
+
+### Capability Minimization
+
+Every integration declares exactly what it can do in the capability registry. Agents can only request capabilities the integration has declared. An integration that declared `read-only` capabilities **cannot** be instructed to write — the governance layer enforces this before dispatch, not after.
+
+> The rule: every integration is maximally restricted by default. Access is granted incrementally, not revoked after the fact.
 
 ---
 
@@ -886,5 +1350,5 @@ The measure of this system's quality is not how much agents can do. It is how pr
 
 ---
 
-*CLI Roadmap v0.4 — More AI by Trier OS — 2026-05-20*  
+*CLI Roadmap v0.5 — More AI by Trier OS — 2026-05-20*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
