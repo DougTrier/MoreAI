@@ -6689,6 +6689,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tokio-util",
  "tower-lsp",
  "tree-sitter",

@@ -146,7 +146,7 @@ def main() -> None:
         all_features.append(features)
 
     # ── Step 3: Build FAISS index ────────────────────────────────────────────
-    write_progress(pf, "building_index", 82, "Building nearest-neighbor search index…")
+    write_progress(pf, "building_index", 78, "Building nearest-neighbor search index…")
 
     if cancelled(args.cancel_file):
         write_progress(pf, "cancelled", 0, "Cancelled.")
@@ -163,6 +163,50 @@ def main() -> None:
         write_progress(pf, "error", 0, "Failed to build FAISS index", error=str(e))
         sys.exit(1)
 
+    # ── Step 3B: Save aligned mel-spectrogram frames (enables kNN-VC conversion) ──
+    # Each HuBERT frame aligns to a fixed hop window (320 samples @ 16 kHz = 20 ms).
+    # We store log-mel frames (80 bins, hop=320, win=800) aligned with HuBERT tokens
+    # so the voice converter can do frame-accurate spectral mapping.
+    write_progress(pf, "building_index", 86,
+                   "Extracting mel-spectrogram frames for voice conversion…")
+
+    all_mel_frames: list[np.ndarray] = []
+    HOP   = 320          # HuBERT stride at 16 kHz
+    WIN   = 800          # 50 ms window
+    N_MEL = 80
+
+    try:
+        from librosa.feature import melspectrogram
+        from librosa import power_to_db
+
+        for audio_path in audio_files:
+            if cancelled(args.cancel_file):
+                write_progress(pf, "cancelled", 0, "Cancelled.")
+                sys.exit(0)
+
+            audio, _ = librosa.load(audio_path, sr=16000, mono=True)
+            mel = melspectrogram(y=audio, sr=16000, n_mels=N_MEL,
+                                 hop_length=HOP, win_length=WIN, n_fft=WIN)
+            mel_db = power_to_db(mel, ref=np.max).T  # (T, N_MEL)
+            all_mel_frames.append(mel_db.astype(np.float32))
+
+        mel_mat = np.concatenate(all_mel_frames, axis=0).astype(np.float32)
+        # HuBERT may produce 1 fewer token than mel frames for short clips; clip to match
+        T = min(features_mat.shape[0], mel_mat.shape[0])
+        mel_mat      = mel_mat[:T]
+        features_mat = features_mat[:T]
+        # Rebuild FAISS after possible trim
+        if T < index.ntotal:
+            index = faiss.IndexFlatL2(feature_dim)
+            index.add(features_mat)
+        has_mel = True
+    except Exception as mel_err:
+        # Non-fatal: conversion will fall back to pitch/formant shifting
+        mel_mat = None
+        has_mel = False
+        write_progress(pf, "building_index", 88,
+                       f"Mel frame extraction skipped (will use fallback converter): {mel_err}")
+
     # ── Step 4: Save model files ─────────────────────────────────────────────
     write_progress(pf, "saving", 92, "Saving voice model…")
 
@@ -173,6 +217,10 @@ def main() -> None:
     np.save(features_path, features_mat)
     faiss.write_index(index, index_path)
 
+    if has_mel and mel_mat is not None:
+        mel_path = os.path.join(args.output_dir, "mel_frames.npy")
+        np.save(mel_path, mel_mat)
+
     metadata = {
         "name":          args.name,
         "clip_count":    n,
@@ -180,13 +228,17 @@ def main() -> None:
         "feature_dim":   int(feature_dim),
         "model_id":      MODEL_ID,
         "audio_files":   [os.path.basename(f) for f in audio_files],
+        "has_mel_frames": has_mel,
+        "mel_n_mels":    N_MEL if has_mel else None,
+        "mel_hop":       HOP   if has_mel else None,
         "created_at":    time.time(),
     }
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
 
     write_progress(pf, "done", 100,
-                   f"Voice model built from {n} clip(s) — {features_mat.shape[0]:,} features indexed.")
+                   f"Voice model built from {n} clip(s) — {features_mat.shape[0]:,} features indexed."
+                   + (" Mel frames saved for kNN-VC conversion." if has_mel else ""))
 
 
 if __name__ == "__main__":

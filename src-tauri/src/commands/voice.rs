@@ -127,6 +127,87 @@ pub fn get_voice_profiles_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+// ── Gate 13.4 — Music Integration (Voice model → ACE-Step reference) ─────────
+
+/// Returns the audio path to use as `reference_audio_path` for ACE-Step music
+/// generation from a trained voice model directory.
+///
+/// Resolution order:
+///   1. If the model directory has a `converted.wav` from a recent Gate 13.3
+///      conversion, use that (best quality — output of actual voice conversion).
+///   2. Otherwise, use the first original audio file from `metadata.json`.
+///      The model dir stores `audio_files` basenames; locate the original clip
+///      via the voice_profiles directory if the model was trained from a profile.
+///
+/// The returned path is passed directly as `reference_audio_path` to the music
+/// generation endpoint in musicgen_server.py.
+#[tauri::command]
+pub fn get_voice_model_music_ref(
+    app:       tauri::AppHandle,
+    model_dir: String,
+) -> Result<String, String> {
+    let model_path = std::path::Path::new(&model_dir);
+    if !model_path.exists() {
+        return Err(format!("Voice model directory not found: {model_dir}"));
+    }
+
+    // Option 1: a converted.wav produced by Gate 13.3
+    let converted = model_path.join("converted.wav");
+    if converted.exists() {
+        return Ok(converted.to_string_lossy().into_owned());
+    }
+
+    // Option 2: original audio file from training metadata
+    let meta_path = model_path.join("metadata.json");
+    if !meta_path.exists() {
+        return Err("metadata.json not found in voice model directory".to_string());
+    }
+    let meta_raw  = std::fs::read_to_string(&meta_path).map_err(|e| e.to_string())?;
+    let meta: serde_json::Value = serde_json::from_str(&meta_raw).map_err(|e| e.to_string())?;
+
+    // audio_files stores basenames; look for them relative to the model dir first,
+    // then inside the voice_profiles directory.
+    if let Some(files) = meta["audio_files"].as_array() {
+        for fname_val in files {
+            let fname = fname_val.as_str().unwrap_or_default();
+            // Check inside model dir
+            let candidate = model_path.join(fname);
+            if candidate.exists() {
+                return Ok(candidate.to_string_lossy().into_owned());
+            }
+            // Check inside voice_profiles
+            if let Ok(profiles_dir) = app.path().app_data_dir()
+                .map(|d| d.join("voice_profiles"))
+            {
+                // Walk all profile subdirs looking for this filename
+                if let Ok(entries) = std::fs::read_dir(&profiles_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path().join(fname);
+                        if p.exists() {
+                            return Ok(p.to_string_lossy().into_owned());
+                        }
+                        // Also check for reference.* (any extension)
+                        let stem = std::path::Path::new(fname)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(fname);
+                        if let Ok(sub) = std::fs::read_dir(entry.path()) {
+                            for subentry in sub.flatten() {
+                                let sp = subentry.path();
+                                if sp.file_stem().and_then(|s| s.to_str()) == Some(stem) {
+                                    return Ok(sp.to_string_lossy().into_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Err("No suitable reference audio found in voice model directory".to_string())
+}
+
 // ── Server process management (Phase 4A) ──────────────────────────────────────
 
 use eventsource_stream::Eventsource;
@@ -386,4 +467,118 @@ pub async fn generate_voice_clone(
     }
 
     Err("Voice generation stream ended without a result.".to_string())
+}
+
+// ── Gate 13.5: Chatterbox TTS ─────────────────────────────────────────────────
+
+/// Generate speech using Chatterbox TTS (Resemble AI, MIT license).
+/// Calls the /chatterbox_clone endpoint on the voice server.
+/// Falls back to XTTSv2 (/clone) if Chatterbox is not available on the server.
+#[tauri::command]
+pub async fn generate_chatterbox_clone(
+    app:                tauri::AppHandle,
+    session_id:         String,
+    text:               String,
+    profile_id:         String,
+    exaggeration:       Option<f64>,
+    cfg_weight:         Option<f64>,
+    auto_fallback:      Option<bool>,
+) -> Result<String, String> {
+    let dir          = voice_profiles_dir(&app)?;
+    let profile_path = dir.join(&profile_id).join("profile.json");
+
+    if !profile_path.exists() {
+        return Err("Voice profile not found".to_string());
+    }
+
+    let profile_data = std::fs::read_to_string(&profile_path).map_err(|e| e.to_string())?;
+    let profile: VoiceProfile = serde_json::from_str(&profile_data).map_err(|e| e.to_string())?;
+    let audio_path   = profile.audio_path.clone();
+
+    if !server_alive().await {
+        emit_progress(&app, &session_id, "Starting voice engine…");
+        let py = get_python(&app).await?;
+        emit_progress(&app, &session_id, "Checking voice packages…");
+        ensure_voice_deps(&app, &py).await?;
+        let script = extract_server_script(&app)?;
+        emit_progress(&app, &session_id, "Launching voice server…");
+        launch_server(&script, &py)?;
+
+        emit_progress(&app, &session_id, "Loading voice engine weights…");
+        for i in 0..120 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if server_alive().await { break; }
+            if i == 119 {
+                return Err("Voice server did not start in 2 minutes.".to_string());
+            }
+        }
+        emit_progress(&app, &session_id, "Voice engine ready ✓");
+    }
+
+    // Check which backend to use: prefer Chatterbox, respect auto_fallback flag
+    let use_auto    = auto_fallback.unwrap_or(true);
+    let endpoint    = if use_auto {
+        format!("http://127.0.0.1:{}/auto_clone", SERVER_PORT)
+    } else {
+        format!("http://127.0.0.1:{}/chatterbox_clone", SERVER_PORT)
+    };
+
+    emit_progress(&app, &session_id, "Generating speech with Chatterbox TTS…");
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3600))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let body = serde_json::json!({
+        "text":               text,
+        "voice_profile_path": audio_path,
+        "exaggeration":       exaggeration.unwrap_or(0.5),
+        "cfg_weight":         cfg_weight.unwrap_or(0.5),
+        "language":           "en"
+    });
+
+    let response = client
+        .post(&endpoint)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Voice server unreachable: {e}"))?;
+
+    if !response.status().is_success() {
+        let msg = response.text().await.unwrap_or_default();
+        return Err(format!("Voice server error: {msg}"));
+    }
+
+    let mut stream = response.bytes_stream().eventsource();
+
+    while let Some(event) = stream.next().await {
+        let event = event.map_err(|e| format!("SSE stream error: {e}"))?;
+        if event.data.trim().is_empty() { continue; }
+
+        let data: serde_json::Value = serde_json::from_str(&event.data)
+            .unwrap_or(serde_json::json!({ "raw": event.data }));
+
+        match data["type"].as_str() {
+            Some("progress") => {
+                let _ = app.emit(&format!("voice:progress:{}", session_id), &data);
+            }
+            Some("done") => {
+                let out_path = data["audio_path"].as_str().unwrap_or("").to_string();
+                let _ = app.emit(&format!("voice:done:{}", session_id), &data);
+                return Ok(out_path);
+            }
+            Some("error") => {
+                let msg = data["message"].as_str().unwrap_or("Unknown error").to_string();
+                let _ = app.emit(
+                    &format!("voice:error:{}", session_id),
+                    serde_json::json!({ "error": &msg }),
+                );
+                return Err(msg);
+            }
+            _ => {}
+        }
+    }
+
+    Err("Chatterbox voice generation stream ended without a result.".to_string())
 }

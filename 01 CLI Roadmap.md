@@ -1,0 +1,2423 @@
+# CLI Agent Communication Roadmap — More AI by Trier OS
+
+**Created:** 2026-05-20  
+**Revised:** 2026-05-21 (v1.5 — Phase 9 External Conductor Sidecar locked; crash-resilient orchestration + self-healing execution layers spec complete)  
+**Author:** Doug Trier / Trier OS  
+**Status:** 🔨 In Progress
+
+### ✅ Build Checkpoints
+
+| Phase | Status | Shipped |
+|---|---|---|
+| **1** — Internal Agent CLI Fabric | ✅ **DONE** | `cli_bus.rs`, migrations 0223–0225, wired to lib.rs, 13 Tauri commands |
+| **MVP** — `@more-ai/ide compile_workspace` vertical slice | ✅ **DONE** | `cargo build` handler in cli_bus, full governance pipeline proven |
+| **2** — Human Operator Terminal | ✅ **DONE** | `cli_operator.rs` (WS on port 7876), `more-ai` CLI binary, 5 Tauri commands |
+| **6B** — Command Simulator | ✅ **DONE** | `cli_simulator.rs`, migration 0233, 4 Tauri commands, 7-field output, FULL AUTO gate live |
+| **3A** — More AI MCP Server | ✅ **DONE** | `mcp_server.rs`, HTTP port 7875, 6 MCP tools, Claude Desktop + Cursor config injection, auto-start on launch |
+| **3B-config** — Copilot + ChatGPT startup rules | ✅ **DONE** | `cli_config_inject.rs`, 6 Tauri commands, Copilot workspace + user scope, ChatGPT staging, AntiGravity (3D), auto-regenerate on mode change |
+| **3C** — External Context Broker | ✅ **DONE** | `context_broker.rs`, migration 0238, 6 Tauri commands, `more_ai_context` MCP tool (7th tool), TTL + revoke, crash-ready state persistence |
+| **4** — P2P CLI Federation | ✅ **DONE** | `p2p_cli_federation.rs`, migrations 0239–0241, 11 Tauri commands, 4 trust levels, approval queue, audit-hash provenance, CLI Bus bridge |
+| **9** — Conductor Mode | 🔲 Pending | Requires Phases 1 ✅, 6, 6B ✅ |  
+
+> **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
+>
+> The architectural difference between "AI chaos" and "operational intelligence infrastructure" is that everything here is governed, permissioned, auditable, replayable, and revocable.
+
+---
+
+## Table of Contents
+
+1. [Five Trust Domains](#1-five-trust-domains)
+2. [Command Protocol & Envelope](#2-command-protocol--envelope)
+3. [Governance Pipeline](#3-governance-pipeline)
+4. [CLI Execution Mode Toggle](#4-cli-execution-mode-toggle)
+5. [Phase 1 — Internal Agent CLI Fabric](#5-phase-1--internal-agent-cli-fabric)
+6. [Phase 2 — Human Operator Terminal](#6-phase-2--human-operator-terminal)
+7. [Phase 3 — External Desktop App Bridge](#7-phase-3--external-desktop-app-bridge)
+8. [Phase 4 — P2P CLI Federation](#8-phase-4--p2p-cli-federation)
+9. [Phase 5 — AI Application Mesh](#9-phase-5--ai-application-mesh)
+10. [Phase 6 — Governed Autonomous Execution](#10-phase-6--governed-autonomous-execution)
+10A. [Phase 6B — Command Simulator](#10a-phase-6b--command-simulator)
+11. [Database Schema](#11-database-schema)
+12. [Port Map](#12-port-map)
+13. [Build Order](#13-build-order)
+14. [Phase 7 — Browser Intelligence Infrastructure](#14-phase-7--browser-intelligence-infrastructure)
+15. [Phase 8 — Other Integration Surfaces](#15-phase-8--other-integration-surfaces)
+16. [Integration Security Model](#16-integration-security-model)
+17. [Phase 9 — Conductor Mode: Orchestrator-Worker IDE](#17-phase-9--conductor-mode-orchestrator-worker-ide)
+
+---
+
+## 1. Five Trust Domains
+
+The most important architectural decision: **CLI commands do not all carry equal trust.** Each domain has its own transport, authentication model, permission ceiling, and governance requirements.
+
+| Domain | Trust Level | Source | Transport | Auth |
+|---|---|---|---|---|
+| **Internal** | Highest | More AI agents (in-process) | Tokio mpsc | None — same process |
+| **Operator** | High | Human at keyboard | Local socket + terminal binary | Session token |
+| **External App** | Medium | Claude Desktop, Copilot, ChatGPT, etc. | WebSocket / MCP / Named Pipe | Auth token + capability profile |
+| **P2P** | Conditional | Remote More AI peers | WebRTC DataChannel | Trust signature + governance scope |
+| **Federated** | Lowest by default | Remote automation, CI, webhooks | HTTPS + HMAC | Signed webhook payload |
+
+**These domains never share a trust level.** An External App command cannot acquire Internal trust even if authenticated. A P2P command always passes through the local governance gate regardless of the remote peer's trust level.
+
+---
+
+## 2. Command Protocol & Envelope
+
+All five domains use the same JSON command envelope. The `trust_domain` field determines which governance path is taken.
+
+```json
+{
+  "command_id":    "cmd-uuid-v4",
+  "trace_id":      "trace-uuid-v4",
+  "session_id":    "session-uuid",
+  "source_agent":  "more-ai/swarm",
+  "target_agent":  "more-ai/ide",
+  "trust_domain":  "internal",
+  "intent":        "compile_workspace",
+  "command":       "run",
+  "flags": {
+    "task":        "compile current workspace",
+    "timeout_s":   "60"
+  },
+  "payload":       null,
+  "permissions":   ["fs:read", "shell:build"],
+  "permission_ceiling": "transactional",
+  "governance_hash":    "sha256:...",
+  "provenance_sig":     null,
+  "timestamp":     "2026-05-20T23:00:00Z",
+  "expires_at":    "2026-05-20T23:01:00Z"
+}
+```
+
+**Field rules:**
+- `trace_id` — propagated across all hops; links distributed command chains in the audit log
+- `permissions` — explicit list of capability claims; governance layer validates each against the policy
+- `permission_ceiling` — hard cap; no downstream hop may exceed this tier
+- `provenance_sig` — required for P2P and Federated domains; null is acceptable for Internal and Operator
+- `expires_at` — commands older than 60 seconds are rejected (replay protection)
+
+**Response envelope:**
+```json
+{
+  "command_id":  "cmd-uuid-v4",
+  "trace_id":    "trace-uuid-v4",
+  "status":      "completed",
+  "result":      "...",
+  "stream":      false,
+  "error":       null,
+  "audit_entry": "sha256:...",
+  "completed_at":"2026-05-20T23:00:01Z"
+}
+```
+
+---
+
+## 3. Governance Pipeline
+
+Every CLI command — regardless of domain — passes through this pipeline before execution. The pipeline is fail-closed: any stage failure blocks execution entirely.
+
+```
+CLI Command Received
+        │
+        ▼
+┌───────────────┐
+│  1. Intent    │  Parse command → resolve target → classify intent
+│  Resolution   │  (what is this command trying to do?)
+└──────┬────────┘
+       │
+       ▼
+┌───────────────┐
+│  2. Trust     │  Validate trust_domain, auth token/sig, expiry,
+│  Validation   │  replay check (command_id not seen before)
+└──────┬────────┘
+       │ fail → BLOCKED (trust violation)
+       ▼
+┌───────────────┐
+│  3. Governance│  Load governance folder (~/.more_ai/governance/)
+│  Policy Check │  Validate ANTIGRAVITY hash, data boundary policy,
+│               │  model trust policy, execution limits
+└──────┬────────┘
+       │ fail → BLOCKED (policy violation)
+       ▼
+┌───────────────┐
+│  4. Boundary  │  Path-outside-working-directory check
+│  Evaluation   │  External resource access check
+│               │  Agent skill boundary rules (Internal/External/Destructive)
+└──────┬────────┘
+       │ fail → BLOCKED (boundary violation)
+       ▼
+┌───────────────┐
+│  5. Risk      │  Consult risk_predictor → RiskLevel (Low/Medium/High/Critical)
+│  Scoring      │  Critical → always blocked
+│               │  High → requires Approval mode or above
+└──────┬────────┘
+       │
+       ▼
+┌───────────────┐
+│  6. Approval  │  Check current CLI execution mode (see Section 4)
+│  Gate         │  If mode requires approval → surface SkillApprovalDialog
+│               │  If mode is LISTEN → reject with "read-only mode"
+└──────┬────────┘
+       │ denied → BLOCKED (user declined)
+       ▼
+┌───────────────┐
+│  7. Execution │  Dispatch to target handler
+│  Dispatch     │  Cancellation token issued (cancellable mid-flight)
+└──────┬────────┘
+       │
+       ▼
+┌───────────────┐
+│  8. Provenance│  Record to cli_commands table (full envelope + result)
+│  Logging      │  Append to audit_chain (SHA-256 hash chain entry)
+│               │  Emit trace event to execution_traces
+└───────────────┘
+```
+
+---
+
+## 4. CLI Execution Mode Toggle
+
+The toggle is not binary. Six operational modes give the user precise control over autonomy level.
+
+| Mode | Code | Behavior |
+|---|---|---|
+| **OFF** | `off` | CLI Bus fully disabled. All bridges stop, ports close, pipes removed, P2P CLI channel closed. Nothing can send or receive commands. |
+| **LISTEN** | `listen` | Receive-only. Commands are logged but not executed. Useful for auditing what agents would do before enabling execution. |
+| **APPROVAL** | `approval` | Every command — including Internal — requires user confirmation before execution. Maximum human oversight. |
+| **TRUSTED** | `trusted` | Internal and Operator commands execute automatically. External App and P2P commands require approval. |
+| **FEDERATED** | `federated` | Internal, Operator, and approved External Apps execute automatically. P2P commands allowed with per-command approval for Destructive/External boundary skills. |
+| **FULL AUTO** | `full_auto` | Autonomous execution enabled for all trust domains within configured governance limits. Human still notified; never silently bypassed. |
+
+**Default mode on first enable:** `trusted` — Internal agents work freely, external sources require a tap.
+
+**Settings panel — CLI section:**
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  CLI Agent Communication Bus                                 │
+│                                                              │
+│  Execution Mode:  [ TRUSTED ▾ ]                              │
+│  ┌──────────────────────────────────────────────────────┐    │
+│  │ OFF · LISTEN · APPROVAL · TRUSTED · FEDERATED · AUTO │    │
+│  └──────────────────────────────────────────────────────┘    │
+│                                                              │
+│  Live Bridges (real-time transport)                          │
+│  ├─ Internal Bus           [ ON  ]  always-on when mode≠OFF  │
+│  ├─ Operator Terminal      [ ON  ]  Port: 7876 socket        │
+│  ├─ Local WebSocket        [ ON  ]  ws://127.0.0.1:7876      │
+│  ├─ MCP Server             [ ON  ]  Port: 7875               │
+│  ├─ Claude Desktop         [ ON  ]  Connected ●  Mode: Coop  │
+│  ├─ LM Studio              [ OFF ]  Not detected             │
+│  ├─ Ollama                 [ ON  ]  Connected ●  Mode: Deleg │
+│  └─ P2P CLI                [ ON  ]  2 peers · Mode: Shared   │
+│                                                              │
+│  Startup Config Injection (rules file, reloaded on launch)   │
+│  ├─ GitHub Copilot    [ ON  ]  Rules installed ●             │
+│  │  .github/copilot-instructions.md  [ Generate ] [ Remove ] │
+│  ├─ ChatGPT Desktop   [ ON  ]  Rules ready (manual paste)    │
+│  │  Custom Instructions Pack         [ Generate ] [ Copy  ]  │
+│  └─ AntiGravity       [ OFF ]  Not configured                │
+│     ~/.more_ai/cli/antigravity-rules.md  [ Generate ]        │
+│                                                              │
+│  VS Code / Editor Extensions                                 │
+│  ├─ Cursor            [ OFF ]  Not detected                  │
+│  └─ Continue.dev      [ OFF ]  Not detected                  │
+│                                                              │
+│  Auth Token:  ●●●●●●●●●●●●4f2a       [ Regenerate ]         │
+│  Command Log (last 50):               [ View Full Log ]      │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Generate App Rules button** — per-app actions in the Settings panel:
+
+| Action | What it does |
+|---|---|
+| **Generate Rules** | Writes (or overwrites) the rules file for that app with current CLI mode, capabilities, and auth token |
+| **Install Rules** | Places the file at the correct config path for that app |
+| **Remove Rules** | Deletes the file and resets the app's CLI registration |
+| **Verify Rules** | Reads the installed file and confirms it matches the current CLI config (flags if stale) |
+| **Copy** (ChatGPT) | Copies the rules block to clipboard so the user can paste into Custom Instructions |
+
+Rules files are regenerated automatically whenever CLI mode changes, capabilities change, or the auth token rotates.
+
+Mode and per-transport toggles persisted to `app_config` table. Auth token in `keys.db` (ref: `cli_auth_token`).
+
+---
+
+## 5. Phase 1 — Internal Agent CLI Fabric
+
+**Priority: Highest. Everything else builds on this.**
+
+### Purpose
+
+Every subsystem inside More AI (Swarm, Orchestra, IDE, Skills, Knowledge Base, Unified Agent, Browser, Voice, Scheduler, P2P session) can call any other subsystem through a single typed command bus — without hardcoded cross-module calls.
+
+### Architecture
+
+```
+Any More AI Agent
+        │
+        ▼  CLICommand { target: "@more-ai/ide", command: "compile", ... }
+┌───────────────────┐
+│   CLI Router      │  parse → resolve target → governance pipeline
+│   (cli_router.rs) │
+└──────┬────────────┘
+       │
+       ▼
+┌───────────────────┐
+│ Execution         │  route to registered handler
+│ Dispatcher        │
+└──────┬────────────┘
+       │
+  ┌────▼─────────────────────────────────────────────┐
+  │  Target Handlers (auto-registered at startup)    │
+  │  @more-ai/swarm    → execute_prompt (swarm)      │
+  │  @more-ai/ide      → IDE compile/edit commands   │
+  │  @more-ai/skills   → run_skill                   │
+  │  @more-ai/orchestra→ create_orchestra_run        │
+  │  @more-ai/scheduler→ create_scheduled_job        │
+  │  @more-ai/unified  → resolve_intent              │
+  │  @more-ai/knowledge→ rag_chat                    │
+  │  @more-ai/translate→ translate_text              │
+  │  @more-ai/browser  → ai_webview commands         │
+  │  @more-ai/voice    → voice/tts commands          │
+  │  @more-ai/music    → music generation            │
+  └──────────────────────────────────────────────────┘
+```
+
+### Rust Implementation
+
+**`src-tauri/src/commands/cli_bus.rs`**
+
+```rust
+pub struct CLIBusState {
+    pub mode:          Arc<RwLock<CLIMode>>,
+    pub subscriptions: Mutex<HashMap<String, Vec<mpsc::Sender<CLICommand>>>>,
+    pub pending:       Mutex<HashMap<String, oneshot::Sender<CLIResult>>>,
+}
+
+pub enum CLIMode { Off, Listen, Approval, Trusted, Federated, FullAuto }
+
+pub struct CLICommand {
+    pub command_id:        String,
+    pub trace_id:          String,
+    pub session_id:        String,
+    pub source_agent:      String,
+    pub target_agent:      String,
+    pub trust_domain:      TrustDomain,
+    pub intent:            String,
+    pub command:           String,
+    pub flags:             HashMap<String, String>,
+    pub payload:           Option<String>,
+    pub permissions:       Vec<String>,
+    pub permission_ceiling:ActionTier,
+    pub governance_hash:   String,
+    pub provenance_sig:    Option<String>,
+    pub timestamp:         DateTime<Utc>,
+    pub expires_at:        DateTime<Utc>,
+}
+```
+
+**Tauri commands registered:**
+- `cli_send` — dispatch a CLICommand to a named target
+- `cli_subscribe` / `cli_unsubscribe` — register/deregister agent handlers
+- `cli_get_log` — paginated audit log
+- `cli_get_roster` — all connected targets and their status
+- `cli_set_mode` — change execution mode (APPROVAL / TRUSTED / etc.)
+- `cli_get_mode` — current mode
+- `cli_enable_transport` / `cli_disable_transport` — per-transport toggle
+- `cli_get_pending_approvals` — commands waiting for human decision
+- `cli_approve` / `cli_deny` — resolve a pending approval
+
+---
+
+## 6. Phase 2 — Human Operator Terminal
+
+**Purpose:** A first-class operator console — not just for developers. Real people managing AI workflows need a command surface that's as natural as a terminal.
+
+### Terminal Binary (`more-ai` CLI)
+
+Ships with the installer. Added to system PATH. Wraps the local WebSocket bridge (port 7876).
+
+```bash
+# Status and introspection
+more-ai status
+more-ai roster
+more-ai audit verify
+more-ai governance check
+
+# Swarm and workflow
+more-ai swarm run "write unit tests for main.rs"
+more-ai workflow run nightly-build
+more-ai scheduler list
+
+# Agent management
+more-ai p2p peers
+more-ai p2p connect alice@nostr:pub_key
+more-ai browser navigate https://example.com
+
+# Execution control
+more-ai mode set trusted
+more-ai mode get
+more-ai cancel <session_id>
+```
+
+### In-App Terminal Panel
+
+A terminal emulator embedded in the IDE workspace — like VS Code's integrated terminal but routing to the CLI Bus instead of the OS shell. Can be toggled via a panel button.
+
+Commands typed here run through the full governance pipeline and stream output back inline. History persisted to `app_config`. Tab-completion for agent targets and command verbs.
+
+---
+
+## 7. Phase 3 — External Desktop App Bridge
+
+Two integration patterns exist. Every app uses whichever fits its available surface:
+
+| Pattern | How it works | Apps |
+|---|---|---|
+| **Real-time Bridge** | Live bidirectional transport (MCP / WebSocket / REST) — full command envelope exchange | Claude Desktop, LM Studio, Ollama, Cursor, Continue.dev, Aider, Open Interpreter |
+| **Startup Config Injection** | More AI generates a rules file placed in the app's config directory — app loads CLI rules on startup, operates within them without a live bridge | Copilot, ChatGPT Desktop, AntiGravity |
+
+Both patterns go through the full governance pipeline. Startup Config Injection is not a degraded fallback — it is the correct integration surface for apps that load instructions at startup rather than accepting live protocol commands.
+
+### Integration Type Classification
+
+| Integration Type | Best for | Apps |
+|---|---|---|
+| **Startup rules file** | Repo-based AI agents, workspace-aware tools | Copilot (`.github/copilot-instructions.md`), Cursor, Continue.dev |
+| **MCP config injection** | MCP-native clients | Claude Desktop (`claude_desktop_config.json`) |
+| **Named pipe / local socket** | Desktop apps without official extension APIs | AntiGravity (future), ChatGPT Desktop (future) |
+| **WebSocket bridge** | Operator CLI, external tools that speak HTTP | More AI operator terminal, LM Studio |
+| **LSP / extension bridge** | VS Code ecosystem, live suggestion context | Copilot (future), Cursor, Windsurf |
+| **Custom instructions export** | Apps with account-level system prompt config | ChatGPT Desktop (copy-paste), any app without writable config |
+
+Each integration uses the type that fits its available surface. Where multiple types are possible, ship the simplest first.
+
+### External App Modes
+
+Each external application connection operates in exactly one of four modes. Mode is negotiated during registration and can be changed in Settings.
+
+| Mode | Behavior | Trust domain |
+|---|---|---|
+| **Passive** | More AI observes outputs from the external app only. No commands sent. Useful for learning from Copilot suggestions. | External (read) |
+| **Cooperative** | Bidirectional — More AI and the external app can both send commands to each other with approval gate. | External |
+| **Delegated** | The external app may request More AI to execute pre-approved task types. Executes automatically within approved scope. | External |
+| **Federated** | The external app becomes a swarm participant — it can receive model routing, execute tasks as a swarm branch, and contribute results back. | External → Internal on approved tasks |
+
+### External Adapter Pattern
+
+Every external app integration is built from the same five components:
+
+```
+┌─────────────────────────────────────────────┐
+│  External App Adapter                        │
+│  ┌──────────┐  Parses app's native format   │
+│  │  Parser  │  into CLICommand envelopes    │
+│  └─────┬────┘                               │
+│        │                                    │
+│  ┌─────▼──────────┐  WebSocket / MCP /      │
+│  │  Transport     │  Named Pipe / LSP       │
+│  │  Adapter       │  adapter per app        │
+│  └─────┬──────────┘                         │
+│        │                                    │
+│  ┌─────▼──────────┐  What this app can do   │
+│  │  Capability    │  and what it cannot     │
+│  │  Registry      │  (declared, not inferred)│
+│  └─────┬──────────┘                         │
+│        │                                    │
+│  ┌─────▼──────────┐  Trust level, approved  │
+│  │  Trust Profile │  command types, mode,   │
+│  └─────┬──────────┘  auth token             │
+│        │                                    │
+│  ┌─────▼──────────┐  `more-ai external      │
+│  │  Connector     │   register <app>`       │
+│  └────────────────┘                         │
+└─────────────────────────────────────────────┘
+```
+
+Registration CLI:
+```bash
+more-ai external register claude-desktop
+more-ai external capabilities claude-desktop
+more-ai external mode set claude-desktop cooperative
+```
+
+### Startup Config Injection Pattern
+
+For apps that load instructions at startup (Copilot, ChatGPT Desktop, AntiGravity), More AI generates a **CLI rules file** and places it in the app's config path. The app picks it up on next launch and operates within the CLI framework without any live bridge.
+
+**Generated file: `more-ai-cli-rules.md`** (content varies per app):
+
+```markdown
+# More AI CLI Rules — [App Name]
+
+You are operating as a registered agent in the More AI CLI fabric.
+
+## Your trust domain
+External App — Cooperative mode. You may send and receive CLI commands.
+Your permission ceiling: transactional. You may never exceed this.
+
+## Command format
+When you want to invoke a More AI capability, output a fenced block:
+```cli-command
+{
+  "target_agent": "@more-ai/swarm",
+  "intent": "code_review",
+  "command": "run",
+  "flags": { "task": "<your request here>" }
+}
+```
+
+## What you may request
+- @more-ai/swarm — run a multi-model task
+- @more-ai/knowledge — query the knowledge base
+- @more-ai/ide — apply a code edit
+- @more-ai/translate — translate text
+
+## What you must not do
+- Do not request shell execution directly
+- Do not request access outside the current working directory
+- Do not bypass the approval gate for Destructive or External boundary actions
+
+## Audit
+Every command you issue is logged with your agent identity. The user can
+review the full log at Settings → CLI → Command Log.
+```
+
+More AI's output parser watches for ` ```cli-command ` blocks in the app's responses and routes them through the governance pipeline exactly as if they came from a live bridge.
+
+**Config file placement per app:**
+
+| App | Config path | How loaded |
+|---|---|---|
+| GitHub Copilot | `.github/copilot-instructions.md` (workspace) or `~/.config/github-copilot/instructions.md` (user) | Copilot loads custom instructions automatically |
+| ChatGPT Desktop | `%APPDATA%\ChatGPT\custom_instructions.md` or injected via Settings → Custom Instructions | Loaded as system prompt prefix on startup |
+| AntiGravity | `~/.more_ai/cli/antigravity-rules.md` + AntiGravity config hook | Same-vendor config path (defined jointly) |
+
+More AI regenerates and re-places these files whenever CLI rules change (mode change, capability change, token rotation). Detection path checked at startup; one-click setup offered in Settings → CLI.
+
+---
+
+### 7A — More AI MCP Server
+
+**Transport:** MCP stdio or SSE (port 7875)  
+**Default mode:** Cooperative  
+**Capability registry:** chat, code-review, knowledge-query, skill-execution, swarm-branch
+
+More AI runs a local MCP server on port 7875 that any MCP-compatible client can connect to — Claude Desktop, Cursor, custom agents, or anything else that speaks the MCP protocol. More AI offers one-click setup for detected clients:
+
+- **Claude Desktop:** auto-appends the MCP entry to `%APPDATA%\Claude\claude_desktop_config.json`
+- **Cursor:** auto-appends to `.cursor/mcp.json` in the active workspace
+- **Manual:** Settings → CLI → MCP Server shows the connection string for any other client
+
+```json
+{
+  "mcpServers": {
+    "more-ai": {
+      "url": "http://127.0.0.1:7875/mcp",
+      "token": "<cli_auth_token>"
+    }
+  }
+}
+```
+
+**MCP tools exposed:**
+| Tool | Routes to |
+|---|---|
+| `more_ai_swarm` | Swarm Mode |
+| `more_ai_skill` | Skill execution |
+| `more_ai_knowledge` | Knowledge Base RAG query |
+| `more_ai_translate` | Translation |
+| `more_ai_ide_apply` | Apply code edit to open file |
+| `more_ai_cli` | Raw CLI passthrough (Delegated+ only) |
+
+---
+
+### 7B — GitHub Copilot
+
+**Integration pattern:** Startup Config Injection (primary) + LSP Bridge (future enhancement)  
+**Default mode:** Cooperative  
+**Capability registry:** code-suggestion, code-review, inline-completion
+
+**Primary: Startup Config Injection**
+
+More AI writes `.github/copilot-instructions.md` in the current workspace (and optionally `~/.config/github-copilot/instructions.md` for user-level scope). Copilot loads custom instructions automatically — no extension, no bridge required.
+
+Once the rules file is in place, Copilot:
+- Knows its trust domain and permission ceiling
+- Formats CLI command requests as ` ```cli-command ` blocks
+- More AI's output parser picks them up and routes through the governance pipeline
+
+Setup (one-click from Settings → CLI → Copilot):
+```bash
+more-ai external register copilot --pattern startup-config
+# writes .github/copilot-instructions.md
+# writes ~/.config/github-copilot/instructions.md
+```
+
+**Future enhancement: LSP Bridge**
+
+A companion VS Code extension (`more-ai-copilot`) registers as a Language Server on port 7877 for live bidirectional context sync — Copilot suggestions fed into the Code Brain index in real time. This is an enhancement; the config-injection integration ships first and works independently.
+
+Detection: `%USERPROFILE%\.vscode\extensions\github.copilot*`
+
+---
+
+### 7C — ChatGPT Desktop
+
+**Integration pattern:** Startup Config Injection (primary) + Named Pipe (future enhancement)  
+**Default mode:** Cooperative  
+**Capability registry:** chat, reasoning, image-analysis
+
+**Primary: Startup Config Injection**
+
+ChatGPT Desktop supports Custom Instructions (Settings → Personalization → Custom Instructions) which are prepended to every conversation as a system prompt. More AI generates the CLI rules file and provides a one-click flow that copies it into the Custom Instructions field.
+
+Settings → CLI → ChatGPT Desktop:
+- Generates the rules block
+- Opens ChatGPT Desktop's Custom Instructions page (deep link)
+- User pastes (or More AI can inject via clipboard + UI automation)
+- Rules are then persistent across all ChatGPT Desktop sessions
+
+More AI's output parser watches Copilot/ChatGPT response panes for ` ```cli-command ` blocks the same way it does for Copilot.
+
+**Future enhancement: Named Pipe / Desktop App Actions**
+
+If OpenAI ships Desktop App Actions or another programmatic API, the adapter upgrades to a named pipe (`\\.\pipe\more-ai-chatgpt`) for live bidirectional exchange. The config-injection integration is fully functional without it.
+
+---
+
+### 7D — AntiGravity Desktop
+
+**Integration pattern:** Startup Config Injection (primary) + Native Named Pipe (same-vendor, when available)  
+**Default mode:** Federated (same-vendor, shared governance)  
+**Capability registry:** full — shares the same CLICommand envelope natively
+
+**Primary: Startup Config Injection**
+
+More AI writes `~/.more_ai/cli/antigravity-rules.md` and registers it via AntiGravity's config hook (same-vendor path, defined jointly). AntiGravity loads the rules on startup and operates within the CLI framework natively — no translation layer needed since both apps share the same CLICommand envelope design.
+
+**Native Named Pipe (same-vendor enhancement)**
+
+When AntiGravity exposes its IPC surface, the integration upgrades to a named pipe (`\\.\pipe\more-ai-antigravity` on Windows, `~/.more_ai/sockets/antigravity.sock` on macOS/Linux) for live bidirectional exchange. Because both apps share the same trust architecture and envelope format, the upgrade from config-injection to live bridge is a transport swap — no protocol translation required.
+
+Deep integrations (active once native bridge ships):
+- Shared `~/.more_ai/governance/` folder → same ANTIGRAVITY compliance hash
+- AntiGravity skill definitions importable into More AI Skill Builder
+- Model registry read-only sync via the pipe
+
+---
+
+### 7D-X — External Context Broker (Phase 3C)
+
+> External desktop agents get almost the same working picture as internal agents — but through a permission-filtered, trust-scoped context packet, not raw app state.
+
+**The paradigm shift:** Once every AI desktop app (Claude Desktop, Copilot, ChatGPT, Cursor, Windsurf) connects to the CLI fabric, the three-tier swarm becomes real:
+
+```
+CLI Desktop AI Agent Swarm  (free/flat-rate cognition lanes)
+         ↕
+Online AI Agent Swarm       (high-power reasoning lanes)
+         ↕
+Local AI Agent Swarm        (private/cheap execution lanes)
+         ↕
+More AI                     (governance / router / memory / orchestrator)
+```
+
+The cost structure: desktop agents handle planning/review/context; online APIs handle reasoning; local models handle private execution. More AI stays the source of truth and the execution authority.
+
+**The Context Broker is what makes this real.** Without it, external agents get your intent but not your operational context — they're flying blind compared to internal agents. The broker closes that gap with trust.
+
+```
+Internal Agent State
+        │
+        ▼
+Context Broker
+  ├── collect  — workspace, roadmap, task list, file reservations, audit excerpts
+  ├── compress — distill to token budget
+  ├── redact   — strip API keys, secrets, personal data
+  ├── filter   — apply trust-domain permission filter (External cannot see Internal-only state)
+  ├── package  — structured ContextPacket JSON
+  ├── log      — what was shared, with which agent identity, at what time
+  └── expire   — packet TTL (default: 30 min, configurable)
+        │
+        ▼
+External Agent receives:
+  current roadmap excerpt
+  active task + acceptance criteria
+  allowed CLI commands for this session
+  capability profile (what this agent may request)
+  recent errors (if relevant to task)
+  file reservations (what not to touch)
+  governance constraints summary
+  handoff format instructions
+```
+
+**Context packet structure:**
+```json
+{
+  "packet_id":     "uuid",
+  "issued_to":     "copilot@workspace",
+  "trust_domain":  "external",
+  "expires_at":    "2026-05-21T10:30:00Z",
+  "task": {
+    "title":              "Implement CLI command simulator",
+    "role":               "Reviewer — propose patches only",
+    "scope":              ["src-tauri/src/commands/cli_bus.rs"],
+    "acceptance_criteria": ["..."],
+    "known_constraints":  ["No new crate dependencies", "Governance fail-closed"]
+  },
+  "workspace": {
+    "project":        "More AI by Trier OS",
+    "active_files":   ["..."],
+    "file_reservations": ["..."],
+    "current_errors": []
+  },
+  "roadmap_excerpt":    "...",
+  "allowed_actions":    ["review", "suggest_patch", "request_cli_command"],
+  "forbidden_actions":  ["write_files_directly", "shell_exec"],
+  "handoff_format":     "Return cli-command block or markdown review",
+  "governance_hash":    "sha256:..."
+}
+```
+
+**CLI command:**
+```bash
+more-ai context export --scope current-task --target claude-desktop
+more-ai context export --scope workspace --target copilot --ttl 60
+```
+
+**MCP tool (Phase 3A gains a 7th tool):**
+The MCP server exposes `more_ai_context` — external MCP clients can pull the current context packet on demand:
+```json
+{ "name": "more_ai_context", "arguments": { "scope": "current-task" } }
+```
+
+**What each external agent sees vs. what they don't:**
+
+| Context item | Internal agents | External agents |
+|---|---|---|
+| Active task + scope | ✓ full | ✓ permission-filtered |
+| File contents | ✓ direct read | ✓ excerpt (declared scope only) |
+| Roadmap | ✓ full | ✓ current phase excerpt |
+| API keys | ✓ via key_store | ✗ never |
+| Memory.db | ✓ direct | ✗ never |
+| Audit log | ✓ full | ✓ recent relevant entries only |
+| Other agents' outputs | ✓ in-process | ✗ unless explicitly shared |
+| Governance hash | ✓ | ✓ |
+| File reservations | ✓ | ✓ (so they know what not to touch) |
+
+**External agents never acquire Internal trust.** The packet gives them operational context — not authority. Every action they propose still routes through the governance pipeline.
+
+**Implementation:** `commands/context_broker.rs` — builds on `context_bus.rs` (I0 wiring) with a new external serialization + TTL layer. Target: `@more-ai/context`. Migration 0238: `context_packets` table (id, issued_to, scope, packet_json, expires_at, revoked).
+
+---
+
+### 7E — LM Studio
+
+**Transport:** Local WebSocket (LM Studio already exposes an OpenAI-compatible REST server)  
+**Default mode:** Delegated  
+**Capability registry:** local-inference, model-management
+
+More AI treats LM Studio as both an **external app** (CLI bridge for task delegation) and a **model source** (its OpenAI-compat endpoint already works with the existing adapter). The CLI layer adds bidirectional orchestration: More AI can ask LM Studio which models it has loaded and route inference there, and LM Studio can ask More AI to handle tasks that need external APIs.
+
+---
+
+### 7F — Ollama
+
+**Transport:** Ollama REST API (`http://127.0.0.1:11434`) + CLI subprocess  
+**Default mode:** Delegated  
+**Capability registry:** local-inference, model-pull, model-list
+
+Ollama is already partially integrated (the app has an Ollama toggle). The CLI layer adds:
+- `@more-ai/ollama model-pull llama3.2` — pull a model through More AI governance
+- `@ollama/inference run` — explicit routing to Ollama for a task
+- Status subscription: Ollama model load events surface in the CLI roster
+
+---
+
+### 7G — Cursor / Windsurf / Continue.dev / Aider / Open Interpreter
+
+**Transport:** VS Code extension API (Cursor/Continue.dev/Windsurf) or stdin/stdout subprocess (Aider/Open Interpreter)  
+**Default mode:** Cooperative  
+**Capability registry:** code-edit, code-generation, agentic-execution (Aider/Open Interpreter)
+
+These are grouped because they share a pattern: they're all AI-augmented coding tools. The adapter for each:
+
+| App | Transport | Key integration |
+|---|---|---|
+| Cursor | VS Code extension API (same as Copilot) | More AI knowledge as Cursor context |
+| Windsurf | VS Code extension API | Bidirectional task delegation |
+| Continue.dev | Continue config (`~/.continue/config.json`) | More AI as a Continue context provider |
+| Aider | stdin/stdout subprocess bridge | More AI governance wrapping Aider execution |
+| Open Interpreter | HTTP API or subprocess | More AI as governance layer for OI; OI as execution engine for More AI agents |
+
+**Open Interpreter is particularly valuable in Federated mode** — OI can execute code in any language on the local machine; More AI provides governance, audit logging, and approval gating that OI lacks natively.
+
+---
+
+## 8. Phase 4 — P2P CLI Federation
+
+**Purpose:** Two or more More AI instances connected via P2P Collaborate can share agent execution, orchestration, model access, workflow state, and distributed swarms.
+
+### P2P Execution Domains
+
+| Domain | What's shared |
+|---|---|
+| **Shared Swarm** | Distributed swarm branches run on both peers; Conductor on initiating peer merges results |
+| **Shared Workspace** | Live collaborative execution — both peers see the same task queue |
+| **Shared Compute** | Route inference to peer's VRAM/CPU when local is saturated |
+| **Shared Frontier Access** | Route to peer-owned API keys/models the local peer doesn't have |
+| **Shared Memory** | Controlled context federation — peer shares relevant knowledge index excerpts |
+
+### P2P Command Requirements
+
+Every P2P CLI command **must** carry all of these fields. Commands missing any field are rejected:
+
+| Field | Purpose |
+|---|---|
+| `provenance_sig` | Ed25519 signature of the command envelope by the issuing peer's identity key |
+| `trust_sig` | Agreed trust signature from the P2P session handshake |
+| `governance_scope` | Which governance rules the issuing peer claims to have checked |
+| `execution_intent` | Human-readable intent declaration (logged, shown in approval UI) |
+| `permission_ceiling` | Hard ceiling — local governance may enforce a lower ceiling but never higher |
+| `audit_hash` | SHA-256 of the full command envelope, linked into local audit_chain |
+
+### Trust Negotiation (at P2P invite time)
+
+The invite token now carries a `cli_trust_level` field:
+
+| Level | CLI behavior |
+|---|---|
+| `observer` | Remote can receive result broadcasts only; cannot issue commands |
+| `supervised` | Remote can issue commands; every command requires local approval (default) |
+| `shared` | Full bidirectional CLI — both peers pre-approved each other's commands within governance limits |
+| `federated` | Remote peer participates as a full swarm node — can receive routing, execute branches, report results |
+
+### P2P CLI Panel (in P2PCollaborateWorkspace)
+
+New panel showing:
+- Live command stream between peers (color-coded by direction)
+- Current trust level (editable inline)
+- Toggle: Accept incoming CLI commands (yes/no)
+- Approval queue for incoming commands in `supervised` mode
+- Shared compute status (peer's VRAM/CPU available)
+
+---
+
+### Command Envelope (Wire Format)
+
+The `P2pCliCommandEnvelope` is the JSON structure sent between peers. All six provenance fields are required:
+
+```json
+{
+  "command_id":          "cmd-uuid-v4",
+  "peer_id":             "peer-uuid",
+  "command":             "compile_workspace",
+  "target_agent":        "@more-ai/ide",
+  "flags_json":          "{}",
+  "execution_intent":    "Compile workspace to verify all modules compile clean",
+  "permission_ceiling":  "execute_governed",
+  "provenance_sig":      "local:sha256-of-cmd-id-and-timestamp",
+  "trust_sig":           "sha256-of-peer-id-and-session",
+  "governance_scope":    "local:governance_pipeline:v1",
+  "audit_hash":          "sha256-of-all-above-fields",
+  "issued_at":           "2026-05-21T14:30:00Z"
+}
+```
+
+Any field missing → command rejected before reaching governance gate.  
+`audit_hash` must equal `sha256(command_id|peer_id|command|target_agent|execution_intent|permission_ceiling|provenance_sig|trust_sig|governance_scope|issued_at)` — tampering is detectable.
+
+---
+
+### Governance Pipeline for Inbound Commands
+
+```
+P2P command arrives
+      ↓
+1. Validate all 6 provenance fields present
+      ↓
+2. Verify audit_hash (tamper detection)
+      ↓
+3. Look up peer's trust config + cli_enabled flag
+      ↓
+4. Check inbound permission_ceiling ≤ configured ceiling for this peer
+      ↓
+5. Route by trust level:
+   observer   → reject (observers cannot issue commands)
+   supervised → write to p2p_cli_approvals queue → return queued_for_approval
+   shared     → dispatch through local CLI Bus → return completed/failed
+   federated  → dispatch through local CLI Bus + register swarm participation
+      ↓
+6. Log full command to p2p_cli_commands (all directions, all outcomes)
+```
+
+---
+
+### Approval Queue (Supervised Mode)
+
+When a peer's trust level is `supervised`, every inbound command lands in the approval queue before execution:
+
+```
+┌──────────────────────────────────────────────────────┐
+│  P2P Approval Queue               2 pending          │
+│                                                      │
+│  ┌──────────────────────────────────────────────┐    │
+│  │ From: Alice's More AI (supervised)           │    │
+│  │ Command: compile_workspace                   │    │
+│  │ Target: @more-ai/ide                         │    │
+│  │ Intent: Verify Phase 4 compiles clean        │    │
+│  │ Ceiling: execute_governed                    │    │
+│  │ Governance: local:governance_pipeline:v1     │    │
+│  │ Hash: a7f3c2e1... ✓                          │    │
+│  │                                              │    │
+│  │  [ Approve ]           [ Reject ]            │    │
+│  └──────────────────────────────────────────────┘    │
+└──────────────────────────────────────────────────────┘
+```
+
+After approval, the command routes through the local CLI Bus governance pipeline identically to any internal command — the approval is the trust gate, not a bypass of it.
+
+---
+
+### Database Schema (Phase 4)
+
+**Migration 0239** — Extends `p2p_peers` with CLI trust columns:
+```sql
+ALTER TABLE p2p_peers ADD COLUMN cli_trust_level TEXT NOT NULL DEFAULT 'supervised';
+ALTER TABLE p2p_peers ADD COLUMN cli_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE p2p_peers ADD COLUMN cli_permission_ceiling TEXT NOT NULL DEFAULT 'read_only';
+ALTER TABLE p2p_peers ADD COLUMN cli_governance_scope TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE p2p_peers ADD COLUMN cli_trust_set_at TEXT;
+```
+
+**Migration 0240** — `p2p_cli_commands` table:
+```sql
+CREATE TABLE p2p_cli_commands (
+    id TEXT PRIMARY KEY, peer_id TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK(direction IN ('inbound','outbound')),
+    trust_level TEXT NOT NULL DEFAULT 'supervised',
+    trust_domain TEXT NOT NULL DEFAULT 'p2p',
+    command TEXT NOT NULL, target_agent TEXT NOT NULL, intent TEXT NOT NULL,
+    -- Six mandatory provenance fields
+    provenance_sig TEXT NOT NULL, trust_sig TEXT NOT NULL,
+    governance_scope TEXT NOT NULL, execution_intent TEXT NOT NULL,
+    permission_ceiling TEXT NOT NULL, audit_hash TEXT NOT NULL,
+    -- Execution state
+    status TEXT NOT NULL DEFAULT 'pending', result TEXT,
+    error_message TEXT NOT NULL DEFAULT '',
+    approval_id TEXT,  -- FK to p2p_cli_approvals if supervised
+    local_cmd_id TEXT, -- FK to cli_commands when dispatched locally
+    issued_at TEXT NOT NULL, resolved_at TEXT
+);
+```
+
+**Migration 0241** — `p2p_cli_approvals` table (supervised mode queue):
+```sql
+CREATE TABLE p2p_cli_approvals (
+    id TEXT PRIMARY KEY,
+    p2p_cmd_id TEXT NOT NULL REFERENCES p2p_cli_commands(id) ON DELETE CASCADE,
+    peer_id TEXT NOT NULL, peer_label TEXT NOT NULL,
+    command TEXT NOT NULL, target_agent TEXT NOT NULL,
+    execution_intent TEXT NOT NULL, permission_ceiling TEXT NOT NULL,
+    governance_scope TEXT NOT NULL, audit_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+    rejection_reason TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT, received_at TEXT NOT NULL
+);
+```
+
+---
+
+### Tauri Commands (Phase 4)
+
+| Command | Purpose |
+|---|---|
+| `p2p_cli_set_trust` | Set trust level + permission ceiling for a peer |
+| `p2p_cli_get_trust` | Get trust config for a specific peer |
+| `p2p_cli_list_peers` | List CLI trust config for all known P2P peers |
+| `p2p_cli_receive` | Receive an inbound P2P CLI command envelope — full provenance + trust gating |
+| `p2p_cli_approve` | Approve a queued command (supervised mode) → dispatches to local CLI Bus |
+| `p2p_cli_reject` | Reject a queued command with reason |
+| `p2p_cli_list_approvals` | List all pending approvals (supervised mode queue) |
+| `p2p_cli_send` | Send a governed CLI command to a connected peer |
+| `p2p_cli_list_commands` | Command history for a peer (or all peers) |
+| `p2p_cli_compute_status` | Local compute availability for federated routing |
+| `p2p_cli_build_envelope` | Build and preview a command envelope before sending |
+
+**Implementation:** `commands/p2p_cli_federation.rs` — migrations 0239–0241
+
+---
+
+## 9. Phase 5 — AI Application Mesh
+
+**This is where the platform becomes the interoperability layer between AI ecosystems.**
+
+The vision: Claude talks to Copilot. Copilot talks to More AI. More AI talks to local Ollama. A P2P peer contributes a swarm branch. A browser agent feeds results to the execution engine. All of it governed, all of it auditable.
+
+### Mesh Routing
+
+The CLI Router gains a **mesh routing table** — a graph of known agents, their capabilities, and their current connectivity. When a command comes in with an unresolved target, the router finds the best available agent:
+
+```
+Request: "I need code review"
+Router checks mesh:
+  → @more-ai/skills: code-review ✓ (local, available)
+  → @claude-desktop/chat: code-review ✓ (connected, Cooperative)
+  → @peer://alice/skills: code-review ✓ (P2P, supervised)
+
+Select: @more-ai/skills (lowest latency, no external approval needed)
+Fallback: @claude-desktop if More AI returns error
+```
+
+### Capability Discovery Protocol
+
+When a new agent connects (any transport), it announces its capabilities:
+
+```json
+{
+  "agent_id":     "claude-desktop-01",
+  "label":        "Claude Desktop",
+  "transport":    "mcp",
+  "capabilities": ["chat", "code-review", "reasoning", "image-analysis"],
+  "trust_domain": "external",
+  "mode":         "cooperative",
+  "latency_ms":   12
+}
+```
+
+This populates the **CLI Roster** — the live map of all agents across all transports.
+
+### Mesh Topology (example)
+
+```
+                    More AI (local)
+                    ┌─────────────┐
+           ┌────────┤  CLI Router ├────────┐
+           │        └──────┬──────┘        │
+    MCP    │               │               │ P2P
+    ▼               Internal               ▼
+Claude Desktop      │                  Peer: Alice
+                 Swarm ─ IDE             │
+                  │       │           Peer Swarm
+                Skills  Knowledge     Peer IDE
+                         │
+                     Ollama (local)
+```
+
+---
+
+## 10. Phase 6 — Governed Autonomous Execution
+
+**The endgame: agents that act autonomously within pre-declared, user-approved boundaries. Not "AI that does things" — AI with a permission contract that can be audited, paused, and rolled back.**
+
+### Execution Contracts
+
+Before any autonomous session, an **Execution Contract** is declared and approved:
+
+```
+Contract: nightly-code-review
+  Scope: src/ directory
+  Allowed actions: read files, run linter, run tests, open GitHub issues
+  Forbidden: write files, push git, external HTTP (except GitHub API)
+  Duration: 30 minutes max
+  Approval: User approved 2026-05-20 23:00
+  Revocation: Any time via "more-ai cancel nightly-code-review"
+```
+
+This maps directly to the existing `agent_contracts` table (migration 0103). The CLI layer makes contracts the mandatory gateway for FULL AUTO mode.
+
+### Revocation
+
+Every autonomous execution is cancellable:
+- From the terminal: `more-ai cancel <session_id>`
+- From the Settings → CLI panel: one-click "Stop All"
+- From the P2P CLI panel: stop commands to/from a specific peer
+- Master mode switch to OFF stops everything instantly
+
+---
+
+## 10A. Phase 6B — Command Simulator
+
+> **"Before anything executes, the user should be able to click Simulate Command."**  
+> — Identified through adversarial review. FULL AUTO mode is not enabled until Command Simulator is complete.
+
+### Why This Matters
+
+The CLI Bus can dispatch to six trust domains, eight phase targets, and 40+ workers in Conductor Mode. Without simulation, the user has no way to know what a command will actually touch before it runs. The Command Simulator turns every command from an opaque action into a transparent, reviewable decision — making FULL AUTO safe enough to enable.
+
+This is not a new feature. All the infrastructure already exists: `plan_simulation`, `risk_predictor`, `preflight_reports`, and `replay_sandbox`. Phase 6B is the wiring that exposes them through the CLI surface.
+
+### Simulate Button
+
+Appears in three places:
+1. **Approval Dialog** — next to Approve/Deny on every pending command in APPROVAL mode
+2. **Conductor Mode Panel** — above the Send button when composing a directive to a worker
+3. **Operator Terminal** — `--simulate` flag on any `more-ai` CLI invocation
+
+### Simulation Output Panel
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  ◉ Command Simulation                             [×] Close         │
+│                                                                     │
+│  Command:    @more-ai/ide  compile_workspace                        │
+│  Issuer:     Conductor (Orchestrator-1 / claude-opus-4-7)           │
+│  Target:     Worker-3 (deepseek-v4-pro)                             │
+│                                                                     │
+│  ┌─── Impact ──────────────────────────────────────────────────┐   │
+│  │  Files touched (read):   src/**, Cargo.toml, tauri.conf.json│   │
+│  │  Files touched (write):  none                               │   │
+│  │  Shell commands:         cargo build (read + build only)    │   │
+│  │  External requests:      none                               │   │
+│  │  Estimated duration:     45–90 seconds                      │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  ┌─── Permissions ─────────────────────────────────────────────┐   │
+│  │  Requested:     fs:read, shell:build                        │   │
+│  │  Granted by contract:  ✓ fs:read    ✓ shell:build           │   │
+│  │  Ceiling:       transactional                               │   │
+│  │  Blocked:       fs:write (not in contract scope)            │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  ┌─── Risk Assessment ─────────────────────────────────────────┐   │
+│  │  Risk Score:    LOW  ●                                      │   │
+│  │  Rollback:      ✓ Available (no writes; nothing to undo)    │   │
+│  │  Approval gate: Not required (TRUSTED mode, internal src)   │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  ┌─── Audit Chain Preview ─────────────────────────────────────┐   │
+│  │  cmd-abc123  →  compile_workspace  →  Worker-3              │   │
+│  │  trace-xyz   →  conductor_session_01                        │   │
+│  │  hash chain entry will be appended to model_scores.db       │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  [ Run Command ]    [ Deny ]    [ Edit & Re-Simulate ]             │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Seven Output Fields
+
+| Field | Source | What it shows |
+|---|---|---|
+| **Files touched** | `preflight_reports` | Read vs. write, exact paths resolved from flags |
+| **Shell commands** | `plan_simulation` | Exact shell invocations with sanitized args |
+| **External requests** | `boundary_evaluator` | Any HTTP/WebSocket/DNS calls the command will make |
+| **Estimated duration** | `plan_simulation` historical median | p50 runtime from past runs of same command+target |
+| **Permissions** | Contract diff engine | Requested vs. granted vs. blocked — any gap surfaced as a warning |
+| **Risk score** | `risk_predictor` | LOW/MEDIUM/HIGH/CRITICAL with the factors that drove the score |
+| **Rollback available** | Write-operation tracker | "No writes = trivially rollback" / "writes = snapshot available" |
+
+### Existing Infrastructure Wire-Up
+
+| Simulator field | Existing component | File |
+|---|---|---|
+| Files touched | `preflight_reports` table (migration 0214) | `src-tauri/src/preflight.rs` |
+| Shell commands | `plan_simulation` table (migration 0152) | `src-tauri/src/plan_simulation.rs` |
+| Risk score | `risk_predictor` scoring engine | `src-tauri/src/risk_predictor.rs` |
+| Audit chain preview | `audit_chain` table + `model_scores.db` hash chain | `src-tauri/src/audit_chain.rs` |
+| Rollback | `replay_sandbox` snapshot system | `src-tauri/src/replay_sandbox.rs` |
+
+Phase 6B adds one new table:
+
+**Migration 0233 — `cli_simulations`:**
+```sql
+CREATE TABLE cli_simulations (
+    id               TEXT PRIMARY KEY,
+    command_id       TEXT NOT NULL,
+    trace_id         TEXT NOT NULL,
+    session_id       TEXT NOT NULL,
+    target_agent     TEXT NOT NULL,
+    intent           TEXT NOT NULL,
+    files_read_json  TEXT NOT NULL DEFAULT '[]',
+    files_write_json TEXT NOT NULL DEFAULT '[]',
+    shell_cmds_json  TEXT NOT NULL DEFAULT '[]',
+    ext_requests_json TEXT NOT NULL DEFAULT '[]',
+    permissions_json TEXT NOT NULL DEFAULT '{}',
+    risk_score       TEXT NOT NULL DEFAULT 'low',
+    rollback_avail   INTEGER NOT NULL DEFAULT 1,
+    est_duration_ms  INTEGER,
+    audit_preview    TEXT,
+    result_action    TEXT,   -- run|deny|edited
+    simulated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_cli_sim_command ON cli_simulations(command_id);
+CREATE INDEX IF NOT EXISTS idx_cli_sim_trace   ON cli_simulations(trace_id);
+```
+
+### Hard Rule: Simulator Precedes FULL AUTO
+
+The `cli_set_mode(FullAuto)` Tauri command performs a preflight check:
+
+```rust
+if mode == CLIMode::FullAuto {
+    let sim_ready = db::cli_simulator_ready(&pool).await?;
+    if !sim_ready {
+        return Err(AppError::GovernanceBlock(
+            "Command Simulator must be active before enabling FULL AUTO mode".into()
+        ));
+    }
+}
+```
+
+`cli_simulator_ready` returns `true` only when:
+1. At least one `cli_simulations` row exists (simulator has been exercised)
+2. The `preflight_reports` table has at least one entry for the current session
+3. An active `agent_contracts` row exists covering the intended command scope
+
+If any condition is false, the mode toggle fails with a visible error in the Settings panel.
+
+---
+
+## 11. Database Schema
+
+**Migration 0223 — `cli_bus`:**
+```sql
+CREATE TABLE cli_commands (
+    id                TEXT PRIMARY KEY,
+    trace_id          TEXT NOT NULL,
+    session_id        TEXT NOT NULL,
+    from_agent        TEXT NOT NULL,
+    target_agent      TEXT NOT NULL,
+    trust_domain      TEXT NOT NULL,   -- internal|operator|external|p2p|federated
+    intent            TEXT NOT NULL,
+    command           TEXT NOT NULL,
+    flags_json        TEXT NOT NULL DEFAULT '{}',
+    payload           TEXT,
+    permissions_json  TEXT NOT NULL DEFAULT '[]',
+    permission_ceiling TEXT NOT NULL DEFAULT 'read_only',
+    governance_hash   TEXT NOT NULL DEFAULT '',
+    provenance_sig    TEXT,
+    result            TEXT,
+    status            TEXT NOT NULL DEFAULT 'pending',  -- pending|approved|denied|dispatched|completed|error|cancelled
+    error_message     TEXT NOT NULL DEFAULT '',
+    issued_at         TEXT NOT NULL DEFAULT (datetime('now')),
+    completed_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cli_commands_trace  ON cli_commands(trace_id);
+CREATE INDEX IF NOT EXISTS idx_cli_commands_session ON cli_commands(session_id, issued_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cli_commands_domain  ON cli_commands(trust_domain, issued_at DESC);
+```
+
+**Migration 0224 — `cli_roster`:**
+```sql
+CREATE TABLE cli_roster (
+    id                TEXT PRIMARY KEY,
+    agent_label       TEXT NOT NULL,
+    target_prefix     TEXT NOT NULL UNIQUE,
+    transport         TEXT NOT NULL,   -- internal|websocket|mcp|pipe|p2p
+    capabilities_json TEXT NOT NULL DEFAULT '[]',
+    trust_domain      TEXT NOT NULL,
+    mode              TEXT NOT NULL DEFAULT 'passive',
+    auth_ref          TEXT,
+    host              TEXT NOT NULL DEFAULT '127.0.0.1',
+    port              INTEGER,
+    online            INTEGER NOT NULL DEFAULT 0,
+    latency_ms        INTEGER,
+    last_seen_at      TEXT,
+    connected_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+**Migration 0225 — `cli_integrations`:**
+```sql
+CREATE TABLE cli_integrations (
+    id              TEXT PRIMARY KEY,
+    app_name        TEXT NOT NULL UNIQUE,  -- claude-desktop, copilot, chatgpt, etc.
+    enabled         INTEGER NOT NULL DEFAULT 0,
+    mode            TEXT NOT NULL DEFAULT 'passive',
+    transport       TEXT NOT NULL,
+    detected        INTEGER NOT NULL DEFAULT 0,
+    detection_path  TEXT,
+    auth_ref        TEXT,
+    last_seen_at    TEXT,
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+**Migration 0226 — `browser_governance_profiles`:** (defined inline in Phase 7.2 above)
+
+**Migration 0227 — `browser_session_memory`:** (defined inline in Phase 7.4 above)
+
+---
+
+## 12. Port Map
+
+| Port | Service | Active when |
+|---|---|---|
+| 7875 | CLI MCP Server (SSE) | CLI enabled + MCP transport ON |
+| 7876 | CLI WebSocket Bridge (Operator + External + Browser Extension) | CLI enabled + WebSocket ON |
+| 7877 | Copilot / VS Code LSP Bridge | CLI enabled + Copilot LSP transport ON |
+| 7878 | Local LLM Browser Proxy (OpenAI-compat) | Phase 7.9 — browser proxy enabled |
+
+Named pipes (Windows):
+- `\\.\pipe\more-ai-chatgpt` — ChatGPT Desktop
+- `\\.\pipe\more-ai-antigravity` — AntiGravity Desktop
+- `\\.\pipe\more-ai-operator` — terminal binary ↔ app
+
+Unix sockets (macOS/Linux):
+- `~/.more_ai/sockets/antigravity.sock`
+- `~/.more_ai/sockets/operator.sock`
+
+---
+
+## 13. Build Order
+
+> **Adversarial review principle applied:** Build the smallest vertical slice that validates the entire pipeline end-to-end before adding breadth. Every phase that follows is additive — not corrective.
+
+### ★ MVP Vertical Slice — First Working Thing
+
+Before Phase 2 ships, this slice must be demonstrable:
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  MVP Vertical Slice — "The whole pipe in one command"            │
+│                                                                  │
+│  1. Internal CLI Bus (Phase 1) is running                        │
+│  2. User types in the Operator Terminal:                         │
+│                                                                  │
+│       more-ai send @more-ai/ide compile_workspace                │
+│                                                                  │
+│  3. Command envelope created, trace_id assigned                  │
+│  4. Governance pipeline runs (all 8 stages)                      │
+│  5. Risk scored LOW → no approval required (TRUSTED mode)        │
+│  6. Dispatched to @more-ai/ide handler                           │
+│  7. cargo build runs → success                                   │
+│  8. Audit log entry written to cli_commands + audit_chain        │
+│  9. Terminal shows: ✓ compile_workspace [completed] 47s          │
+│                      └─ trace: abc123  audit: sha256:…           │
+│                                                                  │
+│  If this works — the entire CLI fabric is proven.                │
+│  Everything else is breadth.                                     │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+First command target: `@more-ai/ide compile_workspace`  
+Why: zero external dependencies, tests the full governance path, produces a real observable artifact (build output).
+
+---
+
+### Full Build Sequence
+
+| Phase | What | Integration type | Hard dependency | Unlocks |
+|---|---|---|---|---|
+| **1** | Internal Agent CLI Bus (cli_bus.rs, CLIBusState, all internal handlers) | Internal | None — first brick | Foundation for all other phases |
+| **MVP** | Operator Terminal → `compile_workspace` → governance → audit log | Internal + WebSocket | Phase 1 | Validation that the whole pipe works |
+| **2** | Human Operator Terminal (WebSocket bridge + terminal binary) | WebSocket | Phase 1 + MVP | Operator control surface; foundation for external apps |
+| **6B** | Command Simulator (preflight panel, 7-field output, Simulate button) | Internal | Phase 1 + plan_simulation | Required before FULL AUTO; safer Conductor Mode |
+| **3A** ✅ | More AI MCP Server | MCP config injection | Phase 2 | Highest external value; any MCP client can connect |
+| **3B-config** ✅ | Copilot + ChatGPT Desktop startup rules files + AntiGravity (3D) | Startup config injection | Phase 2 | Ships immediately after Phase 2; no bridge needed |
+| **3C** | External Context Broker — permission-filtered context packets for desktop agents | CLI Bus + context_bus | Phase 3A + 3B | Makes every external agent a useful swarm participant |
+| **3E** | LM Studio + Ollama bridges | WebSocket / REST | Phase 2 | Already have REST endpoints; adapter is thin |
+| **4** | P2P CLI Federation (DataChannel + trust negotiation) | P2P DataChannel | Phase 1 | Needs Phase 1; extends existing P2P |
+| **3G** | Cursor / Continue.dev / Aider / OI | Startup rules + LSP/extension | Phase 2 | Higher complexity; deliver after foundation stable |
+| **3B-lsp** | Copilot LSP Bridge (live context sync) | LSP / VS Code extension | Phase 3G | Enhancement over config injection; ships when extension API stable |
+| **3C-pipe** | ChatGPT Desktop Named Pipe | Named pipe | Phase 3B-config | Ships if/when OpenAI adds Desktop App Actions |
+| **3D-pipe** | AntiGravity Native Named Pipe | Named pipe | Phase 3D-config | Ships when AntiGravity exposes IPC surface |
+| **7.1** | Browser Extension (Chrome/Edge) — Passive + Cooperative | WebSocket bridge | Phase 2 | Highest browser value; ships after Phase 2 |
+| **7.3** | Browser Skill Catalog — navigate, extract, capture, fill | Skill catalog entry | Phase 7.1 | Thin layer on top of extension |
+| **7.2** | Browser Governance Profiles (per-domain permission tiers) | DB migration 0226 | Phase 7.1 | Needed before Cooperative/Delegated modes |
+| **7.5** | Browser Action Replay (record + replay + simulate) | Browser playbooks | Phase 7.2 + 7.3 | Needs extension + skill catalog |
+| **7.7** | Live Context Streaming (page-type parsers) | Extension event push | Phase 7.1 | High value; builds on extension |
+| **7.4** | Browser Session Memory | DB migration 0227 | Phase 7.1 + 7.2 | After extension + governance profiles |
+| **7.6** | Multi-Browser Mesh (Chrome/Edge/Firefox routing) | CLI roster entries | Phase 7.1 | After extension is stable |
+| **7.8** | Browser AI Overlay / Side Panel | Extension side panel | Phase 7.2 | After Cooperative mode stable |
+| **7.9** | Local LLM Browser Proxy (port 7878) | OpenAI-compat proxy | Phase 7.6 | Long-term; after mesh routing |
+| **8.1** | GitHub + Outlook/Gmail integrations | API + OAuth | Phase 2 | High value communication integrations |
+| **8.5** | OS integrations (tray, notifications, clipboard) | OS API | Phase 2 | Low friction; ships alongside Phase 2 |
+| **8.3** | n8n / Zapier webhook bridges | Signed webhook | Phase 4 | After Federated trust domain ships |
+| **8.2** | Jira / Linear / Notion / Figma | REST API | Phase 3E | Mid-term development tool integrations |
+| **8.4** | Enterprise systems (ServiceNow, SAP, Salesforce) | REST/OData | Phase 5 | Late-stage; enterprise customer milestone |
+| **5** | AI Application Mesh (roster + routing + discovery) | All transports | Phases 3A–3G + 4 | Needs all integrations to be meaningful |
+| **6** | Governed Autonomous Execution (contracts + FULL AUTO) | — | Phase 6B (Simulator) | Endgame; simulator is the gate, not optional |
+| **Terminal** | `more-ai` CLI binary | WebSocket wrapper | Phase 2 | Thin wrapper; deliver with Phase 2 |
+| **9** | Conductor Mode — Orchestrator-Worker IDE | Internal CLI Bus + IDE panel | Phases 1, 6, 6B + `file_reservation` + `patch_gate` | Capstone; Simulator required before Conductor FULL AUTO allowed |
+
+---
+
+## 14. Phase 7 — Browser Intelligence Infrastructure
+
+> The goal is not browser automation. It is turning browsers into governed execution peers, context providers, and agent surfaces inside the CLI fabric.
+
+More AI already has AI WebView (W1+W2) as an embedded governed browser. Phase 7 extends that outward — into the user's real browsers, with a full extension bridge, skill layer, memory layer, governance profiles, and eventually a multi-browser mesh.
+
+### 7.1 — Browser Extension Bridge (Highest Priority)
+
+A Chrome/Edge/Firefox extension that connects to the CLI Bus via local WebSocket. Chromium extensions cover Chrome, Edge, Brave, Arc, Opera, and Vivaldi in a single build.
+
+**Architecture:**
+```
+Browser Extension (content script + background worker)
+        │
+        ▼  chrome.runtime.sendMessage → background worker
+Background Worker
+        │
+        ▼  WebSocket ws://127.0.0.1:7876/browser (CLI auth token)
+CLI Bus
+        │
+        ▼  governance pipeline
+More AI agents / skills / swarm
+```
+
+**What the extension can see (content script):**
+- Current URL, page title, document metadata
+- Selected text
+- Visible code blocks, tables, structured data
+- Form metadata (field names, labels — never values unless explicitly approved)
+- Page load events, navigation events
+- Clipboard (read with permission prompt; write on agent request)
+
+**What the extension can do (on agent instruction, governed):**
+- Navigate to a URL
+- Extract structured content from a page
+- Fill form fields (Transactional tier, approval required)
+- Open new tabs
+- Capture a screenshot
+- Inject an overlay / notification into the page
+- Read current authentication context (cookies/headers — governed, audit logged)
+
+**Extension manifest permissions (minimum viable):**
+```json
+{
+  "permissions": ["activeTab", "storage", "notifications", "sidePanel"],
+  "optional_permissions": ["tabs", "history", "bookmarks"],
+  "host_permissions": [],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
+```
+`<all_urls>` is never declared. Per-site access requested at runtime only.
+
+**Modes:**
+| Mode | Behavior |
+|---|---|
+| **Passive** | Extension observes and sends context to More AI. No commands executed. |
+| **Cooperative** | More AI can suggest actions; user confirms in the sidebar panel. |
+| **Delegated** | Pre-approved action types execute automatically within governance. |
+| **Governed Auto** | Full browser skill execution within declared Execution Contract. |
+
+---
+
+### 7.2 — Browser Governance Profiles
+
+Per-domain permission tiers — the browser equivalent of the CLI trust domain system.
+
+```sql
+-- Migration 0226 — browser_governance_profiles
+CREATE TABLE browser_governance_profiles (
+    id              TEXT PRIMARY KEY,
+    domain_pattern  TEXT NOT NULL UNIQUE,   -- e.g. "*.github.com", "banking.example.com"
+    mode            TEXT NOT NULL DEFAULT 'listen',  -- listen|read_only|cooperative|approval|governed
+    permission_ceiling TEXT NOT NULL DEFAULT 'read_only',
+    note            TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+**Default profiles shipped out of the box:**
+
+| Domain Pattern | Default Mode | Reason |
+|---|---|---|
+| `*.bank*`, `*.financ*`, `*.paypal.com` | `listen` | Financial — observe only, never act |
+| `*.github.com`, `*.gitlab.com` | `cooperative` | Dev workflow — bidirectional approved |
+| `localhost`, `127.*` | `governed` | Local dev — full CLI fabric access |
+| `*.jira.*`, `*.atlassian.net` | `cooperative` | Tickets — read/write with approval |
+| `*.twitter.com`, `*.x.com`, `*.facebook.com` | `listen` | Social — passive only |
+| `*.openai.com`, `*.anthropic.com`, `*.huggingface.co` | `cooperative` | AI tooling — bidirectional |
+| Unknown | `listen` | Default safe: observe, never act |
+
+Profiles are editable in Settings → CLI → Browser Governance. The extension enforces locally; More AI enforces at the CLI bus gate.
+
+---
+
+### 7.3 — Browser Skill Injection
+
+Browser actions become first-class skills in the swarm skill catalog.
+
+**Built-in browser skills:**
+
+| Skill | Permission tier | What it does |
+|---|---|---|
+| `browser.navigate` | Interactive | Navigate to URL in governed browser |
+| `browser.extract` | ReadOnly | Extract structured content from current page |
+| `browser.extract_table` | ReadOnly | Pull all tables from a page as JSON |
+| `browser.compare` | ReadOnly | Diff two pages or two states of one page |
+| `browser.fill_form` | Transactional | Fill form fields (approval required) |
+| `browser.capture` | ReadOnly | Screenshot + metadata |
+| `browser.monitor` | ReadOnly | Watch a URL for changes, emit event on diff |
+| `browser.watch_dom` | ReadOnly | Watch a CSS selector for mutations |
+| `browser.wait_for` | ReadOnly | Wait until a condition is met, then continue |
+| `browser.knowledge_extract` | ReadOnly | Convert page content into a knowledge base entry |
+
+These live in the existing Skill Catalog (migration 0220) under `category: browser`. Swarm agents can call them the same way they call any other skill.
+
+---
+
+### 7.4 — Browser Session Memory
+
+The browser is the richest source of workflow context in the system. Most AI tools discard it immediately.
+
+More AI keeps a **browser intelligence layer** — a structured log of what the user does in the browser, queryable by agents.
+
+**What is tracked (opt-in per domain):**
+- URLs visited, page titles, visit timestamps
+- Content extracted during sessions
+- Forms encountered and their field schema (never values)
+- Navigation sequences that recur (workflow patterns)
+- Research trails (URL graph per task)
+
+**What is never tracked:**
+- Form values, passwords, credit card fields
+- Content on `listen`-mode domains
+- Any domain the user has explicitly excluded
+
+**Agents can query:**
+```
+@more-ai/browser recent-context        → last 10 pages
+@more-ai/browser research-trail        → URL graph for current task
+@more-ai/browser workflow-patterns     → recurring action sequences
+@more-ai/browser suggest-context       → proactive context injection
+```
+
+**Migration 0227 — `browser_session_memory`:**
+```sql
+CREATE TABLE browser_session_memory (
+    id              TEXT PRIMARY KEY,
+    domain          TEXT NOT NULL,
+    url             TEXT NOT NULL,
+    title           TEXT NOT NULL DEFAULT '',
+    content_summary TEXT NOT NULL DEFAULT '',
+    content_json    TEXT NOT NULL DEFAULT '{}',
+    governance_mode TEXT NOT NULL,
+    visited_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    session_id      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bsm_domain ON browser_session_memory(domain, visited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bsm_session ON browser_session_memory(session_id, visited_at DESC);
+```
+
+---
+
+### 7.5 — Browser Action Replay (Browser Playbooks)
+
+Record a browser workflow once. Replay it — governed, audited, diffable.
+
+```bash
+more-ai browser record payroll-workflow
+# user performs workflow in browser
+more-ai browser record stop
+
+more-ai browser replay payroll-workflow
+more-ai browser diff payroll-workflow  # compare recorded vs current page state
+more-ai browser simulate jira-ticket-closeout  # dry run without executing actions
+```
+
+Recordings stored in `app_config` as JSON action sequences. Each step: `{ action, target_selector, value, domain, timestamp, screenshot_hash }`. Replay passes through the full governance pipeline — every action requires the same approvals as if a human issued it.
+
+---
+
+### 7.6 — Multi-Browser Mesh
+
+Each browser instance (or profile) becomes a node in the AI mesh, with a declared role.
+
+| Browser / Profile | Suggested role |
+|---|---|
+| Chrome (personal) | Authenticated personal workflows |
+| Edge | Microsoft 365, Copilot, enterprise portals |
+| Firefox | Research (isolated, no auth context) |
+| Brave | Isolated automation (no cookies shared) |
+| WebView2 (embedded) | Governed execution inside More AI |
+
+The CLI Router sees each browser as a target — `@browser/chrome`, `@browser/edge`, `@browser/firefox` — and can route tasks to the most appropriate one based on the domain governance profile and authentication context.
+
+---
+
+### 7.7 — Live Context Streaming
+
+Instead of copy-pasting content into an agent, the browser streams structured context automatically when a page loads.
+
+When the extension detects a page on a `cooperative`+ domain, it extracts and pushes:
+
+```json
+{
+  "event": "page_loaded",
+  "url": "https://github.com/org/repo/pull/123",
+  "type": "github_pr",
+  "entities": {
+    "repo": "org/repo",
+    "pr_number": 123,
+    "title": "...",
+    "branch": "feature/...",
+    "files_changed": 4,
+    "status": "open"
+  }
+}
+```
+
+More AI's context parser recognizes the page type and pre-loads relevant swarm context — without the user typing anything.
+
+**Recognized page types (built-in parsers):**
+GitHub PR · GitHub Issue · Jira Ticket · Linear Issue · Confluence Page · StackOverflow Question · npm Package · Rust Crate (docs.rs) · HuggingFace Model Card · OpenRouter Model Page · Any page with `article`, `main`, or schema.org markup
+
+---
+
+### 7.8 — Browser AI Overlay / Side Panel
+
+A Chrome/Edge Side Panel (or floating overlay) showing:
+- Current page context extracted
+- Active swarm tasks related to this page
+- Pending approvals from browser skills
+- Suggested actions ("This PR has 4 merge conflicts — run swarm review?")
+- Research trail for the current task
+- CLI mode indicator + quick-toggle
+
+Side panel is injected via the extension's `sidePanel` API — no content script injection on the page itself.
+
+---
+
+### 7.9 — Local LLM Browser Proxy
+
+Long-term: instead of browser AI extensions hitting external APIs directly, they route through More AI.
+
+```
+Browser Extension (Copilot/ChatGPT extension/etc.)
+        ↓
+More AI Local Proxy (port 7878, OpenAI-compatible)
+        ↓
+Governance + routing
+        ↓
+Selected model (local Ollama / LM Studio / API)
+```
+
+Every AI call made from the browser passes through governance, gets logged to the audit chain, and can be routed to a local model instead of an external API. This is the privacy-first endgame for browser AI.
+
+---
+
+## 15. Phase 8 — Other Integration Surfaces
+
+> Not "More AI" — "More Integrations." Every surface the user works on is a potential agent context provider, execution target, or knowledge source.
+
+### 8.1 — Communication & Calendar
+
+| App | Integration type | What agents can do |
+|---|---|---|
+| **Outlook / Exchange** | Microsoft Graph API | Read emails (context), draft replies, create calendar events, read meeting context |
+| **Gmail** | Gmail API (OAuth, keys.db) | Same as Outlook; trigger swarm from email content |
+| **Slack** | Slack API + WebSocket | Read channels (context), post summaries, create tasks from messages |
+| **Microsoft Teams** | Teams API | Same as Slack; meeting transcripts as context |
+| **Outlook Calendar** | Microsoft Graph | Read schedule, create events, block time for agentic tasks |
+| **Google Calendar** | Google Calendar API | Same as Outlook Calendar |
+
+All communication integrations default to **ReadOnly** (context only). Write actions (send email, post message, create event) require **Transactional** tier and approval gate.
+
+---
+
+### 8.2 — Development & Project Tools
+
+| App | Integration type | What agents can do |
+|---|---|---|
+| **GitHub** | GitHub API + OAuth | Read PRs/issues (already done), create issues, post review comments (governed) |
+| **GitLab** | GitLab API | Same scope as GitHub |
+| **Jira** | Jira REST API | Read tickets as context, create/update tickets (Transactional) |
+| **Linear** | Linear API | Same as Jira; Linear's API is cleaner |
+| **Figma** | Figma API | Read design context, extract component names, sync design tokens to codebase |
+| **Postman / Insomnia** | Collection import | Import API collections into the Knowledge Base as structured schemas |
+| **Confluence** | Confluence API | Search + extract knowledge base entries from company wikis |
+| **Notion** | Notion API | Pages as knowledge sources; write meeting notes (Transactional) |
+
+---
+
+### 8.3 — Workflow Automation Bridges
+
+| Platform | Integration type | Purpose |
+|---|---|---|
+| **n8n** | REST API + webhook | Trigger More AI workflows from n8n; trigger n8n workflows from More AI CLI |
+| **Zapier** | Webhook (Zap → More AI) | External triggers into the CLI bus via signed webhook |
+| **Make (Integromat)** | Webhook + HTTP module | Same as Zapier |
+| **Power Automate** | HTTP connector | Microsoft ecosystem entry point |
+
+These are all **Federated** trust domain — signed webhook payload, HMAC verified at the CLI gate.
+
+**Example:** n8n detects a new Jira ticket → fires webhook to More AI → More AI swarm triages it → creates a GitHub issue → notifies via Slack. Fully governed, fully logged.
+
+---
+
+### 8.4 — Enterprise Systems
+
+| System | Integration | Trust domain |
+|---|---|---|
+| **ServiceNow** | REST API | Operator — read incident context, create changes (Transactional) |
+| **Salesforce** | Salesforce API | Operator — read CRM context, governed write |
+| **SAP** | OData / BAPI REST | Operator — read plant data, feed Digital Twin (Phase 35) |
+| **Active Directory / Entra ID** | LDAP / Graph API | ReadOnly — user/group context for governance policy |
+| **SharePoint** | Microsoft Graph | Knowledge source — document libraries as RAG corpus |
+
+---
+
+### 8.5 — Local OS Integrations
+
+| Integration | What it does |
+|---|---|
+| **Windows Notification Center** | More AI surfaces agent approvals and task completions as native Windows toasts |
+| **System Tray** | CLI mode indicator (colored icon), quick-toggle, pending approval count |
+| **File System Watcher (extended)** | Already exists — extended to emit CLI bus events when watched files change |
+| **Clipboard Monitor** | Opt-in: watch clipboard for code/data, offer swarm actions inline |
+| **Process Monitor** | Watch specified processes; emit CLI event on crash/high CPU/memory threshold |
+| **Windows Registry / WMI** | Read system/hardware context for governance policies and Digital Twin (Phase 35) |
+| **PowerShell Runspace** | `@more-ai/powershell` as a governed skill target — all PS commands through governance gate |
+
+---
+
+### 8.6 — Data & Analytics
+
+| Integration | Purpose |
+|---|---|
+| **SQLite / PostgreSQL / MySQL** | `@more-ai/db` skill target — governed read/write with schema awareness |
+| **REST API catalog** | Import OpenAPI specs → Knowledge Base → agents can call any catalogued API |
+| **Prometheus / Grafana** | Metrics stream as agent context; alert conditions trigger CLI bus events |
+| **Elasticsearch / OpenSearch** | External knowledge corpus via search API |
+| **CSV / Excel via Doc Extractor** | Already exists (Doc Extractor workspace) — extended as a CLI skill |
+| **MQTT / OPC-UA** | Industrial sensor streams as CLI bus events (feeds Phase 35 Digital Twin) |
+
+---
+
+### 8.7 — Integration Registry
+
+All integrations — browser, communication, dev tools, enterprise, OS — are registered in the CLI roster (`cli_roster` table, migration 0224) with:
+- `transport` type
+- `capabilities_json`
+- `trust_domain`
+- `mode`
+- `online` status
+
+One unified view in **Settings → CLI → All Integrations**:
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  All Integrations                                            │
+│  [ Search... ]           [ + Add Integration ]              │
+│                                                              │
+│  Browser                                                     │
+│  ├─ Chrome Extension     [ ON  ]  Passive  ● 3 tabs active  │
+│  ├─ Edge Extension       [ ON  ]  Cooperative               │
+│  └─ WebView2 (embedded)  [ ON  ]  Governed                  │
+│                                                              │
+│  Communication                                               │
+│  ├─ Outlook              [ ON  ]  ReadOnly ● Connected       │
+│  ├─ Slack                [ OFF ]  Not configured             │
+│  └─ Teams                [ OFF ]  Not configured             │
+│                                                              │
+│  Development                                                 │
+│  ├─ GitHub               [ ON  ]  Cooperative ● Connected   │
+│  ├─ Jira                 [ OFF ]  Not configured             │
+│  └─ Linear               [ OFF ]  Not configured             │
+│                                                              │
+│  Automation                                                  │
+│  ├─ n8n                  [ OFF ]  Not configured             │
+│  └─ Zapier               [ OFF ]  Not configured             │
+│                                                              │
+│  OS                                                          │
+│  ├─ Notifications        [ ON  ]  Active                     │
+│  ├─ System Tray          [ ON  ]  Active                     │
+│  └─ Clipboard Monitor    [ OFF ]  Opt-in                     │
+└──────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 16. Integration Security Model
+
+Every integration — browser extension, external app, API, webhook, OS bridge — passes through the same security gates. Security is not per-integration; it is a property of the CLI bus itself.
+
+### Token Security
+
+| Token type | Storage | Rotation |
+|---|---|---|
+| CLI auth token (extension ↔ app) | `keys.db` (AES-256-GCM) | On-demand + auto-rotate every 30 days |
+| Integration API keys (GitHub, Slack, etc.) | `keys.db` | User-managed; rotation reminder at 90 days |
+| HMAC signing key (webhooks) | `keys.db` | Per-integration; rotated on compromise |
+| P2P identity key (Ed25519) | `keys.db` | Persistent; rotatable via Settings |
+
+CLI auth token is **never written to a config file in plaintext**. External app config files (e.g. `copilot-instructions.md`) receive only a non-secret reference string; the actual token is presented only in the Settings panel.
+
+### Browser Extension Security
+
+- WebSocket server listens on `127.0.0.1` only — never `0.0.0.0`
+- `Origin` header of every WebSocket connection is validated: only `chrome-extension://` origins accepted
+- Extension ID is allowlisted — connections from unknown extension IDs rejected
+- Content scripts run in isolated world — no access to page JavaScript context
+- `<all_urls>` manifest permission is never declared; per-site access requested at runtime
+- All extension→app messages carry the CLI auth token; unsigned messages rejected
+- Extension storage uses `chrome.storage.local` (not `sync`) — data never leaves device
+
+### Command Envelope Security
+
+| Property | How enforced |
+|---|---|
+| Replay protection | `command_id` stored on receipt; duplicate IDs rejected |
+| Expiry | `expires_at` checked; commands older than 60s rejected |
+| Permission ceiling | Never elevated by any downstream handler |
+| Trust domain isolation | Internal commands cannot be issued by External domain; enforced at routing |
+| Provenance signature | Required for P2P and Federated; verified before governance pipeline |
+| Audit chain | Every dispatched command appended to SHA-256 hash chain (Phase 37 infrastructure) |
+
+### External API Security
+
+- All outbound API calls use TLS 1.2+ (enforced by `reqwest` with `danger_accept_invalid_certs = false`)
+- OAuth tokens stored in `keys.db`, never in `app_config` or environment variables
+- Webhook payloads verified with HMAC-SHA256 before acceptance
+- Rate limiting: 60 inbound commands/minute per trust domain (configurable)
+- Failed auth attempts logged to audit chain; 5 failures in 60s blocks the source for 10 minutes
+
+### Capability Minimization
+
+Every integration declares exactly what it can do in the capability registry. Agents can only request capabilities the integration has declared. An integration that declared `read-only` capabilities **cannot** be instructed to write — the governance layer enforces this before dispatch, not after.
+
+> The rule: every integration is maximally restricted by default. Access is granted incrementally, not revoked after the fact.
+
+---
+
+## 17. Phase 9 — Conductor Mode: Orchestrator-Worker IDE
+
+> **Core thesis: Orchestrate our way in. Audit our way out.**
+
+The delegation tree grows top-down — Master assigns Sub-Orchestrators, Sub-Orchestrators spawn Workers, Workers execute. Then the verification tree collapses bottom-up — Workers complete, their Sub-Orchestrator audits them, the tier above audits that Sub-Orchestrator's approval, the Master audits everything, then the human gets the final gate. The same tree. Opposite directions. Every node accountable to the node above it.
+
+```
+          IN (delegation)                    OUT (audit)
+          ───────────────                    ────────────
+Master    ──assigns──►  Sub-Orch A     Sub-Orch A  ◄──approves──  Master
+                           │                 │
+Sub-Orch A ──assigns──►  Workers      Workers ──complete──►  Sub-Orch A
+```
+
+This is the feature that turns More AI from a parallel suggestion tool into a **coordinated multi-model build system**. It is the capstone of the CLI Roadmap — everything in Phases 1–8 is infrastructure that Phase 9 exposes as a usable IDE surface.
+
+---
+
+### Core Design Rules (Non-Negotiable)
+
+| Rule | Why |
+|---|---|
+| **Orchestrator is code-blind** | It coordinates; it does not build. It issues CLI commands to Workers and reads their status. It never claims a file reservation, never calls `ide:apply_edit`, never issues `fs:write`. Enforced at the CLI Bus governance layer — not just a UI convention. |
+| **Agent assignment lives in the panel** | Not in Swarm settings. Not in Model Registry. The user assigns models to roles directly inside the Conductor dual-panel window, inline, with free-text role labels. |
+| **Separate from Swarm Mode** | Swarm = broadcast the same prompt to N models simultaneously (parallel responses, user synthesizes). Conductor = one Orchestrator directing N Workers with distinct lanes (coordinated execution, Orchestrator synthesizes). Both features exist and serve different jobs. |
+| **Workers own their lanes** | Each Worker declares a role (e.g. "Rust Backend", "TypeScript UI"). Workers in different lanes do not interfere. The `file_reservation` system enforces this at the data layer. |
+
+---
+
+### Swarm-Bound Architecture
+
+**The Conductor has no model list of its own.** It reads directly from the active Swarm configuration. This is not a convenience — it is the architectural rule that keeps cost control, key management, and model selection in one place.
+
+```
+User clicks "Open Conductor"
+  ↓
+Read:  swarm_configurations (active Swarm config)
+       system_profiles      (hardware scan + selected cost tier)
+       api_catalog + models (confirmed keys + performance_rank)
+       can_orchestrate flag (per model)
+  ↓
+Filter by cost tier:
+  Cheap    → cost_tier IN ('cheap', 'free')   + local models
+  Mid      → cost_tier IN ('cheap','mid')
+  High-End → all tiers available
+  ↓
+Auto-propose:
+  Highest performance_rank + can_orchestrate = 1  →  Orchestrator slot
+  Remaining models (sorted by performance_rank)   →  Worker slots
+  ↓
+User reviews layout, overrides any slot if desired, then runs
+```
+
+If the user hasn't added a model to their Swarm, it does not appear in Conductor. Period. The Swarm button and manual model additions remain the single entry point for model selection across the entire platform.
+
+---
+
+### Tier-Aware Role Assignment
+
+| Tier | Orchestrator Auto-Pick | Worker Pool | Hierarchical Spawning |
+|---|---|---|---|
+| **High-End** | Claude Opus 4.7, o3, Gemini 3.5 Flash, DeepSeek V4 Pro | Any model in Swarm | ✅ Full — up to depth 4 |
+| **Mid** | Claude Sonnet 4.6, Gemini 2.5 Pro, GPT-4.1, Grok 3 | Mid + Cheap models | ✅ Up to depth 2 |
+| **Cheap** | Claude Haiku 4.5, DeepSeek V4 Flash, Llama 3.3 70B (Groq) | Cheap/free models only | ❌ Flat only — no sub-orchestrators |
+
+**Cheap tier flat-only rule:** Sub-orchestrator spawning costs tokens at every level of the hierarchy. At cheap tier the user is explicitly optimizing for cost — hierarchical overhead would defeat the purpose. Flat orchestration with up to 8 workers is the ceiling.
+
+---
+
+### Current Orchestrator-Capable Models (from your active catalog)
+
+These are the models in your `api_catalog` that carry `can_orchestrate = 1`. The list is seeded from the catalog — not hardcoded in the Conductor.
+
+| Model | Provider | Cost Tier | Orchestrator Grade |
+|---|---|---|---|
+| Claude Opus 4.7 | Anthropic | Premium | ⭐ Master Orch — best complex coordination |
+| Claude Sonnet 4.6 | Anthropic | Mid | ⭐ Master or Sub-Orch |
+| Claude Sonnet 4.5 | Anthropic | Mid | Sub-Orch or Worker |
+| Claude Haiku 4.5 | Anthropic | Cheap | Light Orch (cheap tier only) |
+| o3 | OpenAI | Premium | ⭐ Master Orch — strong reasoning |
+| o4-mini | OpenAI | Cheap | Light Orch |
+| GPT-4.1 | OpenAI | Mid | Sub-Orch or Worker |
+| GPT-4o | OpenAI | Mid | Sub-Orch or Worker |
+| Gemini 3.5 Flash | Google | Mid | ⭐ Sub-Orch — fastest agentic model, beats Gemini 3.1 Pro on coding |
+| Gemini 3 Flash Preview | Google | Mid | Sub-Orch — built specifically for agentic + tool-use |
+| Gemini 2.5 Pro | Google | Premium | Master or Sub-Orch |
+| Gemini 2.5 Flash | Google | Mid | Sub-Orch or Worker |
+| DeepSeek V4 Pro | DeepSeek | Mid | ⭐ Sub-Orch — 1M context, 75% discount active |
+| DeepSeek V4 Flash | DeepSeek | Cheap | Light Orch (cheap tier) |
+| Grok 3 | xAI | Mid | Sub-Orch or Worker |
+| Mistral Large | Mistral | Mid | Sub-Orch or Worker |
+| Llama 3.3 70B (Groq) | Groq | Cheap | Light Orch — very fast inference |
+| Owl Alpha (OpenRouter) | OpenRouter | Mid | Sub-Orch — built specifically for agentic workloads |
+
+**Worker-only models** (no `can_orchestrate` — used as execution workers only):
+GPT-4.1 Mini, GPT-4o Mini, Gemini 2.5 Flash-Lite, Gemini 2.0 Flash, Grok 3 Mini, Mistral Small, DeepSeek R1 70B (Groq)
+
+---
+
+### Dual-Panel Layout
+
+```
+┌──────────────────────────────────┬─────────────────────────────────────┐
+│  Panel A — Conductor             │  Panel B — Worker Feed              │
+│  ──────────────────              │  ─────────────                      │
+│  [Conductor Profile: Full ▾]     │  [ View: All ▾ ]  [ Filter: Active ]│
+│  [Assign Agents ▾]               │                                     │
+│                                  │  ┌───────────────────────────────┐  │
+│  You: Build Voice Studio         │  │ 🔵 Claude [Rust Backend]       │  │
+│       Gate 13.2                  │  │ Writing: rvc_trainer.rs        │  │
+│                                  │  │ Files reserved: 3              │  │
+│  Orch: Analyzing. Assigning:     │  │ Status: In progress            │  │
+│  • Claude → rvc_trainer.rs       │  └───────────────────────────────┘  │
+│  • GPT → RvcTrainingPanel.tsx    │  ┌───────────────────────────────┐  │
+│  • DeepSeek → rvc_server.py      │  │ 🟡 GPT [TypeScript UI]         │  │
+│  • Gemini → Review pass          │  │ Waiting on Claude migration    │  │
+│                                  │  │ Status: Blocked (by design)    │  │
+│  [ Proceed ]  [ Edit Plan ]      │  └───────────────────────────────┘  │
+│                                  │  ┌───────────────────────────────┐  │
+│  Orch: → Claude: own             │  │ 🟢 DeepSeek [Python Servers]   │  │
+│  rvc_trainer.rs. Reserve now.    │  │ Writing: rvc_server.py         │  │
+│  → GPT: hold until migration     │  │ Status: In progress            │  │
+│  ships. → DeepSeek: own          │  └───────────────────────────────┘  │
+│  rvc_server.py.                  │  ┌───────────────────────────────┐  │
+│                                  │  │ 🔵 Gemini [Review]             │  │
+│  [ All Workers ]  [ Stop ]       │  │ Waiting for others to complete │  │
+│                                  │  │ Status: Ready                  │  │
+└──────────────────────────────────┴─────────────────────────────────────┘
+```
+
+---
+
+### Agent Assignment Panel
+
+Clicking **[Assign Agents ▾]** opens an inline drawer at the top of Panel A:
+
+```
+┌────────────────────────────────────────────────────┐
+│  Conductor Agents                        [+ Add]   │
+│                                                    │
+│  Orchestrator (exactly 1)                          │
+│  ┌──────────────────────────────────────────────┐  │
+│  │  Claude Sonnet 4.6     [Orchestrator]  [×]   │  │
+│  └──────────────────────────────────────────────┘  │
+│                                                    │
+│  Workers                                           │
+│  ┌──────────────────────────────────────────────┐  │
+│  │  Claude Opus 4.7       [Rust Backend]  [×]   │  │
+│  │  GPT-5.5               [TypeScript UI] [×]   │  │
+│  │  DeepSeek 4 Pro        [Python Servers][×]   │  │
+│  │  Gemini 3.1 Pro        [Review]        [×]   │  │
+│  └──────────────────────────────────────────────┘  │
+│                                                    │
+│  [ + Add Worker ]          [ Save as Profile... ]  │
+└────────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- Orchestrator slot accepts exactly one model — must have `can_orchestrate = 1`
+- Worker slots are populated from the active Swarm configuration only — no model outside the Swarm appears here
+- Cost tier filter is applied before the panel opens — models outside the selected tier are dimmed and unselectable
+- Role labels are free-text — the user names each lane
+- Worker count is unlimited within the active Swarm (see scale section below)
+- Saved as a named **Conductor Profile** — reloaded instantly on future sessions
+- **[Auto-Assign]** button proposes the optimal layout based on `performance_rank` + `can_orchestrate` + cost tier — user can override any slot
+
+---
+
+### Orchestrator Hard Constraints (CLI Bus Enforcement)
+
+These are not UI guidelines — they are enforced at the CLI Bus governance layer. The Orchestrator's trust profile is registered at session creation with these capabilities blocked:
+
+| Capability | Orchestrator | Worker |
+|---|---|---|
+| `file_reservation` claim | ❌ Blocked | ✅ Allowed |
+| `fs:write` permission | ❌ Blocked | ✅ Allowed (within lane) |
+| `ide:apply_edit` command | ❌ Blocked | ✅ Allowed |
+| `shell:exec` command | ❌ Blocked | ✅ Allowed (governed) |
+| `cli_send` to Workers | ✅ Core capability | ✅ Can send to Orchestrator |
+| `ide:file_status` (read-only) | ✅ Allowed | ✅ Allowed |
+| `intent_log` read (all workers) | ✅ Allowed | Own entries only |
+| `@more-ai/swarm` (sub-swarm) | ✅ Allowed | ✅ Allowed |
+
+The Orchestrator knows *what* every worker is doing. It can read their `intent_log` entries and `conductor_events`. It cannot do any of it itself.
+
+---
+
+### Worker Reporting Flow
+
+Workers report back through two channels — the existing `intent_log` and a new `conductor_events` stream:
+
+```
+Worker accepts a task from Orchestrator
+  │
+  ├─→ Writes intent_log: status='about_to_do', about_to_do_json={action, file, ...}
+  │     (existing governance infrastructure — no new work)
+  │
+  ├─→ Claims file_reservation for each file it will touch
+  │     (existing file_reservation.rs — no new work)
+  │
+  ├─→ Executes via patch_gate (diff-only writes)
+  │
+  ├─→ Emits conductor_event: { event_type='task_done', file, handoff_to, notes }
+  │
+  └─→ Releases file_reservation
+        Orchestrator sees event in Panel B
+        Orchestrator decides: signal next Worker, or request review pass
+```
+
+---
+
+### Can the Orchestrator Handle 40 Agents?
+
+**Flat orchestration — practical limits:**
+
+| Workers | Status | Why |
+|---|---|---|
+| 1–8 | ✅ Ideal | Full state fits comfortably in Orchestrator context; decision latency low |
+| 9–15 | ⚠️ Manageable | Context overhead grows; minor coordination lag |
+| 16–25 | ⚠️ Strained | Orchestrator tracks too much state; dependency graph gets complex |
+| 26–40 | ❌ Not recommended flat | Context window pressure; coordination decisions slow and error-prone |
+
+**The answer for 40 agents: hierarchical orchestration.**
+
+```
+User
+  └─→ Master Orchestrator (1 model — user talks to this one)
+          │
+          ├─→ Sub-Orchestrator: Backend Team
+          │       ├─→ Worker: Rust commands
+          │       ├─→ Worker: Database / migrations
+          │       ├─→ Worker: API handlers
+          │       └─→ Worker: Unit tests
+          │
+          ├─→ Sub-Orchestrator: Frontend Team
+          │       ├─→ Worker: React components
+          │       ├─→ Worker: CSS / styles
+          │       ├─→ Worker: TypeScript types
+          │       └─→ Worker: i18n strings
+          │
+          ├─→ Sub-Orchestrator: Python Servers
+          │       ├─→ Worker: Voice server
+          │       ├─→ Worker: Music server
+          │       └─→ Worker: Translation server
+          │
+          └─→ Sub-Orchestrator: Quality
+                  ├─→ Worker: Security audit
+                  ├─→ Worker: Performance review
+                  └─→ Worker: Documentation
+```
+
+**Math:** 1 Master + 4 Sub-Orchestrators + 15 Workers = 20 agents.  
+Scale each sub-team to 10 workers → **1 + 4 + 40 = 45 agents total.**
+
+**Why this works:** The Master Orchestrator coordinates 4 sub-orchestrators — trivially easy. Each sub-orchestrator coordinates 10 workers — well within context limits. Coordination complexity stays bounded at every level. Failure in one sub-team doesn't cascade to others.
+
+**Panel B in hierarchical mode** shows a two-level view:
+- Top level: sub-orchestrator team cards (Backend, Frontend, Servers, Quality)
+- Expand any card: individual worker feeds for that team
+- Master Orchestrator reads sub-orchestrator summaries, not raw worker events directly
+
+---
+
+### The Audit-Out Chain
+
+When the last worker in a sub-team completes, the Orchestrator that spawned them automatically transitions from **coordinator** to **auditor**. This is not a separate mode — it is the natural second half of the Orchestrator's role.
+
+```
+All workers complete
+      ↓
+Sub-Orchestrator enters Audit Phase
+  Reads: intent_log (what each worker declared before acting)
+  Reads: patch_gate records (exact diffs of what each worker changed)
+  Reads: adversarial_swarm results (if a Review worker ran)
+  Produces: audit verdict + summary report
+      ↓
+Verdict propagates up to the tier above
+  PASS             → summary travels up, next tier begins its audit
+  PASS WITH NOTES  → summary travels up with flagged concerns attached
+  REVISE           → targeted re-run: named worker gets specific revision
+                     instructions, re-claims file reservation, re-executes
+                     only the failed lane — rest of team unaffected
+  FAIL             → full failure report escalates to Master
+                     Master decides: re-run sub-team or abort session
+```
+
+**Audit verdicts are hash-chain entries.** Every PASS, REVISE, and FAIL is appended to `audit_chain` with the auditing agent's ID, the workers it reviewed, and the timestamp. Full provenance from every Worker to the final human gate.
+
+#### The Accountability Stack
+
+The Orchestrator is causally responsible for its workers because it wrote their specs. If a worker produced bad code following a bad instruction, the fault traces to the Orchestrator's spec — the audit catches this because the Orchestrator compares the worker's actual diff against the intent it declared upfront.
+
+| Failure mode | Where the audit catches it |
+|---|---|
+| Worker missed an edge case | Sub-Orch Audit #1 — compares diff vs spec |
+| Worker followed spec but spec was incomplete | Sub-Orch Audit #1 — Sub-Orch recognizes its own spec gap |
+| Two workers created conflicting changes | Upper Sub-Orch Audit #2 — sees both diffs together |
+| Sub-team shipped but integration broke another team | Master Audit #3 — sees all sub-team outputs together |
+| Everything above was approved but something still wrong | Independent Review Agent — no stake in any of it |
+
+#### The Chinese Wall Rule
+
+The Review Sub-Orchestrator must not have been a Worker in the same session. An agent that participated in building the code has cognitive stake in it being correct — it will miss the same things the worker missed because it shares the same assumptions.
+
+When auto-assigning roles, Conductor **recommends** placing the Review agent on a different provider than the primary workers. Claude writes, Gemini reviews. DeepSeek writes, Claude reviews. This is surfaced as a suggestion in the assignment panel — not a hard block, but the default proposed layout follows this rule.
+
+#### Audit Verdicts in the Spawn Tracker
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  Spawn Tracker                                           │
+│  Spawned 23 │ Working 4 │ In Audit 6 │ Done 9 │ Revise 4│
+│                                                          │
+│  ▼ [Claude] Master                      ● Auditing      │
+│    ▼ [GPT] Backend Lead                 ✓ Audit PASS     │
+│      ├ [Claude] rvc_trainer.rs          ✓ Audit PASS     │
+│      ├ [DeepSeek] rvc_server.py         ↺ REVISE → W2   │
+│      └ [Claude] rvc_tests.rs            ✓ Audit PASS     │
+│    ▼ [Gemini] Frontend Lead             ● Auditing       │
+│      ├ [GPT] RvcTrainingPanel.tsx       ✓ Audit PASS     │
+│      └ [Claude] VoiceWorkspace.tsx      ● Working        │
+│    ▼ [Gemini] Review Lead               ⏳ Waiting        │
+│      └ [Claude] Independent Audit       ⏳ Waiting        │
+│                                                          │
+│  Audit Chain: 14 entries   [ View ]  [ Export ]         │
+└──────────────────────────────────────────────────────────┘
+```
+
+`↺ REVISE → W2` means the Sub-Orchestrator sent a targeted revision back to Worker 2 only. Workers 1 and 3 are unaffected. Only the failed lane re-executes.
+
+#### Existing Infrastructure That Already Handles This
+
+| Audit chain requirement | Already built |
+|---|---|
+| Record every verdict with agent identity | `audit_chain.rs` — append-only SHA-256 chain |
+| What did the worker declare before acting? | `intent_log` — status='about_to_do' written pre-execution |
+| What did the worker actually change? | `patch_gate.rs` — diff-only writes, exact record |
+| Adversarial independent review | `adversarial_swarm.rs` (Phase 34) |
+| Re-run specific lane on REVISE | `file_reservation.rs` — re-claim and re-execute |
+| Catch infinite REVISE loops | `loop_detector.rs` — detects repetitive patterns |
+
+**New fields added to `conductor_events` (migration 0232):**
+- `audit_verdict TEXT` — `pass | pass_with_notes | revise | fail`
+- `revision_target_worker_id TEXT` — populated on REVISE verdicts
+- `revision_instructions TEXT` — what the specific worker must fix
+
+---
+
+### Conductor Profiles
+
+Saved configurations allow instant session setup. Stored in the `app_config` table.
+
+```
+Conductor Profiles
+  ● Full Build Team     Claude orch + 4 workers (full lanes)
+  ○ Quick Review        Claude orch + Gemini review only
+  ○ Backend Sprint      Claude orch + 3 backend workers
+  ○ Hierarchical 40     Claude Master + 4 sub-orchestrators + 40 workers
+  [ + New Profile ]
+```
+
+Each profile stores: orchestrator model, worker slot list (model_id + role_label), default handoff rules, and per-worker governance constraints (e.g. "Review worker is read-only always").
+
+---
+
+### Database Schema
+
+**Migration 0229 — `can_orchestrate` column on `models` table:**
+```sql
+ALTER TABLE models ADD COLUMN can_orchestrate INTEGER NOT NULL DEFAULT 0;
+```
+Populated by `api_catalog::seed()` at startup — set to `1` for all models confirmed to support structured tool/function calling. Seeded values match the orchestrator-capable model list above. Local models added manually get this flag set via the model add flow when tool-calling is confirmed.
+
+**Migration 0230 — Catalog corrections (Opus ID + new models):**
+```sql
+-- Fix Opus model ID
+UPDATE api_catalog SET model_name = 'claude-opus-4-7'
+  WHERE provider_type = 'anthropic' AND model_name = 'claude-opus-4-5';
+UPDATE models SET model_name = 'claude-opus-4-7'
+  WHERE provider_type = 'anthropic' AND model_name = 'claude-opus-4-5'
+    AND source_class = 'online_api';
+
+-- New entries seeded via api_catalog.rs seed() function additions:
+-- gemini-3.5-flash (google, mid, can_orchestrate=1)
+-- gemini-3-flash-preview (google, mid, can_orchestrate=1)
+-- openrouter/owl-alpha (openrouter, mid, can_orchestrate=1)
+```
+
+**Migration 0231 — `conductor_sessions`:**
+```sql
+CREATE TABLE conductor_sessions (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL DEFAULT '',
+    orchestrator_model_id TEXT NOT NULL,
+    worker_config_json    TEXT NOT NULL DEFAULT '[]',
+    -- [{model_id, role_label, trust_profile, is_sub_orchestrator}]
+    hierarchy_mode        INTEGER NOT NULL DEFAULT 0,  -- 0=flat, 1=hierarchical
+    parent_session_id     TEXT,   -- set for sub-team sessions in hierarchical mode
+    status                TEXT NOT NULL DEFAULT 'active',
+    -- active|paused|completed|aborted
+    task_description      TEXT NOT NULL DEFAULT '',
+    created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    completed_at          TEXT,
+    FOREIGN KEY (parent_session_id) REFERENCES conductor_sessions(id)
+);
+```
+
+**Migration 0232 — `conductor_events`:**
+```sql
+CREATE TABLE conductor_events (
+    id              TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL REFERENCES conductor_sessions(id) ON DELETE CASCADE,
+    worker_model_id TEXT NOT NULL,
+    role_label      TEXT NOT NULL DEFAULT '',
+    event_type      TEXT NOT NULL CHECK(event_type IN (
+        'task_assigned','file_claimed','task_started',
+        'task_done','handoff_requested','blocked',
+        'review_requested','review_passed','review_failed','error'
+    )),
+    detail_json     TEXT NOT NULL DEFAULT '{}',
+    occurred_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_conductor_events_session
+    ON conductor_events(session_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conductor_events_worker
+    ON conductor_events(worker_model_id, occurred_at DESC);
+```
+
+---
+
+### Tauri Commands
+
+| Command | Purpose |
+|---|---|
+| `conductor_create_session` | Create session with orchestrator + worker config |
+| `conductor_assign_worker` | Add or reassign a worker in an active session |
+| `conductor_remove_worker` | Remove a worker from the session |
+| `conductor_get_session` | Full session state + current worker statuses |
+| `conductor_get_events` | Paginated Panel B event feed |
+| `conductor_send_to_worker` | Orchestrator issues a directed CLI command to a specific worker |
+| `conductor_broadcast` | Orchestrator issues a command to all workers simultaneously |
+| `conductor_pause_session` | Pause all workers (pending reservations held, no new work starts) |
+| `conductor_resume_session` | Resume from pause |
+| `conductor_abort_session` | Cancel all active file reservations; abort all workers cleanly |
+| `conductor_save_profile` | Save current session configuration as a named profile |
+| `conductor_load_profile` | Load a saved profile into a new session |
+| `conductor_list_profiles` | List all saved conductor profiles |
+| `conductor_get_swarm_models` | Read active Swarm config + filter by cost tier + `can_orchestrate` — returns the model pool available for this session |
+| `conductor_auto_assign` | Propose Orchestrator + Worker layout from active Swarm using `performance_rank` + `can_orchestrate` + tier |
+
+---
+
+### UI Component
+
+**`src/components/ConductorWorkspace.tsx`** — primary workspace  
+**`src/components/ConductorWorkspace.css`** — styles  
+**`src/components/ConductorAgentPanel.tsx`** — Panel A (user ↔ Orchestrator conversation)  
+**`src/components/ConductorWorkerFeed.tsx`** — Panel B (live worker status feed)  
+**`src/components/ConductorAssignDrawer.tsx`** — inline agent assignment panel
+
+The workspace lives in the **Build** navigation category, adjacent to Swarm Mode. It is a separate tab — not a mode of Swarm Mode.
+
+---
+
+### External Conductor Sidecar (Phase 9 Resilience Layer)
+
+> *"You IDE crashes but your CLI Router persists and the external application agents do all the repairs. Back in business."* — Doug Trier
+
+This is not a backup system. This is a fundamentally different class of software reliability.
+
+Standard AI tooling architecture:
+
+```
+UI crashes → everything stops → user starts over
+```
+
+More AI Conductor Mode architecture:
+
+```
+UI crashes → conductor sidecar persists → external agents continue repairing
+           → task queue survives → execution resumes → UI reconnects to live session
+```
+
+The difference: **state lives outside the UI process.** The Tauri window is a viewport onto a conductor that was never in it.
+
+---
+
+#### External Conductor Sidecar
+
+The conductor can run as a standalone process — `more-ai conductor start --mode safe` — launched from the CLI operator terminal. When running in sidecar mode:
+
+- All conductor session state persists to SQLite (`conductor_sessions`, `conductor_events`, `intent_log`)
+- The Tauri UI connects to the sidecar via the existing CLI Bus (Phase 1 WebSocket)
+- If the Tauri process crashes, the conductor does not notice — it is a separate OS process
+- When the UI restarts, it calls `conductor_get_session` and reconnects to the live session
+- External desktop AI agents (Claude Desktop, Copilot, ChatGPT) continue receiving task routing via MCP + context broker during the outage
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                     OS Process Boundary                         │
+│                                                                 │
+│  ┌─────────────────────┐      ┌──────────────────────────────┐  │
+│  │   Tauri UI          │      │  more-ai conductor sidecar   │  │
+│  │   (viewport only)   │◄────►│  (persistent execution)      │  │
+│  └─────────────────────┘      │                              │  │
+│         ↑ crashes             │  CLI Bus (port 7876)         │  │
+│         | UI gone             │  MCP Server (port 7875)      │  │
+│         | sidecar             │  Context Broker              │  │
+│         | keeps running       │  SQLite state (all dbs)      │  │
+│                               └──────────────────────────────┘  │
+│                                          │                       │
+│                              ┌───────────┴────────────┐         │
+│                         External Agents keep working   │         │
+│                         Claude Desktop  │  Copilot     │         │
+│                         ChatGPT         │  Cursor      │         │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**Sidecar start command:**
+```bash
+more-ai conductor start --mode safe --session-id <id>
+```
+
+Flags:
+- `--mode safe` — conservative: requires approval for any file write, no autonomous shell execution
+- `--mode supervised` — approve once per task category, then auto-proceed for similar tasks
+- `--mode autonomous` — full governed autonomous execution (requires Phase 6 + active Execution Contract)
+- `--reconnect` — reconnect to an existing conductor session by ID (auto-discovers active sessions)
+
+---
+
+#### Self-Healing Execution Layers
+
+Each layer handles a different failure class. They are independent — a Layer 2 repair does not require Layer 3 to be healthy.
+
+| Layer | Trigger | Response | What it can't fix |
+|---|---|---|---|
+| **L1 — UI Crash** | Tauri process exits unexpectedly | Conductor continues; UI reconnects on restart; session state intact | Intentional user quit |
+| **L2 — Agent Failure** | Worker returns error or times out | Router reroutes to next-available agent; failed worker's file reservations released; Orchestrator notified | No agents available at all |
+| **L3 — Model Timeout** | Inference call exceeds SLA threshold | Dynamic Router applies model fallback chain; latency logged | No fallback model configured |
+| **L4 — Patch Failure** | `patch_gate` rejects a worker's diff | Rollback capsule activated; file restored; Orchestrator receives specific failure reason | Corruption pre-dating the session |
+| **L5 — Repeated Failure** | Same failure class ≥3 times in session | Escalation with diagnosis; human approval required; never silent loop | Human unavailable (session pauses) |
+
+**Key invariant:** Self-healing repairs execution. It never silently changes intent. If the task cannot be recovered within its declared constraints, the session surfaces the exact failure with a diagnosis — it does not invent a workaround and proceed.
+
+---
+
+#### Recovery Swarm
+
+When L5 triggers, a Recovery Swarm is assembled from available external agents. This is the "IDE crashed and agents repaired it" scenario made concrete:
+
+```
+L5 triggered — session paused for diagnosis
+      ↓
+Recovery Swarm assembles:
+  • Claude Desktop (MCP) — reads conductor_events for failure context
+  • Copilot (startup rules) — reads context packet for workspace state
+  • Local Ollama — provides cheap repair suggestions without API cost
+      ↓
+Recovery Swarm produces: diagnosis + ranked repair options
+      ↓
+Options surfaced via:
+  • Conductor reconnect panel (if UI recovers)
+  • CLI operator terminal (if UI is still down)
+  • Context packet issued to Claude Desktop (fully headless)
+      ↓
+Human approves one option
+      ↓
+Conductor resumes with selected repair path
+```
+
+The human always approves the recovery option. The swarm diagnoses and ranks — it does not decide.
+
+---
+
+#### Predictive Resilience
+
+Before a failure happens, the conductor monitors leading indicators and surfaces warnings:
+
+| Signal | Warning threshold | What it predicts |
+|---|---|---|
+| Memory pressure | RSS > 80% of system RAM | L1 UI crash likely within this session |
+| Event loop latency | >500ms average over 30s | Agent timeout cascade risk (L3) |
+| File reservation age | Any reservation held >10 minutes | Worker stall → file lock contention |
+| Failure rate trend | >2 failures in last 10 commands | L5 escalation within 5–10 more commands |
+| Context window fill | >85% of model's limit | Orchestrator coherence degradation risk |
+
+These are surfaced as a **Session Health** indicator in the Conductor Panel header — not a modal, not a blocking warning. A small colored dot with a tooltip. Orange = monitor. Red = act now.
+
+---
+
+#### The Resilient Operational Fabric
+
+This changes what the software category is. Not "AI assistant" — operational infrastructure.
+
+| Old paradigm | Resilient operational fabric |
+|---|---|
+| App crashes → task lost | App crashes → conductor resumes |
+| Model unavailable → blank screen | Model unavailable → fallback chain fires |
+| Agent fails → user retries manually | Agent fails → rerouted automatically |
+| Patch rejected → user investigates | Patch rejected → rollback capsule + diagnosis |
+| UI is the product | UI is a viewport onto the execution layer |
+
+The user experience becomes: *"I lost the UI for 20 seconds. The swarm repaired the workspace. My task queue survived. The orchestrator resumed. Nothing was lost."*
+
+That is a completely different class of software reliability than most AI tooling today.
+
+---
+
+### Build Dependencies
+
+Phase 9 requires:
+- **Phase 1 (Internal Agent CLI Bus)** — `cli_send` is how the Orchestrator commands Workers
+- **Phase 6 (Governed Autonomous Execution)** — Execution Contracts define what each Worker is allowed to do
+- **External Conductor Sidecar** — additionally requires Phase 2 (Operator Terminal binary) for `more-ai conductor start`
+- **Existing infrastructure (already built):**
+  - `file_reservation.rs` (migration 0127) — multi-agent write locking
+  - `patch_gate.rs` (migration 0128) — diff-only write enforcement
+  - `loop_detector.rs` (migration 0126) — circular dependency detection
+  - `intent_log` (migration 0030) — Worker pre-action declarations
+  - `audit_chain.rs` (migration 0060) — per-worker action audit trail
+  - `context_broker.rs` (Phase 3C) — context packets issued to external agents during outage
+  - `mcp_server.rs` (Phase 3A) — external agents continue receiving routing via MCP
+  - `cli_config_inject.rs` (Phase 3B) — external agents continue governed execution via startup rules
+
+Phase 9 is the capstone. Build it last in the CLI Roadmap sequence — after Phase 1 and Phase 6 are stable.
+
+---
+
+> Never allow raw shell execution, unrestricted external execution, or uncontrolled agent chaining. Every command — no matter the source — must remain governed, permissioned, auditable, replayable, and revocable.
+
+The measure of this system's quality is not how much agents can do. It is how precisely the user can define what they are allowed to do, and how clearly they can see what they did.
+
+---
+
+*CLI Roadmap v1.5 — More AI by Trier OS — 2026-05-21*  
+*v1.5: Phase 9 External Conductor Sidecar + crash-resilient orchestration + self-healing execution layers*  
+*Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*

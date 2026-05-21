@@ -67,6 +67,7 @@ hkdf = "0.13.0"
 bytes = "1"
 automerge = "0.9.0"
 similar = "3.1.0"
+tokio-tungstenite = "0.26"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
@@ -86,6 +87,10 @@ smoke-tests = []
 
 # Exclude smoke-test binaries from normal builds — they crash rustc in release mode
 # on some Windows toolchain versions. Run manually with: cargo test --features smoke-tests
+[[bin]]
+name = "more-ai"
+path = "src/bin/more_ai.rs"
+
 [[bin]]
 name = "smoke_test"
 path = "src/bin/smoke_test.rs"
