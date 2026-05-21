@@ -174,6 +174,12 @@ pub fn run() {
             // Initialize VoiceTrainerState (Gate 13.2 voice profile builder)
             app_handle.manage(commands::voice_trainer::VoiceTrainerState::new());
 
+            // Initialize VoiceConverterState (Gate 13.3 voice conversion)
+            app_handle.manage(commands::voice_converter::VoiceConverterState::new());
+
+            // Initialize DriverDeployerState (Phase 40 driver compilation)
+            app_handle.manage(commands::driver_deployer::DriverDeployerState::new());
+
             // Initialize DMARC server state
             app_handle.manage(commands::email_reputation::DmarcServerState::new());
 
@@ -213,6 +219,15 @@ pub fn run() {
             app_handle.manage(commands::ai_webview::new_shared_state());
             // JS→Rust eval result bridge (W2 DOM inspection commands)
             app_handle.manage(commands::ai_webview::new_eval_callback_state());
+
+            // Initialize CLI Bus state (Phase 1 — Internal Agent CLI Fabric)
+            app_handle.manage(commands::cli_bus::CLIBusState::new());
+
+            // Initialize Operator Terminal state (Phase 2 — WebSocket bridge on port 7876)
+            app_handle.manage(commands::cli_operator::OperatorTerminalState::new());
+
+            // Initialize MCP Server state (Phase 3A — More AI MCP Server on port 7875)
+            app_handle.manage(commands::mcp_server::McpServerState::new());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -412,6 +427,73 @@ pub fn run() {
                                 eprintln!("[More AI] Browser server failed to start: {e}");
                             }
                         });
+
+                        // Initialize CLI Bus — seed roster, restore persisted mode.
+                        {
+                            let pool_for_cli = pool.clone();
+                            let cli_bus = app_handle.state::<commands::cli_bus::CLIBusState>();
+                            let cli_bus_arc = commands::cli_bus::CLIBusState {
+                                mode:              cli_bus.mode.clone(),
+                                transport:         cli_bus.transport.clone(),
+                                pending_approvals: cli_bus.pending_approvals.clone(),
+                                active_commands:   cli_bus.active_commands.clone(),
+                            };
+                            tauri::async_runtime::spawn(async move {
+                                commands::cli_bus::init_cli_bus(&pool_for_cli, &cli_bus_arc).await;
+                            });
+                        }
+
+                        // Initialize Operator Terminal — start WS bridge on port 7876 if enabled.
+                        {
+                            let pool_for_op  = pool.clone();
+                            let cli_bus      = app_handle.state::<commands::cli_bus::CLIBusState>();
+                            let op_state     = app_handle.state::<commands::cli_operator::OperatorTerminalState>();
+                            let bus_for_op   = std::sync::Arc::new(commands::cli_bus::CLIBusState {
+                                mode:              cli_bus.mode.clone(),
+                                transport:         cli_bus.transport.clone(),
+                                pending_approvals: cli_bus.pending_approvals.clone(),
+                                active_commands:   cli_bus.active_commands.clone(),
+                            });
+                            let op_running   = op_state.running.clone();
+                            let op_port      = op_state.port;
+                            let op_cnt       = op_state.client_count.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let op_ref = commands::cli_operator::OperatorTerminalState {
+                                    running:      op_running,
+                                    port:         op_port,
+                                    client_count: op_cnt,
+                                };
+                                commands::cli_operator::init_operator_terminal(
+                                    pool_for_op, bus_for_op, &op_ref
+                                ).await;
+                            });
+                        }
+
+                        // Initialize MCP Server — start HTTP server on port 7875 (Phase 3A).
+                        {
+                            let pool_for_mcp = pool.clone();
+                            let cli_bus      = app_handle.state::<commands::cli_bus::CLIBusState>();
+                            let mcp_state    = app_handle.state::<commands::mcp_server::McpServerState>();
+                            let bus_for_mcp  = std::sync::Arc::new(commands::cli_bus::CLIBusState {
+                                mode:              cli_bus.mode.clone(),
+                                transport:         cli_bus.transport.clone(),
+                                pending_approvals: cli_bus.pending_approvals.clone(),
+                                active_commands:   cli_bus.active_commands.clone(),
+                            });
+                            let mcp_running  = mcp_state.running.clone();
+                            let mcp_port     = mcp_state.port;
+                            let mcp_cnt      = mcp_state.request_count.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let mcp_ref = commands::mcp_server::McpServerState {
+                                    running:       mcp_running,
+                                    port:          mcp_port,
+                                    request_count: mcp_cnt,
+                                };
+                                commands::mcp_server::init_mcp_server(
+                                    pool_for_mcp, bus_for_mcp, &mcp_ref
+                                ).await;
+                            });
+                        }
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -632,6 +714,10 @@ pub fn run() {
             commands::voice::get_voice_profiles_dir,
             commands::voice::generate_voice_clone,
             commands::voice::stop_voice_server,
+            // Gate 13.4 — music integration
+            commands::voice::get_voice_model_music_ref,
+            // Gate 13.5 — Chatterbox TTS
+            commands::voice::generate_chatterbox_clone,
             commands::voice_extractor::extract_vocals,
             commands::voice_extractor::get_extract_progress,
             commands::voice_extractor::cancel_extract,
@@ -641,6 +727,12 @@ pub fn run() {
             commands::voice_trainer::cancel_train,
             commands::voice_trainer::list_trained_voice_models,
             commands::voice_trainer::delete_trained_voice_model,
+            // Gate 13.3 — voice conversion
+            commands::voice_converter::convert_voice,
+            commands::voice_converter::get_convert_progress,
+            commands::voice_converter::cancel_convert,
+            commands::voice_converter::list_voice_conversions,
+            commands::voice_converter::delete_voice_conversion,
             commands::video::generate_video,
             commands::video::stop_video_server,
             commands::provider_sync::sync_provider_models,
@@ -1106,6 +1198,16 @@ pub fn run() {
             commands::firmware_revival::approve_firmware_plan,
             commands::firmware_revival::generate_flash_script,
             commands::firmware_revival::update_revival_status,
+            // Phase 42 gaps — flash dump parsing + firmware build execution
+            commands::firmware_revival::set_flash_dump_path,
+            commands::firmware_revival::parse_flash_dump,
+            commands::firmware_revival::execute_firmware_build,
+            commands::firmware_revival::get_firmware_build_status,
+            // Phase 40 gap — driver compilation + deployment
+            commands::driver_deployer::compile_driver,
+            commands::driver_deployer::get_driver_compile_status,
+            commands::driver_deployer::cancel_driver_compile,
+            commands::driver_deployer::list_compiled_drivers,
             // Phase 41 — Universal Hardware Bridge
             commands::hardware_bridge::start_hardware_monitor,
             commands::hardware_bridge::enumerate_devices,
@@ -1744,6 +1846,64 @@ pub fn run() {
             commands::ai_webview::webview_get_interactive_elements,
             commands::ai_webview::webview_execute_script,
             commands::ai_webview::webview_get_page_state,
+            // CLI Bus — Phase 1: Internal Agent CLI Fabric
+            commands::cli_bus::cli_send,
+            commands::cli_bus::cli_approve,
+            commands::cli_bus::cli_deny,
+            commands::cli_bus::cli_get_pending_approvals,
+            commands::cli_bus::cli_get_mode,
+            commands::cli_bus::cli_set_mode,
+            commands::cli_bus::cli_get_log,
+            commands::cli_bus::cli_get_roster,
+            commands::cli_bus::cli_seed_roster,
+            commands::cli_bus::cli_enable_transport,
+            commands::cli_bus::cli_get_transport_config,
+            commands::cli_bus::cli_get_integrations,
+            commands::cli_bus::cli_detect_integrations,
+            // CLI Operator Terminal — Phase 2: WebSocket Bridge (port 7876)
+            commands::cli_operator::cli_operator_start,
+            commands::cli_operator::cli_operator_stop,
+            commands::cli_operator::cli_operator_status,
+            commands::cli_operator::cli_operator_regenerate_token,
+            commands::cli_operator::cli_operator_get_token_hint,
+            // CLI Simulator — Phase 6B: Command Simulator
+            commands::cli_simulator::cli_simulate,
+            commands::cli_simulator::cli_get_simulation,
+            commands::cli_simulator::cli_get_simulation_history,
+            commands::cli_simulator::cli_record_sim_action,
+            // MCP Server — Phase 3A: More AI MCP Server (HTTP port 7875)
+            commands::mcp_server::mcp_server_start,
+            commands::mcp_server::mcp_server_stop,
+            commands::mcp_server::mcp_server_status,
+            commands::mcp_server::mcp_detect_clients,
+            commands::mcp_server::mcp_inject_config,
+            commands::mcp_server::mcp_get_connection_info,
+            // Startup Config Injection — Phase 3B-config (Copilot, ChatGPT) + 3D-config (AntiGravity)
+            commands::cli_config_inject::cli_detect_startup_apps,
+            commands::cli_config_inject::cli_preview_rules,
+            commands::cli_config_inject::cli_inject_startup_rules,
+            commands::cli_config_inject::cli_list_startup_injections,
+            commands::cli_config_inject::cli_remove_startup_rules,
+            commands::cli_config_inject::cli_regenerate_all_rules,
+            // External Context Broker — Phase 3C (context packets for desktop agents)
+            commands::context_broker::context_broker_export,
+            commands::context_broker::context_broker_get_packet,
+            commands::context_broker::context_broker_list_packets,
+            commands::context_broker::context_broker_revoke,
+            commands::context_broker::context_broker_revoke_all,
+            commands::context_broker::context_broker_expire,
+            // P2P CLI Federation — Phase 4 (governed cross-peer CLI commands)
+            commands::p2p_cli_federation::p2p_cli_set_trust,
+            commands::p2p_cli_federation::p2p_cli_get_trust,
+            commands::p2p_cli_federation::p2p_cli_list_peers,
+            commands::p2p_cli_federation::p2p_cli_receive,
+            commands::p2p_cli_federation::p2p_cli_approve,
+            commands::p2p_cli_federation::p2p_cli_reject,
+            commands::p2p_cli_federation::p2p_cli_list_approvals,
+            commands::p2p_cli_federation::p2p_cli_send,
+            commands::p2p_cli_federation::p2p_cli_list_commands,
+            commands::p2p_cli_federation::p2p_cli_compute_status,
+            commands::p2p_cli_federation::p2p_cli_build_envelope,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

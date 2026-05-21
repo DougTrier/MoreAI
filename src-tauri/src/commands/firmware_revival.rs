@@ -691,6 +691,461 @@ pub async fn generate_flash_script(
     Ok(script)
 }
 
+// ── Phase 42 (gap): parse_flash_dump ─────────────────────────────────────────
+//
+// Reads the binary flash dump file stored in `flash_dump_path`, identifies
+// partition boundaries via magic-byte scanning, and returns a structured
+// partition map. Results are stored in `analysis_report` (merged with any
+// existing LLM analysis) so the Phase 37 audit chain covers them.
+
+/// Magic byte signatures for common embedded partition types.
+struct PartitionSignature {
+    name:   &'static str,
+    ptype:  &'static str,
+    magic:  &'static [u8],
+}
+
+const PARTITION_SIGS: &[PartitionSignature] = &[
+    PartitionSignature { name: "U-Boot Bootloader", ptype: "bootloader",
+        magic: b"\x27\x05\x19\x56" },                        // uImage magic
+    PartitionSignature { name: "U-Boot Legacy Image", ptype: "bootloader",
+        magic: b"U-Boot" },
+    PartitionSignature { name: "SquashFS Filesystem", ptype: "rootfs",
+        magic: b"sqsh" },                                      // SquashFS v4 LE
+    PartitionSignature { name: "SquashFS Filesystem (BE)", ptype: "rootfs",
+        magic: b"hsqs" },                                      // SquashFS v4 BE
+    PartitionSignature { name: "JFFS2 Filesystem", ptype: "rootfs",
+        magic: &[0x85, 0x19, 0x03, 0x20] },                   // JFFS2 BE
+    PartitionSignature { name: "JFFS2 Filesystem (LE)", ptype: "rootfs",
+        magic: &[0x19, 0x85, 0x20, 0x03] },                   // JFFS2 LE
+    PartitionSignature { name: "Cramfs Filesystem", ptype: "rootfs",
+        magic: &[0x45, 0x3d, 0xcd, 0x28] },
+    PartitionSignature { name: "ELF Binary", ptype: "kernel",
+        magic: b"\x7fELF" },
+    PartitionSignature { name: "gzip Compressed Data", ptype: "compressed_kernel",
+        magic: &[0x1f, 0x8b] },
+    PartitionSignature { name: "LZMA Compressed Data", ptype: "compressed_kernel",
+        magic: &[0x5d, 0x00, 0x00] },
+    PartitionSignature { name: "XZ Compressed Data", ptype: "compressed_kernel",
+        magic: &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00] },
+    PartitionSignature { name: "Device Tree Blob", ptype: "dtb",
+        magic: &[0xd0, 0x0d, 0xfe, 0xed] },
+    PartitionSignature { name: "OpenWrt sysupgrade", ptype: "firmware",
+        magic: b"OWRT" },
+    PartitionSignature { name: "TRX Firmware Header", ptype: "firmware",
+        magic: b"HDR0" },
+    PartitionSignature { name: "Broadcom CFE Bootloader", ptype: "bootloader",
+        magic: b"CFE1" },
+];
+
+/// Scan a binary dump and return a list of detected partition offsets.
+fn scan_partitions(data: &[u8]) -> Vec<serde_json::Value> {
+    let mut hits: Vec<serde_json::Value> = Vec::new();
+    let len = data.len();
+
+    for sig in PARTITION_SIGS {
+        let magic_len = sig.magic.len();
+        if magic_len == 0 || magic_len > len { continue; }
+
+        let mut offset = 0usize;
+        while offset + magic_len <= len {
+            if &data[offset..offset + magic_len] == sig.magic {
+                // Try to estimate region size: scan for next known magic or EOF
+                let next_hit = PARTITION_SIGS.iter()
+                    .filter(|s| s.magic.len() <= len)
+                    .flat_map(|s| {
+                        let m = s.magic;
+                        let ml = m.len();
+                        ((offset + 4)..(len.min(offset + 0x100_0000)))
+                            .filter(move |&i| i + ml <= len && &data[i..i+ml] == m)
+                            .take(1)
+                    })
+                    .min();
+                let end_hint = next_hit.unwrap_or(len);
+                let size     = end_hint - offset;
+
+                hits.push(serde_json::json!({
+                    "offset":     format!("0x{:08x}", offset),
+                    "offset_dec": offset,
+                    "size_hint":  format!("0x{:08x}", size),
+                    "size_bytes": size,
+                    "type":       sig.ptype,
+                    "description":sig.name,
+                }));
+                // Skip past this hit to avoid duplicate detection within same region
+                offset += size.max(4);
+            } else {
+                offset += 1;
+            }
+        }
+    }
+
+    // Sort by offset
+    hits.sort_by_key(|v| v["offset_dec"].as_u64().unwrap_or(0));
+    // Deduplicate: keep the hit with the most specific type when offsets overlap
+    let mut deduped: Vec<serde_json::Value> = Vec::new();
+    for hit in hits {
+        let off = hit["offset_dec"].as_u64().unwrap_or(0);
+        if let Some(last) = deduped.last() {
+            let last_off = last["offset_dec"].as_u64().unwrap_or(0);
+            if off.saturating_sub(last_off) < 4 {
+                continue; // near-duplicate — keep first
+            }
+        }
+        deduped.push(hit);
+    }
+    deduped
+}
+
+#[tauri::command]
+pub async fn parse_flash_dump(
+    state:      tauri::State<'_, AppState>,
+    session_id: String,
+) -> Result<FirmwareRevivalSession, String> {
+    let pool = &*state.pool;
+
+    let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
+        .bind(&session_id).fetch_optional(pool).await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Session '{session_id}' not found"))?;
+    let session = map_session(&row);
+
+    let dump_path = session.flash_dump_path.as_ref()
+        .ok_or_else(|| "No flash_dump_path set on this session — attach a dump file first".to_string())?;
+
+    if !std::path::Path::new(dump_path).exists() {
+        return Err(format!("Flash dump file not found at: {dump_path}"));
+    }
+
+    let dump_bytes = std::fs::read(dump_path)
+        .map_err(|e| format!("Cannot read flash dump: {e}"))?;
+
+    let dump_size_kb = dump_bytes.len() / 1024;
+    let partitions   = scan_partitions(&dump_bytes);
+
+    // Check for all-0xFF (blank/erased flash regions) in first 512 bytes
+    let first_512 = &dump_bytes[..dump_bytes.len().min(512)];
+    let blank_ratio = first_512.iter().filter(|&&b| b == 0xFF).count() as f64
+        / first_512.len() as f64;
+
+    // Compute a SHA-256 fingerprint of the dump for audit
+    use sha2::{Digest, Sha256};
+    let dump_hash = hex::encode(Sha256::digest(&dump_bytes));
+
+    let dump_analysis = serde_json::json!({
+        "flash_dump_analysis": {
+            "dump_path":     dump_path,
+            "dump_size_kb":  dump_size_kb,
+            "dump_sha256":   dump_hash,
+            "blank_ratio":   blank_ratio,
+            "partition_map": partitions,
+            "partition_count": partitions.len(),
+            "notes": if blank_ratio > 0.8 {
+                "WARNING: First 512 bytes are predominantly 0xFF — dump may be blank/erased"
+            } else if partitions.is_empty() {
+                "No known partition signatures found — dump may be encrypted or use a proprietary format"
+            } else {
+                "Partition signatures detected successfully"
+            },
+        }
+    });
+
+    // Merge with existing analysis_report (LLM analysis may already be there)
+    let existing = session.analysis_report.clone().unwrap_or_default();
+    let merged = {
+        let mut m = if let serde_json::Value::Object(obj) = existing {
+            obj
+        } else {
+            serde_json::Map::new()
+        };
+        if let serde_json::Value::Object(new_fields) = dump_analysis {
+            for (k, v) in new_fields {
+                m.insert(k, v);
+            }
+        }
+        serde_json::Value::Object(m)
+    };
+    let merged_json = serde_json::to_string(&merged).unwrap_or_default();
+
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE firmware_sessions SET analysis_report=?, status='dump_parsed', updated_at=? WHERE id=?"
+    )
+    .bind(&merged_json).bind(&now).bind(&session_id)
+    .execute(pool).await
+    .map_err(|e| e.to_string())?;
+
+    let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
+        .bind(&session_id).fetch_one(pool).await
+        .map_err(|e| e.to_string())?;
+    Ok(map_session(&updated))
+}
+
+/// Attach a flash dump file path to a firmware session.
+/// The file is not read until `parse_flash_dump` is called.
+#[tauri::command]
+pub async fn set_flash_dump_path(
+    state:      tauri::State<'_, AppState>,
+    session_id: String,
+    dump_path:  String,
+) -> Result<FirmwareRevivalSession, String> {
+    let pool = &*state.pool;
+
+    if !dump_path.is_empty() && !std::path::Path::new(&dump_path).exists() {
+        return Err(format!("File not found: {dump_path}"));
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE firmware_sessions SET flash_dump_path=?, updated_at=? WHERE id=?"
+    )
+    .bind(if dump_path.is_empty() { None } else { Some(&dump_path) })
+    .bind(&now).bind(&session_id)
+    .execute(pool).await
+    .map_err(|e| e.to_string())?;
+
+    let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
+        .bind(&session_id).fetch_one(pool).await
+        .map_err(|e| e.to_string())?;
+    Ok(map_session(&updated))
+}
+
+// ── Phase 42 (gap): execute_firmware_build ────────────────────────────────────
+//
+// Runs the approved firmware build plan commands in a WSL2 environment.
+// If WSL2 is not available, returns a detailed error with setup instructions
+// instead of silently producing nothing.
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FirmwareBuildStatus {
+    pub session_id:   String,
+    pub phase:        String,   // checking_env | building | success | error | wsl_required
+    pub percent:      u32,
+    pub message:      String,
+    pub error:        Option<String>,
+    pub output_log:   Option<String>,
+    pub binary_path:  Option<String>,
+}
+
+static BUILD_STATUS: std::sync::OnceLock<std::sync::Mutex<FirmwareBuildStatus>> =
+    std::sync::OnceLock::new();
+
+fn get_build_status_lock() -> &'static std::sync::Mutex<FirmwareBuildStatus> {
+    BUILD_STATUS.get_or_init(|| {
+        std::sync::Mutex::new(FirmwareBuildStatus {
+            session_id:  String::new(),
+            phase:       "idle".to_string(),
+            percent:     0,
+            message:     "No build in progress".to_string(),
+            error:       None,
+            output_log:  None,
+            binary_path: None,
+        })
+    })
+}
+
+fn set_build_status(session_id: &str, phase: &str, percent: u32, message: &str,
+                    error: Option<&str>, log: Option<&str>, binary: Option<&str>) {
+    if let Ok(mut guard) = get_build_status_lock().lock() {
+        guard.session_id  = session_id.to_string();
+        guard.phase       = phase.to_string();
+        guard.percent     = percent;
+        guard.message     = message.to_string();
+        guard.error       = error.map(|s| s.to_string());
+        guard.output_log  = log.map(|s| s.to_string());
+        guard.binary_path = binary.map(|s| s.to_string());
+    }
+}
+
+/// Check whether WSL2 is available and has a Linux distribution installed.
+fn detect_wsl2() -> Option<String> {
+    let out = std::process::Command::new("wsl")
+        .args(["--list", "--quiet"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    // WSL2 lists distros on separate lines; pick the first non-empty one
+    text.lines()
+        .map(|l| l.trim().trim_matches('\0'))
+        .find(|l| !l.is_empty() && !l.starts_with("Windows"))
+        .map(|s| s.to_string())
+}
+
+#[tauri::command]
+pub async fn execute_firmware_build(
+    state:      tauri::State<'_, AppState>,
+    session_id: String,
+) -> Result<FirmwareBuildStatus, String> {
+    let pool = &*state.pool;
+
+    let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
+        .bind(&session_id).fetch_optional(pool).await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Session '{session_id}' not found"))?;
+    let session = map_session(&row);
+
+    if !session.human_approved {
+        return Err("Firmware build requires human approval (approve_firmware_plan) first".to_string());
+    }
+
+    let plan = session.firmware_plan.as_ref()
+        .ok_or_else(|| "No firmware plan — run synthesize_firmware_plan first".to_string())?;
+
+    // Extract build commands from plan
+    let build_cmds: Vec<String> = plan.get("build_commands")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect())
+        .unwrap_or_default();
+
+    if build_cmds.is_empty() {
+        return Err("Firmware plan has no build_commands — re-synthesize the plan".to_string());
+    }
+
+    set_build_status(&session_id, "checking_env", 5,
+                     "Checking build environment (WSL2)…", None, None, None);
+
+    // ── Detect WSL2 ────────────────────────────────────────────────────────────
+    let wsl_distro = detect_wsl2();
+
+    if wsl_distro.is_none() {
+        let msg = "WSL2 is required to cross-compile OpenWrt firmware on Windows. \
+                   Install WSL2 from: wsl --install (run as Administrator), \
+                   then install Ubuntu: wsl --install -d Ubuntu";
+        set_build_status(&session_id, "wsl_required", 0, msg,
+                         Some("WSL2 not detected"), None, None);
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = sqlx::query(
+            "UPDATE firmware_sessions SET status='build_requires_wsl', updated_at=? WHERE id=?"
+        )
+        .bind(&now).bind(&session_id)
+        .execute(pool).await;
+
+        return Ok(get_build_status_lock().lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone()));
+    }
+
+    let distro = wsl_distro.unwrap();
+    set_build_status(&session_id, "building", 10,
+                     &format!("WSL2 distro: {distro} — installing build tools…"),
+                     None, None, None);
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "UPDATE firmware_sessions SET status='building', updated_at=? WHERE id=?"
+    )
+    .bind(&now).bind(&session_id)
+    .execute(pool).await;
+
+    // ── Install OpenWrt build prerequisites in WSL2 ────────────────────────────
+    let prereq_script = r#"
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq 2>&1 | tail -3
+        apt-get install -y -qq \
+            build-essential libncurses5-dev zlib1g-dev gawk git \
+            gettext libssl-dev xsltproc rsync wget unzip python3 \
+            python3-distutils qemu-utils 2>&1 | tail -5
+        echo "BUILD_PREREQS_OK"
+    "#;
+
+    let prereq_out = std::process::Command::new("wsl")
+        .args(["-d", &distro, "--", "bash", "-c", prereq_script])
+        .output()
+        .map_err(|e| format!("WSL2 prereq install failed: {e}"))?;
+
+    let prereq_log = String::from_utf8_lossy(&prereq_out.stdout).to_string();
+
+    if !prereq_log.contains("BUILD_PREREQS_OK") {
+        let err = String::from_utf8_lossy(&prereq_out.stderr).to_string();
+        set_build_status(&session_id, "error", 0,
+                         "Failed to install build prerequisites in WSL2.",
+                         Some(&err), Some(&prereq_log), None);
+        return Ok(get_build_status_lock().lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone()));
+    }
+
+    set_build_status(&session_id, "building", 20,
+                     "Build prerequisites installed — cloning OpenWrt…",
+                     None, Some(&prereq_log), None);
+
+    // ── Run build commands in WSL2 (sequentially) ─────────────────────────────
+    let mut full_log = prereq_log;
+    let total = build_cmds.len();
+
+    for (i, cmd) in build_cmds.iter().enumerate() {
+        let pct = 20 + ((i as u32 * 70) / total.max(1) as u32);
+        set_build_status(&session_id, "building", pct,
+                         &format!("Step {}/{}: {cmd}", i + 1, total),
+                         None, Some(&full_log), None);
+
+        let step_out = std::process::Command::new("wsl")
+            .args(["-d", &distro, "--", "bash", "-c", cmd])
+            .output()
+            .map_err(|e| format!("WSL2 command failed: {e}"))?;
+
+        let step_log = String::from_utf8_lossy(&step_out.stdout).to_string()
+            + &String::from_utf8_lossy(&step_out.stderr);
+        full_log.push_str(&format!("\n\n$ {cmd}\n{step_log}"));
+
+        if !step_out.status.success() {
+            set_build_status(&session_id, "error", pct,
+                             &format!("Build step failed: {cmd}"),
+                             Some(&step_log[..step_log.len().min(500)]),
+                             Some(&full_log), None);
+
+            let now2 = chrono::Utc::now().to_rfc3339();
+            let _ = sqlx::query(
+                "UPDATE firmware_sessions SET status='build_failed', updated_at=? WHERE id=?"
+            )
+            .bind(&now2).bind(&session_id)
+            .execute(pool).await;
+
+            return Ok(get_build_status_lock().lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|e| e.into_inner().clone()));
+        }
+    }
+
+    // ── Look for build output ──────────────────────────────────────────────────
+    // OpenWrt places images in openwrt/bin/targets/...
+    let find_out = std::process::Command::new("wsl")
+        .args(["-d", &distro, "--", "bash", "-c",
+               "find ~/openwrt/bin -name '*.bin' -o -name '*.img' 2>/dev/null | head -5"])
+        .output();
+
+    let binary_path = find_out.ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    set_build_status(&session_id, "success", 100,
+                     "Firmware build completed successfully.",
+                     None, Some(&full_log),
+                     binary_path.as_deref());
+
+    let now2 = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "UPDATE firmware_sessions SET status='built', updated_at=? WHERE id=?"
+    )
+    .bind(&now2).bind(&session_id)
+    .execute(pool).await;
+
+    Ok(get_build_status_lock().lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|e| e.into_inner().clone()))
+}
+
+/// Poll the current firmware build status without starting a new build.
+#[tauri::command]
+pub fn get_firmware_build_status() -> FirmwareBuildStatus {
+    get_build_status_lock().lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|e| e.into_inner().clone())
+}
+
 // ── update_session_status (for flash/verify lifecycle) ───────────────────────
 
 #[tauri::command]

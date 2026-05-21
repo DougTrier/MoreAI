@@ -1,16 +1,27 @@
 """
-More AI — Universal Voice Cloning Server
-========================================
-Supports local XTTSv2 inference for voice cloning.
+More AI — Universal Voice Cloning Server (Gate 13.5)
+=====================================================
+Supports two TTS/voice-clone backends:
+
+  XTTSv2    (Coqui TTS — CPML license, older installs)
+  Chatterbox (Resemble AI — MIT license, Gate 13.5 addition)
+
+Backend selection:
+  POST /clone              → uses XTTSv2 (backward-compatible)
+  POST /chatterbox_clone   → uses Chatterbox (preferred, MIT)
+  POST /auto_clone         → tries Chatterbox first, falls back to XTTSv2
+
 Runs on port 7864. Auto-started by the More AI app.
 
 Endpoints:
-  GET  /          health check
-  POST /clone     text + voice_profile_path -> SSE stream of progress + final wav path
+  GET  /                  health check
+  POST /clone             text + voice_profile_path → SSE (XTTSv2)
+  POST /chatterbox_clone  text + voice_profile_path → SSE (Chatterbox)
+  POST /auto_clone        text + voice_profile_path → SSE (auto backend)
 
 SSE event types:
-  {"type":"progress","step":N,"total":M,"elapsed_s":T}
-  {"type":"done","audio_path":"/abs/path.wav","elapsed_s":T}
+  {"type":"progress","step":N,"total":M,"elapsed_s":T,"backend":"..."}
+  {"type":"done","audio_path":"/abs/path.wav","elapsed_s":T,"backend":"..."}
   {"type":"error","message":"..."}
 """
 
@@ -43,36 +54,84 @@ _RESULTS_DIR = os.path.join(
 )
 os.makedirs(_RESULTS_DIR, exist_ok=True)
 
-# ── Lazy pipeline ─────────────────────────────────────────────────────────────
+# ── Lazy pipelines ────────────────────────────────────────────────────────────
 
-_tts_model = None
-_pipeline_lock = threading.Lock()
+_tts_model        = None     # XTTSv2
+_chatterbox_model = None     # Chatterbox (Resemble AI, MIT)
+_pipeline_lock    = threading.Lock()
 
-def _load_pipeline():
+# ── XTTSv2 pipeline ───────────────────────────────────────────────────────────
+
+def _load_xtts_pipeline():
     global _tts_model
     import torch
     from TTS.api import TTS
-
     has_cuda = torch.cuda.is_available()
     log.info(f"Loading XTTSv2 pipeline... (CUDA={has_cuda})")
-    
-    # We use the built-in TTS API for Coqui XTTSv2
-    # If model_dir is provided, we could load from path, otherwise use the auto-download mechanism.
-    # The default repo ID for XTTS v2 is "tts_models/multilingual/multi-dataset/xtts_v2"
-    model_name = "tts_models/multilingual/multi-dataset/xtts_v2"
-    
-    _tts_model = TTS(model_name, gpu=has_cuda)
+    model_name  = "tts_models/multilingual/multi-dataset/xtts_v2"
+    _tts_model  = TTS(model_name, gpu=has_cuda)
     log.info("XTTSv2 pipeline ready.")
     return _tts_model
 
-def get_pipeline():
+def get_xtts_pipeline():
     global _tts_model
     if _tts_model is not None:
         return _tts_model
     with _pipeline_lock:
         if _tts_model is None:
-            _load_pipeline()
+            _load_xtts_pipeline()
     return _tts_model
+
+# Keep backward-compat alias
+def get_pipeline():
+    return get_xtts_pipeline()
+
+# ── Chatterbox pipeline (Gate 13.5 — Resemble AI, MIT) ───────────────────────
+
+def _load_chatterbox_pipeline():
+    """
+    Load Chatterbox TTS from Resemble AI (MIT license).
+    pip install chatterbox-tts (installs automatically on first use).
+    """
+    global _chatterbox_model
+    try:
+        import torch
+        from chatterbox.tts import ChatterboxTTS
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        log.info(f"Loading Chatterbox TTS... (device={device})")
+        _chatterbox_model = ChatterboxTTS.from_pretrained(device=device)
+        log.info("Chatterbox TTS ready.")
+        return _chatterbox_model
+    except ImportError:
+        # Auto-install chatterbox-tts
+        import subprocess, sys
+        log.info("chatterbox-tts not found — installing...")
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install", "--quiet", "chatterbox-tts"],
+            timeout=300
+        )
+        import torch
+        from chatterbox.tts import ChatterboxTTS
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _chatterbox_model = ChatterboxTTS.from_pretrained(device=device)
+        log.info("Chatterbox TTS ready (after install).")
+        return _chatterbox_model
+
+def get_chatterbox_pipeline():
+    global _chatterbox_model
+    if _chatterbox_model is not None:
+        return _chatterbox_model
+    with _pipeline_lock:
+        if _chatterbox_model is None:
+            _load_chatterbox_pipeline()
+    return _chatterbox_model
+
+def chatterbox_available() -> bool:
+    try:
+        import chatterbox.tts  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 
@@ -85,10 +144,12 @@ app = FastAPI(title="More AI Voice Server", version="1.0.0")
 @app.get("/")
 def health():
     return {
-        "status":          "ok",
-        "model_dir":       MODEL_DIR,
-        "model_type":      "xtts_v2",
-        "pipeline_loaded": _tts_model is not None,
+        "status":               "ok",
+        "model_dir":            MODEL_DIR,
+        "xtts_loaded":          _tts_model is not None,
+        "chatterbox_loaded":    _chatterbox_model is not None,
+        "chatterbox_available": chatterbox_available(),
+        "default_backend":      "chatterbox" if chatterbox_available() else "xtts_v2",
     }
 
 class CloneRequest(BaseModel):
@@ -164,6 +225,117 @@ def clone(req: CloneRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+# ── Chatterbox /chatterbox_clone endpoint (Gate 13.5) ─────────────────────────
+
+class ChatterboxRequest(BaseModel):
+    text:               str   = Field(description="Text to synthesize")
+    voice_profile_path: str   = Field(description="Absolute path to a reference audio WAV (3–30s)")
+    exaggeration:       float = Field(default=0.5,  ge=0.0, le=1.0,
+                                      description="Emotion exaggeration 0–1 (default 0.5)")
+    cfg_weight:         float = Field(default=0.5,  ge=0.0, le=1.0,
+                                      description="Classifier-free guidance weight (default 0.5)")
+
+@app.post("/chatterbox_clone")
+def chatterbox_clone(req: ChatterboxRequest):
+    """
+    Gate 13.5: Chatterbox TTS (Resemble AI, MIT license).
+    Clones the speaker from voice_profile_path and synthesises req.text.
+    Returns SSE stream identical in shape to /clone.
+    """
+    job_id = uuid.uuid4().hex[:12]
+
+    def event_stream():
+        import soundfile as sf
+        t0 = time.time()
+        error_holder:  dict = {}
+        result_holder: dict = {}
+
+        if not os.path.isfile(req.voice_profile_path):
+            yield f"data: {json.dumps({'type':'error','message':f'Voice profile not found: {req.voice_profile_path}'})}\n\n"
+            return
+
+        def run_generation():
+            try:
+                import torch
+                tts    = get_chatterbox_pipeline()
+                audio  = tts.generate(
+                    req.text,
+                    audio_prompt_path=req.voice_profile_path,
+                    exaggeration=req.exaggeration,
+                    cfg_weight=req.cfg_weight,
+                )
+                out_path = os.path.join(_RESULTS_DIR, f"cb_{job_id}.wav")
+                # Chatterbox returns a torch tensor at 24 kHz
+                wav_np = audio.squeeze().cpu().numpy()
+                sf.write(out_path, wav_np, tts.sr)
+                result_holder["out_path"] = out_path
+            except Exception as exc:
+                import traceback
+                error_holder["message"] = str(exc)
+                error_holder["tb"]      = traceback.format_exc()
+
+        thread = threading.Thread(target=run_generation, daemon=True)
+        thread.start()
+
+        step = 0
+        while thread.is_alive():
+            elapsed = round(time.time() - t0, 1)
+            step   += 1
+            yield f"data: {json.dumps({'type':'progress','step':step,'total':100,'elapsed_s':elapsed,'backend':'chatterbox'})}\n\n"
+            time.sleep(0.5)
+
+        thread.join()
+
+        if error_holder:
+            yield f"data: {json.dumps({'type':'error','message':error_holder['message'],'backend':'chatterbox'})}\n\n"
+            return
+
+        out_path = result_holder.get("out_path")
+        if out_path and os.path.exists(out_path):
+            elapsed = round(time.time() - t0, 1)
+            log.info(f"Chatterbox audio saved: {out_path}  ({elapsed}s)")
+            yield f"data: {json.dumps({'type':'done','audio_path':out_path,'elapsed_s':elapsed,'backend':'chatterbox'})}\n\n"
+        else:
+            yield f"data: {json.dumps({'type':'error','message':'Generation failed, output file not found','backend':'chatterbox'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ── /auto_clone — prefer Chatterbox, fall back to XTTSv2 ─────────────────────
+
+class AutoCloneRequest(BaseModel):
+    text:               str   = Field(description="Text to synthesize")
+    voice_profile_path: str   = Field(description="Reference audio WAV")
+    language:           str   = Field(default="en")
+    exaggeration:       float = Field(default=0.5, ge=0.0, le=1.0)
+    cfg_weight:         float = Field(default=0.5, ge=0.0, le=1.0)
+
+@app.post("/auto_clone")
+def auto_clone(req: AutoCloneRequest):
+    """
+    Automatically selects the best available backend:
+      Chatterbox (MIT) if available, otherwise XTTSv2.
+    Same SSE stream as /clone and /chatterbox_clone.
+    """
+    if chatterbox_available():
+        return chatterbox_clone(ChatterboxRequest(
+            text=req.text,
+            voice_profile_path=req.voice_profile_path,
+            exaggeration=req.exaggeration,
+            cfg_weight=req.cfg_weight,
+        ))
+    else:
+        return clone(CloneRequest(
+            text=req.text,
+            voice_profile_path=req.voice_profile_path,
+            language=req.language,
+        ))
+
 
 if __name__ == "__main__":
     import uvicorn
