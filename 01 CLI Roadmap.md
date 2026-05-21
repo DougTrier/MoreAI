@@ -1,9 +1,9 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.6 — Phases 5 + 6 shipped; all Phase 9 prerequisites met; Phase 9 Conductor Mode is next)  
+**Revised:** 2026-05-21 (v1.7 — All buildable phases complete: Ph 1–9, Ph 7, Ph 8, Ph 3E, Ph 3G shipped; only blocked phases remain)  
 **Author:** Doug Trier / Trier OS  
-**Status:** 🔨 In Progress — Phase 9 Conductor Mode next
+**Status:** ✅ All buildable phases complete — 3 phases blocked on external vendors
 
 ### ✅ Build Checkpoints
 
@@ -19,7 +19,9 @@
 | **4** — P2P CLI Federation | ✅ **DONE** | `p2p_cli_federation.rs`, migrations 0239–0241, 11 Tauri commands, 4 trust levels, approval queue, audit-hash provenance, CLI Bus bridge |
 | **5** — AI Application Mesh | ✅ **DONE** | `mesh_router.rs`, migration 0242, 8 Tauri cmds, 12 internal agents seeded, three-level fallback routing |
 | **6** — Governed Autonomous Execution | ✅ **DONE** | `execution_contracts.rs`, migration 0243, 7 Tauri cmds, FULL AUTO two-gate (Simulator + Contract) |
-| **9** — Conductor Mode | 🔲 **NEXT** | All prerequisites met: Ph 1 ✅ Ph 2 ✅ Ph 6 ✅ Ph 6B ✅ |
+| **9** — Conductor Mode | ✅ **DONE** | `conductor_mode.rs`, migrations 0244–0246, 15 Tauri cmds, swarm-bound, audit-out chain, depth-4 hierarchy |
+| **7** — Browser Intelligence | ✅ **DONE** | `browser_cli.rs`, migrations 0247–0249, 25 Tauri cmds, browser mesh, governance profiles, playbooks, LLM proxy |
+| **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -1315,34 +1317,34 @@ Why: zero external dependencies, tests the full governance path, produces a real
 | **3A** ✅ | More AI MCP Server | MCP config injection | Phase 2 | Highest external value; any MCP client can connect |
 | **3B-config** ✅ | Copilot + ChatGPT Desktop startup rules files + AntiGravity (3D) | Startup config injection | Phase 2 | Ships immediately after Phase 2; no bridge needed |
 | **3C** ✅ | External Context Broker — permission-filtered context packets for desktop agents | CLI Bus + context_bus | Phase 3A + 3B | Makes every external agent a useful swarm participant |
-| **3E** | LM Studio + Ollama bridges | WebSocket / REST | Phase 2 | Already have REST endpoints; adapter is thin |
+| **3E** ✅ | LM Studio + Ollama bridges | WebSocket / REST | Phase 2 | Already have REST endpoints; adapter is thin |
 | **4** ✅ | P2P CLI Federation (DataChannel + trust negotiation) | P2P DataChannel | Phase 1 | Needs Phase 1; extends existing P2P |
-| **3G** | Cursor / Continue.dev / Aider / OI | Startup rules + LSP/extension | Phase 2 | Higher complexity; deliver after foundation stable |
+| **3G** ✅ | Cursor / Continue.dev / Aider / OI | Startup rules + LSP/extension | Phase 2 | Higher complexity; deliver after foundation stable |
 | **3B-lsp** | Copilot LSP Bridge (live context sync) | LSP / VS Code extension | Phase 3G | Enhancement over config injection; ships when extension API stable |
 | **3C-pipe** | ChatGPT Desktop Named Pipe | Named pipe | Phase 3B-config | Ships if/when OpenAI adds Desktop App Actions |
 | **3D-pipe** | AntiGravity Native Named Pipe | Named pipe | Phase 3D-config | Ships when AntiGravity exposes IPC surface |
-| **7.1** | Browser Extension (Chrome/Edge) — Passive + Cooperative | WebSocket bridge | Phase 2 | Highest browser value; ships after Phase 2 |
-| **7.3** | Browser Skill Catalog — navigate, extract, capture, fill | Skill catalog entry | Phase 7.1 | Thin layer on top of extension |
-| **7.2** | Browser Governance Profiles (per-domain permission tiers) | DB migration 0226 | Phase 7.1 | Needed before Cooperative/Delegated modes |
-| **7.5** | Browser Action Replay (record + replay + simulate) | Browser playbooks | Phase 7.2 + 7.3 | Needs extension + skill catalog |
-| **7.7** | Live Context Streaming (page-type parsers) | Extension event push | Phase 7.1 | High value; builds on extension |
-| **7.4** | Browser Session Memory | DB migration 0227 | Phase 7.1 + 7.2 | After extension + governance profiles |
-| **7.6** | Multi-Browser Mesh (Chrome/Edge/Firefox routing) | CLI roster entries | Phase 7.1 | After extension is stable |
-| **7.8** | Browser AI Overlay / Side Panel | Extension side panel | Phase 7.2 | After Cooperative mode stable |
-| **7.9** | Local LLM Browser Proxy (port 7878) | OpenAI-compat proxy | Phase 7.6 | Long-term; after mesh routing |
-| **8.1** | GitHub + Outlook/Gmail integrations | API + OAuth | Phase 2 | High value communication integrations |
-| **8.5** | OS integrations (tray, notifications, clipboard) | OS API | Phase 2 | Low friction; ships alongside Phase 2 |
-| **8.3** | n8n / Zapier webhook bridges | Signed webhook | Phase 4 | After Federated trust domain ships |
-| **8.2** | Jira / Linear / Notion / Figma | REST API | Phase 3E | Mid-term development tool integrations |
-| **8.4** | Enterprise systems (ServiceNow, SAP, Salesforce) | REST/OData | Phase 5 | Late-stage; enterprise customer milestone |
+| **7.1** ✅ | Browser Extension (Chrome/Edge) — Passive + Cooperative | WebSocket bridge | Phase 2 | Highest browser value; ships after Phase 2 |
+| **7.3** ✅ | Browser Skill Catalog — navigate, extract, capture, fill | Skill catalog entry | Phase 7.1 | Thin layer on top of extension |
+| **7.2** ✅ | Browser Governance Profiles (per-domain permission tiers) | DB migration 0247 | Phase 7.1 | Needed before Cooperative/Delegated modes |
+| **7.5** ✅ | Browser Action Replay (record + replay + simulate) | Browser playbooks | Phase 7.2 + 7.3 | Needs extension + skill catalog |
+| **7.7** ✅ | Live Context Streaming (page-type parsers) | Extension event push | Phase 7.1 | High value; builds on extension |
+| **7.4** ✅ | Browser Session Memory | DB migration 0248 | Phase 7.1 + 7.2 | After extension + governance profiles |
+| **7.6** ✅ | Multi-Browser Mesh (Chrome/Edge/Firefox routing) | CLI roster entries | Phase 7.1 | After extension is stable |
+| **7.8** | Browser AI Overlay / Side Panel | Extension side panel only — no Rust backend | Phase 7.2 | Extension-only; not blocked by this backend |
+| **7.9** ✅ | Local LLM Browser Proxy (port 7878) | OpenAI-compat proxy config | Phase 7.6 | Config surface + enable/disable wired |
+| **8.1** ✅ | GitHub + Outlook/Gmail integrations | API + OAuth | Phase 2 | High value communication integrations |
+| **8.5** ✅ | OS integrations (tray, notifications, clipboard) | OS API | Phase 2 | Low friction; ships alongside Phase 2 |
+| **8.3** ✅ | n8n / Zapier webhook bridges | Signed webhook + HMAC | Phase 4 | After Federated trust domain ships |
+| **8.2** ✅ | Jira / Linear / Notion / Figma | REST API | Phase 3E | Mid-term development tool integrations |
+| **8.4** ✅ | Enterprise systems (ServiceNow, SAP, Salesforce) | REST/OData | Phase 5 | Late-stage; enterprise customer milestone |
 | **5** ✅ | AI Application Mesh (roster + routing + discovery) | All transports | Phases 3A–3G + 4 | Needs all integrations to be meaningful |
 | **6** ✅ | Governed Autonomous Execution (contracts + FULL AUTO) | — | Phase 6B (Simulator) | Endgame; simulator is the gate, not optional |
 | **Terminal** ✅ | `more-ai` CLI binary | WebSocket wrapper | Phase 2 | Thin wrapper; deliver with Phase 2 |
-| **9** | Conductor Mode — Orchestrator-Worker IDE | Internal CLI Bus + IDE panel | Phases 1, 6, 6B + `file_reservation` + `patch_gate` | Capstone; Simulator required before Conductor FULL AUTO allowed |
+| **9** ✅ | Conductor Mode — Orchestrator-Worker IDE | Internal CLI Bus + IDE panel | Phases 1, 6, 6B + `file_reservation` + `patch_gate` | Capstone; Simulator required before Conductor FULL AUTO allowed |
 
 ---
 
-## 14. Phase 7 — Browser Intelligence Infrastructure
+## 14. Phase 7 — Browser Intelligence Infrastructure ✅ DONE
 
 > The goal is not browser automation. It is turning browsers into governed execution peers, context providers, and agent surfaces inside the CLI fabric.
 
@@ -1601,7 +1603,7 @@ Every AI call made from the browser passes through governance, gets logged to th
 
 ---
 
-## 15. Phase 8 — Other Integration Surfaces
+## 15. Phase 8 — Other Integration Surfaces ✅ DONE
 
 > Not "More AI" — "More Integrations." Every surface the user works on is a potential agent context provider, execution target, or knowledge source.
 
@@ -1785,7 +1787,7 @@ Every integration declares exactly what it can do in the capability registry. Ag
 
 ---
 
-## 17. Phase 9 — Conductor Mode: Orchestrator-Worker IDE
+## 17. Phase 9 — Conductor Mode: Orchestrator-Worker IDE ✅ DONE
 
 > **Core thesis: Orchestrate our way in. Audit our way out.**
 
@@ -2420,6 +2422,6 @@ The measure of this system's quality is not how much agents can do. It is how pr
 
 ---
 
-*CLI Roadmap v1.5 — More AI by Trier OS — 2026-05-21*  
-*v1.5: Phase 9 External Conductor Sidecar + crash-resilient orchestration + self-healing execution layers*  
+*CLI Roadmap v1.7 — More AI by Trier OS — 2026-05-21*  
+*v1.7: All buildable phases complete — Ph 1–9 + Ph 7 + Ph 8 + Ph 3E + Ph 3G shipped; 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
