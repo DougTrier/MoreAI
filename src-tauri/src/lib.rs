@@ -1930,6 +1930,22 @@ pub fn run() {
             commands::execution_contracts::contract_revoke,
             commands::execution_contracts::contract_stop_all,
             commands::execution_contracts::contract_check_command,
+            // Phase 9 — Conductor Mode (Orchestrator-Worker IDE)
+            commands::conductor_mode::conductor_create_session,
+            commands::conductor_mode::conductor_assign_worker,
+            commands::conductor_mode::conductor_remove_worker,
+            commands::conductor_mode::conductor_get_session,
+            commands::conductor_mode::conductor_get_events,
+            commands::conductor_mode::conductor_send_to_worker,
+            commands::conductor_mode::conductor_broadcast,
+            commands::conductor_mode::conductor_pause_session,
+            commands::conductor_mode::conductor_resume_session,
+            commands::conductor_mode::conductor_abort_session,
+            commands::conductor_mode::conductor_save_profile,
+            commands::conductor_mode::conductor_load_profile,
+            commands::conductor_mode::conductor_list_profiles,
+            commands::conductor_mode::conductor_get_swarm_models,
+            commands::conductor_mode::conductor_auto_assign,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

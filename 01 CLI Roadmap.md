@@ -1,9 +1,9 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.5 — Phase 9 External Conductor Sidecar locked; crash-resilient orchestration + self-healing execution layers spec complete)  
+**Revised:** 2026-05-21 (v1.6 — Phases 5 + 6 shipped; all Phase 9 prerequisites met; Phase 9 Conductor Mode is next)  
 **Author:** Doug Trier / Trier OS  
-**Status:** 🔨 In Progress
+**Status:** 🔨 In Progress — Phase 9 Conductor Mode next
 
 ### ✅ Build Checkpoints
 
@@ -17,7 +17,9 @@
 | **3B-config** — Copilot + ChatGPT startup rules | ✅ **DONE** | `cli_config_inject.rs`, 6 Tauri commands, Copilot workspace + user scope, ChatGPT staging, AntiGravity (3D), auto-regenerate on mode change |
 | **3C** — External Context Broker | ✅ **DONE** | `context_broker.rs`, migration 0238, 6 Tauri commands, `more_ai_context` MCP tool (7th tool), TTL + revoke, crash-ready state persistence |
 | **4** — P2P CLI Federation | ✅ **DONE** | `p2p_cli_federation.rs`, migrations 0239–0241, 11 Tauri commands, 4 trust levels, approval queue, audit-hash provenance, CLI Bus bridge |
-| **9** — Conductor Mode | 🔲 Pending | Requires Phases 1 ✅, 6, 6B ✅ |  
+| **5** — AI Application Mesh | ✅ **DONE** | `mesh_router.rs`, migration 0242, 8 Tauri cmds, 12 internal agents seeded, three-level fallback routing |
+| **6** — Governed Autonomous Execution | ✅ **DONE** | `execution_contracts.rs`, migration 0243, 7 Tauri cmds, FULL AUTO two-gate (Simulator + Contract) |
+| **9** — Conductor Mode | 🔲 **NEXT** | All prerequisites met: Ph 1 ✅ Ph 2 ✅ Ph 6 ✅ Ph 6B ✅ |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -954,7 +956,7 @@ CREATE TABLE p2p_cli_approvals (
 
 ---
 
-## 9. Phase 5 — AI Application Mesh
+## 9. Phase 5 — AI Application Mesh ✅ DONE
 
 **This is where the platform becomes the interoperability layer between AI ecosystems.**
 
@@ -1012,7 +1014,7 @@ Claude Desktop      │                  Peer: Alice
 
 ---
 
-## 10. Phase 6 — Governed Autonomous Execution
+## 10. Phase 6 — Governed Autonomous Execution ✅ DONE
 
 **The endgame: agents that act autonomously within pre-declared, user-approved boundaries. Not "AI that does things" — AI with a permission contract that can be audited, paused, and rolled back.**
 
@@ -1306,15 +1308,15 @@ Why: zero external dependencies, tests the full governance path, produces a real
 
 | Phase | What | Integration type | Hard dependency | Unlocks |
 |---|---|---|---|---|
-| **1** | Internal Agent CLI Bus (cli_bus.rs, CLIBusState, all internal handlers) | Internal | None — first brick | Foundation for all other phases |
-| **MVP** | Operator Terminal → `compile_workspace` → governance → audit log | Internal + WebSocket | Phase 1 | Validation that the whole pipe works |
-| **2** | Human Operator Terminal (WebSocket bridge + terminal binary) | WebSocket | Phase 1 + MVP | Operator control surface; foundation for external apps |
-| **6B** | Command Simulator (preflight panel, 7-field output, Simulate button) | Internal | Phase 1 + plan_simulation | Required before FULL AUTO; safer Conductor Mode |
+| **1** ✅ | Internal Agent CLI Bus (cli_bus.rs, CLIBusState, all internal handlers) | Internal | None — first brick | Foundation for all other phases |
+| **MVP** ✅ | Operator Terminal → `compile_workspace` → governance → audit log | Internal + WebSocket | Phase 1 | Validation that the whole pipe works |
+| **2** ✅ | Human Operator Terminal (WebSocket bridge + terminal binary) | WebSocket | Phase 1 + MVP | Operator control surface; foundation for external apps |
+| **6B** ✅ | Command Simulator (preflight panel, 7-field output, Simulate button) | Internal | Phase 1 + plan_simulation | Required before FULL AUTO; safer Conductor Mode |
 | **3A** ✅ | More AI MCP Server | MCP config injection | Phase 2 | Highest external value; any MCP client can connect |
 | **3B-config** ✅ | Copilot + ChatGPT Desktop startup rules files + AntiGravity (3D) | Startup config injection | Phase 2 | Ships immediately after Phase 2; no bridge needed |
-| **3C** | External Context Broker — permission-filtered context packets for desktop agents | CLI Bus + context_bus | Phase 3A + 3B | Makes every external agent a useful swarm participant |
+| **3C** ✅ | External Context Broker — permission-filtered context packets for desktop agents | CLI Bus + context_bus | Phase 3A + 3B | Makes every external agent a useful swarm participant |
 | **3E** | LM Studio + Ollama bridges | WebSocket / REST | Phase 2 | Already have REST endpoints; adapter is thin |
-| **4** | P2P CLI Federation (DataChannel + trust negotiation) | P2P DataChannel | Phase 1 | Needs Phase 1; extends existing P2P |
+| **4** ✅ | P2P CLI Federation (DataChannel + trust negotiation) | P2P DataChannel | Phase 1 | Needs Phase 1; extends existing P2P |
 | **3G** | Cursor / Continue.dev / Aider / OI | Startup rules + LSP/extension | Phase 2 | Higher complexity; deliver after foundation stable |
 | **3B-lsp** | Copilot LSP Bridge (live context sync) | LSP / VS Code extension | Phase 3G | Enhancement over config injection; ships when extension API stable |
 | **3C-pipe** | ChatGPT Desktop Named Pipe | Named pipe | Phase 3B-config | Ships if/when OpenAI adds Desktop App Actions |
@@ -1333,9 +1335,9 @@ Why: zero external dependencies, tests the full governance path, produces a real
 | **8.3** | n8n / Zapier webhook bridges | Signed webhook | Phase 4 | After Federated trust domain ships |
 | **8.2** | Jira / Linear / Notion / Figma | REST API | Phase 3E | Mid-term development tool integrations |
 | **8.4** | Enterprise systems (ServiceNow, SAP, Salesforce) | REST/OData | Phase 5 | Late-stage; enterprise customer milestone |
-| **5** | AI Application Mesh (roster + routing + discovery) | All transports | Phases 3A–3G + 4 | Needs all integrations to be meaningful |
-| **6** | Governed Autonomous Execution (contracts + FULL AUTO) | — | Phase 6B (Simulator) | Endgame; simulator is the gate, not optional |
-| **Terminal** | `more-ai` CLI binary | WebSocket wrapper | Phase 2 | Thin wrapper; deliver with Phase 2 |
+| **5** ✅ | AI Application Mesh (roster + routing + discovery) | All transports | Phases 3A–3G + 4 | Needs all integrations to be meaningful |
+| **6** ✅ | Governed Autonomous Execution (contracts + FULL AUTO) | — | Phase 6B (Simulator) | Endgame; simulator is the gate, not optional |
+| **Terminal** ✅ | `more-ai` CLI binary | WebSocket wrapper | Phase 2 | Thin wrapper; deliver with Phase 2 |
 | **9** | Conductor Mode — Orchestrator-Worker IDE | Internal CLI Bus + IDE panel | Phases 1, 6, 6B + `file_reservation` + `patch_gate` | Capstone; Simulator required before Conductor FULL AUTO allowed |
 
 ---
