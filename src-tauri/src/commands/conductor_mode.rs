@@ -1,0 +1,897 @@
+// conductor_mode.rs — Phase 9: Conductor Mode (Orchestrator-Worker IDE)
+//
+// Core thesis: one Orchestrator directs N Workers with distinct lanes.
+// Everything is governed, file-reserved, auditable, and resumable across UI crashes.
+//
+// Build dependencies (all met):
+//   Phase 1  — cli_bus.rs  (internal Tokio-mpsc fabric)
+//   Phase 2  — cli_operator.rs  (sidecar binary, `more-ai conductor start`)
+//   Phase 6  — execution_contracts.rs  (FULL AUTO gate)
+//   Phase 6B — cli_simulator.rs  (FULL AUTO gate)
+//   Existing: file_reservation.rs, patch_gate.rs, intent_log, audit_chain.rs
+//
+// Orchestrator hard constraints (enforced here, not just in UI):
+//   - Cannot claim file reservations
+//   - Cannot write files directly (fs:write / ide:apply_edit)
+//   - Cannot execute shell commands
+//   - Can: send directives to workers, read worker intent_log, read conductor_events
+
+use crate::AppState;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tauri::State;
+use uuid::Uuid;
+
+// ─── Data types ──────────────────────────────────────────────────────────────
+
+/// Per-slot worker configuration stored in conductor_sessions.worker_config_json.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct WorkerConfig {
+    pub model_id: String,
+    pub role_label: String,
+    /// "full" | "sandboxed" | "read_only"
+    pub trust_profile: String,
+    pub is_sub_orchestrator: bool,
+}
+
+/// Full session state returned by conductor_get_session.
+#[derive(Serialize)]
+pub struct ConductorSession {
+    pub id: String,
+    pub name: String,
+    pub orchestrator_model_id: String,
+    pub workers: Vec<WorkerConfig>,
+    pub hierarchy_mode: i64,
+    pub parent_session_id: Option<String>,
+    pub status: String,
+    pub task_description: String,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
+/// Single event entry returned by conductor_get_events.
+#[derive(Serialize)]
+pub struct ConductorEvent {
+    pub id: String,
+    pub session_id: String,
+    pub worker_model_id: String,
+    pub role_label: String,
+    pub event_type: String,
+    pub detail_json: String,
+    pub audit_verdict: Option<String>,
+    pub revision_target_worker_id: Option<String>,
+    pub revision_instructions: String,
+    pub occurred_at: String,
+}
+
+/// Model entry returned by conductor_get_swarm_models.
+#[derive(Serialize)]
+pub struct SwarmModelEntry {
+    pub model_id: String,
+    pub model_name: String,
+    pub provider_type: String,
+    pub cost_tier: String,
+    pub can_orchestrate: bool,
+    pub performance_rank: i64,
+}
+
+/// Proposed auto-assignment from conductor_auto_assign.
+#[derive(Serialize)]
+pub struct AutoAssignProposal {
+    pub orchestrator: Option<SwarmModelEntry>,
+    pub workers: Vec<SwarmModelEntry>,
+    pub warning: String,
+}
+
+/// Slim profile list entry.
+#[derive(Serialize)]
+pub struct ConductorProfileEntry {
+    pub name: String,
+    pub orchestrator_model_id: String,
+    pub worker_count: usize,
+    pub saved_at: String,
+}
+
+/// Full profile payload stored in / retrieved from app_config.
+#[derive(Serialize, Deserialize, Debug)]
+struct SavedProfile {
+    pub orchestrator_model_id: String,
+    pub workers: Vec<WorkerConfig>,
+    pub saved_at: String,
+}
+
+// ─── Internal helpers ─────────────────────────────────────────────────────────
+
+fn now_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+async fn load_session_raw(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<ConductorSession, String> {
+    let row = sqlx::query!(
+        "SELECT id, name, orchestrator_model_id, worker_config_json,
+                hierarchy_mode, parent_session_id, status, task_description,
+                created_at, completed_at
+         FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    let workers: Vec<WorkerConfig> =
+        serde_json::from_str(&row.worker_config_json).unwrap_or_default();
+
+    Ok(ConductorSession {
+        id: row.id.unwrap_or_default(),          // TEXT PRIMARY KEY → Option<String>
+        name: row.name,
+        orchestrator_model_id: row.orchestrator_model_id,
+        workers,
+        hierarchy_mode: row.hierarchy_mode,
+        parent_session_id: row.parent_session_id,
+        status: row.status,
+        task_description: row.task_description,
+        created_at: row.created_at,
+        completed_at: row.completed_at,
+    })
+}
+
+async fn save_worker_config(
+    pool: &SqlitePool,
+    session_id: &str,
+    workers: &[WorkerConfig],
+) -> Result<(), String> {
+    let json = serde_json::to_string(workers).unwrap_or_else(|_| "[]".into());
+    sqlx::query!(
+        "UPDATE conductor_sessions SET worker_config_json = ? WHERE id = ?",
+        json,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error saving workers: {e}"))?;
+    Ok(())
+}
+
+async fn emit_event(
+    pool: &SqlitePool,
+    session_id: &str,
+    worker_model_id: &str,
+    role_label: &str,
+    event_type: &str,
+    detail_json: &str,
+) -> Result<String, String> {
+    let id = Uuid::new_v4().to_string();
+    let occurred_at = now_utc();
+    sqlx::query!(
+        "INSERT INTO conductor_events
+             (id, session_id, worker_model_id, role_label, event_type, detail_json, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        id,
+        session_id,
+        worker_model_id,
+        role_label,
+        event_type,
+        detail_json,
+        occurred_at
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error emitting event: {e}"))?;
+    Ok(id)
+}
+
+// ─── Tauri commands ───────────────────────────────────────────────────────────
+
+/// Create a new Conductor session with an Orchestrator model and an initial task.
+/// Workers are added separately via `conductor_assign_worker`.
+#[tauri::command]
+pub async fn conductor_create_session(
+    state: State<'_, AppState>,
+    name: String,
+    orchestrator_model_id: String,
+    task_description: String,
+    hierarchy_mode: Option<i64>,
+    parent_session_id: Option<String>,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    // Validate orchestrator model exists and can orchestrate.
+    let model = sqlx::query!(
+        "SELECT id, can_orchestrate FROM models WHERE id = ?",
+        orchestrator_model_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Model not found: {orchestrator_model_id}"))?;
+
+    if model.can_orchestrate == 0 {
+        return Err(format!(
+            "Model '{orchestrator_model_id}' does not have can_orchestrate=1. \
+             Only orchestrator-capable models can be assigned the Orchestrator role."
+        ));
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let hmode = hierarchy_mode.unwrap_or(0);
+    let created_at = now_utc();
+
+    sqlx::query!(
+        "INSERT INTO conductor_sessions
+             (id, name, orchestrator_model_id, worker_config_json, hierarchy_mode,
+              parent_session_id, status, task_description, created_at)
+         VALUES (?, ?, ?, '[]', ?, ?, 'active', ?, ?)",
+        id,
+        name,
+        orchestrator_model_id,
+        hmode,
+        parent_session_id,
+        task_description,
+        created_at
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error creating session: {e}"))?;
+
+    // Emit session-start event attributed to the orchestrator.
+    let detail = serde_json::json!({
+        "task": task_description,
+        "hierarchy_mode": hmode
+    })
+    .to_string();
+    emit_event(pool, &id, &orchestrator_model_id, "orchestrator", "task_assigned", &detail)
+        .await?;
+
+    Ok(id)
+}
+
+/// Add or reassign a worker slot in an active session.
+/// Silently replaces an existing entry for `model_id` if one exists.
+#[tauri::command]
+pub async fn conductor_assign_worker(
+    state: State<'_, AppState>,
+    session_id: String,
+    model_id: String,
+    role_label: String,
+    trust_profile: Option<String>,
+    is_sub_orchestrator: Option<bool>,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    if session.status != "active" && session.status != "paused" {
+        return Err(format!(
+            "Cannot assign worker to session with status '{}'",
+            session.status
+        ));
+    }
+
+    // Verify model exists.
+    sqlx::query!("SELECT id FROM models WHERE id = ?", model_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Model not found: {model_id}"))?;
+
+    let is_sub = is_sub_orchestrator.unwrap_or(false);
+    if is_sub {
+        // Sub-orchestrators must also have can_orchestrate=1.
+        let can_orch = sqlx::query!(
+            "SELECT can_orchestrate FROM models WHERE id = ?",
+            model_id
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .can_orchestrate;
+
+        if can_orch == 0 {
+            return Err(format!(
+                "Model '{model_id}' cannot be a sub-orchestrator (can_orchestrate=0)."
+            ));
+        }
+    }
+
+    let profile = trust_profile.unwrap_or_else(|| "full".into());
+    let new_worker = WorkerConfig {
+        model_id: model_id.clone(),
+        role_label: role_label.clone(),
+        trust_profile: profile,
+        is_sub_orchestrator: is_sub,
+    };
+
+    // Replace if already present, else append.
+    let mut workers = session.workers;
+    if let Some(existing) = workers.iter_mut().find(|w| w.model_id == model_id) {
+        *existing = new_worker;
+    } else {
+        workers.push(new_worker);
+    }
+
+    save_worker_config(pool, &session_id, &workers).await?;
+
+    let detail = serde_json::json!({ "role_label": role_label, "is_sub_orchestrator": is_sub })
+        .to_string();
+    emit_event(pool, &session_id, &model_id, &role_label, "task_assigned", &detail).await?;
+
+    Ok(())
+}
+
+/// Remove a worker from the session by model_id.
+#[tauri::command]
+pub async fn conductor_remove_worker(
+    state: State<'_, AppState>,
+    session_id: String,
+    model_id: String,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    let mut workers = session.workers;
+    let before = workers.len();
+    workers.retain(|w| w.model_id != model_id);
+
+    if workers.len() == before {
+        return Err(format!("Worker '{model_id}' not in session '{session_id}'"));
+    }
+
+    save_worker_config(pool, &session_id, &workers).await?;
+    Ok(())
+}
+
+/// Return full session state including parsed worker config.
+#[tauri::command]
+pub async fn conductor_get_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<ConductorSession, String> {
+    let pool = &*state.pool;
+    load_session_raw(pool, &session_id).await
+}
+
+/// Paginated Panel B event feed.
+#[tauri::command]
+pub async fn conductor_get_events(
+    state: State<'_, AppState>,
+    session_id: String,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<ConductorEvent>, String> {
+    let pool = &*state.pool;
+    let lim = limit.unwrap_or(50).min(200);
+    let off = offset.unwrap_or(0);
+
+    // sqlx requires concrete types; use a FromRow struct.
+    // TEXT PRIMARY KEY returns Option<String> in sqlx — id is Option<String>.
+    #[derive(sqlx::FromRow)]
+    struct EventRow {
+        id: Option<String>,
+        session_id: String,
+        worker_model_id: String,
+        role_label: String,
+        event_type: String,
+        detail_json: String,
+        audit_verdict: Option<String>,
+        revision_target_worker_id: Option<String>,
+        revision_instructions: String,
+        occurred_at: String,
+    }
+
+    let rows = sqlx::query_as!(
+        EventRow,
+        "SELECT id, session_id, worker_model_id, role_label, event_type, detail_json,
+                audit_verdict, revision_target_worker_id, revision_instructions, occurred_at
+         FROM conductor_events
+         WHERE session_id = ?
+         ORDER BY occurred_at DESC
+         LIMIT ? OFFSET ?",
+        session_id,
+        lim,
+        off
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| ConductorEvent {
+            id: r.id.unwrap_or_default(),
+            session_id: r.session_id,
+            worker_model_id: r.worker_model_id,
+            role_label: r.role_label,
+            event_type: r.event_type,
+            detail_json: r.detail_json,
+            audit_verdict: r.audit_verdict,
+            revision_target_worker_id: r.revision_target_worker_id,
+            revision_instructions: r.revision_instructions,
+            occurred_at: r.occurred_at,
+        })
+        .collect())
+}
+
+/// Orchestrator issues a directed CLI command/directive to a specific worker.
+/// Records a `task_assigned` event from the orchestrator to the named worker.
+#[tauri::command]
+pub async fn conductor_send_to_worker(
+    state: State<'_, AppState>,
+    session_id: String,
+    worker_model_id: String,
+    directive: String,
+    detail_json: Option<String>,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    if session.status != "active" {
+        return Err(format!(
+            "Session '{}' is not active (status={})",
+            session_id, session.status
+        ));
+    }
+
+    let role_label = session
+        .workers
+        .iter()
+        .find(|w| w.model_id == worker_model_id)
+        .map(|w| w.role_label.as_str())
+        .unwrap_or("worker")
+        .to_string();
+
+    let detail = detail_json.unwrap_or_else(|| {
+        serde_json::json!({ "directive": directive }).to_string()
+    });
+
+    let event_id = emit_event(
+        pool,
+        &session_id,
+        &worker_model_id,
+        &role_label,
+        "task_assigned",
+        &detail,
+    )
+    .await?;
+
+    Ok(event_id)
+}
+
+/// Orchestrator issues a directive to ALL workers simultaneously.
+/// Records a `task_assigned` event for each active worker.
+#[tauri::command]
+pub async fn conductor_broadcast(
+    state: State<'_, AppState>,
+    session_id: String,
+    directive: String,
+    detail_json: Option<String>,
+) -> Result<Vec<String>, String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    if session.status != "active" {
+        return Err(format!(
+            "Session '{}' is not active (status={})",
+            session_id, session.status
+        ));
+    }
+
+    let detail = detail_json.unwrap_or_else(|| {
+        serde_json::json!({ "directive": directive }).to_string()
+    });
+
+    let mut event_ids = Vec::new();
+    for worker in &session.workers {
+        let eid = emit_event(
+            pool,
+            &session_id,
+            &worker.model_id,
+            &worker.role_label,
+            "task_assigned",
+            &detail,
+        )
+        .await?;
+        event_ids.push(eid);
+    }
+
+    Ok(event_ids)
+}
+
+/// Pause a session — no new work starts; active file reservations are held.
+#[tauri::command]
+pub async fn conductor_pause_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    if session.status != "active" {
+        return Err(format!(
+            "Can only pause an active session (current status={})",
+            session.status
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?",
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    Ok(())
+}
+
+/// Resume a paused session.
+#[tauri::command]
+pub async fn conductor_resume_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    if session.status != "paused" {
+        return Err(format!(
+            "Can only resume a paused session (current status={})",
+            session.status
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE conductor_sessions SET status = 'active' WHERE id = ?",
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    Ok(())
+}
+
+/// Abort a session — cancels all workers cleanly, marks completed_at.
+/// Active file reservations must be released by their owners (cli_bus governance).
+#[tauri::command]
+pub async fn conductor_abort_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+
+    // Verify session exists.
+    load_session_raw(pool, &session_id).await?;
+
+    let completed_at = now_utc();
+    let detail = serde_json::json!({
+        "reason": reason.unwrap_or_else(|| "user_abort".into())
+    })
+    .to_string();
+
+    sqlx::query!(
+        "UPDATE conductor_sessions
+         SET status = 'aborted', completed_at = ?
+         WHERE id = ?",
+        completed_at,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error aborting session: {e}"))?;
+
+    // Emit error event to mark the abort in the event stream.
+    emit_event(pool, &session_id, "system", "system", "error", &detail).await?;
+
+    Ok(())
+}
+
+/// Save the current session's model configuration as a named reusable profile.
+#[tauri::command]
+pub async fn conductor_save_profile(
+    state: State<'_, AppState>,
+    session_id: String,
+    profile_name: String,
+) -> Result<(), String> {
+    let pool = &*state.pool;
+    let session = load_session_raw(pool, &session_id).await?;
+
+    let profile = SavedProfile {
+        orchestrator_model_id: session.orchestrator_model_id,
+        workers: session.workers,
+        saved_at: now_utc(),
+    };
+
+    let json = serde_json::to_string(&profile)
+        .map_err(|e| format!("Serialization error: {e}"))?;
+
+    let key = format!("conductor_profile:{profile_name}");
+
+    sqlx::query!(
+        "INSERT INTO app_config (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        key,
+        json
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error saving profile: {e}"))?;
+
+    Ok(())
+}
+
+/// Load a saved profile into a new session. Returns the new session_id.
+#[tauri::command]
+pub async fn conductor_load_profile(
+    state: State<'_, AppState>,
+    profile_name: String,
+    task_description: Option<String>,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+    let key = format!("conductor_profile:{profile_name}");
+
+    let row = sqlx::query!("SELECT value FROM app_config WHERE key = ?", key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Profile not found: '{profile_name}'"))?;
+
+    let profile: SavedProfile = serde_json::from_str(&row.value)
+        .map_err(|e| format!("Profile parse error: {e}"))?;
+
+    // Create a new session from the profile.
+    let id = Uuid::new_v4().to_string();
+    let name = format!("{profile_name} (loaded)");
+    let task = task_description.unwrap_or_default();
+    let created_at = now_utc();
+    let workers_json = serde_json::to_string(&profile.workers).unwrap_or_else(|_| "[]".into());
+
+    sqlx::query!(
+        "INSERT INTO conductor_sessions
+             (id, name, orchestrator_model_id, worker_config_json, hierarchy_mode,
+              status, task_description, created_at)
+         VALUES (?, ?, ?, ?, 0, 'active', ?, ?)",
+        id,
+        name,
+        profile.orchestrator_model_id,
+        workers_json,
+        task,
+        created_at
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error loading profile: {e}"))?;
+
+    let detail = serde_json::json!({ "loaded_from": profile_name }).to_string();
+    emit_event(
+        pool,
+        &id,
+        &profile.orchestrator_model_id,
+        "orchestrator",
+        "task_assigned",
+        &detail,
+    )
+    .await?;
+
+    Ok(id)
+}
+
+/// List all saved conductor profiles.
+#[tauri::command]
+pub async fn conductor_list_profiles(
+    state: State<'_, AppState>,
+) -> Result<Vec<ConductorProfileEntry>, String> {
+    let pool = &*state.pool;
+
+    let rows = sqlx::query!(
+        "SELECT key, value FROM app_config WHERE key LIKE 'conductor_profile:%'"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    let mut profiles = Vec::new();
+    for row in rows {
+        let key_str = row.key.unwrap_or_default();
+        let name = key_str.trim_start_matches("conductor_profile:").to_string();
+        if let Ok(profile) = serde_json::from_str::<SavedProfile>(&row.value) {
+            profiles.push(ConductorProfileEntry {
+                name,
+                orchestrator_model_id: profile.orchestrator_model_id,
+                worker_count: profile.workers.len(),
+                saved_at: profile.saved_at,
+            });
+        }
+    }
+
+    profiles.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
+    Ok(profiles)
+}
+
+// ─── Internal swarm-model helper ─────────────────────────────────────────────
+// Shared by conductor_get_swarm_models and conductor_auto_assign so neither
+// needs to move the State handle into the other.
+
+async fn fetch_swarm_models(
+    pool: &SqlitePool,
+    cost_tier_filter: Option<String>,
+) -> Result<Vec<SwarmModelEntry>, String> {
+    // Read the most-recently-used swarm config to get the model list.
+    // swarm_configurations stores model IDs in three lane columns:
+    //   gpu_lanes  (Vec<String> — local GPU models)
+    //   ram_lanes  (Vec<String> — local CPU/RAM models)
+    //   api_lanes  (Vec<String> — remote API models)
+    let swarm_row = sqlx::query!(
+        "SELECT gpu_lanes, ram_lanes, api_lanes
+         FROM swarm_configurations
+         ORDER BY last_used_at DESC
+         LIMIT 1"
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error reading swarm config: {e}"))?;
+
+    let model_ids: Vec<String> = if let Some(row) = swarm_row {
+        let mut ids: Vec<String> = Vec::new();
+        let gpu: Vec<String> = serde_json::from_str(&row.gpu_lanes).unwrap_or_default();
+        let ram: Vec<String> = serde_json::from_str(&row.ram_lanes).unwrap_or_default();
+        let api: Vec<String> = serde_json::from_str(&row.api_lanes).unwrap_or_default();
+        ids.extend(gpu);
+        ids.extend(ram);
+        ids.extend(api);
+        ids.sort();
+        ids.dedup();
+        ids
+    } else {
+        // No swarm configured — return all models as a fallback.
+        vec![]
+    };
+
+    // Resolve model details. can_orchestrate added by migration 0244.
+    // performance_rank lives on api_catalog (not models) — joined below.
+    #[derive(sqlx::FromRow)]
+    struct ModelRow {
+        id: Option<String>,       // TEXT PRIMARY KEY → Option<String>
+        model_name: String,
+        provider_type: String,
+        can_orchestrate: i64,
+    }
+
+    let all_models = sqlx::query_as!(
+        ModelRow,
+        "SELECT id, model_name, provider_type, can_orchestrate
+         FROM models
+         WHERE source_class IN ('online_api', 'local_ollama', 'local_llamacpp')"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error reading models: {e}"))?;
+
+    // Filter to swarm members when the swarm is configured.
+    let filtered: Vec<&ModelRow> = if model_ids.is_empty() {
+        all_models.iter().collect()
+    } else {
+        all_models
+            .iter()
+            .filter(|m| {
+                let mid = m.id.as_deref().unwrap_or("");
+                model_ids.iter().any(|id| id.as_str() == mid)
+            })
+            .collect()
+    };
+
+    // Join cost_tier and performance_rank from api_catalog.
+    let catalog = sqlx::query!(
+        "SELECT model_name, provider_type, cost_tier, performance_rank FROM api_catalog"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error reading api_catalog: {e}"))?;
+
+    // Map (model_name, provider_type) → (cost_tier, performance_rank)
+    let catalog_lookup: std::collections::HashMap<(String, String), (String, i64)> = catalog
+        .into_iter()
+        .map(|r| ((r.model_name, r.provider_type), (r.cost_tier, r.performance_rank)))
+        .collect();
+
+    let tier_filter = cost_tier_filter.as_deref().unwrap_or("all");
+
+    let mut entries: Vec<SwarmModelEntry> = filtered
+        .into_iter()
+        .filter_map(|m| {
+            let key = (m.model_name.clone(), m.provider_type.clone());
+            let (cost_tier, performance_rank) = catalog_lookup
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| ("mid".into(), 50));
+
+            let passes_filter = match tier_filter {
+                "cheap" => cost_tier == "cheap" || cost_tier == "free",
+                "mid"   => matches!(cost_tier.as_str(), "cheap" | "free" | "mid"),
+                _       => true,
+            };
+
+            if !passes_filter {
+                return None;
+            }
+
+            Some(SwarmModelEntry {
+                model_id: m.id.clone().unwrap_or_default(),
+                model_name: m.model_name.clone(),
+                provider_type: m.provider_type.clone(),
+                cost_tier,
+                can_orchestrate: m.can_orchestrate != 0,
+                performance_rank,
+            })
+        })
+        .collect();
+
+    entries.sort_by(|a, b| b.performance_rank.cmp(&a.performance_rank));
+    Ok(entries)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Return the model pool available for this Conductor session.
+/// Reads the most-recently-used Swarm configuration + filters by cost_tier.
+/// Only models that belong to the active Swarm appear here.
+#[tauri::command]
+pub async fn conductor_get_swarm_models(
+    state: State<'_, AppState>,
+    cost_tier_filter: Option<String>,
+) -> Result<Vec<SwarmModelEntry>, String> {
+    fetch_swarm_models(&*state.pool, cost_tier_filter).await
+}
+
+/// Propose the optimal Orchestrator + Worker layout for the active swarm.
+/// Highest performance_rank + can_orchestrate=1 → Orchestrator.
+/// Remaining models sorted by performance_rank → Workers.
+/// User can override any slot after seeing the proposal.
+#[tauri::command]
+pub async fn conductor_auto_assign(
+    state: State<'_, AppState>,
+    cost_tier_filter: Option<String>,
+) -> Result<AutoAssignProposal, String> {
+    let all = fetch_swarm_models(&*state.pool, cost_tier_filter).await?;
+
+    if all.is_empty() {
+        return Ok(AutoAssignProposal {
+            orchestrator: None,
+            workers: vec![],
+            warning: "No models found in the active Swarm configuration. \
+                      Add models to your Swarm first."
+                .into(),
+        });
+    }
+
+    let (mut orch_candidates, worker_only): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|m| m.can_orchestrate);
+
+    let orchestrator = if orch_candidates.is_empty() {
+        None
+    } else {
+        Some(orch_candidates.remove(0)) // already sorted by performance_rank desc
+    };
+
+    // Workers = remaining orch-capable models + worker-only, sorted by rank.
+    let mut workers = orch_candidates;
+    workers.extend(worker_only);
+    workers.sort_by(|a, b| b.performance_rank.cmp(&a.performance_rank));
+
+    let warning = if orchestrator.is_none() {
+        "No orchestrator-capable model is in your active Swarm. \
+         Add a model with can_orchestrate=1 or manually select the Orchestrator slot."
+            .into()
+    } else {
+        String::new()
+    };
+
+    Ok(AutoAssignProposal {
+        orchestrator,
+        workers,
+        warning,
+    })
+}

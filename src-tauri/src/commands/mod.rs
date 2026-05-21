@@ -206,3 +206,4 @@ pub mod context_broker;
 pub mod p2p_cli_federation;
 pub mod mesh_router;
 pub mod execution_contracts;
+pub mod conductor_mode;
