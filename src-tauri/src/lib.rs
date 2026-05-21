@@ -494,6 +494,15 @@ pub fn run() {
                                 ).await;
                             });
                         }
+
+                        // Initialize AI Application Mesh — seed internal agents, mark
+                        // external/P2P offline until their transports re-announce (Phase 5).
+                        {
+                            let pool_for_mesh = pool.clone();
+                            tauri::async_runtime::spawn(async move {
+                                commands::mesh_router::init_mesh_router(&pool_for_mesh).await;
+                            });
+                        }
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -1904,6 +1913,15 @@ pub fn run() {
             commands::p2p_cli_federation::p2p_cli_list_commands,
             commands::p2p_cli_federation::p2p_cli_compute_status,
             commands::p2p_cli_federation::p2p_cli_build_envelope,
+            // AI Application Mesh — Phase 5 (cross-transport capability routing)
+            commands::mesh_router::mesh_announce,
+            commands::mesh_router::mesh_route,
+            commands::mesh_router::mesh_get_topology,
+            commands::mesh_router::mesh_get_agents,
+            commands::mesh_router::mesh_set_online,
+            commands::mesh_router::mesh_remove_agent,
+            commands::mesh_router::mesh_discover,
+            commands::mesh_router::mesh_get_routing_log,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
