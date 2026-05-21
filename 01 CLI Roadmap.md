@@ -1121,11 +1121,11 @@ Appears in three places:
 
 | Simulator field | Existing component | File |
 |---|---|---|
-| Files touched | `preflight_reports` table (migration 0214) | `src-tauri/src/preflight.rs` |
-| Shell commands | `plan_simulation` table (migration 0152) | `src-tauri/src/plan_simulation.rs` |
-| Risk score | `risk_predictor` scoring engine | `src-tauri/src/risk_predictor.rs` |
-| Audit chain preview | `audit_chain` table + `model_scores.db` hash chain | `src-tauri/src/audit_chain.rs` |
-| Rollback | `replay_sandbox` snapshot system | `src-tauri/src/replay_sandbox.rs` |
+| Files touched | Derived from command flags/payload; stored in `cli_simulations.files_read_json` / `files_write_json` | `src-tauri/src/commands/cli_simulator.rs` (migration 0233) |
+| Shell commands | Derived from command intent; stored in `cli_simulations.shell_cmds_json` | `src-tauri/src/commands/cli_simulator.rs` (migration 0233) |
+| Risk score | `risk_predictor` scoring engine | `src-tauri/src/commands/risk_predictor.rs` |
+| Audit chain preview | `audit_chain` table + `model_scores.db` hash chain | `src-tauri/src/commands/audit_chain.rs` |
+| Rollback | `replay_sandbox` snapshot system | `src-tauri/src/commands/execution_replay.rs` |
 
 Phase 6B adds one new table:
 
@@ -1244,9 +1244,13 @@ CREATE TABLE cli_integrations (
 );
 ```
 
-**Migration 0226 — `browser_governance_profiles`:** (defined inline in Phase 7.2 above)
+**Migration 0247 — `browser_governance_profiles`:** (defined inline in Phase 7.2 above)
 
-**Migration 0227 — `browser_session_memory`:** (defined inline in Phase 7.4 above)
+**Migration 0248 — `browser_session_memory`:** (defined inline in Phase 7.4 above)
+
+**Migration 0249 — `browser_playbooks`:** (defined inline in Phase 7.5 above)
+
+**Migration 0250 — `cli_integrations` extensions + 30+ integration seeds:** (defined inline in Phase 8 above)
 
 ---
 
@@ -1413,7 +1417,7 @@ More AI agents / skills / swarm
 Per-domain permission tiers — the browser equivalent of the CLI trust domain system.
 
 ```sql
--- Migration 0226 — browser_governance_profiles
+-- Migration 0247 — browser_governance_profiles
 CREATE TABLE browser_governance_profiles (
     id              TEXT PRIMARY KEY,
     domain_pattern  TEXT NOT NULL UNIQUE,   -- e.g. "*.github.com", "banking.example.com"
@@ -1489,21 +1493,26 @@ More AI keeps a **browser intelligence layer** — a structured log of what the 
 @more-ai/browser suggest-context       → proactive context injection
 ```
 
-**Migration 0227 — `browser_session_memory`:**
+**Migration 0248 — `browser_session_memory`:**
 ```sql
 CREATE TABLE browser_session_memory (
     id              TEXT PRIMARY KEY,
     domain          TEXT NOT NULL,
     url             TEXT NOT NULL,
     title           TEXT NOT NULL DEFAULT '',
+    page_type       TEXT NOT NULL DEFAULT 'unknown',
+    -- github_pr | github_issue | jira_ticket | linear_issue |
+    -- confluence_page | stackoverflow | npm_package | rust_crate |
+    -- hf_model | article | generic
     content_summary TEXT NOT NULL DEFAULT '',
     content_json    TEXT NOT NULL DEFAULT '{}',
-    governance_mode TEXT NOT NULL,
-    visited_at      TEXT NOT NULL DEFAULT (datetime('now')),
-    session_id      TEXT NOT NULL DEFAULT ''
+    governance_mode TEXT NOT NULL DEFAULT 'cooperative',
+    session_id      TEXT NOT NULL DEFAULT '',
+    visited_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_bsm_domain ON browser_session_memory(domain, visited_at DESC);
-CREATE INDEX IF NOT EXISTS idx_bsm_session ON browser_session_memory(session_id, visited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bsm_domain     ON browser_session_memory(domain, visited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bsm_session    ON browser_session_memory(session_id, visited_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bsm_page_type  ON browser_session_memory(page_type, visited_at DESC);
 ```
 
 ---
@@ -2128,7 +2137,7 @@ When auto-assigning roles, Conductor **recommends** placing the Review agent on 
 | Re-run specific lane on REVISE | `file_reservation.rs` — re-claim and re-execute |
 | Catch infinite REVISE loops | `loop_detector.rs` — detects repetitive patterns |
 
-**New fields added to `conductor_events` (migration 0232):**
+**Audit columns in `conductor_events` (migration 0246):**
 - `audit_verdict TEXT` — `pass | pass_with_notes | revise | fail`
 - `revision_target_worker_id TEXT` — populated on REVISE verdicts
 - `revision_instructions TEXT` — what the specific worker must fix
@@ -2154,28 +2163,18 @@ Each profile stores: orchestrator model, worker slot list (model_id + role_label
 
 ### Database Schema
 
-**Migration 0229 — `can_orchestrate` column on `models` table:**
+**Migration 0244 — `can_orchestrate` column on `models` table:**
 ```sql
 ALTER TABLE models ADD COLUMN can_orchestrate INTEGER NOT NULL DEFAULT 0;
 ```
 Populated by `api_catalog::seed()` at startup — set to `1` for all models confirmed to support structured tool/function calling. Seeded values match the orchestrator-capable model list above. Local models added manually get this flag set via the model add flow when tool-calling is confirmed.
 
-**Migration 0230 — Catalog corrections (Opus ID + new models):**
-```sql
--- Fix Opus model ID
-UPDATE api_catalog SET model_name = 'claude-opus-4-7'
-  WHERE provider_type = 'anthropic' AND model_name = 'claude-opus-4-5';
-UPDATE models SET model_name = 'claude-opus-4-7'
-  WHERE provider_type = 'anthropic' AND model_name = 'claude-opus-4-5'
-    AND source_class = 'online_api';
+**Catalog corrections (no dedicated migration — applied at runtime via `api_catalog.rs` seed function):**
+- Opus model ID corrected to `claude-opus-4-7` (previously `claude-opus-4-5`)
+- New seeded entries: `gemini-3.5-flash` (google, mid, can_orchestrate=1), `gemini-3-flash-preview` (google, mid, can_orchestrate=1), `openrouter/owl-alpha` (openrouter, mid, can_orchestrate=1)
+- These are handled by the seed function in `api_catalog.rs`, not a SQL migration, so they are applied on every cold start.
 
--- New entries seeded via api_catalog.rs seed() function additions:
--- gemini-3.5-flash (google, mid, can_orchestrate=1)
--- gemini-3-flash-preview (google, mid, can_orchestrate=1)
--- openrouter/owl-alpha (openrouter, mid, can_orchestrate=1)
-```
-
-**Migration 0231 — `conductor_sessions`:**
+**Migration 0245 — `conductor_sessions`:**
 ```sql
 CREATE TABLE conductor_sessions (
     id                    TEXT PRIMARY KEY,
@@ -2194,20 +2193,27 @@ CREATE TABLE conductor_sessions (
 );
 ```
 
-**Migration 0232 — `conductor_events`:**
+**Migration 0246 — `conductor_events`:**
 ```sql
 CREATE TABLE conductor_events (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES conductor_sessions(id) ON DELETE CASCADE,
-    worker_model_id TEXT NOT NULL,
-    role_label      TEXT NOT NULL DEFAULT '',
-    event_type      TEXT NOT NULL CHECK(event_type IN (
+    id                          TEXT PRIMARY KEY,
+    session_id                  TEXT NOT NULL
+                                REFERENCES conductor_sessions(id) ON DELETE CASCADE,
+    worker_model_id             TEXT NOT NULL,
+    role_label                  TEXT NOT NULL DEFAULT '',
+    event_type                  TEXT NOT NULL CHECK(event_type IN (
         'task_assigned','file_claimed','task_started',
         'task_done','handoff_requested','blocked',
         'review_requested','review_passed','review_failed','error'
     )),
-    detail_json     TEXT NOT NULL DEFAULT '{}',
-    occurred_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    detail_json                 TEXT NOT NULL DEFAULT '{}',
+    audit_verdict               TEXT
+                                CHECK(audit_verdict IS NULL OR audit_verdict IN (
+                                    'pass','pass_with_notes','revise','fail'
+                                )),
+    revision_target_worker_id   TEXT,
+    revision_instructions       TEXT NOT NULL DEFAULT '',
+    occurred_at                 TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_conductor_events_session
     ON conductor_events(session_id, occurred_at DESC);
