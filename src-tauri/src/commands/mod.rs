@@ -204,3 +204,4 @@ pub mod mcp_server;
 pub mod cli_config_inject;
 pub mod context_broker;
 pub mod p2p_cli_federation;
+pub mod mesh_router;
