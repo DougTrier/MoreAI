@@ -1922,6 +1922,14 @@ pub fn run() {
             commands::mesh_router::mesh_remove_agent,
             commands::mesh_router::mesh_discover,
             commands::mesh_router::mesh_get_routing_log,
+            // Execution Contracts — Phase 6 (FULL AUTO contract gate)
+            commands::execution_contracts::contract_create,
+            commands::execution_contracts::contract_approve,
+            commands::execution_contracts::contract_get,
+            commands::execution_contracts::contract_list,
+            commands::execution_contracts::contract_revoke,
+            commands::execution_contracts::contract_stop_all,
+            commands::execution_contracts::contract_check_command,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

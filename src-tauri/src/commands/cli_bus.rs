@@ -976,14 +976,23 @@ pub async fn cli_set_mode(
     let new_mode: CLIMode = mode.parse().map_err(|e: String| e)?;
     let pool: &sqlx::SqlitePool = &state.pool;
 
-    // Hard gate: FULL AUTO requires Command Simulator to be operational
+    // Hard gate: FULL AUTO requires BOTH Phase 6B (Simulator) AND Phase 6 (Contract).
     if new_mode == CLIMode::FullAuto {
-        let ready = cli_simulator_ready(pool).await;
-        if !ready {
+        // Gate 1 — Command Simulator (Phase 6B): must have been exercised at least once
+        let sim_ready = cli_simulator_ready(pool).await;
+        if !sim_ready {
             return Err(
                 "FULL AUTO mode requires the Command Simulator (Phase 6B) to be active. \
-                 The cli_simulations table must exist and have been exercised at least once. \
-                 Build Phase 6B first.".into()
+                 Simulate at least one command before enabling FULL AUTO.".into()
+            );
+        }
+        // Gate 2 — Execution Contract (Phase 6): at least one active contract must exist
+        let contract_ready = crate::commands::execution_contracts::has_active_contract(pool).await;
+        if !contract_ready {
+            return Err(
+                "FULL AUTO mode requires an active Execution Contract (Phase 6). \
+                 Create and approve a contract via Settings → CLI → Execution Contracts \
+                 before enabling FULL AUTO.".into()
             );
         }
     }
