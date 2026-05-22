@@ -18,6 +18,7 @@
 
 use crate::commands::fractal_swarm::{
     ceilings_for_tier, check_depth_ceiling, check_fan_out_ceiling, derive_tier,
+    generate_audit_artifact,
 };
 use crate::AppState;
 use serde::{Deserialize, Serialize};
@@ -526,6 +527,9 @@ pub async fn conductor_assign_worker(
 }
 
 /// Remove a worker from the session by model_id.
+/// Also releases the worker's active lease so the fan-out slot is freed immediately.
+/// Without this, check_fan_out_ceiling would still count the expired lease as occupied
+/// for up to 3× heartbeat_interval_secs (90–360 seconds depending on hardware tier).
 #[tauri::command]
 pub async fn conductor_remove_worker(
     state: State<'_, AppState>,
@@ -544,7 +548,126 @@ pub async fn conductor_remove_worker(
     }
 
     save_worker_config(pool, &session_id, &workers).await?;
+
+    // Release the worker's active/stalled lease so the fan-out slot is freed now,
+    // not when the lease timer naturally expires.
+    let now = now_utc();
+    sqlx::query!(
+        "UPDATE conductor_worker_leases
+         SET status = 'released', released_at = ?
+         WHERE session_id = ? AND worker_model_id = ? AND status IN ('active','stalled')",
+        now,
+        session_id,
+        model_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error releasing lease on worker removal: {e}"))?;
+
     Ok(())
+}
+
+/// Mark a conductor session as successfully completed.
+///
+/// This is the clean-completion path that was missing from Phase 9C. Without it,
+/// sessions could only end via conductor_abort_cascade (which marks them 'aborted').
+/// Successful completion:
+///   1. Validates session is still active or paused (not already terminal)
+///   2. Sets status = 'completed', completed_at = now
+///   3. Releases all remaining worker leases (frees fan-out slots)
+///   4. Releases any unclaimed file reservations
+///   5. Emits a task_done event attributed to the orchestrator
+///   6. Generates the audit artifact (same as abort path — EU AI Act compliance
+///      requires artifacts for ALL terminations, not just failures)
+///
+/// Returns the audit artifact hash on success.
+#[tauri::command]
+pub async fn conductor_complete_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    // ── Validate session ──────────────────────────────────────────────────
+    let row = sqlx::query!(
+        "SELECT status, orchestrator_model_id FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    match row.status.as_str() {
+        "active" | "paused" => {}
+        other => {
+            return Err(format!(
+                "Cannot complete session '{session_id}': already in terminal state '{other}'."
+            ))
+        }
+    }
+
+    let orchestrator_id = row.orchestrator_model_id;
+    let now = now_utc();
+
+    // ── Mark completed ────────────────────────────────────────────────────
+    sqlx::query!(
+        "UPDATE conductor_sessions SET status = 'completed', completed_at = ? WHERE id = ?",
+        now,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error marking session completed: {e}"))?;
+
+    // ── Release all remaining worker leases ───────────────────────────────
+    let now2 = now_utc();
+    sqlx::query!(
+        "UPDATE conductor_worker_leases
+         SET status = 'released', released_at = ?
+         WHERE session_id = ? AND status IN ('active','stalled')",
+        now2,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error releasing leases on completion: {e}"))?;
+
+    // ── Release any lingering file reservations ───────────────────────────
+    let now3 = now_utc();
+    sqlx::query!(
+        "UPDATE file_reservations SET released_at = ?
+         WHERE session_id = ? AND released_at IS NULL",
+        now3,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error releasing reservations on completion: {e}"))?;
+
+    // ── Emit task_done event ──────────────────────────────────────────────
+    emit_event(
+        pool,
+        &session_id,
+        &orchestrator_id,
+        "orchestrator",
+        "task_done",
+        &serde_json::json!({
+            "reason": "session_completed",
+            "completed_at": now,
+        })
+        .to_string(),
+    )
+    .await?;
+
+    // ── Generate audit artifact ───────────────────────────────────────────
+    // Non-fatal: completion must not be blocked by artifact generation failure.
+    // The session is already marked 'completed' at this point.
+    let artifact_hash = generate_audit_artifact(pool, &session_id)
+        .await
+        .unwrap_or_else(|e| format!("artifact_failed:{e}"));
+
+    Ok(artifact_hash)
 }
 
 /// Return full session state including parsed worker config.

@@ -363,10 +363,17 @@ pub async fn observatory_agent_lineage(
         })
         .collect();
 
-    // ── Final outcome: last event before terminal status ──────────────────
+    // ── Final outcome: last event_type before terminal status ────────────
+    // Use a dedicated struct — cannot reuse EventTypeCountRow (cnt is i64,
+    // not TEXT), and cannot alias occurred_at to cnt (type mismatch at runtime).
+    #[derive(sqlx::FromRow)]
+    struct LastEventTypeRow {
+        event_type: String,
+    }
+
     let final_outcome = if session.status == "completed" || session.status == "aborted" {
-        sqlx::query_as::<_, EventTypeCountRow>(
-            "SELECT event_type, occurred_at AS cnt
+        sqlx::query_as::<_, LastEventTypeRow>(
+            "SELECT event_type
              FROM conductor_events
              WHERE session_id = ?
              ORDER BY occurred_at DESC
@@ -720,11 +727,16 @@ pub async fn observatory_bottleneck_analysis(
         .collect();
 
     // ── Stale file reservations (unreleased, older than 30 minutes) ───────
+    // IMPORTANT: claimed_at is stored as ISO-8601 with T separator and Z suffix
+    // (e.g. "2026-05-21T12:34:56Z"). SQLite's datetime('now') uses space separator
+    // (e.g. "2026-05-21 12:34:56"). Direct string comparison fails because
+    // space (0x20) < T (0x54), so ALL T-format timestamps compare as greater than
+    // the space-format threshold. Fix: wrap claimed_at in datetime() to normalize both.
     let stale_rows: Vec<StaleReservationRow> = sqlx::query_as::<_, StaleReservationRow>(
         "SELECT id, session_id, file_path, claimed_at
          FROM file_reservations
          WHERE released_at IS NULL
-           AND claimed_at < datetime('now', '-30 minutes')
+           AND datetime(claimed_at) < datetime('now', '-30 minutes')
          ORDER BY claimed_at ASC",
     )
     .fetch_all(pool)

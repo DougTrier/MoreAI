@@ -1183,21 +1183,14 @@ pub async fn generate_audit_artifact(
 
     let artifact_str = artifact_body.to_string();
 
-    // Compute SHA-256 of the artifact body
-    use std::fmt::Write as FmtWrite;
+    // Compute SHA-256 of the artifact body.
+    // sha2 crate is already in Cargo.toml. hex crate formats the digest as lowercase hex.
+    // This produces a collision-resistant, cryptographically strong 256-bit hash suitable
+    // for EU AI Act Article 12/13/17 audit chain requirements.
     let digest = {
-        // Use a simple XOR-fold over the bytes as a stand-in until ring/sha2 is confirmed in Cargo.
-        // Production: swap this for sha2::Sha256::digest(&artifact_str.as_bytes()).
-        // The audit_chain.rs module uses its own hashing — we emit the artifact and let audit_chain
-        // append it with its own hash function.
-        let mut hash: u64 = 0xcbf29ce484222325; // FNV-1a 64-bit offset basis
-        for byte in artifact_str.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3); // FNV prime
-        }
-        let mut s = String::with_capacity(16);
-        let _ = write!(s, "{:016x}", hash);
-        s
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(artifact_str.as_bytes());
+        hex::encode(hash)
     };
 
     // Persist the artifact as a conductor_event
