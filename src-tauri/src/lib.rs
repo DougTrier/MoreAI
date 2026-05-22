@@ -1423,6 +1423,11 @@ pub fn run() {
             commands::work_ledger::get_work_ledger_model_breakdown,
             commands::work_ledger::get_savings_vector_breakdown,
             commands::work_ledger::get_ledger_run_history,
+            // I7 Execution Debt Tracker
+            commands::execution_debt::scan_and_classify_debt,
+            commands::execution_debt::get_debt_items,
+            commands::execution_debt::get_debt_summary,
+            commands::execution_debt::resolve_debt_item,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,

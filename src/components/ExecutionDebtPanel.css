@@ -1,0 +1,320 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+/* ExecutionDebtPanel.css — I7 Execution Debt Tracker */
+
+.ed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  color: #e2e8f0;
+  min-height: 0;
+}
+
+/* ── Header ── */
+.ed__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.ed__header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.ed__title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.ed__subtitle {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.ed__subtitle--urgent {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.ed__subtitle--dim {
+  color: #334155;
+}
+
+.ed__scan-btn {
+  padding: 0.35rem 0.85rem;
+  border-radius: 0.35rem;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+
+.ed__scan-btn:hover:not(:disabled) {
+  background: #334155;
+  color: #f1f5f9;
+  border-color: #64748b;
+}
+
+.ed__scan-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Scan message ── */
+.ed__scan-msg {
+  font-size: 0.72rem;
+  color: #4ade80;
+  background: #052e16;
+  border: 1px solid #166534;
+  border-radius: 0.35rem;
+  padding: 0.4rem 0.75rem;
+}
+
+/* ── Summary stat row ── */
+.ed__stats {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ed__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.4rem;
+  border: 1px solid #1e293b;
+  min-width: 52px;
+}
+
+.ed__stat-num {
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.ed__stat-lbl {
+  font-size: 0.58rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-top: 0.15rem;
+  opacity: 0.7;
+}
+
+.ed__stat--critical { background: #1c0a0a; border-color: #7f1d1d; color: #fca5a5; }
+.ed__stat--high     { background: #1c1208; border-color: #78350f; color: #fbbf24; }
+.ed__stat--medium   { background: #0c1525; border-color: #1e4a7a; color: #7dd3fc; }
+.ed__stat--low      { background: #111827; border-color: #374151; color: #94a3b8; }
+.ed__stat--resolved { background: #052e16; border-color: #166534; color: #4ade80; }
+
+/* ── Filter tabs ── */
+.ed__filters {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.ed__filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.3rem;
+  border: 1px solid #1e293b;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.ed__filter-btn:hover { background: #1e293b; color: #e2e8f0; }
+
+.ed__filter-btn--active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.ed__filter-count {
+  background: rgba(255,255,255,0.12);
+  border-radius: 10px;
+  padding: 0 5px;
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+
+/* ── Items list ── */
+.ed__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: calc(100vh - 320px);
+}
+
+.ed__empty {
+  font-size: 0.75rem;
+  color: #334155;
+  text-align: center;
+  padding: 2rem 1rem;
+}
+
+/* ── Individual debt item card ── */
+.ed__item {
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #1e293b;
+  background: #0c1117;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: border-color 0.15s;
+}
+
+.ed__item:hover { border-color: #334155; }
+
+.ed__item--critical { border-left: 3px solid #ef4444; }
+.ed__item--high     { border-left: 3px solid #f59e0b; }
+.ed__item--medium   { border-left: 3px solid #3b82f6; }
+.ed__item--low      { border-left: 3px solid #334155; }
+
+.ed__item-top {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.ed__item-task {
+  font-size: 0.62rem;
+  color: #475569;
+  background: #1e293b;
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+.ed__item-date {
+  font-size: 0.6rem;
+  color: #334155;
+  margin-left: auto;
+}
+
+.ed__item-desc {
+  font-size: 0.75rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.ed__item-meta {
+  font-size: 0.62rem;
+  color: #475569;
+}
+
+.ed__item-model {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.6rem;
+  color: #7dd3fc;
+  background: #0c1525;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.ed__item-hint {
+  font-size: 0.62rem;
+  color: #334155;
+  font-style: italic;
+}
+
+.ed__item-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.1rem;
+}
+
+.ed__action-btn {
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.3rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  border: 1px solid;
+}
+
+.ed__action-btn:disabled { opacity: 0.45; cursor: default; }
+
+.ed__action-btn--resolve {
+  background: #052e16;
+  border-color: #166534;
+  color: #4ade80;
+}
+
+.ed__action-btn--resolve:hover:not(:disabled) {
+  background: #065f46;
+  border-color: #4ade80;
+}
+
+.ed__action-btn--dismiss {
+  background: transparent;
+  border-color: #1e293b;
+  color: #475569;
+}
+
+.ed__action-btn--dismiss:hover:not(:disabled) {
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+/* ── Risk badges ── */
+.ed-risk-badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.2rem;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.ed-risk-badge--critical { background: #7f1d1d; color: #fca5a5; }
+.ed-risk-badge--high     { background: #78350f; color: #fde68a; }
+.ed-risk-badge--medium   { background: #1e3a5f; color: #7dd3fc; }
+.ed-risk-badge--low      { background: #1e293b; color: #64748b; }
+
+/* ── Type badges ── */
+.ed-type-badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.2rem;
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.ed-type-badge--security_path        { background: #3b1a1a; color: #fca5a5; }
+.ed-type-badge--low_confidence_model { background: #1a2a3b; color: #7dd3fc; }
+.ed-type-badge--rework               { background: #2a2a0a; color: #fde68a; }
+.ed-type-badge--unverified           { background: #1e293b; color: #94a3b8; }
+
+/* ── Footer ── */
+.ed__footer {
+  font-size: 0.6rem;
+  color: #1e293b;
+  border-top: 1px solid #0f172a;
+  padding-top: 0.5rem;
+  line-height: 1.5;
+}
