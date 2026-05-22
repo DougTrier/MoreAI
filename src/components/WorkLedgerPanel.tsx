@@ -18,7 +18,7 @@
  *   get_ledger_run_history(limit, offset, period) → LedgerRunRow[]
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './WorkLedgerPanel.css';
 

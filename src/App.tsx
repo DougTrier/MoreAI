@@ -72,6 +72,7 @@ import BrowserWorkspace from './components/BrowserWorkspace';
 import AIWebViewWorkspace from './components/AIWebViewWorkspace';
 import { StreamingToolbar } from './components/StreamingToolbar';
 import { VideoEditorWorkspace } from './components/VideoEditorWorkspace';
+import SavingsMeter from './components/SavingsMeter';
 import './App.css';
 
 type TabId = 'p2p' | 'webview' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
@@ -386,6 +387,7 @@ function AppInner() {
           <LiveTokenMeters />
 
           <div className="app-header-support">
+            <SavingsMeter onDetails={() => setActiveTab('execution')} />
             <button
               className="btn-support btn-support--coffee"
               onClick={() => openUrl("https://buymeacoffee.com/dougtrier")}
