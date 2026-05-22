@@ -48,6 +48,13 @@ fn future_utc(offset_secs: i64) -> String {
         .to_string()
 }
 
+// ── I-P2P G5: Clock skew tolerance for P2P heartbeat lease expiry ─────────────
+// P2P peers may have system clocks that drift relative to the Joint Master.
+// A 30-second grace window prevents valid leases from being incorrectly marked
+// expired when the peer's clock lags slightly behind the master's.
+// Applied to all zombie/expiry detection queries via `datetime(?, '-30 seconds')`.
+const CLOCK_SKEW_TOLERANCE_SECS: i64 = 30;
+
 // ─── Hardware tier derivation ─────────────────────────────────────────────────
 
 /// Derive a governance tier string from raw hardware numbers.
@@ -200,9 +207,69 @@ pub struct FederationStatus {
     pub established_at: String,
     pub disconnected_at: Option<String>,
     pub reconciliation_json: String,
+    /// I-P2P G6: true if peer1's capability envelope was refreshed within 90 seconds.
+    /// When false, dispatch must fall back to peer1_hardware_tier defaults — envelope
+    /// capacity numbers are stale and must not be used for allocation decisions.
+    pub envelope_fresh: bool,
+    /// "envelope" when envelope_fresh=true, "tier_fallback" when stale.
+    pub capacity_source: String,
 }
 
 // ─── Internal async helpers ────────────────────────────────────────────────────
+
+// ── I-P2P G6: Capability envelope freshness ───────────────────────────────────
+/// Returns true if peer1's capability envelope for the given federation was
+/// refreshed within the last 90 seconds.
+///
+/// If the envelope is stale, the caller MUST fall back to `peer1_hardware_tier`
+/// defaults and MUST NOT use the stored `peer1_capability_json` capacity numbers.
+/// A stale envelope could reflect capacity from a peer that is under load or
+/// has changed configuration.
+async fn envelope_is_fresh(pool: &SqlitePool, federation_id: &str) -> bool {
+    let threshold = (Utc::now() - Duration::seconds(90))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+
+    let row = sqlx::query!(
+        "SELECT peer1_envelope_updated_at FROM conductor_p2p_federation WHERE id = ?",
+        federation_id
+    )
+    .fetch_optional(pool)
+    .await;
+
+    match row {
+        Ok(Some(r)) => r
+            .peer1_envelope_updated_at
+            .map(|t| t > threshold)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+// ── I-P2P G7: Internal federation degrade on peer disconnect ─────────────────
+/// Mark all active federations involving `peer_id` as 'degraded'.
+/// Called by `conductor_p2p_peer_disconnected` when the WebRTC DataChannel
+/// on_close event fires (routed from the frontend via the Tauri command).
+async fn degrade_federations_for_peer(
+    pool: &SqlitePool,
+    peer_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let result = sqlx::query!(
+        "UPDATE conductor_p2p_federation
+         SET status = 'degraded',
+             authority_mode = 'split',
+             disconnected_at = ?
+         WHERE (master_peer_id = ? OR peer_peer_id = ?)
+           AND status = 'active'",
+        now,
+        peer_id,
+        peer_id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
 
 /// Fetch the most recent hardware scan. Returns an error if no scan has run yet.
 async fn latest_hardware_profile(
@@ -599,15 +666,20 @@ pub async fn conductor_get_worker_leases(
     session_id: String,
 ) -> Result<Vec<WorkerLease>, String> {
     let pool = &*state.pool;
-    let now = now_utc();
 
-    // Expire any leases that missed their window
+    // Expire any leases that missed their window.
+    // G5: subtract CLOCK_SKEW_TOLERANCE_SECS from now before comparing so that
+    // P2P peers whose clocks lag slightly behind the master get a grace window.
+    // A lease is only expired if it has been past its expiry for >30 seconds.
+    let skew_threshold = (Utc::now() - Duration::seconds(CLOCK_SKEW_TOLERANCE_SECS))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
     sqlx::query!(
         "UPDATE conductor_worker_leases
          SET status = 'expired', stall_count = stall_count + 1
          WHERE session_id = ? AND status = 'active' AND lease_expires_at < ?",
         session_id,
-        now
+        skew_threshold
     )
     .execute(pool)
     .await
@@ -928,6 +1000,10 @@ pub async fn conductor_p2p_federation_status(
     .map_err(|e| format!("DB error: {e}"))?
     .ok_or_else(|| format!("Federation not found: {federation_id}"))?;
 
+    // G6: check envelope freshness before returning — callers MUST check
+    // capacity_source before using peer1_capability_json for allocation.
+    let fresh = envelope_is_fresh(pool, &federation_id).await;
+
     Ok(FederationStatus {
         id: row.id.unwrap_or_default(),
         master_session_id: row.master_session_id,
@@ -947,6 +1023,8 @@ pub async fn conductor_p2p_federation_status(
         established_at: row.established_at,
         disconnected_at: row.disconnected_at,
         reconciliation_json: row.reconciliation_json,
+        envelope_fresh: fresh,
+        capacity_source: if fresh { "envelope".to_string() } else { "tier_fallback".to_string() },
     })
 }
 
@@ -1004,6 +1082,29 @@ pub async fn conductor_p2p_reconcile(
     Ok(format!(
         "Federation '{federation_id}' reconciled: action={action}, status={new_status}"
     ))
+}
+
+/// I-P2P G7 — Auto-degrade federation on P2P transport disconnect.
+///
+/// Called by the frontend when the WebRTC DataChannel fires its on_close event
+/// (which emits `p2p:disconnected`).  The frontend already knows the `peer_id`
+/// of the session that closed; it passes it here so the backend can update all
+/// active federations that involve that peer.
+///
+/// Sets status = 'degraded', authority_mode = 'split', and captures disconnected_at.
+/// The Swarm Observatory bottleneck analysis uses `status = 'degraded'` to surface
+/// failing federations in the audit timeline.
+///
+/// Returns the number of federations degraded (0 if peer had no active federations).
+#[tauri::command]
+pub async fn conductor_p2p_peer_disconnected(
+    state:   State<'_, AppState>,
+    peer_id: String,
+) -> Result<u64, String> {
+    let pool = &*state.pool;
+    degrade_federations_for_peer(pool, &peer_id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1317,7 +1418,6 @@ pub async fn conductor_get_health_report(
     session_id: String,
 ) -> Result<SessionHealthReport, String> {
     let pool = &*state.pool;
-    let now = now_utc();
 
     // Session budget + runtime data
     let session = sqlx::query!(
@@ -1352,12 +1452,17 @@ pub async fn conductor_get_health_report(
     .map_err(|e| format!("DB error counting stalled leases: {e}"))?
     .cnt;
 
+    // G5: apply clock skew grace window — only count a lease as expired if it has
+    // been past its lease_expires_at for more than CLOCK_SKEW_TOLERANCE_SECS.
+    let health_skew_threshold = (Utc::now() - Duration::seconds(CLOCK_SKEW_TOLERANCE_SECS))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
     let expired_unreleased = sqlx::query!(
         "SELECT COUNT(*) as cnt FROM conductor_worker_leases
          WHERE session_id = ? AND status IN ('active','stalled')
          AND lease_expires_at < ? AND released_at IS NULL",
         session_id,
-        now
+        health_skew_threshold
     )
     .fetch_one(pool)
     .await

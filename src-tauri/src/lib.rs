@@ -2142,6 +2142,7 @@ pub fn run() {
             commands::fractal_swarm::conductor_p2p_elect_master,
             commands::fractal_swarm::conductor_p2p_federation_status,
             commands::fractal_swarm::conductor_p2p_reconcile,
+            commands::fractal_swarm::conductor_p2p_peer_disconnected,
             // Phase 9C — Swarm Fault Recovery System
             commands::fractal_swarm::conductor_record_cost,
             commands::fractal_swarm::conductor_get_health_report,
