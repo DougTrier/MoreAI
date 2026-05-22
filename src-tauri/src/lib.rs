@@ -1456,6 +1456,12 @@ pub fn run() {
             commands::convergence_verification::get_convergence_check,
             commands::convergence_verification::list_convergence_checks,
             commands::convergence_verification::get_convergence_summary,
+            // I9 Cognitive Load Balancing
+            commands::cognitive_load::compute_cognitive_load,
+            commands::cognitive_load::get_load_directive,
+            commands::cognitive_load::get_load_history,
+            commands::cognitive_load::get_load_thresholds,
+            commands::cognitive_load::set_load_thresholds,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
