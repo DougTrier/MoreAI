@@ -1476,6 +1476,13 @@ pub fn run() {
             commands::topology_map::get_current_topology,
             commands::topology_map::get_topology_history,
             commands::topology_map::prune_topology_ring_buffer,
+            // I10 Patch Capsule
+            commands::patch_capsule::create_patch_capsule,
+            commands::patch_capsule::update_capsule_status,
+            commands::patch_capsule::record_capsule_outcome,
+            commands::patch_capsule::list_patch_capsules,
+            commands::patch_capsule::get_patch_capsule,
+            commands::patch_capsule::get_repair_memory,
             // I2 Shadow Swarm
             commands::shadow_swarm::register_shadow_run,
             commands::shadow_swarm::complete_shadow_run,
