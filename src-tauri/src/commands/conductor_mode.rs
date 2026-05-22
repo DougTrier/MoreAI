@@ -16,13 +16,19 @@
 //   - Cannot execute shell commands
 //   - Can: send directives to workers, read worker intent_log, read conductor_events
 
+use crate::commands::fractal_swarm::{
+    ceilings_for_tier, check_depth_ceiling, check_fan_out_ceiling, derive_tier,
+};
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
 use uuid::Uuid;
+use chrono;
 
 // ─── Data types ──────────────────────────────────────────────────────────────
+
+fn default_role_type() -> String { "standard".to_string() }
 
 /// Per-slot worker configuration stored in conductor_sessions.worker_config_json.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -32,6 +38,10 @@ pub struct WorkerConfig {
     /// "full" | "sandboxed" | "read_only"
     pub trust_profile: String,
     pub is_sub_orchestrator: bool,
+    /// "standard" | "synthesis" | "verifier" | "cache" | "execution_only"
+    /// Defaults to "standard" so old JSON blobs without this field deserialize cleanly.
+    #[serde(default = "default_role_type")]
+    pub role_type: String,
 }
 
 /// Full session state returned by conductor_get_session.
@@ -216,6 +226,56 @@ pub async fn conductor_create_session(
         ));
     }
 
+    // ── Phase 9B: Depth ceiling check ────────────────────────────────────────
+    // If this is a child session, verify the parent's max_depth constraint
+    // before creating it. check_depth_ceiling returns GovernanceBlock on violation.
+    if let Some(ref parent_id) = parent_session_id {
+        check_depth_ceiling(pool, parent_id).await?;
+    }
+
+    // ── Phase 9B: Read hardware tier + compute governance ceilings ────────────
+    // Query system_profiles for the latest scan. Falls back to "standard" if no
+    // scan has been run yet — safe and non-blocking for first-time users.
+    let (hw_tier, ceilings) = {
+        let hw = sqlx::query!(
+            "SELECT has_gpu, vram_total_mb, ram_total_mb FROM system_profiles ORDER BY id DESC LIMIT 1"
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+
+        if let Some(hw_row) = hw {
+            let tier = derive_tier(hw_row.has_gpu != 0, hw_row.vram_total_mb, hw_row.ram_total_mb);
+            (tier.to_string(), ceilings_for_tier(tier))
+        } else {
+            ("standard".to_string(), ceilings_for_tier("standard"))
+        }
+    };
+
+    // actual_depth of the new session = parent_depth + 1, or 0 for root sessions.
+    let actual_depth: i64 = if parent_session_id.is_some() {
+        // compute_session_depth is called indirectly via check_depth_ceiling above;
+        // re-compute here for the INSERT value.
+        let parent_id = parent_session_id.as_deref().unwrap_or("");
+        let mut depth: i64 = 0;
+        let mut cur = parent_id.to_string();
+        loop {
+            let row = sqlx::query!(
+                "SELECT parent_session_id FROM conductor_sessions WHERE id = ?", cur
+            )
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+            match row.and_then(|r| r.parent_session_id) {
+                None => break,
+                Some(p) => { depth += 1; cur = p; if depth > 20 { break; } }
+            }
+        }
+        depth + 1
+    } else {
+        0
+    };
+
     let id = Uuid::new_v4().to_string();
     let hmode = hierarchy_mode.unwrap_or(0);
     let created_at = now_utc();
@@ -237,10 +297,34 @@ pub async fn conductor_create_session(
     .await
     .map_err(|e| format!("DB error creating session: {e}"))?;
 
+    // ── Phase 9B: Write governance columns into the new session row ───────────
+    // These are computed from hardware tier and stored so the CLI Bus can enforce
+    // hard ceilings on every subsequent command without re-reading hardware.
+    sqlx::query!(
+        "UPDATE conductor_sessions SET
+             max_depth = ?, max_fan_out = ?, max_token_budget_usd = ?,
+             heartbeat_interval_secs = ?, actual_depth = ?, hardware_tier_at_start = ?
+         WHERE id = ?",
+        ceilings.max_depth,
+        ceilings.max_fan_out,
+        ceilings.default_token_budget_usd,
+        ceilings.heartbeat_interval_secs,
+        actual_depth,
+        hw_tier,
+        id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error setting governance columns: {e}"))?;
+
     // Emit session-start event attributed to the orchestrator.
     let detail = serde_json::json!({
         "task": task_description,
-        "hierarchy_mode": hmode
+        "hierarchy_mode": hmode,
+        "hardware_tier": hw_tier,
+        "max_depth": ceilings.max_depth,
+        "max_fan_out": ceilings.max_fan_out,
+        "token_budget_usd": ceilings.default_token_budget_usd
     })
     .to_string();
     emit_event(pool, &id, &orchestrator_model_id, "orchestrator", "task_assigned", &detail)
@@ -251,12 +335,16 @@ pub async fn conductor_create_session(
 
 /// Add or reassign a worker slot in an active session.
 /// Silently replaces an existing entry for `model_id` if one exists.
+///
+/// Phase 9B: enforces fan-out ceiling before assignment; creates a worker lease
+/// (heartbeat lease) for the new worker so zombie detection is active immediately.
 #[tauri::command]
 pub async fn conductor_assign_worker(
     state: State<'_, AppState>,
     session_id: String,
     model_id: String,
     role_label: String,
+    role_type: Option<String>,
     trust_profile: Option<String>,
     is_sub_orchestrator: Option<bool>,
 ) -> Result<(), String> {
@@ -296,12 +384,32 @@ pub async fn conductor_assign_worker(
         }
     }
 
+    // ── Phase 9B: Fan-out ceiling check ──────────────────────────────────────
+    // Only check for new assignments (not re-assignments of existing workers).
+    let is_new_worker = !session.workers.iter().any(|w| w.model_id == model_id);
+    if is_new_worker {
+        check_fan_out_ceiling(pool, &session_id).await?;
+    }
+
+    // Validate + normalise role_type
+    let valid_roles = ["standard", "synthesis", "verifier", "cache", "execution_only"];
+    let resolved_role_type = role_type
+        .as_deref()
+        .unwrap_or("standard");
+    if !valid_roles.contains(&resolved_role_type) {
+        return Err(format!(
+            "Invalid role_type '{resolved_role_type}'. Valid: {}",
+            valid_roles.join(", ")
+        ));
+    }
+
     let profile = trust_profile.unwrap_or_else(|| "full".into());
     let new_worker = WorkerConfig {
         model_id: model_id.clone(),
         role_label: role_label.clone(),
         trust_profile: profile,
         is_sub_orchestrator: is_sub,
+        role_type: resolved_role_type.to_string(),
     };
 
     // Replace if already present, else append.
@@ -314,8 +422,62 @@ pub async fn conductor_assign_worker(
 
     save_worker_config(pool, &session_id, &workers).await?;
 
-    let detail = serde_json::json!({ "role_label": role_label, "is_sub_orchestrator": is_sub })
-        .to_string();
+    // ── Phase 9B: Grant initial worker lease ──────────────────────────────────
+    // Read heartbeat_interval_secs from the session's governance columns.
+    // The lease_expires_at = now + interval * 3. Worker must heartbeat before expiry.
+    let interval_row = sqlx::query!(
+        "SELECT heartbeat_interval_secs FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error reading heartbeat interval: {e}"))?;
+
+    if let Some(iv) = interval_row {
+        let expiry_secs = iv.heartbeat_interval_secs * 3;
+        let now = now_utc();
+        let lease_expires_at = (chrono::Utc::now()
+            + chrono::Duration::seconds(expiry_secs))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        let lease_id = Uuid::new_v4().to_string();
+
+        // Release any prior lease for this worker before granting a new one
+        sqlx::query!(
+            "UPDATE conductor_worker_leases SET status = 'released', released_at = ?
+             WHERE session_id = ? AND worker_model_id = ? AND status IN ('active','stalled')",
+            now,
+            session_id,
+            model_id
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error releasing prior lease: {e}"))?;
+
+        sqlx::query!(
+            "INSERT INTO conductor_worker_leases
+                 (id, session_id, worker_model_id, role_type,
+                  last_heartbeat_at, lease_expires_at, granted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            lease_id,
+            session_id,
+            model_id,
+            resolved_role_type,
+            now,
+            lease_expires_at,
+            now
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error granting worker lease: {e}"))?;
+    }
+
+    let detail = serde_json::json!({
+        "role_label": role_label,
+        "role_type": resolved_role_type,
+        "is_sub_orchestrator": is_sub
+    })
+    .to_string();
     emit_event(pool, &session_id, &model_id, &role_label, "task_assigned", &detail).await?;
 
     Ok(())

@@ -503,6 +503,14 @@ pub fn run() {
                                 commands::mesh_router::init_mesh_router(&pool_for_mesh).await;
                             });
                         }
+
+                        // Phase 7 — Browser CLI: seed browser skills + mesh nodes.
+                        {
+                            let pool_for_browser = pool.clone();
+                            tauri::async_runtime::spawn(async move {
+                                commands::browser_cli::init_browser_cli(&pool_for_browser).await;
+                            });
+                        }
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -1930,6 +1938,44 @@ pub fn run() {
             commands::execution_contracts::contract_revoke,
             commands::execution_contracts::contract_stop_all,
             commands::execution_contracts::contract_check_command,
+            // Phase 7 — Browser Intelligence Infrastructure
+            commands::browser_cli::browser_get_auth_token,
+            commands::browser_cli::browser_rotate_auth_token,
+            commands::browser_cli::browser_extension_connected,
+            commands::browser_cli::browser_extension_disconnected,
+            commands::browser_cli::browser_get_governance_profiles,
+            commands::browser_cli::browser_set_governance_profile,
+            commands::browser_cli::browser_delete_governance_profile,
+            commands::browser_cli::browser_check_url_governance,
+            commands::browser_cli::browser_get_skills,
+            commands::browser_cli::browser_record_visit,
+            commands::browser_cli::browser_get_recent_context,
+            commands::browser_cli::browser_get_research_trail,
+            commands::browser_cli::browser_clear_domain_history,
+            commands::browser_cli::browser_playbook_save,
+            commands::browser_cli::browser_playbook_list,
+            commands::browser_cli::browser_playbook_get,
+            commands::browser_cli::browser_playbook_delete,
+            commands::browser_cli::browser_playbook_start_replay,
+            commands::browser_cli::browser_mesh_set_online,
+            commands::browser_cli::browser_mesh_list,
+            commands::browser_cli::browser_push_page_context,
+            commands::browser_cli::browser_get_latest_context,
+            commands::browser_cli::browser_proxy_enable,
+            commands::browser_cli::browser_proxy_disable,
+            commands::browser_cli::browser_proxy_status,
+            // Phase 8 + 3E/3G — Integration Surfaces
+            commands::integration_surfaces::integration_list,
+            commands::integration_surfaces::integration_enable,
+            commands::integration_surfaces::integration_disable,
+            commands::integration_surfaces::integration_configure,
+            commands::integration_surfaces::integration_test_connection,
+            commands::integration_surfaces::integration_inject_ide_rules,
+            commands::integration_surfaces::integration_webhook_receive,
+            commands::integration_surfaces::integration_set_webhook_secret,
+            commands::integration_surfaces::local_model_bridge_status,
+            commands::integration_surfaces::os_get_system_context,
+            commands::integration_surfaces::os_send_notification,
             // Phase 9 — Conductor Mode (Orchestrator-Worker IDE)
             commands::conductor_mode::conductor_create_session,
             commands::conductor_mode::conductor_assign_worker,
@@ -1946,6 +1992,16 @@ pub fn run() {
             commands::conductor_mode::conductor_list_profiles,
             commands::conductor_mode::conductor_get_swarm_models,
             commands::conductor_mode::conductor_auto_assign,
+            // Phase 9B — Hardware-Adaptive Fractal Swarm Governance
+            commands::fractal_swarm::conductor_get_governance_profile,
+            commands::fractal_swarm::conductor_set_manual_ceiling,
+            commands::fractal_swarm::conductor_heartbeat,
+            commands::fractal_swarm::conductor_get_worker_leases,
+            commands::fractal_swarm::conductor_abort_cascade,
+            commands::fractal_swarm::conductor_get_resource_pressure,
+            commands::fractal_swarm::conductor_p2p_elect_master,
+            commands::fractal_swarm::conductor_p2p_federation_status,
+            commands::fractal_swarm::conductor_p2p_reconcile,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
