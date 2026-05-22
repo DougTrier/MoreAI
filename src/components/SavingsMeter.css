@@ -1,131 +1,67 @@
 /* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
-/* SavingsMeter.css — Compact header savings widget */
+/* SavingsMeter.css — Total Savings card in the app header */
 
 .savings-meter {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: linear-gradient(160deg, #052e16 0%, #065f46 60%, #052e16 100%);
+  border: 1px solid #166534;
+  box-shadow: inset 0 1px 0 rgba(74, 222, 128, 0.08);
   -webkit-app-region: no-drag;
   app-region: no-drag;
-  cursor: default;
-}
-
-/* ── Collapsed badge ── */
-.savings-meter__badge {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #052e16, #065f46);
-  border: 1px solid #166534;
-  white-space: nowrap;
+  /* Fill the full height of the grid row so it matches donation button column */
+  align-self: stretch;
+  min-width: 88px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.savings-meter:hover .savings-meter__badge {
+.savings-meter:hover {
   border-color: #4ade80;
-  box-shadow: 0 0 8px #4ade8030;
+  box-shadow: 0 0 10px #4ade8022, inset 0 1px 0 rgba(74, 222, 128, 0.12);
 }
 
-.savings-meter__icon {
-  font-size: 0.75rem;
+.savings-meter__label {
+  font-size: 0.55rem;
+  color: #86efac;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-weight: 700;
+  opacity: 0.8;
 }
 
 .savings-meter__amount {
-  font-size: 0.72rem;
+  font-size: 1.15rem;
+  font-weight: 900;
+  color: #4ade80;
+  line-height: 1;
+  text-shadow: 0 0 14px #4ade8050;
+  letter-spacing: -0.01em;
+}
+
+.savings-meter__proof-btn {
+  margin-top: 2px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  border: 1px solid #166534;
+  background: rgba(5, 46, 22, 0.7);
   color: #86efac;
-}
-
-.savings-meter__amount strong {
-  color: #4ade80;
-  font-weight: 700;
-}
-
-.savings-meter__ratio {
-  font-size: 0.62rem;
-  color: #166534;
-  background: #052e16;
-  border-radius: 6px;
-  padding: 0 4px;
-  font-weight: 700;
-}
-
-.savings-meter:hover .savings-meter__ratio {
-  color: #4ade80;
-}
-
-/* ── Expanded tooltip ── */
-.savings-meter__tooltip {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 10000;
-  background: #0f172a;
-  border: 1px solid #166534;
-  border-radius: 0.5rem;
-  padding: 0.65rem 0.85rem;
-  min-width: 200px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.6), 0 0 16px #4ade8015;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  animation: sm-fade-in 0.12s ease;
-}
-
-@keyframes sm-fade-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.savings-meter__tooltip-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.savings-meter__tooltip-label {
-  font-size: 0.68rem;
-  color: #64748b;
-}
-
-.savings-meter__tooltip-val {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #e2e8f0;
-}
-
-.savings-meter__tooltip-val--green { color: #4ade80; }
-.savings-meter__tooltip-val--cyan  { color: #22d3ee; }
-
-.savings-meter__tooltip-basis {
   font-size: 0.6rem;
-  color: #334155;
-  border-top: 1px solid #1e293b;
-  padding-top: 0.3rem;
-  margin-top: 0.1rem;
-}
-
-.savings-meter__details-btn {
-  margin-top: 0.25rem;
-  width: 100%;
-  padding: 0.35rem 0.65rem;
-  border-radius: 0.3rem;
-  border: 1px solid #166534;
-  background: #052e16;
-  color: #4ade80;
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  text-align: center;
-  transition: background 0.12s, border-color 0.12s;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-.savings-meter__details-btn:hover {
+.savings-meter__proof-btn:hover {
   background: #065f46;
   border-color: #4ade80;
+  color: #4ade80;
 }

@@ -53,8 +53,14 @@
   align-items: start;
 }
 
+/* Two-column variant used in popup (no donate column) */
+.wl__three-col--no-donate {
+  grid-template-columns: 1fr 1.6fr;
+}
+
 @media (max-width: 860px) {
   .wl__three-col { grid-template-columns: 1fr; }
+  .wl__three-col--no-donate { grid-template-columns: 1fr; }
 }
 
 .wl__col {

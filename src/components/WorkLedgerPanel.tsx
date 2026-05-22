@@ -330,7 +330,7 @@ function RunLedger({ period }: { period: Period }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function WorkLedgerPanel() {
+export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: boolean }) {
   const [period, setPeriod]         = useState<Period>('all');
   const [summary, setSummary]       = useState<WorkLedgerSummary | null>(null);
   const [breakdown, setBreakdown]   = useState<SavingsVectorBreakdown | null>(null);
@@ -389,8 +389,8 @@ export default function WorkLedgerPanel() {
 
       {summary && !loading && (
         <>
-          {/* ── THREE-COLUMN HEADER ─────────────────────────────────────── */}
-          <div className="wl__three-col">
+          {/* ── THREE-COLUMN HEADER (two-column when showDonate=false) ──── */}
+          <div className={`wl__three-col${!showDonate ? ' wl__three-col--no-donate' : ''}`}>
 
             {/* ── LEFT: Run stats ── */}
             <div className="wl__col wl__col--runs">
@@ -430,8 +430,8 @@ export default function WorkLedgerPanel() {
               </div>
             </div>
 
-            {/* ── RIGHT: Donate ── */}
-            <div className="wl__col wl__col--donate">
+            {/* ── RIGHT: Donate (hidden when showDonate=false) ── */}
+            {showDonate && <div className="wl__col wl__col--donate">
               <div className="wl__donate-box">
                 <div className="wl__donate-box__headline">
                   More AI is free.<br />Savings are real.
@@ -456,7 +456,7 @@ export default function WorkLedgerPanel() {
                   </div>
                 )}
               </div>
-            </div>
+            </div>}
 
           </div>{/* end three-col */}
 
