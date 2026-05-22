@@ -1,9 +1,9 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v2.0 — Phase 9C Swarm Fault Recovery System specced and built: 4 gap closures + health report + session healing + checkpoints)  
+**Revised:** 2026-05-21 (v2.1 — Phase 10 Swarm Observatory specced and built: 7 read-only query commands, conductor tree, budget heatmap, bottleneck analysis, audit timeline, live summary)  
 **Author:** Doug Trier / Trier OS  
-**Status:** ✅ Phases 1–9 + 7 + 8 + 9B + 9C complete — 3 phases blocked on external vendors; Phase 10 (Swarm Observatory) is next unspecced track
+**Status:** ✅ Phases 1–9 + 7 + 8 + 9B + 9C + 10 complete — 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)
 
 ### ✅ Build Checkpoints
 
@@ -24,6 +24,7 @@
 | **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
 | **9B** — Hardware-Adaptive Fractal Swarm Governance | ✅ **DONE** | Signed capability envelopes, hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, recursive budget propagation, audit artifacts — migrations 0251–0253, 9 Tauri cmds |
 | **9C** — Swarm Fault Recovery System | ✅ **DONE** | 4 gap closures + health report + session healing + checkpoints — migration 0254, 6 Tauri cmds |
+| **10** — Swarm Observatory | ✅ **DONE** | 7 read-only query commands — conductor tree, agent lineage, budget heatmap, execution DAG, audit timeline, bottleneck analysis, live summary; `swarm_observatory.rs`, no new migrations |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -53,6 +54,7 @@
 17. [Phase 9 — Conductor Mode: Orchestrator-Worker IDE](#17-phase-9--conductor-mode-orchestrator-worker-ide)
 18. [Phase 9B — Hardware-Adaptive Fractal Swarm Governance](#18-phase-9b--hardware-adaptive-fractal-swarm-governance)
 19. [Phase 9C — Swarm Fault Recovery System](#19-phase-9c--swarm-fault-recovery-system)
+20. [Phase 10 — Swarm Observatory](#20-phase-10--swarm-observatory)
 
 ---
 
@@ -3381,9 +3383,305 @@ Existing infrastructure Phase 9C activates:
 
 ---
 
-*CLI Roadmap v2.0 — More AI by Trier OS — 2026-05-21*  
+---
+
+## 20. Phase 10 — Swarm Observatory
+
+> **"Without visibility you end up in the wild west."**
+>
+> Capability without observability is ungoverned. Phase 10 is the read-only lens that makes every governance decision, every budget move, every worker assignment, and every audit event visible to an operator in real time. No new migrations — everything reads from tables already built in Phases 9, 9B, and 9C.
+
+### Problem Statement
+
+After Phases 9 + 9B + 9C, the platform can:
+- Spawn deep fractal swarms with hardware-adaptive governance ceilings
+- Detect zombie workers, stale reservations, and budget pressure
+- Automatically heal degraded sessions and generate EU AI Act audit artifacts
+
+What it **cannot** yet do is **show you any of this at a glance.** A Conductor session is opaque until you know which table to query and which session ID to use. The Observatory removes that gap.
+
+---
+
+### Design Principles
+
+| Principle | Implementation |
+|---|---|
+| **Read-only** | Every Observatory command is a SELECT — zero side effects, safe to poll continuously |
+| **No new tables** | Reads from: `conductor_sessions`, `conductor_worker_leases`, `conductor_events`, `conductor_session_checkpoints`, `conductor_p2p_federation`, `file_reservations`, audit chain |
+| **Operator-first output** | Structs designed for direct display in a dashboard panel — human-readable fields, computed heat/status levels |
+| **Single call per view** | Each command returns a self-contained payload; UI never needs to join multiple calls |
+
+---
+
+### Command Overview
+
+| Command | Purpose |
+|---|---|
+| `observatory_conductor_tree` | Full session hierarchy with depth, status, worker count, budget spent, lease health |
+| `observatory_agent_lineage` | Spawn chain + event summary for a single session (who created it, what it did, how it ended) |
+| `observatory_budget_heatmap` | Cost distribution across the session tree — heat levels `cool/warm/hot/critical` |
+| `observatory_execution_dag` | Task flow as directed graph nodes extracted from `conductor_events` |
+| `observatory_audit_timeline` | Ordered event log for audit replay, filterable by session + event type |
+| `observatory_bottleneck_analysis` | Active failure surface scan: zombie workers, file contention, budget pressure, degraded federations |
+| `observatory_live_summary` | Single aggregated dashboard metric call — the "green light / red alert" panel feed |
+
+---
+
+### Command Specifications
+
+#### `observatory_conductor_tree`
+
+**Input:** `root_session_id: Option<String>` — if None, returns all top-level sessions (depth 0)  
+**Output:** `Vec<ConductorTreeNode>`
+
+```rust
+pub struct ConductorTreeNode {
+    pub session_id: String,
+    pub parent_session_id: Option<String>,
+    pub depth: i64,
+    pub role: String,          // "orchestrator" | "worker" | "verifier" | "synthesizer"
+    pub status: String,        // "active" | "completed" | "aborted"
+    pub worker_count: i64,     // active workers under this session
+    pub budget_usd: f64,       // max_token_budget_usd ceiling
+    pub spent_usd: f64,        // estimated_total_cost_usd
+    pub budget_pct: f64,       // spent / budget * 100
+    pub active_leases: i64,
+    pub zombie_leases: i64,    // leases with status = 'stalled' or 'expired'
+    pub created_at: String,
+    pub last_event_at: Option<String>,
+}
+```
+
+**Data sources:** `conductor_sessions` (self-join on parent_session_id), `conductor_worker_leases` (count by session_id + status)
+
+---
+
+#### `observatory_agent_lineage`
+
+**Input:** `session_id: String`  
+**Output:** `AgentLineage`
+
+```rust
+pub struct AgentLineage {
+    pub session_id: String,
+    pub created_by_model: Option<String>,
+    pub parent_session_id: Option<String>,
+    pub depth: i64,
+    pub role: String,
+    pub status: String,
+    pub total_events: i64,
+    pub event_summary: Vec<EventTypeSummary>,  // grouped count by event_type
+    pub checkpoints: Vec<CheckpointBrief>,     // id, reason, created_at
+    pub final_outcome: Option<String>,         // last event_type before completed/aborted
+}
+
+pub struct EventTypeSummary {
+    pub event_type: String,
+    pub count: i64,
+}
+
+pub struct CheckpointBrief {
+    pub checkpoint_id: String,
+    pub reason: String,
+    pub created_at: String,
+}
+```
+
+**Data sources:** `conductor_sessions`, `conductor_events`, `conductor_session_checkpoints`
+
+---
+
+#### `observatory_budget_heatmap`
+
+**Input:** `root_session_id: Option<String>`  
+**Output:** `Vec<BudgetHeatNode>`
+
+```rust
+pub struct BudgetHeatNode {
+    pub session_id: String,
+    pub depth: i64,
+    pub budget_usd: f64,
+    pub spent_usd: f64,
+    pub budget_pct: f64,
+    pub heat: String,    // "cool" (< 50%) | "warm" (50–74%) | "hot" (75–94%) | "critical" (≥ 95%)
+    pub role: String,
+    pub status: String,
+}
+```
+
+**Heat thresholds:**
+- `cool` — spent < 50% of ceiling
+- `warm` — spent 50–74%
+- `hot` — spent 75–94%
+- `critical` — spent ≥ 95% (action required)
+
+---
+
+#### `observatory_execution_dag`
+
+**Input:** `session_id: String, limit: Option<i64>` (default 200)  
+**Output:** `ExecutionDag`
+
+```rust
+pub struct ExecutionDag {
+    pub session_id: String,
+    pub nodes: Vec<DagNode>,
+    pub edges: Vec<DagEdge>,
+}
+
+pub struct DagNode {
+    pub id: String,          // event_id
+    pub event_type: String,
+    pub label: String,       // truncated payload summary
+    pub timestamp: String,
+    pub actor_id: Option<String>,
+}
+
+pub struct DagEdge {
+    pub from_id: String,     // prior event_id (by timestamp order)
+    pub to_id: String,
+}
+```
+
+**Logic:** Events ordered by `created_at`; each event's `from_id` is the immediately preceding event in the same session. Produces a linear chain (DAG simplification valid for single-session views; multi-session views can be composed from lineage data).
+
+---
+
+#### `observatory_audit_timeline`
+
+**Input:** `session_id: Option<String>, event_type_filter: Option<String>, limit: Option<i64>` (default 500)  
+**Output:** `Vec<AuditTimelineEntry>`
+
+```rust
+pub struct AuditTimelineEntry {
+    pub event_id: String,
+    pub session_id: String,
+    pub event_type: String,
+    pub payload_summary: String,    // first 200 chars of payload JSON
+    pub actor_id: Option<String>,
+    pub created_at: String,
+}
+```
+
+**Use case:** Compliance replay — auditor selects a session, scrolls the complete ordered event log, can filter to a specific event type (e.g., `"budget_warning"`, `"worker_assigned"`, `"audit_artifact_generated"`).
+
+---
+
+#### `observatory_bottleneck_analysis`
+
+**Input:** _(none)_  
+**Output:** `BottleneckReport`
+
+```rust
+pub struct BottleneckReport {
+    pub zombie_workers: Vec<ZombieWorker>,
+    pub stale_reservations: Vec<StaleReservation>,
+    pub budget_critical_sessions: Vec<String>,   // session_ids at ≥ 95% spend
+    pub degraded_federations: Vec<String>,        // federation_ids with status = 'degraded'
+    pub pressure_mode_sessions: Vec<String>,      // sessions with resource_pressure_mode != 'normal'
+    pub total_issues: i64,
+    pub overall_severity: String,    // "none" | "warning" | "critical"
+}
+
+pub struct ZombieWorker {
+    pub lease_id: String,
+    pub session_id: String,
+    pub model_id: String,
+    pub lease_expires_at: String,
+    pub stall_count: i64,
+}
+
+pub struct StaleReservation {
+    pub reservation_id: String,
+    pub session_id: String,
+    pub resource_path: String,
+    pub reserved_at: String,
+}
+```
+
+**Severity rules:**
+- `none` — zero issues across all categories
+- `warning` — any zombie workers, stale reservations, or pressure-mode sessions
+- `critical` — any budget-critical sessions or degraded federations
+
+---
+
+#### `observatory_live_summary`
+
+**Input:** _(none)_  
+**Output:** `LiveSummary`
+
+```rust
+pub struct LiveSummary {
+    pub active_sessions: i64,
+    pub total_workers: i64,
+    pub zombie_workers: i64,
+    pub active_federations: i64,
+    pub degraded_federations: i64,
+    pub budget_critical_sessions: i64,
+    pub total_spent_usd: f64,
+    pub sessions_with_checkpoints: i64,
+    pub overall: String,    // "green" | "yellow" | "red"
+    pub snapshot_at: String,
+}
+```
+
+**Overall logic:**
+- `green` — zero zombies, zero critical budgets, zero degraded federations
+- `yellow` — any zombies or pressure-mode sessions, no critical budgets/federations
+- `red` — any budget-critical sessions or degraded federations
+
+This is the single call the Conductor dashboard panel polls to decide whether to show a green checkmark, yellow caution, or red alert.
+
+---
+
+### Data Sources (no new migrations)
+
+| Table | Used by |
+|---|---|
+| `conductor_sessions` | tree, lineage, heatmap, live_summary |
+| `conductor_worker_leases` | tree, bottleneck, live_summary |
+| `conductor_events` | lineage, execution_dag, audit_timeline |
+| `conductor_session_checkpoints` | lineage |
+| `conductor_p2p_federation` | bottleneck, live_summary |
+| `file_reservations` | bottleneck (stale reservations) |
+
+---
+
+### Build Details
+
+**Module:** `src-tauri/src/commands/swarm_observatory.rs`  
+**Migrations:** None (read-only)  
+**Tauri commands registered (7):**
+
+| Command | Handler |
+|---|---|
+| `observatory_conductor_tree` | Read session hierarchy |
+| `observatory_agent_lineage` | Single-session lineage |
+| `observatory_budget_heatmap` | Cost heat levels |
+| `observatory_execution_dag` | Event chain as DAG |
+| `observatory_audit_timeline` | Ordered audit replay |
+| `observatory_bottleneck_analysis` | Active failure surface |
+| `observatory_live_summary` | Dashboard aggregation |
+
+---
+
+### Build Dependencies
+
+Phase 10 requires:
+- **Phase 9** — `conductor_sessions`, `conductor_events` tables
+- **Phase 9B** — `conductor_worker_leases`, `conductor_p2p_federation`, governance columns on sessions
+- **Phase 9C** — `conductor_session_checkpoints`, `estimated_total_cost_usd` column
+- **Phase 6** — `file_reservations` table (stale reservation scan)
+
+No external crates required beyond those already in Cargo.toml.
+
+---
+
+*CLI Roadmap v2.1 — More AI by Trier OS — 2026-05-21*  
 *v1.7: All buildable phases complete — Ph 1–9 + Ph 7 + Ph 8 + Ph 3E + Ph 3G shipped; 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)*  
 *v1.8: Phase 9B Hardware-Adaptive Fractal Swarm Governance spec added — hardware-adaptive ceilings, heartbeat leases, cascading abort, role compression, P2P Joint Master*  
 *v1.9: Phase 9B enhanced — Signed Peer Capability Envelope (9B.0), Recursive Budget Propagation (9B.7), Audit Artifact (9B.8); migration 0253 updated with capability JSON columns*  
 *v2.0: Phase 9B fully built (cargo-check clean). Phase 9C Swarm Fault Recovery System specced and built: 4 gap closures + health report + session healing + checkpoints; migration 0254*  
+*v2.1: Phase 10 Swarm Observatory specced and built: 7 read-only query commands, conductor tree, budget heatmap, bottleneck analysis, audit timeline, live summary; `swarm_observatory.rs`, no new migrations*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*

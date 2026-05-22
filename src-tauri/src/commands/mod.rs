@@ -210,3 +210,4 @@ pub mod conductor_mode;
 pub mod browser_cli;
 pub mod integration_surfaces;
 pub mod fractal_swarm;
+pub mod swarm_observatory;
