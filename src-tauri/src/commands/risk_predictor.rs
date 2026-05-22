@@ -291,3 +291,44 @@ pub async fn record_risk_outcome(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+// ─── I0 Wiring: CLI Bus Stage 5 ──────────────────────────────────────────────
+
+/// Lightweight synchronous CLI command risk scorer for the governance pipeline.
+/// Replaces the inline `score_risk()` heuristic in `cli_bus::run_governance_pipeline()`
+/// Stage 5 so this module is the single source of truth for both CLI-level and
+/// workflow-level risk assessment.
+///
+/// Returns a string level so this function has no dependency on cli_bus types.
+/// The caller (cli_bus Stage 5) converts the string back to `RiskLevel`.
+///
+/// `trust_domain` is the lowercase snake_case domain: "internal" | "operator" |
+/// "external" | "p2p" | "federated".
+///
+/// Rules (in priority order):
+/// 1. `shell:exec` → "high"
+/// 2. `fs:delete` → "high"
+/// 3. external/p2p/federated + `fs:write` → "high" (untrusted write)
+/// 4. `net:*` → "medium"
+/// 5. `fs:write` → "medium"
+/// 6. Otherwise → "low"
+pub fn score_cli_command(permissions: &[String], trust_domain: &str) -> &'static str {
+    if permissions.iter().any(|p| p == "shell:exec") {
+        return "high";
+    }
+    if permissions.iter().any(|p| p.starts_with("fs:delete")) {
+        return "high";
+    }
+    if matches!(trust_domain, "external" | "p2p" | "federated")
+        && permissions.iter().any(|p| p.starts_with("fs:write"))
+    {
+        return "high";
+    }
+    if permissions.iter().any(|p| p.starts_with("net:")) {
+        return "medium";
+    }
+    if permissions.iter().any(|p| p.starts_with("fs:write")) {
+        return "medium";
+    }
+    "low"
+}

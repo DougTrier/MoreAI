@@ -975,7 +975,16 @@ pub async fn execute_prompt(
             }
         }
 
-        let _pool_adapter = state.pool.clone();
+        // I0: Semantic cache key — hash of model_name + first 4 KB of prompt.
+        // Keyed on model_name (not model_id) because the cache is shared across
+        // model registry entries pointing at the same underlying model endpoint.
+        let cache_key_hash = crate::commands::semantic_cache::build_key_hash(&[
+            &run.model_name,
+            &prompt_adapter[..prompt_adapter.len().min(4096)],
+        ]);
+        let cache_key_for_write = cache_key_hash.clone(); // moved into receiver task
+
+        let pool_adapter = state.pool.clone();
         let endpoint_url = run.endpoint_url.clone();
         let model_name = run.model_name.clone();
         let cert_fingerprint = run.cert_fingerprint.clone();
@@ -1136,6 +1145,48 @@ pub async fn execute_prompt(
         let images_adapter = input.images.clone();
 
         tokio::spawn(async move {
+            // I0: Semantic cache check — skip model API call if this exact prompt was
+            // recently answered by the same model. Zero token cost, instant response.
+            // Gate: only cache non-streaming, text-only queries (no diffusion models).
+            if provider_type != "local_diffusion" {
+                let cache_row = sqlx::query!(
+                    r#"SELECT id, value FROM semantic_cache
+                       WHERE cache_type = 'exact_prompt' AND key_hash = ?
+                         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                       LIMIT 1"#,
+                    cache_key_hash
+                )
+                .fetch_optional(&pool_adapter)
+                .await
+                .ok()
+                .flatten();
+
+                if let Some(row) = cache_row {
+                    // Increment hit count in background
+                    let hit_id = row.id.clone();
+                    let pool_hit = pool_adapter.clone();
+                    tokio::spawn(async move {
+                        let _ = sqlx::query!(
+                            "UPDATE semantic_cache SET hit_count = hit_count + 1, \
+                             last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                            hit_id
+                        )
+                        .execute(&pool_hit)
+                        .await;
+                    });
+                    // Replay cached text as a single chunk + Done
+                    let cached_text = serde_json::from_str::<serde_json::Value>(&row.value)
+                        .ok()
+                        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(String::from))
+                        .unwrap_or_default();
+                    if !cached_text.is_empty() {
+                        let _ = tx_adapter.send(AdapterEvent::Chunk(cached_text)).await;
+                        let _ = tx_adapter.send(AdapterEvent::Done).await;
+                        return; // cache hit served — skip adapter call
+                    }
+                }
+            }
+
             if provider_type == "local_diffusion" {
                 let _ = tx_adapter.send(AdapterEvent::Error(
                     format!(
@@ -1397,6 +1448,86 @@ pub async fn execute_prompt(
                             if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
                                 eng.cancel_tokens.lock().await.remove(&session_id_rx);
                             }
+
+                            // I0: Update behavior profile — session count + token tally
+                            {
+                                let pool_bt = pool_rx.clone();
+                                let tokens_bt = final_tokens_out;
+                                let now_bt = end_ts_str.clone();
+                                tokio::spawn(async move {
+                                    let _ = sqlx::query!(
+                                        r#"UPDATE user_behavior_profile
+                                           SET total_sessions    = total_sessions + 1,
+                                               total_tokens_used = total_tokens_used + ?,
+                                               last_updated      = ?
+                                           WHERE id = (SELECT id FROM user_behavior_profile LIMIT 1)"#,
+                                        tokens_bt, now_bt
+                                    )
+                                    .execute(&pool_bt)
+                                    .await;
+                                });
+                            }
+
+                            // I0: Publish session completion to context bus
+                            {
+                                let pool_cb = pool_rx.clone();
+                                let sid_cb = session_id_rx.clone();
+                                let mid_cb = m_id_rx.clone();
+                                let tok_cb = final_tokens_out;
+                                let lat_cb = latency_ms;
+                                tokio::spawn(async move {
+                                    let id = uuid::Uuid::new_v4().to_string();
+                                    let expires_at = chrono::Utc::now()
+                                        .checked_add_signed(chrono::Duration::hours(24))
+                                        .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                                        .unwrap_or_default();
+                                    let content = serde_json::json!({
+                                        "session_id": sid_cb,
+                                        "model_id": mid_cb,
+                                        "tokens_out": tok_cb,
+                                        "latency_ms": lat_cb,
+                                        "status": "complete"
+                                    }).to_string();
+                                    let tags = r#"["session_complete","model_response","execution"]"#;
+                                    let _ = sqlx::query!(
+                                        r#"INSERT INTO context_bus_messages
+                                               (id, source_system, message_type, content,
+                                                relevance_tags, session_id, ttl_hours, expires_at)
+                                           VALUES (?, 'engine', 'execution_summary', ?, ?, ?, 24, ?)"#,
+                                        id, content, tags, sid_cb, expires_at
+                                    )
+                                    .execute(&pool_cb)
+                                    .await;
+                                });
+                            }
+                        }
+
+                        // I0: Write response to semantic cache for future identical prompts
+                        if full_text.len() > 50 {
+                            let pool_sc = pool_rx.clone();
+                            let hash_sc = cache_key_for_write.clone();
+                            let text_sc = full_text.clone();
+                            let mid_sc = m_id_rx.clone();
+                            tokio::spawn(async move {
+                                let id = uuid::Uuid::new_v4().to_string();
+                                let expires_at = chrono::Utc::now()
+                                    .checked_add_signed(chrono::Duration::hours(24))
+                                    .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+                                    .unwrap_or_default();
+                                let value = serde_json::json!({ "text": text_sc }).to_string();
+                                let _ = sqlx::query!(
+                                    r#"INSERT INTO semantic_cache
+                                           (id, cache_type, key_hash, value, model_id, expires_at)
+                                       VALUES (?, 'exact_prompt', ?, ?, ?, ?)
+                                       ON CONFLICT(cache_type, key_hash) DO UPDATE SET
+                                           value = excluded.value,
+                                           expires_at = excluded.expires_at,
+                                           last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"#,
+                                    id, hash_sc, value, mid_sc, expires_at
+                                )
+                                .execute(&pool_sc)
+                                .await;
+                            });
                         }
 
                         let payload = StreamDonePayload {

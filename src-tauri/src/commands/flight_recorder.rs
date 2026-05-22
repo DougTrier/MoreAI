@@ -210,3 +210,78 @@ pub async fn export_audit_package(
     let timeline = get_flight_recorder_timeline(Some(500), state).await?;
     serde_json::to_string_pretty(&timeline).map_err(|e| e.to_string())
 }
+
+// ─── I0 Wiring: CLI Bus Flight Events ────────────────────────────────────────
+
+/// Record a CLI bus dispatch event into `flight_events`.
+/// Called from `cli_send()` immediately after governance passes and the
+/// command is logged as "dispatched". Downstream: DNA layer (I1) and
+/// topology map (I3) read from this table — not from `cli_commands` directly.
+///
+/// Uses `sqlx::query()` (not `sqlx::query!`) so compile-time schema
+/// verification doesn't block the first run before migration 0255 is applied.
+pub async fn record_cli_dispatch(
+    command_id: &str,
+    session_id: &str,
+    source_agent: &str,
+    target_agent: &str,
+    intent: &str,
+    command: &str,
+    pool: &sqlx::SqlitePool,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        r#"INSERT INTO flight_events
+               (id, command_id, session_id, source_agent, target_agent,
+                intent, command, event_type, status, dispatched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatch', 'dispatched', ?)"#,
+    )
+    .bind(id)
+    .bind(command_id)
+    .bind(session_id)
+    .bind(source_agent)
+    .bind(target_agent)
+    .bind(intent)
+    .bind(command)
+    .bind(now)
+    .execute(pool)
+    .await;
+}
+
+/// Record the completion (or error) of a CLI bus dispatch.
+/// Called after `dispatch_internal()` returns. Updates the dispatch row
+/// rather than inserting a new one so each command has exactly one flight row.
+///
+/// Uses `sqlx::query()` (not `sqlx::query!`) — see `record_cli_dispatch` note.
+pub async fn record_cli_completion(
+    command_id: &str,
+    status: &str,          // "completed" | "error"
+    error_msg: Option<&str>,
+    dispatched_at: &str,   // original timestamp for latency calculation
+    pool: &sqlx::SqlitePool,
+) {
+    let now = chrono::Utc::now();
+    let completed_at = now.to_rfc3339();
+    let latency_ms: Option<i64> =
+        chrono::DateTime::parse_from_rfc3339(dispatched_at).ok().map(|d| {
+            (now - d.with_timezone(&chrono::Utc)).num_milliseconds()
+        });
+    let final_status = if status == "completed" { "completed" } else { "error" };
+    let _ = sqlx::query(
+        r#"UPDATE flight_events
+           SET event_type   = 'completion',
+               status       = ?,
+               completed_at = ?,
+               latency_ms   = ?,
+               error_msg    = ?
+           WHERE command_id = ? AND event_type = 'dispatch'"#,
+    )
+    .bind(final_status)
+    .bind(completed_at)
+    .bind(latency_ms)
+    .bind(error_msg)
+    .bind(command_id)
+    .execute(pool)
+    .await;
+}

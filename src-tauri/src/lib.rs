@@ -511,6 +511,63 @@ pub fn run() {
                                 commands::browser_cli::init_browser_cli(&pool_for_browser).await;
                             });
                         }
+
+                        // I0: Runtime Watchdog — G8 from CLI Roadmap, wired here per
+                        // Intelligence Roadmap I0. Fires every 60 s; pauses any
+                        // conductor_sessions that have exceeded max_runtime_secs and emits
+                        // a `conductor:runtime_exceeded` event so the UI can surface it.
+                        {
+                            let pool_for_watchdog = pool.clone();
+                            let app_for_watchdog  = app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                loop {
+                                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                                    let now = chrono::Utc::now();
+                                    let overdue = sqlx::query!(
+                                        r#"SELECT id, name, max_runtime_secs, created_at
+                                           FROM conductor_sessions
+                                           WHERE status = 'active' AND max_runtime_secs > 0"#
+                                    )
+                                    .fetch_all(&pool_for_watchdog)
+                                    .await
+                                    .unwrap_or_default();
+
+                                    for row in overdue {
+                                        let created_str = row.created_at;
+                                        if let Ok(created) = chrono::DateTime::parse_from_rfc3339(&created_str)
+                                            .or_else(|_| {
+                                                // SQLite datetime() omits T — try space-separated
+                                                chrono::DateTime::parse_from_str(
+                                                    &format!("{}+00:00", created_str.replace(' ', "T")),
+                                                    "%Y-%m-%dT%H:%M:%S%z",
+                                                )
+                                            })
+                                        {
+                                            let elapsed = (now - created.with_timezone(&chrono::Utc)).num_seconds();
+                                            if elapsed > row.max_runtime_secs as i64 {
+                                                let _ = sqlx::query!(
+                                                    "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?",
+                                                    row.id
+                                                )
+                                                .execute(&pool_for_watchdog)
+                                                .await;
+                                                let _ = tauri::Emitter::emit(
+                                                    &app_for_watchdog,
+                                                    "conductor:runtime_exceeded",
+                                                    serde_json::json!({
+                                                        "session_id":       row.id,
+                                                        "session_name":     row.name,
+                                                        "elapsed_secs":     elapsed,
+                                                        "max_runtime_secs": row.max_runtime_secs,
+                                                        "paused_at":        now.to_rfc3339()
+                                                    }),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        }
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
