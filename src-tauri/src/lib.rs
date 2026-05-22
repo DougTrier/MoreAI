@@ -1440,6 +1440,15 @@ pub fn run() {
             commands::alignment_mirror::dismiss_alignment_signal,
             commands::alignment_mirror::reset_alignment_mirror,
             commands::alignment_mirror::get_alignment_summary,
+            // I1 Execution DNA
+            commands::execution_dna::record_dna_trigger,
+            commands::execution_dna::update_dna_outcome,
+            commands::execution_dna::predict_next_action,
+            commands::execution_dna::record_dna_model_outcome,
+            commands::execution_dna::get_dna_model_recommendation,
+            commands::execution_dna::get_dna_context_packet,
+            commands::execution_dna::get_dna_summary,
+            commands::execution_dna::reset_execution_dna,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,

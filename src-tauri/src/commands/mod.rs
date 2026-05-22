@@ -215,3 +215,4 @@ pub mod work_ledger;
 pub mod execution_debt;
 pub mod intent_clarity;
 pub mod alignment_mirror;
+pub mod execution_dna;
