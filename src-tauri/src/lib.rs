@@ -1462,6 +1462,14 @@ pub fn run() {
             commands::cognitive_load::get_load_history,
             commands::cognitive_load::get_load_thresholds,
             commands::cognitive_load::set_load_thresholds,
+            // I2 Shadow Swarm
+            commands::shadow_swarm::register_shadow_run,
+            commands::shadow_swarm::complete_shadow_run,
+            commands::shadow_swarm::set_shadow_acceptance,
+            commands::shadow_swarm::mark_primary_accepted,
+            commands::shadow_swarm::get_shadow_runs_for_primary,
+            commands::shadow_swarm::get_counterfactual_report,
+            commands::shadow_swarm::get_shadow_summary,
             // I6 Temporal Context Windows
             commands::temporal_context::upsert_working_thread,
             commands::temporal_context::update_thread_status,
