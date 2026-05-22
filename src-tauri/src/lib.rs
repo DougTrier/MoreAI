@@ -1449,6 +1449,13 @@ pub fn run() {
             commands::execution_dna::get_dna_context_packet,
             commands::execution_dna::get_dna_summary,
             commands::execution_dna::reset_execution_dna,
+            // I11 Convergence Verification Layer
+            commands::convergence_verification::analyze_convergence,
+            commands::convergence_verification::update_convergence_user_action,
+            commands::convergence_verification::set_verifier_result,
+            commands::convergence_verification::get_convergence_check,
+            commands::convergence_verification::list_convergence_checks,
+            commands::convergence_verification::get_convergence_summary,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
