@@ -1418,6 +1418,9 @@ pub fn run() {
             commands::flight_recorder::get_flight_recorder_timeline,
             commands::flight_recorder::record_agent_trace,
             commands::flight_recorder::export_audit_package,
+            // I5 Work Ledger
+            commands::work_ledger::get_work_ledger_summary,
+            commands::work_ledger::get_work_ledger_model_breakdown,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
