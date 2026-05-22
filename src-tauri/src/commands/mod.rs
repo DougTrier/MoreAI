@@ -220,3 +220,4 @@ pub mod convergence_verification;
 pub mod cognitive_load;
 pub mod temporal_context;
 pub mod shadow_swarm;
+pub mod signed_contracts;
