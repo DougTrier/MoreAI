@@ -3,7 +3,7 @@
 **Created:** 2026-05-20  
 **Revised:** 2026-05-21 (v2.0 — Phase 9C Swarm Fault Recovery System specced and built: 4 gap closures + health report + session healing + checkpoints)  
 **Author:** Doug Trier / Trier OS  
-**Status:** ✅ Phases 1–9 + 7 + 8 complete — Phase 9B specced and ready to build
+**Status:** ✅ Phases 1–9 + 7 + 8 + 9B + 9C complete — 3 phases blocked on external vendors; Phase 10 (Swarm Observatory) is next unspecced track
 
 ### ✅ Build Checkpoints
 
@@ -23,7 +23,7 @@
 | **7** — Browser Intelligence | ✅ **DONE** | `browser_cli.rs`, migrations 0247–0249, 25 Tauri cmds, browser mesh, governance profiles, playbooks, LLM proxy |
 | **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
 | **9B** — Hardware-Adaptive Fractal Swarm Governance | ✅ **DONE** | Signed capability envelopes, hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, recursive budget propagation, audit artifacts — migrations 0251–0253, 9 Tauri cmds |
-| **9C** — Swarm Fault Recovery System | 🔲 **NEXT** | 4 gap closures + health report + session healing + checkpoints — migration 0254, 6 Tauri cmds |
+| **9C** — Swarm Fault Recovery System | ✅ **DONE** | 4 gap closures + health report + session healing + checkpoints — migration 0254, 6 Tauri cmds |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
