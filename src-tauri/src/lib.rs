@@ -2009,6 +2009,14 @@ pub fn run() {
             commands::fractal_swarm::conductor_check_role_permission,
             commands::fractal_swarm::conductor_create_checkpoint,
             commands::fractal_swarm::conductor_list_checkpoints,
+            // Phase 10 — Swarm Observatory (read-only visibility layer)
+            commands::swarm_observatory::observatory_conductor_tree,
+            commands::swarm_observatory::observatory_agent_lineage,
+            commands::swarm_observatory::observatory_budget_heatmap,
+            commands::swarm_observatory::observatory_execution_dag,
+            commands::swarm_observatory::observatory_audit_timeline,
+            commands::swarm_observatory::observatory_bottleneck_analysis,
+            commands::swarm_observatory::observatory_live_summary,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
