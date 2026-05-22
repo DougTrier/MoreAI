@@ -362,6 +362,26 @@ function ModelScrollColumn({
   );
 }
 
+// ─── I12 Clarity Gate ────────────────────────────────────────────────────────
+
+interface ClarityGateData {
+  logId:          string;
+  confidence:     number;
+  signals:        string[];
+  pendingPrompt:  string;
+}
+
+const CLARITY_SIGNAL_LABELS: Record<string, string> = {
+  too_short:          'Prompt is very short',
+  vague_pronoun:      'Vague pronoun (it / that / this)',
+  hedging_language:   'Hedging language detected',
+  compound_questions: 'Multiple questions in one prompt',
+  compound_intent:    'Compound intent detected',
+  urgency_no_scope:   'Urgency without clear scope',
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 export default function ChatWorkspace({
   onNavigateToSettings,
   routingMode: _routingMode,   // execution hooks ship Phase 12
@@ -384,6 +404,9 @@ export default function ChatWorkspace({
   const [execSummarySessionId, setExecSummarySessionId] = useState<string | null>(null);
   const [showExecSummary, setShowExecSummary] = useState(false);
 
+  // I12 — Intent Clarity Gate
+  const [clarityGate, setClarityGate]   = useState<ClarityGateData | null>(null);
+  const clarityBypassRef                = useRef(false);
 
   // Sessions used for currentSession checks and sidebar
   const [sessions, setSessions] = useState<SessionStateRow[]>([]);
@@ -1143,6 +1166,33 @@ export default function ChatWorkspace({
     const isContinue = overridePrompt === '__CONTINUE__';
     if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
     if (activeModelIds.length === 0 || isExecuting) return;
+
+    // I12 — Intent Clarity Gate (skip for __CONTINUE__ and when user already bypassed once)
+    if (!isContinue && !clarityBypassRef.current && overridePrompt.trim().length > 0) {
+      try {
+        const clarity = await invoke<{
+          log_id:       string;
+          confidence:   number;
+          signals:      string[];
+          gate_required: boolean;
+        }>('score_intent_clarity', {
+          prompt:    overridePrompt,
+          sessionId: activeSessionId ?? '',
+        });
+        if (clarity.gate_required) {
+          setClarityGate({
+            logId:         clarity.log_id,
+            confidence:    clarity.confidence,
+            signals:       clarity.signals,
+            pendingPrompt: overridePrompt,
+          });
+          return; // halt — modal will re-invoke when user decides
+        }
+      } catch {
+        // Clarity scoring is advisory only — never block submission on error
+      }
+    }
+    clarityBypassRef.current = false; // reset bypass flag for next submission
 
     setError(null);
     setIsExecuting(true);
@@ -3245,6 +3295,84 @@ export default function ChatWorkspace({
           </div>
         </div>
       )}
+
+      {/* ── I12 Intent Clarity Gate ── */}
+      {clarityGate && (
+        <div className="chat-modal-overlay" onClick={() => setClarityGate(null)}>
+          <div className="clarity-gate-modal" onClick={e => e.stopPropagation()}>
+            <div className="clarity-gate__head">
+              <span className="clarity-gate__title">🔍 Clarity Check</span>
+              <button className="clarity-gate__close" onClick={() => setClarityGate(null)}>✕</button>
+            </div>
+            <div className="clarity-gate__body">
+              <div className="clarity-gate__score-row">
+                <span className="clarity-gate__score-label">Confidence</span>
+                <div className="clarity-gate__score-bar">
+                  <div
+                    className="clarity-gate__score-fill"
+                    style={{
+                      width: `${Math.round(clarityGate.confidence * 100)}%`,
+                      background: clarityGate.confidence < 0.40 ? '#f87171' : '#fbbf24',
+                    }}
+                  />
+                </div>
+                <span
+                  className="clarity-gate__score-pct"
+                  style={{ color: clarityGate.confidence < 0.40 ? '#f87171' : '#fbbf24' }}
+                >
+                  {Math.round(clarityGate.confidence * 100)}%
+                </span>
+              </div>
+              <p className="clarity-gate__msg">
+                This prompt may be unclear. A more specific prompt improves output quality —
+                but you can always send it as-is.
+              </p>
+              {clarityGate.signals.length > 0 && (
+                <div className="clarity-gate__signals">
+                  {clarityGate.signals.map(s => (
+                    <span key={s} className="clarity-gate__signal">
+                      {CLARITY_SIGNAL_LABELS[s] ?? s}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="clarity-gate__actions">
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  invoke('log_clarity_outcome', {
+                    logId: clarityGate.logId, outcome: 'refined',
+                  }).catch(() => {});
+                  setClarityGate(null);
+                  // Focus the prompt input so the user can edit
+                  setTimeout(() => {
+                    const ta = document.querySelector<HTMLTextAreaElement>('.chat-prompt-input');
+                    ta?.focus();
+                  }, 60);
+                }}
+              >
+                ← Refine
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  const { logId, pendingPrompt } = clarityGate;
+                  setClarityGate(null);
+                  invoke('log_clarity_outcome', {
+                    logId, outcome: 'sent_anyway',
+                  }).catch(() => {});
+                  clarityBypassRef.current = true;
+                  handleSubmitWithPrompt(pendingPrompt);
+                }}
+              >
+                Send Anyway →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
