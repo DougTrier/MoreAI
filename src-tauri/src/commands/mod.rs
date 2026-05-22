@@ -222,3 +222,4 @@ pub mod temporal_context;
 pub mod shadow_swarm;
 pub mod signed_contracts;
 pub mod topology_map;
+pub mod patch_capsule;
