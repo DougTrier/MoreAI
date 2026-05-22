@@ -213,3 +213,4 @@ pub mod fractal_swarm;
 pub mod swarm_observatory;
 pub mod work_ledger;
 pub mod execution_debt;
+pub mod intent_clarity;

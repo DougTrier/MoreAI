@@ -11,6 +11,7 @@ import ContextBusViewer from './ContextBusViewer';
 import AgentContractsPanel from './AgentContractsPanel';
 import WorkLedgerPanel from './WorkLedgerPanel';
 import ExecutionDebtPanel from './ExecutionDebtPanel';
+import IntentClarityPanel from './IntentClarityPanel';
 import './ExecutionIntelligenceWorkspace.css';
 import { useTranslation } from '../i18n';
 
@@ -85,7 +86,7 @@ interface ConfidenceScore {
   created_at: string;
 }
 
-type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts' | 'ledger' | 'debt';
+type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts' | 'ledger' | 'debt' | 'clarity';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -593,6 +594,7 @@ export default function ExecutionIntelligenceWorkspace() {
     { id: 'contracts',  label: t('exint.tab_contracts', 'Agent Contracts') },
     { id: 'ledger',     label: t('exint.tab_ledger', '💰 Work Ledger') },
     { id: 'debt',       label: t('exint.tab_debt', '⚠ Exec Debt') },
+    { id: 'clarity',    label: t('exint.tab_clarity', '🔍 Clarity') },
   ];
 
   return (
@@ -628,6 +630,7 @@ export default function ExecutionIntelligenceWorkspace() {
         {tab === 'contracts'  && <AgentContractsPanel />}
         {tab === 'ledger'     && <WorkLedgerPanel />}
         {tab === 'debt'       && <ExecutionDebtPanel />}
+        {tab === 'clarity'    && <IntentClarityPanel />}
       </div>
     </div>
   );

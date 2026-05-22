@@ -1428,6 +1428,11 @@ pub fn run() {
             commands::execution_debt::get_debt_items,
             commands::execution_debt::get_debt_summary,
             commands::execution_debt::resolve_debt_item,
+            // I12 Intent Clarity Engine
+            commands::intent_clarity::score_intent_clarity,
+            commands::intent_clarity::log_clarity_outcome,
+            commands::intent_clarity::get_arch_lint_report,
+            commands::intent_clarity::get_session_fatigue,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
