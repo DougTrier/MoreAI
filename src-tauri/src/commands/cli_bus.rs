@@ -330,8 +330,20 @@ async fn run_governance_pipeline(
         return Err("Stage 4 BLOCKED: fs:write claimed but permission_ceiling is read_only".into());
     }
 
-    // Stage 5 — Risk Scoring (deterministic heuristic for Phase 1)
-    let risk = score_risk(cmd);
+    // Stage 5 — Risk Scoring (centralized via risk_predictor — I0 wiring)
+    let trust_str = match &cmd.trust_domain {
+        TrustDomain::Internal   => "internal",
+        TrustDomain::Operator   => "operator",
+        TrustDomain::External   => "external",
+        TrustDomain::P2p        => "p2p",
+        TrustDomain::Federated  => "federated",
+    };
+    let risk = match crate::commands::risk_predictor::score_cli_command(&cmd.permissions, trust_str) {
+        "critical" => RiskLevel::Critical,
+        "high"     => RiskLevel::High,
+        "medium"   => RiskLevel::Medium,
+        _          => RiskLevel::Low,
+    };
 
     // Stage 6 — Approval Gate
     match (mode, &risk) {
@@ -377,27 +389,7 @@ async fn run_governance_pipeline(
     Ok(risk)
 }
 
-/// Deterministic risk heuristic for Phase 1.
-fn score_risk(cmd: &CLICommand) -> RiskLevel {
-    // Critical: shell commands with broad scope
-    if cmd.permissions.iter().any(|p| p == "shell:exec") {
-        return RiskLevel::High;
-    }
-    // High: destructive file ops
-    if cmd.permissions.iter().any(|p| p.starts_with("fs:delete")) {
-        return RiskLevel::High;
-    }
-    // Medium: external HTTP
-    if cmd.permissions.iter().any(|p| p.starts_with("net:")) {
-        return RiskLevel::Medium;
-    }
-    // Medium: file writes
-    if cmd.permissions.iter().any(|p| p.starts_with("fs:write")) {
-        return RiskLevel::Medium;
-    }
-    // Low: reads, builds, queries
-    RiskLevel::Low
-}
+// score_risk() removed in I0 — logic lives in risk_predictor::score_cli_command().
 
 // ─── Internal Target Handlers ─────────────────────────────────────────────────
 
@@ -881,16 +873,34 @@ pub async fn cli_send(
     // Stage 7 — Execute
     log_command(&cmd, "dispatched", None, None, pool).await;
 
+    // I0: Record flight event — DNA layer and topology map read from flight_events
+    let dispatch_ts = cmd.timestamp.clone();
+    crate::commands::flight_recorder::record_cli_dispatch(
+        &cmd.command_id,
+        &cmd.session_id,
+        &cmd.source_agent,
+        &cmd.target_agent,
+        &cmd.intent,
+        &cmd.command,
+        pool,
+    ).await;
+
     let dispatch_result = dispatch_internal(&cmd, pool, &app).await;
 
-    // Stage 8 — Log result
+    // Stage 8 — Log result + I0 flight completion
     match &dispatch_result {
         Ok(result) => {
             update_command_status(&cmd.command_id, "completed", Some(result), None, pool).await;
+            crate::commands::flight_recorder::record_cli_completion(
+                &cmd.command_id, "completed", None, &dispatch_ts, pool,
+            ).await;
             Ok(CLIResponse::success(&cmd, result.clone()))
         }
         Err(err) => {
             update_command_status(&cmd.command_id, "error", None, Some(err), pool).await;
+            crate::commands::flight_recorder::record_cli_completion(
+                &cmd.command_id, "error", Some(err.as_str()), &dispatch_ts, pool,
+            ).await;
             Ok(CLIResponse::blocked(&cmd, format!("Dispatch error: {err}")))
         }
     }
@@ -915,14 +925,26 @@ pub async fn cli_approve(
         None => Err(format!("No pending command with id '{command_id}'")),
         Some(cmd) => {
             update_command_status(&command_id, "approved", None, None, pool).await;
+            // I0: Record dispatch after approval
+            let dispatch_ts = cmd.timestamp.clone();
+            crate::commands::flight_recorder::record_cli_dispatch(
+                &cmd.command_id, &cmd.session_id, &cmd.source_agent,
+                &cmd.target_agent, &cmd.intent, &cmd.command, pool,
+            ).await;
             let result = dispatch_internal(&cmd, pool, &app).await;
             match result {
                 Ok(r) => {
                     update_command_status(&command_id, "completed", Some(&r), None, pool).await;
+                    crate::commands::flight_recorder::record_cli_completion(
+                        &cmd.command_id, "completed", None, &dispatch_ts, pool,
+                    ).await;
                     Ok(CLIResponse::success(&cmd, r))
                 }
                 Err(e) => {
                     update_command_status(&command_id, "error", None, Some(&e), pool).await;
+                    crate::commands::flight_recorder::record_cli_completion(
+                        &cmd.command_id, "error", Some(e.as_str()), &dispatch_ts, pool,
+                    ).await;
                     Ok(CLIResponse::blocked(&cmd, e))
                 }
             }
