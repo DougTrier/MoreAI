@@ -3,7 +3,10 @@
 **Created:** 2026-05-20  
 **Revised:** 2026-05-21 (v2.1 — Phase 10 Swarm Observatory specced and built: 7 read-only query commands, conductor tree, budget heatmap, bottleneck analysis, audit timeline, live summary)  
 **Author:** Doug Trier / Trier OS  
-**Status:** ✅ Phases 1–9 + 7 + 8 + 9B + 9C + 10 complete — 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)
+**Status:** 🏁 CLOSED AND ARCHIVED — All buildable phases complete. 3 phases remain blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe). 4 deferred hardening gaps migrated to `03 Intelligence Roadmap.md` v1.3 (G8 → I0; G5/G6/G7 → I-P2P).
+
+> **Archived copy:** `Archive/01 CLI Roadmap.md`  
+> **Deferred gaps now in:** `03 Intelligence Roadmap.md` — I0 Wiring Map (G8) and I-P2P section (G5, G6, G7)
 
 ### ✅ Build Checkpoints
 

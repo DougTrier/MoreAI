@@ -1,7 +1,7 @@
 # Platform Intelligence Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.2 — I0 Wiring Audit added; I11 Convergence Verification; I12 Intent Clarity Engine; 0233 migration conflict resolved)
+**Revised:** 2026-05-21 (v1.3 — 4 deferred gaps migrated from CLI Roadmap: G8 runtime watchdog added to I0 wiring map; G5/G6/G7 Conductor P2P Hardening added as I-P2P section)
 **Author:** Doug Trier / Trier OS  
 **Status:** Planning  
 
@@ -27,8 +27,9 @@
 11. [I10 — Patch Capsule](#i10--patch-capsule)
 12. [I11 — Convergence Verification Layer](#i11--convergence-verification-layer)
 13. [I12 — Intent Clarity Engine](#i12--intent-clarity-engine)
-14. [Build Order](#build-order)
-15. [Database Schema](#database-schema)
+14. [I-P2P — Conductor P2P Hardening](#i-p2p--conductor-p2p-hardening)
+15. [Build Order](#build-order)
+16. [Database Schema](#database-schema)
 
 ---
 
@@ -108,6 +109,7 @@ Building I1–I12 on top of disconnected stubs compounds the problem. This phase
 | `context_compressor.rs` | Stub — returns input unchanged | Call before every external API call that exceeds 50K tokens | I6, I9 Cognitive Load |
 | `semantic_cache.rs` | Stub — always returns miss | Check before every external API call; write on accepted completion | I1 DNA, I5 Work Ledger |
 | `behavior_tracker.rs` | Stub — track() is a no-op | Called on every accept/reject signal from the UI approval gate | I4 Alignment Mirror |
+| **Runtime Watchdog** *(G8 from CLI Roadmap)* | `max_runtime_secs` column exists on `conductor_sessions`; nothing acts on it — detection is manual (call `conductor_get_health_report`) | Register a background task in `scheduler.rs` that fires every 60 s, queries active sessions exceeding `max_runtime_secs`, sets `status = 'paused'`, and emits a `blocked` event with `reason: runtime_exceeded` | I7 Debt Tracker (session overruns are execution debt) |
 
 ---
 
@@ -197,6 +199,49 @@ crate::commands::semantic_cache::store(intent_hash, model_id, &result, pool).awa
 
 ---
 
+### Wire-Up: Runtime Watchdog *(CLI Roadmap G8)*
+
+**Target connection:** `commands/scheduler.rs` — register a recurring 60-second background job
+
+The `max_runtime_secs` governance column was built in CLI Roadmap Phase 9B and stored on every `conductor_sessions` row. `conductor_get_health_report` detects runtime overruns correctly. But detection is reactive — a session only knows it exceeded its runtime if someone calls the health report. Nothing automatically pauses it.
+
+The fix is one background job:
+
+```rust
+// In scheduler.rs — register at startup alongside existing scheduled jobs:
+scheduler.add_job("conductor_runtime_watchdog", Duration::seconds(60), async move {
+    let now = now_utc();
+    // Find active sessions that have exceeded their runtime ceiling
+    let overruns = sqlx::query!(
+        "SELECT id, max_runtime_secs, created_at FROM conductor_sessions
+         WHERE status = 'active'
+           AND max_runtime_secs > 0
+           AND (strftime('%s', 'now') - strftime('%s', created_at)) > max_runtime_secs"
+    )
+    .fetch_all(&pool).await?;
+
+    for session in overruns {
+        // Pause the session (not hard-abort — operator can review and extend)
+        sqlx::query!(
+            "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?",
+            session.id
+        )
+        .execute(&pool).await?;
+
+        // Emit a blocked event so the audit trail records the auto-pause
+        emit_event_raw(&pool, &session.id, "system", "watchdog", "blocked",
+            &json!({"reason": "runtime_exceeded",
+                    "max_runtime_secs": session.max_runtime_secs,
+                    "detected_at": now}).to_string()
+        ).await?;
+    }
+});
+```
+
+**Why pause, not abort:** The session's work may be 95% complete. A hard abort destroys that. Pausing lets the operator review, extend the ceiling with `conductor_set_manual_ceiling("max_runtime_secs", ...)`, and resume — or checkpoint and abort if they choose. The "Back to Green" protocol already covers both paths.
+
+---
+
 ### Wire-Up Priority Order
 
 | Priority | Module | Reason |
@@ -210,6 +255,7 @@ crate::commands::semantic_cache::store(intent_hash, model_id, &result, pool).awa
 | **7th** | `invariant_engine.rs` + `invariant_scanner.rs` | Architectural integrity (I12) depends on these |
 | **8th** | `learned_execution.rs` + `predictive_prewarmer.rs` | I1 DNA is the consumer; wire after DNA is live |
 | **9th** | `context_compressor.rs` | Valuable but non-blocking — activate when context overflow becomes measurable |
+| **10th** | Runtime Watchdog *(G8)* | Activates existing `max_runtime_secs` enforcement — scheduler.rs already exists |
 
 ---
 
@@ -1326,6 +1372,116 @@ CREATE INDEX IF NOT EXISTS idx_icl_ambig   ON intent_clarity_log(ambiguity_score
 
 ---
 
+## I-P2P — Conductor P2P Hardening
+
+> **Origin:** Gaps G5, G6, G7 deferred from CLI Roadmap Phase 9B/9C. Migrated here because all three require P2P transport event hooks — infrastructure that will be live and battle-tested by the time the Intelligence layer reaches this point. Do not build these before I8 (Signed Execution Contracts), which activates the P2P identity layer these corrections depend on.
+
+These three items harden the `conductor_p2p_federation` table and the `conductor_worker_leases` expiry logic against real-world P2P network conditions. None require new migrations — they write to tables already built in CLI Roadmap migrations 0252–0253.
+
+---
+
+### G5 — Clock Skew Tolerance for Heartbeat Lease Expiry
+
+**Problem:** Worker leases expire at `lease_expires_at` computed as `now + heartbeat_interval × 3`. If a P2P peer's system clock drifts by more than `heartbeat_interval` seconds relative to the Joint Master, the peer's heartbeats arrive "late" according to the master's clock, causing valid leases to be incorrectly marked stalled/expired. On a `lite`-tier machine with a 120-second heartbeat interval, 2 minutes of clock drift triggers false zombie detection.
+
+**Fix:**
+
+```rust
+// In fractal_swarm.rs conductor_heartbeat — add clock skew tolerance:
+const CLOCK_SKEW_TOLERANCE_SECS: i64 = 30;
+
+// When checking expiry on a received heartbeat:
+let effective_expiry = (Utc::now() + Duration::seconds(CLOCK_SKEW_TOLERANCE_SECS))
+    .format("%Y-%m-%dT%H:%M:%SZ").to_string();
+
+// In the zombie detection queries:
+// Replace: AND lease_expires_at < ?
+// With:    AND lease_expires_at < datetime(?, '-30 seconds')
+// Gives each lease a 30-second grace window on all expiry comparisons.
+```
+
+The tolerance constant should be configurable via `conductor_set_manual_ceiling` in a later pass. 30 seconds is safe for LAN peers; P2P peers over WAN may need 60 seconds.
+
+---
+
+### G6 — Capability Envelope Freshness Validation at Dispatch
+
+**Problem:** The Signed Peer Capability Envelope (Phase 9B.0) is stored in `conductor_p2p_federation.peer1_capability_json` and refreshed every 60 seconds while the connection is live. But when a dispatch decision is made, the code reads the stored envelope without checking whether it is stale. If the refresh has failed (network hiccup, peer under load), the master could allocate work to a peer based on capacity numbers that are 5+ minutes old.
+
+**Fix:**
+
+```rust
+// In conductor_p2p_elect_master or the dispatch path — add a freshness check:
+async fn envelope_is_fresh(pool: &SqlitePool, federation_id: &str) -> bool {
+    let row = sqlx::query!(
+        "SELECT peer1_envelope_updated_at FROM conductor_p2p_federation WHERE id = ?",
+        federation_id
+    )
+    .fetch_optional(pool).await;
+
+    match row {
+        Ok(Some(r)) => {
+            // Envelope must have been updated within the last 90 seconds
+            let threshold = (Utc::now() - Duration::seconds(90))
+                .format("%Y-%m-%dT%H:%M:%SZ").to_string();
+            r.peer1_envelope_updated_at
+                .map(|t| t > threshold)
+                .unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
+// At dispatch time:
+if !envelope_is_fresh(pool, &federation_id).await {
+    // Fall back to stored hardware tier defaults — do not use envelope capacity numbers
+    // Emit a warning event so the operator can see the degraded allocation
+}
+```
+
+**Why this order matters:** Build after I8 (Signed Execution Contracts) which hardens the Ed25519 identity layer. A fresh envelope without identity verification is still spoofable; a verified-but-stale envelope is safer than an unverified fresh one.
+
+---
+
+### G7 — Auto-Degrade Federation on P2P Transport Disconnect
+
+**Problem:** When a P2P WebRTC DataChannel closes (peer disconnects, network loss, process crash), `conductor_p2p_federation.status` remains `'active'`. The Swarm Observatory's bottleneck analysis uses `status = 'degraded'` to surface failing federations. Until a human runs `conductor_p2p_reconcile`, the federation looks healthy while routing decisions continue to allocate work to an offline peer.
+
+**Fix:** Wire into the existing P2P connection lifecycle events in `p2p_cli_federation.rs`:
+
+```rust
+// In the WebRTC DataChannel on_close callback (p2p_cli_federation.rs):
+async fn on_p2p_peer_disconnect(pool: &SqlitePool, peer_id: &str) {
+    let now = now_utc();
+    // Find any active federations involving this peer
+    sqlx::query!(
+        "UPDATE conductor_p2p_federation
+         SET status = 'degraded',
+             authority_mode = 'split',
+             disconnected_at = ?
+         WHERE (master_peer_id = ? OR peer_peer_id = ?)
+           AND status = 'active'",
+        now, peer_id, peer_id
+    )
+    .execute(pool).await.ok();
+
+    // Emit a blocked event on the affected master session
+    // so the Swarm Observatory audit timeline captures the disconnect
+}
+```
+
+**Prerequisite:** The P2P DataChannel on_close event must be captured and routed to this handler. The WebRTC DataChannel infrastructure exists in `p2p_cli_federation.rs` — this is an additional callback registration, not new infrastructure.
+
+---
+
+### Build Position for I-P2P
+
+Build I-P2P **after I8 (Signed Execution Contracts)** — G6 envelope freshness depends on the identity layer being hardened first. G5 and G7 can technically be built independently, but bundling all three into one pass is more efficient since they all touch the same tables.
+
+**No new migrations required.** All three write to `conductor_worker_leases` (0252) and `conductor_p2p_federation` (0253), both already applied.
+
+---
+
 ## Build Order
 
 | Phase | Depends on | Effort | Why this order |
@@ -1343,6 +1499,7 @@ CREATE INDEX IF NOT EXISTS idx_icl_ambig   ON intent_clarity_log(ambiguity_score
 | **I8 — Signed Execution Contracts** | Existing `agent_contracts` + P2P Ed25519 identity | Medium | Ed25519 key already exists in P2P layer; thin signing layer. |
 | **I3 — Execution Topology Map** | I0 `flight_recorder.rs` wired + `flight_events` + Three.js | Medium-High | Visualization of what's now a real event stream (after I0 wiring). |
 | **I10 — Patch Capsule** | I7 (debt items) + I1 (repair model selection) + log access | Medium | Log reader + capsule generator; verification calls existing test gates. |
+| **I-P2P — Conductor P2P Hardening** | I8 (Signed Contracts / P2P identity layer) | Low | G5 + G6 + G7 from CLI Roadmap. Clock skew tolerance, envelope freshness, auto-degrade on disconnect. One pass, three wire-ups. |
 
 **I0 ships first — mandatory.** Then I5 and I7 (immediate visible value from existing data). Then I12 (intent clarity pays back on every run). The rest build on the foundation in sequence.
 
@@ -1384,10 +1541,12 @@ Phases I3, I5, I8, I9 require no new migrations — they read from existing tabl
 | I10 Patch Capsule | ✓ | ✓ | ✓ (manual apply only) | ✓ |
 | I11 Convergence | ✓ | ✓ | ✓ (blocking only on auth/migration paths) | ✓ |
 | I12 Intent Clarity | ✓ | ✓ | ✓ (advisory + one-question gate) | ✓ per capability |
+| I-P2P Hardening | ✓ | ✓ | ✓ (defensive only — tightens existing checks) | n/a |
 
 No phase here sends your data anywhere, modifies the governance gates, or requires an internet connection. Every phase can be disabled or reset by the user at any time.
 
 ---
 
 *Intelligence Roadmap v1.2 — More AI by Trier OS — 2026-05-21*  
+*v1.3: G8 runtime watchdog added to I0 wiring map; G5/G6/G7 Conductor P2P Hardening added as I-P2P section (deferred from CLI Roadmap v2.1)*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
