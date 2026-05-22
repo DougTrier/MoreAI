@@ -252,6 +252,48 @@ pub async fn conductor_create_session(
         }
     };
 
+    // ── Phase 9C: Recursive budget propagation ────────────────────────────────
+    // If this is a child session, compute its token budget as a fraction of the
+    // parent's remaining budget (Gap 2 fix). If there is no parent, use the
+    // hardware-tier default. This ensures no child can spend more than the parent
+    // has left — the key invariant that prevents fractal token explosion.
+    let token_budget_usd: f64 = if let Some(ref parent_id) = parent_session_id {
+        let parent_budget_row = sqlx::query!(
+            "SELECT max_token_budget_usd, estimated_total_cost_usd FROM conductor_sessions WHERE id = ?",
+            parent_id
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+
+        if let Some(pb) = parent_budget_row {
+            let parent_remaining = (pb.max_token_budget_usd - pb.estimated_total_cost_usd).max(0.0);
+
+            // Count existing active/paused children to compute fair share
+            let sibling_count = sqlx::query!(
+                "SELECT COUNT(*) as cnt FROM conductor_sessions
+                 WHERE parent_session_id = ? AND status IN ('active','paused')",
+                parent_id
+            )
+            .fetch_one(pool)
+            .await
+            .map(|r| r.cnt)
+            .unwrap_or(0);
+
+            // child_budget = parent_remaining / (siblings + 2)
+            //   +1 for this new child, +1 for parent's own continued-work buffer
+            let divisor = (sibling_count + 2) as f64;
+            let child_budget = parent_remaining / divisor;
+
+            // Floor: $0.10 minimum; Ceiling: tier-default maximum
+            child_budget.max(0.10).min(ceilings.default_token_budget_usd)
+        } else {
+            ceilings.default_token_budget_usd
+        }
+    } else {
+        ceilings.default_token_budget_usd
+    };
+
     // actual_depth of the new session = parent_depth + 1, or 0 for root sessions.
     let actual_depth: i64 = if parent_session_id.is_some() {
         // compute_session_depth is called indirectly via check_depth_ceiling above;
@@ -297,9 +339,9 @@ pub async fn conductor_create_session(
     .await
     .map_err(|e| format!("DB error creating session: {e}"))?;
 
-    // ── Phase 9B: Write governance columns into the new session row ───────────
-    // These are computed from hardware tier and stored so the CLI Bus can enforce
-    // hard ceilings on every subsequent command without re-reading hardware.
+    // ── Phase 9B + 9C: Write governance columns into the new session row ────────
+    // max_token_budget_usd uses the recursively-propagated child budget (9C Gap 2)
+    // rather than the raw tier default when a parent_session_id is present.
     sqlx::query!(
         "UPDATE conductor_sessions SET
              max_depth = ?, max_fan_out = ?, max_token_budget_usd = ?,
@@ -307,7 +349,7 @@ pub async fn conductor_create_session(
          WHERE id = ?",
         ceilings.max_depth,
         ceilings.max_fan_out,
-        ceilings.default_token_budget_usd,
+        token_budget_usd,
         ceilings.heartbeat_interval_secs,
         actual_depth,
         hw_tier,

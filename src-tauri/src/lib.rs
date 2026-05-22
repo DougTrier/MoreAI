@@ -2002,6 +2002,13 @@ pub fn run() {
             commands::fractal_swarm::conductor_p2p_elect_master,
             commands::fractal_swarm::conductor_p2p_federation_status,
             commands::fractal_swarm::conductor_p2p_reconcile,
+            // Phase 9C — Swarm Fault Recovery System
+            commands::fractal_swarm::conductor_record_cost,
+            commands::fractal_swarm::conductor_get_health_report,
+            commands::fractal_swarm::conductor_heal_session,
+            commands::fractal_swarm::conductor_check_role_permission,
+            commands::fractal_swarm::conductor_create_checkpoint,
+            commands::fractal_swarm::conductor_list_checkpoints,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

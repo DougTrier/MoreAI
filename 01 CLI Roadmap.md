@@ -1,7 +1,7 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.9 — Phase 9B enhanced: Signed Peer Capability Envelope, Recursive Budget Propagation, Audit Artifact, Hardware-Adaptive title promoted to official name)  
+**Revised:** 2026-05-21 (v2.0 — Phase 9C Swarm Fault Recovery System specced and built: 4 gap closures + health report + session healing + checkpoints)  
 **Author:** Doug Trier / Trier OS  
 **Status:** ✅ Phases 1–9 + 7 + 8 complete — Phase 9B specced and ready to build
 
@@ -22,7 +22,8 @@
 | **9** — Conductor Mode | ✅ **DONE** | `conductor_mode.rs`, migrations 0244–0246, 15 Tauri cmds, swarm-bound, audit-out chain, depth-4 hierarchy |
 | **7** — Browser Intelligence | ✅ **DONE** | `browser_cli.rs`, migrations 0247–0249, 25 Tauri cmds, browser mesh, governance profiles, playbooks, LLM proxy |
 | **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
-| **9B** — Hardware-Adaptive Fractal Swarm Governance | 🔲 **NEXT** | Signed capability envelopes, hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, recursive budget propagation, audit artifacts — migrations 0251–0253, 9 Tauri cmds |
+| **9B** — Hardware-Adaptive Fractal Swarm Governance | ✅ **DONE** | Signed capability envelopes, hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, recursive budget propagation, audit artifacts — migrations 0251–0253, 9 Tauri cmds |
+| **9C** — Swarm Fault Recovery System | 🔲 **NEXT** | 4 gap closures + health report + session healing + checkpoints — migration 0254, 6 Tauri cmds |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -51,6 +52,7 @@
 16. [Integration Security Model](#16-integration-security-model)
 17. [Phase 9 — Conductor Mode: Orchestrator-Worker IDE](#17-phase-9--conductor-mode-orchestrator-worker-ide)
 18. [Phase 9B — Hardware-Adaptive Fractal Swarm Governance](#18-phase-9b--hardware-adaptive-fractal-swarm-governance)
+19. [Phase 9C — Swarm Fault Recovery System](#19-phase-9c--swarm-fault-recovery-system)
 
 ---
 
@@ -3112,8 +3114,276 @@ And because it's **local-first + federated** (not centralized), it avoids the fa
 
 ---
 
-*CLI Roadmap v1.9 — More AI by Trier OS — 2026-05-21*  
+---
+
+## 19. Phase 9C — Swarm Fault Recovery System
+
+> **Core thesis: Great outcomes require planning for failure. The system must know how to recover, not just how to run.**
+
+Phase 9B built the governance fabric. Phase 9C answers the next question every serious operator asks: *"When something goes wrong at scale — a zombie worker, an exhausted budget, a disconnected peer, a role violation — how do I get the system back to a working state cleanly and provably?"*
+
+This phase closes 4 identified gaps from a self-critical adversarial review of Phase 9B, then adds recovery infrastructure: health reports, automated healing, and lightweight session checkpoints so the system can always answer "where were we, and can we get back there?"
+
+---
+
+### 9C.0 — Self-Critical Failure Analysis
+
+The following table documents every known failure mode, its detection signal, the recovery path, and what "back to green" looks like. This is a **living document** — every new failure discovered in testing should be added here.
+
+| Failure Mode | Severity | Detection Signal | Recovery Path | Back to Green |
+|---|---|---|---|---|
+| **Token budget exhausted mid-session** | HIGH | `check_token_budget` blocks dispatch; `conductor_get_health_report` shows `budget_critical` | Approve additional budget via `conductor_set_manual_ceiling` OR abort sub-session cascade | `estimated_total_cost_usd < max_token_budget_usd` and all dispatch unblocked |
+| **Budget never accumulated** (Gap 1) | HIGH | Sessions always show $0 spent | Wire `conductor_record_cost` into LLM dispatch path | `estimated_total_cost_usd` increments correctly after every model call |
+| **Child session ignores parent budget** (Gap 2) | HIGH | Child gets full tier-default budget regardless of parent state | `conductor_create_session` computes child share from parent remaining | Child `max_token_budget_usd ≤ parent_remaining / (siblings + 2)` |
+| **Verifier writes files; execution_only calls LLM** (Gap 3) | HIGH | No enforcement; role stored but not checked | `check_worker_role_permission` blocks at dispatch | Role violations return GovernanceBlock before any write or LLM call |
+| **Audit artifact never generated** (Gap 4) | MEDIUM | No `audit_artifact` events in conductor_events | Auto-generate on session abort and completion | Every terminal session has exactly one `audit_artifact` event |
+| **Cascade abort race window** | MEDIUM | New child session created during BFS abort | Pre-mark root `abort_pending`; block new child creation | No orphaned sessions after abort; count matches expected |
+| **Zombie worker holds reservation** | MEDIUM | `lease_expires_at < now()` + `released_at IS NULL` | `conductor_heal_session` releases expired leases + reservations | All reservations released; `conductor_get_health_report` shows zero zombies |
+| **Clock skew breaks P2P leases** | MEDIUM | Remote worker appears stale to local session despite active heartbeats | Use `peer_clock_delta_secs` negotiated at handshake; adjust expiry comparisons | Lease expiry comparisons account for measured clock delta |
+| **Capability envelope drift** | MEDIUM | VRAM consumed after envelope sent; Joint Master dispatches model-heavy work to exhausted peer | `conductor_get_resource_pressure` for remote peer (via P2P DataChannel ping) | Resource pressure checked for both local and remote before assignment |
+| **Resource pressure (VRAM < 20%)** | LOW | `resource_pressure_mode = 'restricted'`; health report shows `headroom_restricted` | No new workers assigned; existing complete; `conductor_heal_session` checks recovery | `headroom_pct > 30` and `resource_pressure_mode = 'normal'` |
+| **P2P disconnect mid-task** | LOW | Federation status → `degraded`; `disconnected_at` set | Each peer continues autonomous; `conductor_p2p_reconcile` on reconnect | Federation `status = 'active'`; reconciliation_json records what diverged |
+| **`max_runtime_secs` never enforced** | LOW | Sessions run indefinitely | Background watchdog checks `started_at + max_runtime_secs < now()` | Expired sessions auto-paused; health report shows `runtime_exceeded` |
+
+---
+
+### 9C.1 — Gap 1: Token Budget Accumulation
+
+> **Problem:** `check_token_budget` checks `estimated_total_cost_usd >= max_token_budget_usd` but nothing writes costs. Budget enforcement is structurally correct but functionally inert.
+
+**Fix:** `conductor_record_cost(session_id, cost_usd)` — called after every LLM API response that returns token counts.
+
+**Behavior:**
+1. Update `conductor_sessions.estimated_total_cost_usd += cost_usd` for the session
+2. Walk the parent chain and update each ancestor session's cost too (costs bubble up the hierarchy so the root conductor always knows total spend)
+3. If updated cost ≥ `max_token_budget_usd`: emit `conductor_event` with `event_type = 'blocked'`, detail `budget_exhausted`
+
+The API dispatch layer (wherever model calls happen) must call `conductor_record_cost` with the cost derived from the response's token count × the model's price-per-token from `api_catalog`.
+
+---
+
+### 9C.2 — Gap 2: Recursive Budget Propagation in Session Creation
+
+> **Problem:** A child conductor session created under a Pro-tier parent receives the full Pro-tier default ($2.00) regardless of how much the parent has already spent.
+
+**Fix:** In `conductor_create_session`, when `parent_session_id` is given:
+
+```
+parent_remaining = parent.max_token_budget_usd - parent.estimated_total_cost_usd
+existing_children = COUNT(active/paused child sessions of this parent)
+child_budget = parent_remaining / (existing_children + 2)
+               -- +1 for this new child, +1 for parent's own continued-work buffer
+child_budget = MAX(child_budget, 0.10)   -- floor: $0.10 minimum (prevent degenerate allocations)
+child_budget = MIN(child_budget, tier_default)  -- cap at hardware-tier default
+```
+
+The child's `max_token_budget_usd` is set to `child_budget` in the governance column UPDATE after INSERT.
+
+---
+
+### 9C.3 — Gap 3: Role-Type Permission Enforcement
+
+> **Problem:** `WorkerConfig.role_type` is stored in JSON and propagated to `conductor_worker_leases`, but nothing blocks a `verifier` from writing files or an `execution_only` worker from calling an LLM.
+
+**Enforcement rules (CLI Bus level):**
+
+| Role Type | Blocked operations | Permitted operations |
+|---|---|---|
+| `standard` | None | All (subject to trust_profile) |
+| `synthesis` | `file_reservation`, `fs:write`, `ide:apply_edit` | Read sibling intent_logs, emit synthesis events |
+| `verifier` | `file_reservation`, `fs:write`, `ide:apply_edit`, `fs:delete` | Read any file, read conductor_events, emit audit verdict |
+| `cache` | All LLM dispatch (on cache hit) | Read semantic_cache; LLM only on cache miss |
+| `execution_only` | All LLM dispatch (always) | Pre-approved shell command templates only |
+
+**Implementation:** `check_worker_role_permission(pool, session_id, worker_model_id, operation)` returns `Err(GovernanceBlock)` when the operation violates the worker's role_type. The CLI Bus dispatch function calls this after the trust-domain check and before execution.
+
+---
+
+### 9C.4 — Gap 4: Audit Artifact Auto-Generation
+
+> **Problem:** 9B.8 specced audit artifacts written at session termination, but neither abort nor completion paths generate them.
+
+**Fix:** `generate_audit_artifact(pool, session_id)` — called automatically from:
+- `conductor_abort_cascade` (once per aborted session)
+- A new `conductor_complete_session` command (explicit completion by user or orchestrator)
+
+The artifact is assembled from:
+- Latest `system_profiles` row (hardware evidence)
+- Session governance columns (ceiling proof)
+- All `conductor_events` for this session (assignment log: allowed + denied)
+- Budget columns (spend evidence)
+- `conductor_p2p_federation` row if applicable (P2P evidence)
+
+Inserted as `conductor_events.event_type = 'audit_artifact'`. The `detail_json` is the full artifact JSON. The artifact's SHA-256 hash is returned and appended to `audit_chain`.
+
+---
+
+### 9C.5 — Session Health Report
+
+`conductor_get_health_report(session_id)` returns a structured summary of all active failure conditions for a session. The Conductor panel's Session Health Bar calls this every 30 seconds.
+
+```json
+{
+  "session_id":   "cs-uuid",
+  "overall":      "green | yellow | red",
+  "issues": [
+    { "code": "budget_critical",      "detail": "$1.89/$2.00 spent (94%)" },
+    { "code": "zombie_workers",       "detail": "2 workers with expired leases" },
+    { "code": "stale_reservations",   "detail": "3 file reservations from expired leases" },
+    { "code": "headroom_restricted",  "detail": "VRAM headroom at 14% (threshold: 20%)" },
+    { "code": "runtime_exceeded",     "detail": "Session running 4210s / 3600s limit" }
+  ],
+  "recommended_action": "run conductor_heal_session to clear 2 zombies + 3 reservations",
+  "active_leases":     5,
+  "stalled_leases":    2,
+  "expired_leases":    0,
+  "budget_pct_used":   94.0,
+  "headroom_pct":      14.0
+}
+```
+
+**Overall status:**
+- `green` — no issues; all systems nominal
+- `yellow` — one or more warnings (budget > 70%, headroom < 30%, 1+ stalled lease)
+- `red` — immediate action needed (budget > 95%, headroom < 20%, zombie workers with reservations)
+
+---
+
+### 9C.6 — Automated Session Healing
+
+`conductor_heal_session(session_id)` performs automated recovery of all self-correctable fault states:
+
+```
+1. Find all leases with status = 'expired' AND released_at IS NULL
+   → Release their file reservations
+   → Mark leases status = 'released'
+   → Emit conductor_event: { event_type: 'blocked', detail: 'zombie_cleared' }
+
+2. Find all file reservations where session lease is expired or released
+   → Set released_at = now()
+
+3. Read current headroom
+   → If headroom > 30% AND resource_pressure_mode != 'normal':
+       UPDATE resource_pressure_mode = 'normal'
+       Emit: 'headroom_recovered'
+
+4. Return HealResult: { leases_released, reservations_released, pressure_cleared, events_emitted }
+```
+
+What healing **cannot** fix (requires human decision):
+- Budget exhaustion → must approve more funds or abort
+- P2P split-brain → must run `conductor_p2p_reconcile`
+- Role violations → must reassign task to appropriate role
+- Runtime exceeded → must extend, pause, or abort
+
+---
+
+### 9C.7 — Lightweight Session Checkpoints
+
+A checkpoint is a snapshot of a session's state before a risky operation. If the operation goes wrong, the user can return to the checkpoint by creating a new session pre-populated with the checkpoint's worker config and task description.
+
+Checkpoints are **cheap** — they snapshot only the worker config JSON and session metadata, not file contents (those are tracked in `file_reservations` and source control).
+
+```
+Checkpoint reasons:
+  'pre_assign'    — before adding a new worker
+  'pre_broadcast' — before sending a directive to all workers
+  'pre_abort'     — auto-created before cascade abort so you can review what would have been preserved
+  'manual'        — user explicitly saves a checkpoint from the Conductor panel
+```
+
+**Usage flow:**
+1. `conductor_create_checkpoint(session_id, reason)` → returns checkpoint_id
+2. Something goes wrong (budget exhausted, wrong workers assigned, cascade abort)
+3. `conductor_list_checkpoints(session_id)` → shows all checkpoints with timestamps
+4. `conductor_restore_from_checkpoint(checkpoint_id)` → creates a NEW session pre-populated with the checkpoint's worker config (doesn't rewind the original — avoids mutation ambiguity)
+
+---
+
+### Database Schema
+
+**Migration 0254 — `conductor_session_checkpoints`:**
+```sql
+CREATE TABLE conductor_session_checkpoints (
+    id                TEXT    PRIMARY KEY,
+    session_id        TEXT    NOT NULL REFERENCES conductor_sessions(id) ON DELETE CASCADE,
+    checkpoint_reason TEXT    NOT NULL DEFAULT 'manual',
+    session_snapshot  TEXT    NOT NULL DEFAULT '{}',   -- JSON of key conductor_sessions fields
+    workers_snapshot  TEXT    NOT NULL DEFAULT '[]',   -- JSON of worker_config_json at this point
+    task_description  TEXT    NOT NULL DEFAULT '',
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_csc_session ON conductor_session_checkpoints(session_id, created_at);
+```
+
+---
+
+### Tauri Commands
+
+| Command | Purpose |
+|---|---|
+| `conductor_record_cost` | Accumulate LLM cost against a session (Gap 1 fix); bubbles cost up parent chain |
+| `conductor_get_health_report` | Full health status: issues, overall rating, recommended action |
+| `conductor_heal_session` | Auto-release expired leases + stale reservations + reset pressure mode |
+| `conductor_check_role_permission` | Check if a worker's role_type allows a given operation (Gap 3 infrastructure) |
+| `conductor_create_checkpoint` | Snapshot session state before risky operation |
+| `conductor_list_checkpoints` | All checkpoints for a session with timestamps and reasons |
+
+> **`conductor_complete_session`** (the explicit session-completion path that triggers audit artifact generation) is added to `conductor_mode.rs` as Phase 9C extends the existing module.
+
+---
+
+### "Back to Green" Protocol
+
+When the Conductor panel shows `overall: red`, follow this decision tree:
+
+```
+1. Run conductor_get_health_report
+   ├── zombie_workers or stale_reservations?
+   │     └── Run conductor_heal_session → auto-clears both
+   ├── budget_critical (> 95% spent)?
+   │     ├── Option A: conductor_set_manual_ceiling("max_token_budget_usd", new_value)
+   │     └── Option B: conductor_abort_cascade(session_id, cascade=true)
+   │                   → audit artifact auto-generated → review what completed
+   ├── headroom_restricted?
+   │     └── Wait for user activity to reduce → conductor_heal_session detects recovery
+   ├── runtime_exceeded?
+   │     ├── Option A: conductor_set_manual_ceiling("max_runtime_secs", extended_value)
+   │     └── Option B: conductor_abort_cascade → checkpoint + restart with reduced scope
+   └── p2p_degraded?
+         └── Wait for peer reconnect → conductor_p2p_reconcile(federation_id, "merge")
+
+2. After healing, re-run conductor_get_health_report
+   └── overall = "green" → session resumes normal operation
+
+3. If manual intervention failed:
+   conductor_create_checkpoint(session_id, "pre_abort")
+   conductor_abort_cascade(session_id, cascade=true)
+   → review audit artifact → create new session from checkpoint
+```
+
+**Rule: never delete a failed session's audit trail.** Aborted sessions and their events are retained permanently. The checkpoint + new session pattern means you keep the evidence and start fresh cleanly.
+
+---
+
+### Build Dependencies
+
+Phase 9C requires:
+- **Phase 9** — `conductor_mode.rs` (session lifecycle)
+- **Phase 9B** — `fractal_swarm.rs` (governance checks, worker leases, cascade abort)
+- **Migration 0251** — governance columns on `conductor_sessions`
+- **Migration 0252** — `conductor_worker_leases`
+
+Existing infrastructure Phase 9C activates:
+- `audit_chain.rs` — audit artifact hash appended here
+- `file_reservation.rs` — heal releases reservations via `released_at = now()`
+- `semantic_cache.rs` — `cache` role enforcement queries this before LLM dispatch
+
+---
+
+*CLI Roadmap v2.0 — More AI by Trier OS — 2026-05-21*  
 *v1.7: All buildable phases complete — Ph 1–9 + Ph 7 + Ph 8 + Ph 3E + Ph 3G shipped; 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)*  
 *v1.8: Phase 9B Hardware-Adaptive Fractal Swarm Governance spec added — hardware-adaptive ceilings, heartbeat leases, cascading abort, role compression, P2P Joint Master*  
 *v1.9: Phase 9B enhanced — Signed Peer Capability Envelope (9B.0), Recursive Budget Propagation (9B.7), Audit Artifact (9B.8); migration 0253 updated with capability JSON columns*  
+*v2.0: Phase 9B fully built (cargo-check clean). Phase 9C Swarm Fault Recovery System specced and built: 4 gap closures + health report + session healing + checkpoints; migration 0254*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
