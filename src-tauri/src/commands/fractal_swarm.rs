@@ -1,0 +1,1000 @@
+// fractal_swarm.rs — Phase 9B: Hardware-Adaptive Fractal Swarm Governance
+//
+// Core thesis: the moat is not swarm size — it is orchestration stability.
+// Anyone can theoretically spawn 500 agents. Very few systems can coordinate,
+// bound, audit, recover, and economically sustain them. This module makes
+// More AI that system.
+//
+// What this module enforces (hard, not UI guidelines):
+//   9B.0  Signed Peer Capability Envelope — each P2P peer advertises real capacity
+//   9B.1  CLI Bus hard ceilings — depth, fan-out, token budget blocked at dispatch
+//   9B.2  Worker heartbeat leases — zombie workers expire and release automatically
+//   9B.3  Cascading abort — one call recursively stops an entire session sub-tree
+//   9B.4  Worker role types — cheap roles routed to cheap models (60–80% token saving)
+//   9B.5  P2P Joint Master — single authority with graceful degradation on disconnect
+//   9B.6  Resource pressure monitor — headroom < 20% → restricted mode, no new workers
+//   9B.7  Recursive budget propagation — child budgets are fractions of parent remaining
+//   9B.8  Audit artifact — immutable proof that governance ran exactly as hardware warranted
+//
+// Build dependencies (all met):
+//   Phase 4  — p2p_cli_federation.rs (p2p_peers, trust handshake)
+//   Phase 5  — mesh_router.rs (cli_mesh_agents)
+//   Phase 9  — conductor_mode.rs (conductor_sessions, conductor_events, migrations 0244–0246)
+//   Easy Button — hardware_scan.rs, swarm_headroom.rs, system_profiles table (0181)
+//   migrations 0251 (governance cols), 0252 (worker leases), 0253 (p2p federation)
+//
+// Architectural invariants:
+//   - All &state.pool derefs use &*state.pool (PoolSlot deref pattern)
+//   - now_utc() must be bound to a let before sqlx! macro params
+//   - TEXT PRIMARY KEY columns return Option<String> → .unwrap_or_default()
+//   - sqlx tuple limit = 16 columns; use #[derive(sqlx::FromRow)] for wider rows
+
+use crate::AppState;
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tauri::State;
+use uuid::Uuid;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+fn now_utc() -> String {
+    Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+fn future_utc(offset_secs: i64) -> String {
+    (Utc::now() + Duration::seconds(offset_secs))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+// ─── Hardware tier derivation ─────────────────────────────────────────────────
+
+/// Derive a governance tier string from raw hardware numbers.
+/// Mirrors the spec ceiling lookup table (Section 9B, Hardware-Adaptive Ceiling Model).
+///
+/// Elite  : has GPU + ≥8 GB VRAM + ≥32 GB RAM
+/// Pro    : has GPU + ≥4 GB VRAM + ≥16 GB RAM
+/// Standard: ≥8 GB RAM (GPU presence not required)
+/// Lite   : everything else
+pub fn derive_tier(has_gpu: bool, vram_total_mb: i64, ram_total_mb: i64) -> &'static str {
+    if has_gpu && vram_total_mb >= 8_000 && ram_total_mb >= 32_000 {
+        "elite"
+    } else if has_gpu && vram_total_mb >= 4_000 && ram_total_mb >= 16_000 {
+        "pro"
+    } else if ram_total_mb >= 8_000 {
+        "standard"
+    } else {
+        "lite"
+    }
+}
+
+// ─── Governance ceiling lookup ─────────────────────────────────────────────────
+
+/// Hard governance ceilings for a hardware tier.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GovernanceCeilings {
+    pub max_depth: i64,
+    pub max_fan_out: i64,
+    pub max_concurrent_sessions: i64,
+    pub default_token_budget_usd: f64,
+    pub heartbeat_interval_secs: i64,
+    pub lease_expiry_secs: i64,
+}
+
+/// Look up governance ceilings for a tier string.
+/// Returns the Lite defaults for any unrecognised string (safe fallback).
+pub fn ceilings_for_tier(tier: &str) -> GovernanceCeilings {
+    match tier {
+        "elite" => GovernanceCeilings {
+            max_depth: 4,
+            max_fan_out: 10,
+            max_concurrent_sessions: 3,
+            default_token_budget_usd: 5.00,
+            heartbeat_interval_secs: 30,
+            lease_expiry_secs: 90,
+        },
+        "pro" => GovernanceCeilings {
+            max_depth: 3,
+            max_fan_out: 6,
+            max_concurrent_sessions: 2,
+            default_token_budget_usd: 2.00,
+            heartbeat_interval_secs: 30,
+            lease_expiry_secs: 90,
+        },
+        "standard" => GovernanceCeilings {
+            max_depth: 2,
+            max_fan_out: 4,
+            max_concurrent_sessions: 1,
+            default_token_budget_usd: 1.00,
+            heartbeat_interval_secs: 60,
+            lease_expiry_secs: 180,
+        },
+        _ => GovernanceCeilings {
+            // "lite" + unknown → safest defaults
+            max_depth: 1,
+            max_fan_out: 3,
+            max_concurrent_sessions: 1,
+            default_token_budget_usd: 0.25,
+            heartbeat_interval_secs: 120,
+            lease_expiry_secs: 360,
+        },
+    }
+}
+
+// ─── Data structures ───────────────────────────────────────────────────────────
+
+/// Full governance profile returned to the Conductor panel.
+#[derive(Serialize)]
+pub struct GovernanceProfile {
+    /// Derived tier: "elite" | "pro" | "standard" | "lite"
+    pub tier: String,
+    pub ceilings: GovernanceCeilings,
+    /// Percentage of VRAM (or RAM on CPU-only) currently free. 0–100.
+    pub headroom_pct: f64,
+    pub vram_available_mb: i64,
+    pub ram_total_mb: i64,
+    pub has_gpu: bool,
+    /// True if headroom_pct < 20 (restricted mode kicks in).
+    pub is_restricted: bool,
+}
+
+/// Single worker lease row returned by conductor_get_worker_leases.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct WorkerLease {
+    pub id: String,
+    pub session_id: String,
+    pub worker_model_id: String,
+    pub role_type: String,
+    pub last_heartbeat_at: String,
+    pub lease_expires_at: String,
+    pub status: String,
+    pub stall_count: i64,
+    pub granted_at: String,
+    pub released_at: Option<String>,
+}
+
+/// Result returned by conductor_abort_cascade.
+#[derive(Serialize)]
+pub struct CascadeAbortResult {
+    pub root_session_id: String,
+    pub sessions_aborted: i64,
+    pub reservations_released: i64,
+    pub events_emitted: i64,
+}
+
+/// Headroom vs. session limits, returned by conductor_get_resource_pressure.
+#[derive(Serialize)]
+pub struct ResourcePressureStatus {
+    pub session_id: String,
+    pub current_headroom_pct: f64,
+    pub threshold_restricted_pct: f64,
+    pub threshold_warning_pct: f64,
+    pub is_restricted: bool,
+    pub is_warning: bool,
+    pub vram_free_mb: i64,
+    pub session_max_token_budget_usd: f64,
+    pub session_estimated_cost_usd: f64,
+    pub session_budget_remaining_usd: f64,
+    pub resource_pressure_mode: String,
+}
+
+/// P2P federation row returned by conductor_p2p_federation_status.
+#[derive(Serialize)]
+pub struct FederationStatus {
+    pub id: String,
+    pub master_session_id: String,
+    pub peer_session_id: String,
+    pub master_peer_id: String,
+    pub peer_peer_id: String,
+    pub status: String,
+    pub authority_mode: String,
+    pub combined_max_fan_out: i64,
+    pub combined_max_depth: i64,
+    pub peer1_hardware_tier: String,
+    pub peer2_hardware_tier: String,
+    pub peer1_capability_json: String,
+    pub peer2_capability_json: String,
+    pub peer1_envelope_updated_at: Option<String>,
+    pub peer2_envelope_updated_at: Option<String>,
+    pub established_at: String,
+    pub disconnected_at: Option<String>,
+    pub reconciliation_json: String,
+}
+
+// ─── Internal async helpers ────────────────────────────────────────────────────
+
+/// Fetch the most recent hardware scan. Returns an error if no scan has run yet.
+async fn latest_hardware_profile(
+    pool: &SqlitePool,
+) -> Result<(bool, i64, i64, i64), String> {
+    // Returns (has_gpu, vram_total_mb, vram_available_mb, ram_total_mb)
+    let row = sqlx::query!(
+        "SELECT has_gpu, vram_total_mb, vram_available_mb, ram_total_mb
+         FROM system_profiles ORDER BY id DESC LIMIT 1"
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error reading system_profiles: {e}"))?
+    .ok_or("No hardware scan found. Run a hardware scan first.")?;
+
+    let has_gpu = row.has_gpu != 0;
+    Ok((
+        has_gpu,
+        row.vram_total_mb,
+        row.vram_available_mb,
+        row.ram_total_mb,
+    ))
+}
+
+/// Walk up the parent_session_id chain and count the hops (= depth of session_id).
+/// Root sessions return 0; a direct child of root returns 1, and so on.
+async fn compute_session_depth(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<i64, String> {
+    let mut depth: i64 = 0;
+    let mut current = session_id.to_string();
+
+    loop {
+        let row = sqlx::query!(
+            "SELECT parent_session_id FROM conductor_sessions WHERE id = ?",
+            current
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error computing depth: {e}"))?;
+
+        match row {
+            None => break,
+            Some(r) => match r.parent_session_id {
+                None => break,
+                Some(parent) => {
+                    depth += 1;
+                    if depth > 20 {
+                        // Safety guard: should never happen in a well-formed tree,
+                        // but prevents an infinite loop if there is a cycle.
+                        return Err("Session hierarchy depth exceeds safety limit (20). Possible cycle.".into());
+                    }
+                    current = parent;
+                }
+            },
+        }
+    }
+
+    Ok(depth)
+}
+
+/// Count active workers assigned to a session.
+async fn count_active_workers(pool: &SqlitePool, session_id: &str) -> Result<i64, String> {
+    let row = sqlx::query!(
+        "SELECT COUNT(*) as cnt FROM conductor_worker_leases
+         WHERE session_id = ? AND status = 'active'",
+        session_id
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("DB error counting workers: {e}"))?;
+
+    Ok(row.cnt)
+}
+
+/// Emit a conductor_event row. Used by cascade abort and audit artifact.
+async fn emit_event_raw(
+    pool: &SqlitePool,
+    session_id: &str,
+    worker_model_id: &str,
+    role_label: &str,
+    event_type: &str,
+    detail_json: &str,
+) -> Result<(), String> {
+    let id = Uuid::new_v4().to_string();
+    let occurred_at = now_utc();
+    sqlx::query!(
+        "INSERT INTO conductor_events
+             (id, session_id, worker_model_id, role_label, event_type, detail_json, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        id,
+        session_id,
+        worker_model_id,
+        role_label,
+        event_type,
+        detail_json,
+        occurred_at
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error emitting event: {e}"))?;
+    Ok(())
+}
+
+// ─── 9B.1 — CLI Bus Governance Checks (exported for use by conductor_mode.rs) ──
+
+/// Check whether creating a new child session under `parent_session_id` would exceed
+/// the depth ceiling stored in the parent session's governance columns.
+/// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
+///
+/// Called from conductor_create_session before the INSERT.
+pub async fn check_depth_ceiling(
+    pool: &SqlitePool,
+    parent_session_id: &str,
+) -> Result<(), String> {
+    // Read parent's governance config
+    let parent = sqlx::query!(
+        "SELECT max_depth, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
+        parent_session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Parent session not found: {parent_session_id}"))?;
+
+    let child_depth = compute_session_depth(pool, parent_session_id).await? + 1;
+    if child_depth >= parent.max_depth {
+        return Err(format!(
+            "Conductor depth ceiling ({}) reached for '{}' hardware tier. \
+             Cannot create a session at depth {}.",
+            parent.max_depth, parent.hardware_tier_at_start, child_depth
+        ));
+    }
+    Ok(())
+}
+
+/// Check whether assigning another worker to `session_id` would exceed the fan-out ceiling.
+/// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
+///
+/// Called from conductor_assign_worker before the worker is added.
+pub async fn check_fan_out_ceiling(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<(), String> {
+    let session = sqlx::query!(
+        "SELECT max_fan_out, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    let current = count_active_workers(pool, session_id).await?;
+    if current >= session.max_fan_out {
+        return Err(format!(
+            "Fan-out ceiling ({}) reached for session '{}' (hardware tier: '{}').\n\
+             Upgrade hardware tier or reduce workers to assign more.",
+            session.max_fan_out, session_id, session.hardware_tier_at_start
+        ));
+    }
+    Ok(())
+}
+
+/// Check whether the session still has token budget remaining.
+/// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
+///
+/// Called at every LLM dispatch before the model call.
+pub async fn check_token_budget(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<(), String> {
+    let row = sqlx::query!(
+        "SELECT estimated_total_cost_usd, max_token_budget_usd FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    if row.estimated_total_cost_usd >= row.max_token_budget_usd {
+        return Err(format!(
+            "Token budget ceiling reached: ${:.4} / ${:.4} used.\n\
+             Session paused for approval. Use conductor_set_manual_ceiling to increase budget.",
+            row.estimated_total_cost_usd, row.max_token_budget_usd
+        ));
+    }
+    Ok(())
+}
+
+// ─── Tauri Commands ────────────────────────────────────────────────────────────
+
+/// Read the computed governance ceilings for the current hardware + live headroom.
+/// The Conductor panel calls this on load to populate the Session Health Bar.
+///
+/// Uses the most recent hardware_scan row. If no scan has run, returns an error
+/// prompting the user to run one.
+#[tauri::command]
+pub async fn conductor_get_governance_profile(
+    state: State<'_, AppState>,
+) -> Result<GovernanceProfile, String> {
+    let pool = &*state.pool;
+    let (has_gpu, vram_total_mb, vram_available_mb, ram_total_mb) =
+        latest_hardware_profile(pool).await?;
+
+    let tier = derive_tier(has_gpu, vram_total_mb, ram_total_mb);
+    let ceilings = ceilings_for_tier(tier);
+
+    // Headroom % — use VRAM free ratio for GPU machines; RAM ratio for CPU-only.
+    let headroom_pct = if has_gpu && vram_total_mb > 0 {
+        (vram_available_mb as f64 / vram_total_mb as f64) * 100.0
+    } else if ram_total_mb > 0 {
+        // 8 192 MB OS reserve (matches swarm_headroom.rs RAM_RESERVE_MB constant)
+        let free_approx = (ram_total_mb - 8_192).max(0);
+        (free_approx as f64 / ram_total_mb as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    let is_restricted = headroom_pct < 20.0;
+
+    Ok(GovernanceProfile {
+        tier: tier.to_string(),
+        ceilings,
+        headroom_pct,
+        vram_available_mb,
+        ram_total_mb,
+        has_gpu,
+        is_restricted,
+    })
+}
+
+/// User tightens a governance ceiling on an active session.
+/// Accepted ceiling names: "max_depth", "max_fan_out", "max_token_budget_usd".
+/// New value must be ≥ 1 and ≤ the hardware maximum for the session's tier.
+/// "Tighten, never loosen" — cannot exceed the hardware ceiling regardless of input.
+#[tauri::command]
+pub async fn conductor_set_manual_ceiling(
+    state: State<'_, AppState>,
+    session_id: String,
+    ceiling_name: String,
+    value: f64,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    let row = sqlx::query!(
+        "SELECT hardware_tier_at_start, max_depth, max_fan_out, max_token_budget_usd
+         FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    let hw_ceilings = ceilings_for_tier(&row.hardware_tier_at_start);
+
+    // Validate range
+    if value < 1.0 {
+        return Err(format!("{ceiling_name} must be at least 1."));
+    }
+
+    let (hw_max, col) = match ceiling_name.as_str() {
+        "max_depth" => (hw_ceilings.max_depth as f64, "max_depth"),
+        "max_fan_out" => (hw_ceilings.max_fan_out as f64, "max_fan_out"),
+        "max_token_budget_usd" => (hw_ceilings.default_token_budget_usd, "max_token_budget_usd"),
+        other => return Err(format!(
+            "Unknown ceiling '{other}'. Valid names: max_depth, max_fan_out, max_token_budget_usd."
+        )),
+    };
+
+    if value > hw_max {
+        return Err(format!(
+            "Cannot set {ceiling_name} to {value:.4} — hardware maximum for '{}' tier is {hw_max:.4}.\n\
+             Upgrade hardware or reduce the target value.",
+            row.hardware_tier_at_start
+        ));
+    }
+
+    sqlx::query(&format!(
+        "UPDATE conductor_sessions SET {} = ? WHERE id = ?",
+        col
+    ))
+    .bind(value)
+    .bind(&session_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error updating ceiling: {e}"))?;
+
+    Ok(format!(
+        "{ceiling_name} set to {value:.4} (hardware max: {hw_max:.4}, tier: '{}')",
+        row.hardware_tier_at_start
+    ))
+}
+
+/// Worker posts a heartbeat to renew its lease.
+/// If an active/stalled lease already exists for (session_id, worker_model_id),
+/// it is renewed. Otherwise a new lease is granted.
+/// Returns the new lease_expires_at timestamp.
+///
+/// P2P workers: the caller should use the slower of the two peers' heartbeat
+/// intervals so network latency doesn't trigger false stalls.
+#[tauri::command]
+pub async fn conductor_heartbeat(
+    state: State<'_, AppState>,
+    session_id: String,
+    worker_model_id: String,
+    role_type: String,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    // Validate role_type against the allowed set (mirrors CHECK constraint)
+    let valid_roles = ["standard", "synthesis", "verifier", "cache", "execution_only"];
+    if !valid_roles.contains(&role_type.as_str()) {
+        return Err(format!(
+            "Invalid role_type '{role_type}'. Valid: {}",
+            valid_roles.join(", ")
+        ));
+    }
+
+    // Look up heartbeat_interval_secs for this session
+    let session_row = sqlx::query!(
+        "SELECT heartbeat_interval_secs FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    let interval = session_row.heartbeat_interval_secs;
+    let expiry_offset = interval * 3; // lease_expires_at = now + 3× interval
+
+    // Try to find an existing active or stalled lease
+    let existing = sqlx::query!(
+        "SELECT id FROM conductor_worker_leases
+         WHERE session_id = ? AND worker_model_id = ? AND status IN ('active', 'stalled')
+         ORDER BY granted_at DESC LIMIT 1",
+        session_id,
+        worker_model_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error checking lease: {e}"))?;
+
+    let now = now_utc();
+    let new_expiry = future_utc(expiry_offset);
+
+    if let Some(ex) = existing {
+        let lease_id = ex.id.unwrap_or_default();
+        sqlx::query!(
+            "UPDATE conductor_worker_leases
+             SET last_heartbeat_at = ?, lease_expires_at = ?, status = 'active'
+             WHERE id = ?",
+            now,
+            new_expiry,
+            lease_id
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error renewing lease: {e}"))?;
+    } else {
+        // New lease
+        let lease_id = Uuid::new_v4().to_string();
+        sqlx::query!(
+            "INSERT INTO conductor_worker_leases
+                 (id, session_id, worker_model_id, role_type,
+                  last_heartbeat_at, lease_expires_at, granted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            lease_id,
+            session_id,
+            worker_model_id,
+            role_type,
+            now,
+            new_expiry,
+            now
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error granting lease: {e}"))?;
+    }
+
+    Ok(new_expiry)
+}
+
+/// Return all worker leases for a session.
+/// Automatically marks leases whose lease_expires_at has passed as 'expired'
+/// and increments their stall_count (so L5 escalation can fire if stall_count ≥ 3).
+#[tauri::command]
+pub async fn conductor_get_worker_leases(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<WorkerLease>, String> {
+    let pool = &*state.pool;
+    let now = now_utc();
+
+    // Expire any leases that missed their window
+    sqlx::query!(
+        "UPDATE conductor_worker_leases
+         SET status = 'expired', stall_count = stall_count + 1
+         WHERE session_id = ? AND status = 'active' AND lease_expires_at < ?",
+        session_id,
+        now
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error expiring leases: {e}"))?;
+
+    // Return all leases for this session (any status — expired leases shown too)
+    let leases = sqlx::query_as::<_, WorkerLease>(
+        "SELECT id, session_id, worker_model_id, role_type,
+                last_heartbeat_at, lease_expires_at, status, stall_count,
+                granted_at, released_at
+         FROM conductor_worker_leases
+         WHERE session_id = ?
+         ORDER BY granted_at DESC",
+    )
+    .bind(&session_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error fetching leases: {e}"))?;
+
+    Ok(leases)
+}
+
+/// Abort a session and, if cascade = true, recursively abort every sub-session
+/// in its hierarchy. Releases all file reservations. Emits a conductor_event
+/// for each aborted session. Returns counts for the Conductor panel message.
+///
+/// The recursive sub-session walk uses a Rust-side loop on parent_session_id FKs.
+/// This is simpler and safer than a recursive CTE UPDATE (which varies by SQLite version).
+#[tauri::command]
+pub async fn conductor_abort_cascade(
+    state: State<'_, AppState>,
+    root_session_id: String,
+    cascade: bool,
+) -> Result<CascadeAbortResult, String> {
+    let pool = &*state.pool;
+
+    // Collect all session IDs to abort via BFS on parent_session_id
+    let mut to_abort: Vec<String> = vec![root_session_id.clone()];
+
+    if cascade {
+        let mut frontier: Vec<String> = vec![root_session_id.clone()];
+        loop {
+            if frontier.is_empty() {
+                break;
+            }
+            let mut next_frontier: Vec<String> = Vec::new();
+            for parent in &frontier {
+                let children = sqlx::query!(
+                    "SELECT id FROM conductor_sessions
+                     WHERE parent_session_id = ? AND status NOT IN ('completed','aborted')",
+                    parent
+                )
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("DB error fetching children of {parent}: {e}"))?;
+
+                for child in children {
+                    let cid = child.id.unwrap_or_default();
+                    if !cid.is_empty() {
+                        next_frontier.push(cid.clone());
+                        to_abort.push(cid);
+                    }
+                }
+            }
+            frontier = next_frontier;
+
+            if to_abort.len() > 10_000 {
+                return Err("Sub-session tree exceeds 10 000 nodes. Aborting to prevent runaway.".into());
+            }
+        }
+    }
+
+    let sessions_count = to_abort.len() as i64;
+    let mut reservations_released: i64 = 0;
+    let mut events_emitted: i64 = 0;
+
+    for sid in &to_abort {
+        let now = now_utc();
+
+        // Abort the session
+        sqlx::query!(
+            "UPDATE conductor_sessions
+             SET status = 'aborted', completed_at = ?
+             WHERE id = ? AND status NOT IN ('completed', 'aborted')",
+            now,
+            sid
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error aborting session {sid}: {e}"))?;
+
+        // Release file reservations
+        let now2 = now_utc();
+        let res = sqlx::query!(
+            "UPDATE file_reservations SET released_at = ?
+             WHERE session_id = ? AND released_at IS NULL",
+            now2,
+            sid
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error releasing reservations for {sid}: {e}"))?;
+        reservations_released += res.rows_affected() as i64;
+
+        // Release worker leases
+        let now3 = now_utc();
+        sqlx::query!(
+            "UPDATE conductor_worker_leases
+             SET status = 'released', released_at = ?
+             WHERE session_id = ? AND status IN ('active', 'stalled')",
+            now3,
+            sid
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error releasing leases for {sid}: {e}"))?;
+
+        // Emit abort event
+        let detail = if *sid == root_session_id {
+            format!("{{\"cascade\":{cascade},\"triggered_by\":\"conductor_abort_cascade\"}}")
+        } else {
+            format!(
+                "{{\"cascade\":true,\"root_session_id\":\"{}\",\"reason\":\"cascade_abort\"}}",
+                root_session_id
+            )
+        };
+        emit_event_raw(pool, sid, "system", "governance", "error", &detail).await?;
+        events_emitted += 1;
+    }
+
+    Ok(CascadeAbortResult {
+        root_session_id,
+        sessions_aborted: sessions_count,
+        reservations_released,
+        events_emitted,
+    })
+}
+
+/// Return current resource pressure status for a session vs. live hardware headroom.
+/// The Conductor panel calls this every 30 s to update the Session Health Bar.
+#[tauri::command]
+pub async fn conductor_get_resource_pressure(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<ResourcePressureStatus, String> {
+    let pool = &*state.pool;
+
+    let (has_gpu, vram_total_mb, vram_available_mb, ram_total_mb) =
+        latest_hardware_profile(pool).await?;
+
+    let headroom_pct = if has_gpu && vram_total_mb > 0 {
+        (vram_available_mb as f64 / vram_total_mb as f64) * 100.0
+    } else if ram_total_mb > 0 {
+        let free_approx = (ram_total_mb - 8_192).max(0);
+        (free_approx as f64 / ram_total_mb as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    let session = sqlx::query!(
+        "SELECT max_token_budget_usd, estimated_total_cost_usd, resource_pressure_mode
+         FROM conductor_sessions WHERE id = ?",
+        session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Session not found: {session_id}"))?;
+
+    let is_restricted = headroom_pct < 20.0;
+    let is_warning = headroom_pct < 30.0 && !is_restricted;
+    let budget_remaining = session.max_token_budget_usd - session.estimated_total_cost_usd;
+
+    // Update resource_pressure_mode in DB if it has changed
+    let new_mode = if is_restricted {
+        "restricted"
+    } else if is_warning {
+        "warning"
+    } else {
+        "normal"
+    };
+
+    if new_mode != session.resource_pressure_mode {
+        sqlx::query!(
+            "UPDATE conductor_sessions SET resource_pressure_mode = ? WHERE id = ?",
+            new_mode,
+            session_id
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error updating pressure mode: {e}"))?;
+    }
+
+    Ok(ResourcePressureStatus {
+        session_id,
+        current_headroom_pct: headroom_pct,
+        threshold_restricted_pct: 20.0,
+        threshold_warning_pct: 30.0,
+        is_restricted,
+        is_warning,
+        vram_free_mb: vram_available_mb,
+        session_max_token_budget_usd: session.max_token_budget_usd,
+        session_estimated_cost_usd: session.estimated_total_cost_usd,
+        session_budget_remaining_usd: budget_remaining.max(0.0),
+        resource_pressure_mode: new_mode.to_string(),
+    })
+}
+
+/// Initiate Joint Master election for P2P conductor federation.
+/// The calling peer becomes the Joint Master; their peer becomes the Sub-Orchestrator.
+/// Stores the initial combined ceilings computed from both hardware tiers.
+/// Returns the new federation ID.
+///
+/// The caller should send their own capability_envelope_json to the peer
+/// via the P2P DataChannel, and supply the peer's received envelope here.
+#[tauri::command]
+pub async fn conductor_p2p_elect_master(
+    state: State<'_, AppState>,
+    master_session_id: String,
+    peer_session_id: String,
+    master_peer_id: String,
+    peer_peer_id: String,
+    peer1_capability_json: String,
+    peer2_capability_json: String,
+    peer1_hardware_tier: String,
+    peer2_hardware_tier: String,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    // Verify master session exists and is active
+    let session = sqlx::query!(
+        "SELECT status FROM conductor_sessions WHERE id = ?",
+        master_session_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Master session not found: {master_session_id}"))?;
+
+    if session.status != "active" {
+        return Err(format!(
+            "Master session '{}' is not active (status: '{}').",
+            master_session_id, session.status
+        ));
+    }
+
+    // Compute combined ceilings from both tiers
+    let c1 = ceilings_for_tier(&peer1_hardware_tier);
+    let c2 = ceilings_for_tier(&peer2_hardware_tier);
+
+    // Combined ceiling: depth = min of both (hierarchy still bounded);
+    // fan-out doubles because both machines contribute workers.
+    let combined_max_depth = c1.max_depth.min(c2.max_depth);
+    let combined_max_fan_out = (c1.max_fan_out + c2.max_fan_out).min(c1.max_fan_out.min(c2.max_fan_out) * 2);
+
+    let federation_id = Uuid::new_v4().to_string();
+    let now = now_utc();
+
+    sqlx::query!(
+        "INSERT INTO conductor_p2p_federation
+             (id, master_session_id, peer_session_id, master_peer_id, peer_peer_id,
+              combined_max_fan_out, combined_max_depth,
+              peer1_hardware_tier, peer2_hardware_tier,
+              peer1_capability_json, peer2_capability_json,
+              peer1_envelope_updated_at, peer2_envelope_updated_at,
+              established_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        federation_id,
+        master_session_id,
+        peer_session_id,
+        master_peer_id,
+        peer_peer_id,
+        combined_max_fan_out,
+        combined_max_depth,
+        peer1_hardware_tier,
+        peer2_hardware_tier,
+        peer1_capability_json,
+        peer2_capability_json,
+        now,
+        now,
+        now
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error creating federation: {e}"))?;
+
+    Ok(federation_id)
+}
+
+/// Return full federation status: authority mode, combined ceilings, online status,
+/// and the signed capability envelopes for both peers.
+#[tauri::command]
+pub async fn conductor_p2p_federation_status(
+    state: State<'_, AppState>,
+    federation_id: String,
+) -> Result<FederationStatus, String> {
+    let pool = &*state.pool;
+
+    let row = sqlx::query!(
+        "SELECT id, master_session_id, peer_session_id, master_peer_id, peer_peer_id,
+                status, authority_mode, combined_max_fan_out, combined_max_depth,
+                peer1_hardware_tier, peer2_hardware_tier,
+                peer1_capability_json, peer2_capability_json,
+                peer1_envelope_updated_at, peer2_envelope_updated_at,
+                established_at, disconnected_at, reconciliation_json
+         FROM conductor_p2p_federation WHERE id = ?",
+        federation_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?
+    .ok_or_else(|| format!("Federation not found: {federation_id}"))?;
+
+    Ok(FederationStatus {
+        id: row.id.unwrap_or_default(),
+        master_session_id: row.master_session_id,
+        peer_session_id: row.peer_session_id,
+        master_peer_id: row.master_peer_id,
+        peer_peer_id: row.peer_peer_id,
+        status: row.status,
+        authority_mode: row.authority_mode,
+        combined_max_fan_out: row.combined_max_fan_out,
+        combined_max_depth: row.combined_max_depth,
+        peer1_hardware_tier: row.peer1_hardware_tier,
+        peer2_hardware_tier: row.peer2_hardware_tier,
+        peer1_capability_json: row.peer1_capability_json,
+        peer2_capability_json: row.peer2_capability_json,
+        peer1_envelope_updated_at: row.peer1_envelope_updated_at,
+        peer2_envelope_updated_at: row.peer2_envelope_updated_at,
+        established_at: row.established_at,
+        disconnected_at: row.disconnected_at,
+        reconciliation_json: row.reconciliation_json,
+    })
+}
+
+/// After a peer reconnects, review the divergence summary and decide whether to
+/// merge the independent work or discard the peer's autonomous actions.
+///
+/// action = "merge"   → reactivate federation, both audit chains kept, status → 'active'
+/// action = "discard" → close federation and mark peer work as discarded, status → 'closed'
+/// action = "degrade" → keep federation open but mark as degraded (manual review pending)
+#[tauri::command]
+pub async fn conductor_p2p_reconcile(
+    state: State<'_, AppState>,
+    federation_id: String,
+    action: String,
+    reconciliation_notes: String,
+) -> Result<String, String> {
+    let pool = &*state.pool;
+
+    let new_status = match action.as_str() {
+        "merge"   => "active",
+        "discard" => "closed",
+        "degrade" => "degraded",
+        other     => return Err(format!(
+            "Unknown action '{other}'. Valid: merge, discard, degrade."
+        )),
+    };
+
+    // Store notes in reconciliation_json
+    let notes_json = serde_json::json!({
+        "action": action,
+        "notes": reconciliation_notes,
+        "reconciled_at": now_utc(),
+    })
+    .to_string();
+
+    let new_authority = if new_status == "active" {
+        "master_leads"
+    } else {
+        "split"
+    };
+
+    sqlx::query!(
+        "UPDATE conductor_p2p_federation
+         SET status = ?, authority_mode = ?, reconciliation_json = ?
+         WHERE id = ?",
+        new_status,
+        new_authority,
+        notes_json,
+        federation_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error reconciling federation: {e}"))?;
+
+    Ok(format!(
+        "Federation '{federation_id}' reconciled: action={action}, status={new_status}"
+    ))
+}

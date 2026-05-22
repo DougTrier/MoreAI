@@ -207,3 +207,6 @@ pub mod p2p_cli_federation;
 pub mod mesh_router;
 pub mod execution_contracts;
 pub mod conductor_mode;
+pub mod browser_cli;
+pub mod integration_surfaces;
+pub mod fractal_swarm;
