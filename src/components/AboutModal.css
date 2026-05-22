@@ -248,6 +248,15 @@
   gap: 14px;
 }
 
+.about-support-desc {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.55);
+  text-align: center;
+  line-height: 1.55;
+  max-width: 360px;
+  margin: 0;
+}
+
 .about-link-row {
   display: flex;
   gap: 12px;

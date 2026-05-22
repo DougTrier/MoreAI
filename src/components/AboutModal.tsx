@@ -97,7 +97,10 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
         <div className="about-divider" />
 
         <div className="about-support-block">
-          <span className="about-label">{t('about.donate', 'Support development')}</span>
+          <span className="about-label">{t('about.donate', 'Support Development')}</span>
+          <p className="about-support-desc">
+            {t('about.supportDesc', 'More AI is a solo-built, fully open-source platform — free forever, no paywalls, no subscriptions. Keeping infrastructure of this scale actively developed carries real monthly costs. If this platform is delivering value to your work, your support makes a direct difference.')}
+          </p>
           <div className="about-link-row">
             <button
               id="about-link-github-sponsors"

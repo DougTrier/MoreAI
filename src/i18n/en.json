@@ -632,6 +632,7 @@
   "about.github": "GitHub Sponsors",
   "about.coffee": "Buy Me a Coffee",
   "about.donate": "Support Development",
+  "about.supportDesc": "More AI is a solo-built, fully open-source platform — free forever, no paywalls, no subscriptions. Keeping infrastructure of this scale actively developed carries real monthly costs. If this platform is delivering value to your work, your support makes a direct difference.",
   "about.creatorLabel": "Creator",
   "about.tagline": "The governed AI execution platform for creators, builders, and enterprises.",
   "about.stat.workspaces": "Workspaces",
