@@ -1,9 +1,9 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.7 — All buildable phases complete: Ph 1–9, Ph 7, Ph 8, Ph 3E, Ph 3G shipped; only blocked phases remain)  
+**Revised:** 2026-05-21 (v1.8 — Phase 9B Fractal Swarm Governance specced: hardware-adaptive ceilings, heartbeat leases, cascading abort, role compression, P2P conductor federation)  
 **Author:** Doug Trier / Trier OS  
-**Status:** ✅ All buildable phases complete — 3 phases blocked on external vendors
+**Status:** ✅ Phases 1–9 + 7 + 8 complete — Phase 9B specced and ready to build
 
 ### ✅ Build Checkpoints
 
@@ -22,6 +22,7 @@
 | **9** — Conductor Mode | ✅ **DONE** | `conductor_mode.rs`, migrations 0244–0246, 15 Tauri cmds, swarm-bound, audit-out chain, depth-4 hierarchy |
 | **7** — Browser Intelligence | ✅ **DONE** | `browser_cli.rs`, migrations 0247–0249, 25 Tauri cmds, browser mesh, governance profiles, playbooks, LLM proxy |
 | **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
+| **9B** — Fractal Swarm Governance | 🔲 **NEXT** | Hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, P2P Joint Master — migrations 0251–0253, 9 Tauri cmds |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -49,6 +50,7 @@
 15. [Phase 8 — Other Integration Surfaces](#15-phase-8--other-integration-surfaces)
 16. [Integration Security Model](#16-integration-security-model)
 17. [Phase 9 — Conductor Mode: Orchestrator-Worker IDE](#17-phase-9--conductor-mode-orchestrator-worker-ide)
+18. [Phase 9B — Fractal Swarm Governance](#18-phase-9b--fractal-swarm-governance)
 
 ---
 
@@ -2428,6 +2430,464 @@ The measure of this system's quality is not how much agents can do. It is how pr
 
 ---
 
+---
+
+## 18. Phase 9B — Fractal Swarm Governance
+
+> **Core thesis: The moat is not swarm size. The moat is orchestration stability.**
+>
+> Anyone can theoretically spawn 500 agents. Very few systems can coordinate them, bound them, audit them, recover them, economically sustain them, and prevent orchestration collapse. Phase 9B makes More AI that system.
+
+### Why This Phase Exists
+
+Phase 9 specced the Conductor Mode architecture with a depth-4 ceiling and 8-worker soft recommendation. Those are **UI guidelines**, not enforced constraints. Once recursive orchestration goes live — conductor spawning conductors, P2P peers merging hierarchies, 460+ agents across two machines — soft guidance is not enough.
+
+Distributed systems fail in predictable ways. Phase 9B closes all four of them before they happen:
+
+| Failure mode | What happens without a fix | Phase 9B answer |
+|---|---|---|
+| **Recursive runaway** | Conductor A spawns B → B spawns C → ... → token explosion, scheduler collapse, VRAM starvation | Hard ceilings at the CLI Bus, not the UI |
+| **Zombie workers** | Worker crashes / hangs / loses P2P transport while holding file reservations → swarm slowly deadlocks | Heartbeat leases with automatic expiry |
+| **Cascade abort gap** | Aborting a Master session doesn't kill its sub-team sessions → orphaned workers keep running | Recursive cascading abort through the session tree |
+| **Conductor split-brain** | Two P2P peers both have conductors; one goes offline mid-session → authority conflict, audit chain ambiguity | Joint Master election + peer-scoped authority + graceful degradation |
+
+A fifth concern — **460 agents all burning frontier tokens** — is addressed by worker role types that route cheap work to cheap models, reducing token burn dramatically.
+
+---
+
+### The Hardware-Adaptive Ceiling Model
+
+> **"Should fan-out and depth be based on the user's computer specs?"**
+> — Yes. Always. They already know their hardware.
+
+More AI already has everything needed to make this automatic:
+
+```
+hardware_scan.rs    →  knows VRAM, RAM, CPU tier, GPU model
+swarm_headroom.rs   →  already reserves headroom so user can browse/work
+system_profiles     →  already assigns Elite / Pro / Standard / Lite tier
+```
+
+Phase 9B wires these together: when a Conductor session is created, it **reads the active system profile and current headroom**, computes governance ceilings from a lookup table, stores them in the session row, and hands them to the CLI Bus as hard constraints.
+
+The user never sees a configuration screen for this. It just works.
+
+#### Ceiling Lookup Table
+
+| Hardware Tier | Max Depth | Max Fan-Out Per Conductor | Max Concurrent Sessions | Token Budget (default) |
+|---|---|---|---|---|
+| **Elite** (high-end GPU, 32GB+ RAM) | 4 | 10 | 3 | $5.00/session |
+| **Pro** (mid GPU, 16–32GB RAM) | 3 | 6 | 2 | $2.00/session |
+| **Standard** (low GPU / CPU, 8–16GB RAM) | 2 | 4 | 1 | $1.00/session |
+| **Lite** (CPU only, <8GB RAM) | 1 (flat) | 3 | 1 | $0.25/session |
+
+**Dynamic tightening:** If current free headroom drops below 20% mid-session (e.g., user opened a heavy browser tab), the governance layer enters `ResourcePressure` mode:
+- No new worker assignments accepted
+- Existing workers continue unaffected
+- `ResourcePressure` indicator appears in the Conductor panel header
+- When headroom recovers: new assignments resume automatically
+
+**User can tighten, never loosen.** A Pro-tier user can manually set max fan-out to 3 if they want. They cannot set it to 8 — that requires Elite hardware. The governance layer enforces the hardware ceiling as the absolute maximum regardless of user setting.
+
+#### P2P Combined Ceiling
+
+When two peers federate their conductors, the combined ceiling is computed from **both hardware profiles**:
+
+```
+Joint_max_fan_out = min(peer1.max_fan_out, peer2.max_fan_out) * 2
+Joint_max_depth   = min(peer1.max_depth,   peer2.max_depth)
+```
+
+The depth doesn't multiply (hierarchy is still bounded) but fan-out doubles because both machines contribute workers. This is how 40 workers on each machine becomes 80+ across the pair — bounded, computed, not assumed.
+
+---
+
+### 9B.1 — CLI Bus Enforcement (Hard Ceilings)
+
+Two new governance checks injected into the CLI Bus pipeline — the same pipeline every command already passes through:
+
+**At `conductor_create_session`:**
+```rust
+// Compute depth of this session in the hierarchy.
+let actual_depth = compute_session_depth(pool, parent_session_id).await?;
+if actual_depth >= session_limits.max_depth {
+    return Err(GovernanceBlock(
+        format!("Conductor depth ceiling ({}) reached for {} hardware tier",
+                session_limits.max_depth, tier)
+    ));
+}
+```
+
+**At `conductor_assign_worker`:**
+```rust
+let current_fan_out = count_active_workers(pool, session_id).await?;
+if current_fan_out >= session_limits.max_fan_out {
+    return Err(GovernanceBlock(
+        format!("Fan-out ceiling ({}) reached. Upgrade hardware tier or reduce workers.",
+                session_limits.max_fan_out)
+    ));
+}
+```
+
+**At every command dispatch (token budget):**
+```rust
+let session_spend = total_estimated_cost(pool, session_id).await?;
+if session_spend >= session_limits.max_token_budget_usd {
+    return Err(GovernanceBlock(
+        "Token budget ceiling reached. Session paused for approval."
+    ));
+}
+```
+
+All three blocks surface as visible errors in the Conductor panel — not silent drops. The user sees exactly which ceiling was hit and why.
+
+---
+
+### 9B.2 — Worker Heartbeat + Lease Expiry (Zombie Prevention)
+
+Every active worker slot holds a **lease** — a timestamp-bounded permission to hold file reservations and issue commands. If the worker doesn't renew it, the lease expires and the system cleans up automatically.
+
+```
+Worker starts       →  lease granted (expires in heartbeat_interval × 3)
+Worker heartbeats   →  lease renewed (expiry pushed forward)
+Worker completes    →  lease released explicitly
+Worker crashes/hangs→  lease expires naturally
+                    →  file reservations auto-released
+                    →  conductor_event emitted (event_type = 'error', detail: stall)
+                    →  orchestrator notified
+                    →  L5 escalation if same worker has stalled ≥3 times this session
+```
+
+**Heartbeat interval by tier:**
+
+| Tier | Heartbeat interval | Lease expiry |
+|---|---|---|
+| Elite / Pro | 30 seconds | 90 seconds |
+| Standard | 60 seconds | 180 seconds |
+| Lite | 120 seconds | 360 seconds |
+
+P2P workers use the **slower** of the two peers' heartbeat intervals (network latency buffer).
+
+The Conductor panel header shows a live lease health indicator — a small count of `active / stalled / expired` leases. Nothing intrusive; visible when something goes wrong.
+
+---
+
+### 9B.3 — Cascading Abort Propagation
+
+`conductor_abort_session` gains a `cascade: bool` parameter. When `cascade = true`, the abort walks the entire sub-session tree using a recursive CTE — one SQL statement, no application-layer loops:
+
+```sql
+WITH RECURSIVE sub_sessions AS (
+    SELECT id FROM conductor_sessions WHERE id = :root_id
+    UNION ALL
+    SELECT cs.id FROM conductor_sessions cs
+    JOIN sub_sessions ss ON cs.parent_session_id = ss.id
+)
+UPDATE conductor_sessions
+SET status = 'aborted', completed_at = datetime('now')
+WHERE id IN (SELECT id FROM sub_sessions);
+```
+
+After the UPDATE:
+1. All file reservations held by any worker in the tree are released (join on `session_id`)
+2. A `conductor_event` row is inserted for each session with `event_type = 'error'`, detail noting cascade abort
+3. A single audit chain entry records the abort with the root session ID as the trace
+
+The user sees: **"Master session aborted — 4 sub-sessions + 23 workers cleanly stopped."**
+
+This is guaranteed clean because the FK chain (`parent_session_id REFERENCES conductor_sessions(id)`) is already in migration 0245.
+
+---
+
+### 9B.4 — Worker Role Types (Swarm Economics)
+
+The key insight from the scaling analysis:
+
+> *"Without role compression, 460 agents become 460 full thinkers."*
+> *10 frontier conductors + 200 midsize workers + 5,000 tiny deterministic workers is feasible.*
+> *460 frontier agents is economically impossible.*
+
+Worker role types solve this by routing each agent to the **minimum model tier that can do its job**:
+
+| Role Type | What it does | Model suggestion | Governance enforcement |
+|---|---|---|---|
+| `standard` | General purpose — reasoning + implementation | Any tier | None beyond trust_profile |
+| `synthesis` | Reads all sibling outputs, produces a summary | Mid tier or higher | Cannot claim file reservations; read-only access to sibling intent_logs |
+| `verifier` | Audit-only pass — reviews diffs against spec | Any tier | `fs:write` **hard-blocked** at CLI Bus; `file_reservation` **hard-blocked** |
+| `cache` | Checks semantic_cache.rs before dispatching | Cheap tier preferred | Automatically queries cache first; LLM call skipped on cache hit |
+| `execution_only` | Deterministic shell commands only; no reasoning | N/A (no LLM) | No LLM calls allowed; only pre-approved command templates |
+
+**Cost impact of role types in a 10-worker session:**
+
+```
+Without role types: 10 workers × frontier token rate = $$$
+With role types:
+  1 standard worker  (reasoning)     — mid-tier
+  2 standard workers (implementation)— mid-tier
+  2 synthesis nodes                  — cheap
+  2 verifier nodes                   — cheap (or local Ollama)
+  2 cache nodes                      — near-zero (cache hit rate > 70% on repeated patterns)
+  1 execution_only node              — $0 (no LLM)
+
+Result: 60–80% reduction in frontier token burn for the same work output.
+```
+
+Role type is stored in the `worker_config_json` array (already in `conductor_sessions`):
+```json
+{
+  "model_id": "claude-haiku-4-5",
+  "role_label": "Security Audit",
+  "role_type": "verifier",
+  "trust_profile": "read_only",
+  "is_sub_orchestrator": false
+}
+```
+
+The Conductor auto-assign logic (`conductor_auto_assign`) gains awareness of role types — it now proposes:
+- Highest `performance_rank` + `can_orchestrate` → Orchestrator
+- 1–2 synthesis slots → cheapest capable model
+- 1 verifier slot → cheapest model (it's just reading diffs)
+- Remaining → mid-tier workers matched to role labels
+
+---
+
+### 9B.5 — P2P Conductor Federation
+
+This is the hardest sub-problem. Two peers each have active Conductor sessions. They connect via P2P Collaborate. How do their conductors relate?
+
+**Design principle:** Avoid full distributed consensus (Raft/Paxos). That complexity is not necessary for two cooperating users who trust each other. Instead: **authority is owned by one peer at a time, with explicit handoff, and graceful degradation on disconnect.**
+
+#### Joint Master Election
+
+When a P2P connection is established between two users who both have active Conductor sessions:
+
+```
+1. The peer who initiated the P2P session becomes the Joint Master (default)
+2. The other peer's conductor becomes the Peer Sub-Orchestrator
+3. Both agree at handshake time — the cli_trust_level 'federated' is required
+4. The user can swap Master designation from the P2P CLI panel
+```
+
+This is stored in a new `conductor_p2p_federation` table (migration 0253):
+```sql
+CREATE TABLE conductor_p2p_federation (
+    id                  TEXT PRIMARY KEY,
+    master_session_id   TEXT NOT NULL,   -- the Joint Master's conductor_sessions.id
+    peer_session_id     TEXT NOT NULL,   -- the Peer Sub-Orch's conductor_sessions.id
+    master_peer_id      TEXT NOT NULL,   -- p2p_peers.id of the master
+    peer_peer_id        TEXT NOT NULL,   -- p2p_peers.id of the sub-orch
+    status              TEXT NOT NULL DEFAULT 'active'
+                        CHECK(status IN ('active','degraded','disconnected','closed')),
+    authority_mode      TEXT NOT NULL DEFAULT 'master_leads'
+                        CHECK(authority_mode IN ('master_leads','peer_leads','split')),
+    -- 'split' = both autonomous, commands are advisory only
+    combined_max_fan_out INTEGER NOT NULL DEFAULT 0,
+    combined_max_depth   INTEGER NOT NULL DEFAULT 0,
+    established_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    disconnected_at     TEXT
+);
+```
+
+#### Authority Scope
+
+**What the Joint Master can do:**
+- Direct the Peer Sub-Orchestrator to assign tasks to its own workers
+- Read the Peer Sub-Orch's `conductor_events` feed (with P2P trust gate)
+- Issue a cascade abort across the whole joint hierarchy
+
+**What the Peer Sub-Orchestrator cannot do:**
+- Write files on the Master's machine (cross-peer writes require explicit approval)
+- Modify the Master's file reservations
+- Issue commands directly to the Master's workers (must go through Master Conductor)
+
+**Authority boundary = machine boundary.** Each peer's workers operate on that peer's files only. The conductors coordinate task decomposition and result synthesis — but execution is always local to each machine. This avoids all split-brain issues at the execution level.
+
+#### On Disconnect
+
+If the Peer Sub-Orchestrator loses connection:
+1. `conductor_p2p_federation.status` → `'degraded'`
+2. `authority_mode` → `'split'` (both peers go autonomous)
+3. Peer's workers that had cross-peer task assignments are flagged `'blocked'` with detail "peer disconnected"
+4. File reservations on each machine remain intact (no cross-machine reservations existed)
+5. On reconnect: a reconciliation summary shows what each peer did independently; user approves merge or discards conflict
+
+If the Joint Master loses connection:
+1. Same flow — Peer goes to autonomous mode with its own workers
+2. No work is lost; both sides have full audit trails
+3. On reconnect: Master reviews what happened in its absence; applies the same REVISE/PASS verdicts
+
+#### Split-Brain Prevention
+
+The design avoids split-brain by construction:
+- **No shared mutable state** — file reservations are always machine-local
+- **No merged audit chains** — each peer has its own chain; summaries are shared, not the chain itself
+- **No cross-machine file writes without explicit approval** — enforced at the CLI Bus trust gate
+- **Authority is unambiguous** — there is always exactly one Joint Master at any time (not two)
+
+---
+
+### 9B.6 — Resource Pressure Monitor
+
+A background task spawned alongside each Conductor session:
+
+```
+Every 30 seconds:
+  1. Read current VRAM/RAM free from hardware_scan
+  2. Compare to headroom threshold (same threshold as swarm_headroom.rs)
+  3. If free < 20%:
+     - Set conductor_sessions.resource_pressure_mode = 'restricted'
+     - Block new conductor_assign_worker calls
+     - Emit conductor_event: { event_type: 'blocked', detail: 'ResourcePressure: headroom < 20%' }
+     - Show orange indicator in Conductor panel header
+  4. If free recovers to > 30%:
+     - Set resource_pressure_mode = 'normal'
+     - New worker assignments resume
+     - Show green indicator
+```
+
+This is the same headroom logic that already governs the swarm — the Conductor just subscribes to the same signal.
+
+---
+
+### Database Schema
+
+**Migration 0251 — Governance columns on `conductor_sessions`:**
+```sql
+ALTER TABLE conductor_sessions ADD COLUMN max_depth           INTEGER NOT NULL DEFAULT 4;
+ALTER TABLE conductor_sessions ADD COLUMN max_fan_out         INTEGER NOT NULL DEFAULT 8;
+ALTER TABLE conductor_sessions ADD COLUMN max_token_budget_usd REAL NOT NULL DEFAULT 2.0;
+ALTER TABLE conductor_sessions ADD COLUMN max_runtime_secs   INTEGER NOT NULL DEFAULT 3600;
+ALTER TABLE conductor_sessions ADD COLUMN heartbeat_interval_secs INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE conductor_sessions ADD COLUMN actual_depth        INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conductor_sessions ADD COLUMN hardware_tier_at_start TEXT NOT NULL DEFAULT 'standard';
+ALTER TABLE conductor_sessions ADD COLUMN resource_pressure_mode TEXT NOT NULL DEFAULT 'normal'
+    CHECK(resource_pressure_mode IN ('normal','warning','restricted'));
+ALTER TABLE conductor_sessions ADD COLUMN estimated_total_cost_usd REAL NOT NULL DEFAULT 0.0;
+```
+
+**Migration 0252 — `conductor_worker_leases`:**
+```sql
+CREATE TABLE conductor_worker_leases (
+    id                  TEXT PRIMARY KEY,
+    session_id          TEXT NOT NULL REFERENCES conductor_sessions(id) ON DELETE CASCADE,
+    worker_model_id     TEXT NOT NULL,
+    role_type           TEXT NOT NULL DEFAULT 'standard'
+                        CHECK(role_type IN ('standard','synthesis','verifier','cache','execution_only')),
+    last_heartbeat_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    lease_expires_at    TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'active'
+                        CHECK(status IN ('active','stalled','expired','released')),
+    stall_count         INTEGER NOT NULL DEFAULT 0,
+    granted_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    released_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cwl_session  ON conductor_worker_leases(session_id, status);
+CREATE INDEX IF NOT EXISTS idx_cwl_expiry   ON conductor_worker_leases(lease_expires_at, status);
+```
+
+**Migration 0253 — `conductor_p2p_federation`:**
+```sql
+CREATE TABLE conductor_p2p_federation (
+    id                   TEXT PRIMARY KEY,
+    master_session_id    TEXT NOT NULL REFERENCES conductor_sessions(id),
+    peer_session_id      TEXT NOT NULL,   -- remote peer's session ID
+    master_peer_id       TEXT NOT NULL,   -- p2p_peers.id
+    peer_peer_id         TEXT NOT NULL,
+    status               TEXT NOT NULL DEFAULT 'active'
+                         CHECK(status IN ('active','degraded','disconnected','closed')),
+    authority_mode       TEXT NOT NULL DEFAULT 'master_leads'
+                         CHECK(authority_mode IN ('master_leads','peer_leads','split')),
+    combined_max_fan_out INTEGER NOT NULL DEFAULT 0,
+    combined_max_depth   INTEGER NOT NULL DEFAULT 0,
+    peer1_hardware_tier  TEXT NOT NULL DEFAULT 'standard',
+    peer2_hardware_tier  TEXT NOT NULL DEFAULT 'standard',
+    established_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    disconnected_at      TEXT,
+    reconciliation_json  TEXT NOT NULL DEFAULT '{}'   -- summary of divergence on reconnect
+);
+CREATE INDEX IF NOT EXISTS idx_cpf_master ON conductor_p2p_federation(master_session_id);
+CREATE INDEX IF NOT EXISTS idx_cpf_status ON conductor_p2p_federation(status);
+```
+
+---
+
+### Tauri Commands
+
+| Command | Purpose |
+|---|---|
+| `conductor_get_governance_profile` | Read computed ceilings for current hardware tier + live headroom |
+| `conductor_set_manual_ceiling` | User tightens a ceiling (cannot exceed hardware max) |
+| `conductor_heartbeat` | Worker posts a heartbeat — renews its lease |
+| `conductor_get_worker_leases` | All active leases for a session: status, expiry, stall count |
+| `conductor_abort_cascade` | Abort a session and recursively abort all sub-sessions |
+| `conductor_get_resource_pressure` | Current headroom vs. active session's governance limits |
+| `conductor_p2p_elect_master` | Initiate Joint Master negotiation with a connected peer |
+| `conductor_p2p_federation_status` | Show the joint conductor tree with peer: authority mode, combined ceilings, online status |
+| `conductor_p2p_reconcile` | After reconnect: review divergence summary, approve merge or discard |
+
+---
+
+### Conductor Panel Additions
+
+**Session Health Bar** (always visible at top of Conductor Panel A):
+```
+┌─────────────────────────────────────────────────────────┐
+│  Session Health                                          │
+│  Depth: 2/3  Fan-out: 5/6  Cost: $0.42/$2.00  ● Normal │
+│  Leases: 5 active  0 stalled  ───────────────────────── │
+│  Hardware: Pro tier  Headroom: 68% free                  │
+└─────────────────────────────────────────────────────────┘
+```
+
+The depth and fan-out gauges fill up toward their hardware-computed ceilings. When they hit 80%, the bar turns yellow. At ceiling, it turns red and new assignments are blocked with a clear message.
+
+**P2P Federation Card** (visible when a peer session is linked):
+```
+┌─────────────────────────────────────────────────────────┐
+│  P2P Federation — Alice's More AI            ● Active   │
+│  Authority: You are Joint Master                        │
+│  Combined ceiling: depth 3, fan-out 12                  │
+│  Alice's workers: 6 active  ─  Your workers: 5 active  │
+│  [ Swap Master ]  [ View Alice's Feed ]  [ Reconcile ]  │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Build Dependencies
+
+Phase 9B requires:
+- **Phase 9 (Conductor Mode)** — adds columns to `conductor_sessions`, adds role types to worker config JSON, extends existing commands
+- **Phase 5 (AI Application Mesh)** — `cli_mesh_agents` table used for heartbeat routing
+- **Phase 4 (P2P CLI Federation)** — `p2p_peers`, `p2p_cli_commands` used for Joint Master negotiation
+- **Easy Button / Hardware Scan** — `system_profiles` table (migration 0181), `hardware_scan.rs`, `swarm_headroom.rs`
+
+**Existing infrastructure that Phase 9B activates (no new code needed for these):**
+- `file_reservation.rs` — lease expiry triggers auto-release (just needs the trigger)
+- `loop_detector.rs` — stall escalation feeds into existing L5 logic
+- `semantic_cache.rs` — `cache` role type automatically invokes this
+- `audit_chain.rs` — cascade abort appends one entry per session aborted
+- Phase 9's `context_broker.rs` P2P connection — already exists for routing; federation just adds the Joint Master layer on top
+
+---
+
+### The Strategic Takeaway
+
+With Phase 9B complete, the architecture can honestly claim:
+
+> **Governed recursive orchestration with deterministic operational control** across hardware tiers, P2P peers, and multi-vendor model pools.
+
+That is not "AI chat." That is distributed execution infrastructure. The comparison set shifts from Copilot and ChatGPT to Kubernetes, distributed CI/CD, and HPC cluster management.
+
+And because it's **local-first + federated** (not centralized), it avoids the failure modes of every SaaS agent platform:
+- No single point of failure
+- No billing collapse at scale (user pays per model call, not platform tax)
+- No data leaving the machine without explicit cross-peer approval
+- Governance lives at the edge, not in a cloud control plane
+
+---
+
 *CLI Roadmap v1.7 — More AI by Trier OS — 2026-05-21*  
 *v1.7: All buildable phases complete — Ph 1–9 + Ph 7 + Ph 8 + Ph 3E + Ph 3G shipped; 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)*  
+*v1.7 addendum: Phase 9B Fractal Swarm Governance spec added*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
