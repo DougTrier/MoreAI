@@ -36,12 +36,10 @@ export default function SavingsMeter({ onDetails }: Props) {
       .catch(() => { /* silently skip — no runs yet */ });
   }, []);
 
-  if (!data || data.success_count === 0) return null;
-
-  const saved  = data.roi_estimate_usd;
-  const spent  = data.total_cost_usd_all_time;
+  const saved  = data?.roi_estimate_usd ?? 0;
+  const spent  = data?.total_cost_usd_all_time ?? 0;
   const ratio  = spent > 0 ? Math.round(saved / spent) : 0;
-  const hours  = data.estimated_hours_saved;
+  const hours  = data?.estimated_hours_saved ?? 0;
 
   const fmtUsd = (n: number) =>
     n >= 1000
@@ -57,7 +55,9 @@ export default function SavingsMeter({ onDetails }: Props) {
       {/* ── Collapsed: one-line badge ── */}
       <div className="savings-meter__badge">
         <span className="savings-meter__icon">💰</span>
-        <span className="savings-meter__amount">Saved&nbsp;<strong>{fmtUsd(saved)}</strong></span>
+        <span className="savings-meter__amount">
+          Saved&nbsp;<strong>{saved > 0 ? fmtUsd(saved) : '$0'}</strong>
+        </span>
         {ratio > 0 && (
           <span className="savings-meter__ratio">{ratio}×</span>
         )}
@@ -91,7 +91,7 @@ export default function SavingsMeter({ onDetails }: Props) {
             </span>
           </div>
           <div className="savings-meter__tooltip-basis">
-            {data.success_count} accepted runs · $150/hr · 15 min/task est.
+            {data?.success_count ?? 0} accepted runs · $150/hr · 15 min/task est.
           </div>
           <button className="savings-meter__details-btn" onClick={onDetails}>
             Full breakdown →
