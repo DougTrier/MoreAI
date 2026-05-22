@@ -1,0 +1,293 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+/* WorkLedgerPanel.css — I5 AI Work Ledger */
+
+.wl {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1rem;
+  color: #e2e8f0;
+}
+
+/* ── Header ── */
+.wl__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.wl__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.wl__subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.wl__period-tabs {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.wl__period-btn {
+  padding: 0.3rem 0.75rem;
+  border-radius: 0.375rem;
+  border: 1px solid #334155;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.wl__period-btn:hover { background: #1e293b; color: #e2e8f0; }
+
+.wl__period-btn--active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+/* ── Loading / Error ── */
+.wl__loading { font-size: 0.8rem; color: #64748b; }
+.wl__error   { font-size: 0.8rem; color: #f87171; background: #1c0a0a; border-radius: 0.375rem; padding: 0.5rem 0.75rem; }
+
+/* ── Savings Proof — Donation CTA ── */
+.wl__savings-proof {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  background: linear-gradient(135deg, #0f2027 0%, #0d1e2e 50%, #0f2027 100%);
+  border: 1px solid #22d3ee33;
+  border-radius: 0.75rem;
+  padding: 1.25rem 1.5rem;
+  flex-wrap: wrap;
+}
+
+.wl__savings-proof__headline {
+  font-size: 0.8rem;
+  color: #94a3b8;
+  margin-bottom: 0.25rem;
+}
+
+.wl__savings-proof__roi {
+  font-size: 2.2rem;
+  font-weight: 800;
+  color: #22d3ee;
+  line-height: 1.1;
+}
+
+.wl__savings-proof__basis {
+  font-size: 0.7rem;
+  color: #64748b;
+  margin-top: 0.35rem;
+  max-width: 36ch;
+}
+
+.wl__savings-proof__spent {
+  font-size: 0.7rem;
+  color: #475569;
+  margin-top: 0.5rem;
+}
+
+.wl__savings-proof__right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  min-width: 160px;
+}
+
+.wl__donate-btn {
+  display: inline-block;
+  padding: 0.6rem 1.2rem;
+  background: #f97316;
+  color: #fff;
+  border-radius: 0.5rem;
+  font-weight: 700;
+  font-size: 0.875rem;
+  text-decoration: none;
+  transition: background 0.15s, transform 0.1s;
+  white-space: nowrap;
+}
+
+.wl__donate-btn:hover {
+  background: #ea7217;
+  transform: translateY(-1px);
+}
+
+.wl__donate-note {
+  font-size: 0.65rem;
+  color: #475569;
+  max-width: 22ch;
+  text-align: right;
+  line-height: 1.4;
+}
+
+/* ── Stats grid ── */
+.wl__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.65rem;
+}
+
+.wl__stat {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+.wl__stat--green { border-color: #166534; }
+.wl__stat--red   { border-color: #991b1b; }
+
+.wl__stat__value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.1;
+}
+
+.wl__stat--green .wl__stat__value { color: #4ade80; }
+.wl__stat--red   .wl__stat__value { color: #f87171; }
+
+.wl__stat__label {
+  font-size: 0.7rem;
+  color: #64748b;
+  margin-top: 0.2rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.wl__stat__sub {
+  font-size: 0.65rem;
+  color: #475569;
+  margin-top: 0.1rem;
+}
+
+/* ── Model callouts ── */
+.wl__model-callouts {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.wl__callout {
+  flex: 1;
+  min-width: 200px;
+  background: #0f172a;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  border: 1px solid #1e293b;
+}
+
+.wl__callout--best  { border-left: 3px solid #4ade80; }
+.wl__callout--worst { border-left: 3px solid #fb923c; }
+
+.wl__callout__label {
+  font-size: 0.65rem;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.wl__callout__name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.wl__callout__rate {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+/* ── Table ── */
+.wl__table-section { margin-top: 0.25rem; }
+
+.wl__table-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.wl__table-wrap {
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  border: 1px solid #1e293b;
+}
+
+.wl__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.wl__table thead tr {
+  background: #0f172a;
+}
+
+.wl__table th {
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  font-weight: 600;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.65rem;
+  white-space: nowrap;
+}
+
+.wl__table td {
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid #1e293b;
+  color: #cbd5e1;
+}
+
+.wl__table__name {
+  font-weight: 500;
+  color: #e2e8f0;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wl__cell--good { color: #4ade80 !important; }
+.wl__cell--warn { color: #fb923c !important; }
+
+.wl__badge {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.25rem;
+  font-size: 0.6rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.wl__badge--local { background: #1e3a5f; color: #7dd3fc; }
+.wl__badge--api   { background: #1e293b; color: #94a3b8; }
+
+/* ── Basis note ── */
+.wl__basis-note {
+  font-size: 0.65rem;
+  color: #334155;
+  line-height: 1.5;
+  padding-top: 0.25rem;
+  border-top: 1px solid #1e293b;
+}

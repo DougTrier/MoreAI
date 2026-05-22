@@ -9,6 +9,7 @@ import KnowledgeGraphExplorer from './KnowledgeGraphExplorer';
 import WorkflowLessonsViewer from './WorkflowLessonsViewer';
 import ContextBusViewer from './ContextBusViewer';
 import AgentContractsPanel from './AgentContractsPanel';
+import WorkLedgerPanel from './WorkLedgerPanel';
 import './ExecutionIntelligenceWorkspace.css';
 import { useTranslation } from '../i18n';
 
@@ -83,7 +84,7 @@ interface ConfidenceScore {
   created_at: string;
 }
 
-type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts';
+type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts' | 'ledger';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -589,6 +590,7 @@ export default function ExecutionIntelligenceWorkspace() {
     { id: 'lessons',    label: t('exint.tab_lessons', 'Workflow Lessons') },
     { id: 'contextbus', label: t('exint.tab_contextbus', 'Context Bus') },
     { id: 'contracts',  label: t('exint.tab_contracts', 'Agent Contracts') },
+    { id: 'ledger',     label: t('exint.tab_ledger', '💰 Work Ledger') },
   ];
 
   return (
@@ -622,6 +624,7 @@ export default function ExecutionIntelligenceWorkspace() {
         {tab === 'lessons'    && <WorkflowLessonsViewer />}
         {tab === 'contextbus' && <ContextBusViewer />}
         {tab === 'contracts'  && <AgentContractsPanel />}
+        {tab === 'ledger'     && <WorkLedgerPanel />}
       </div>
     </div>
   );
