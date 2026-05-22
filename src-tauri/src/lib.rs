@@ -1992,6 +1992,7 @@ pub fn run() {
             commands::conductor_mode::conductor_list_profiles,
             commands::conductor_mode::conductor_get_swarm_models,
             commands::conductor_mode::conductor_auto_assign,
+            commands::conductor_mode::conductor_complete_session,
             // Phase 9B — Hardware-Adaptive Fractal Swarm Governance
             commands::fractal_swarm::conductor_get_governance_profile,
             commands::fractal_swarm::conductor_set_manual_ceiling,
