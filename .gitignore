@@ -40,8 +40,10 @@ more-ai-bridge/target/
 playwright-report/
 test-results/
 
-# Archived planning/task docs
+# Roadmap and planning docs — never committed
+*Roadmap.md
 _archive/
+Archive/
 
 # Large model weight caches — never commit binaries
 shap_e_model_cache/
