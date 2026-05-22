@@ -218,3 +218,4 @@ pub mod alignment_mirror;
 pub mod execution_dna;
 pub mod convergence_verification;
 pub mod cognitive_load;
+pub mod temporal_context;
