@@ -1462,6 +1462,15 @@ pub fn run() {
             commands::cognitive_load::get_load_history,
             commands::cognitive_load::get_load_thresholds,
             commands::cognitive_load::set_load_thresholds,
+            // I6 Temporal Context Windows
+            commands::temporal_context::upsert_working_thread,
+            commands::temporal_context::update_thread_status,
+            commands::temporal_context::add_thread_problem,
+            commands::temporal_context::resolve_thread_problem,
+            commands::temporal_context::get_active_thread,
+            commands::temporal_context::list_working_threads,
+            commands::temporal_context::get_temporal_context_packet,
+            commands::temporal_context::prune_inactive_threads,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
