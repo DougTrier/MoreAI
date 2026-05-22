@@ -1433,6 +1433,13 @@ pub fn run() {
             commands::intent_clarity::log_clarity_outcome,
             commands::intent_clarity::get_arch_lint_report,
             commands::intent_clarity::get_session_fatigue,
+            // I4 Alignment Mirror
+            commands::alignment_mirror::record_alignment_signal,
+            commands::alignment_mirror::get_alignment_packet,
+            commands::alignment_mirror::list_alignment_preferences,
+            commands::alignment_mirror::dismiss_alignment_signal,
+            commands::alignment_mirror::reset_alignment_mirror,
+            commands::alignment_mirror::get_alignment_summary,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
