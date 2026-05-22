@@ -380,3 +380,292 @@ pub async fn get_work_ledger_model_breakdown(
     let since = period_since(p);
     query_model_breakdown(pool, &since).await
 }
+
+// ─── Savings Vector Breakdown ────────────────────────────────────────────────
+
+/// One savings vector shown in the Proof modal.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavingsVector {
+    pub id: String,            // "cache" | "local" | "model_selection" | "time"
+    pub label: String,
+    pub description: String,   // one-line explanation
+    pub saved_usd: f64,        // dollar savings from this vector
+    pub detail: String,        // e.g. "847 cache hits × 3.2K avg tokens × $0.000015/tok"
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavingsVectorBreakdown {
+    pub vectors: Vec<SavingsVector>,
+    pub total_saved_usd: f64,
+    pub baseline_label: String,   // e.g. "vs Claude Sonnet API ($3/$15 per 1M tokens)"
+    pub total_api_spent_usd: f64,
+    pub roi_ratio: f64,           // total_saved / total_spent  (0 if spent = 0)
+}
+
+/// Baseline "traditional premium API" rate used for all comparisons.
+/// Claude Sonnet 4.x pricing — a well-known mid-tier premium model.
+const BASELINE_IN_PER_MTOK:  f64 = 3.0;
+const BASELINE_OUT_PER_MTOK: f64 = 15.0;
+const BASELINE_LABEL: &str = "vs Claude Sonnet API ($3/$15 per 1M tokens)";
+
+/// Compute savings vector breakdown for the Proof modal.
+/// Always uses all-time data so the numbers match the headline ROI figure.
+#[tauri::command]
+pub async fn get_savings_vector_breakdown(
+    state: State<'_, AppState>,
+) -> Result<SavingsVectorBreakdown, String> {
+    let pool  = &*state.pool;
+    let since = period_since("all");
+
+    // ── Vector 1: Semantic cache savings ─────────────────────────────────────
+    // Tokens served from cache = $0 cost; baseline says they'd have cost full rate.
+    let (cache_hits, avg_cache_tok) = sqlx::query!(
+        r#"SELECT SUM(CASE WHEN cache_hit != 0 THEN 1 ELSE 0 END)                    AS hits,
+                  COALESCE(AVG(CASE WHEN cache_hit != 0
+                      THEN COALESCE(tokens_in,0) + COALESCE(tokens_out,0)
+                      ELSE NULL END), 0.0)                                             AS avg_tok
+           FROM execution_traces WHERE created_at >= ?"#,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| (r.hits.unwrap_or(0), r.avg_tok))
+    .unwrap_or((0, 0.0));
+
+    // Assume half of avg_cache_tok are output tokens (more expensive)
+    let cache_saved_usd = cache_hits as f64 * (
+        (avg_cache_tok * 0.5 / 1_000_000.0) * BASELINE_IN_PER_MTOK
+      + (avg_cache_tok * 0.5 / 1_000_000.0) * BASELINE_OUT_PER_MTOK
+    );
+    let vec_cache = SavingsVector {
+        id:          "cache".to_string(),
+        label:       "Semantic Cache".to_string(),
+        description: "Repeated queries answered instantly from cache — zero API cost.".to_string(),
+        saved_usd:   cache_saved_usd,
+        detail:      format!(
+            "{} cache hits × {:.0} avg tokens × {:.5}¢/tok (baseline)",
+            cache_hits, avg_cache_tok,
+            (BASELINE_OUT_PER_MTOK / 1_000_000.0) * 100.0
+        ),
+    };
+
+    // ── Vector 2: Local model savings (Ollama) ────────────────────────────────
+    // Tokens run locally = $0; baseline rate applied to all those tokens.
+    let (local_runs, local_tok_in, local_tok_out) = sqlx::query!(
+        r#"SELECT COUNT(*)                              AS n,
+                  SUM(COALESCE(em.token_estimate_in,  0)) AS tok_in,
+                  SUM(COALESCE(em.token_estimate_out, 0)) AS tok_out
+           FROM execution_metrics em
+           LEFT JOIN models m ON m.id = em.model_id
+           WHERE m.provider_type = 'ollama'
+             AND em.start_ts >= ?"#,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| (r.n, r.tok_in.unwrap_or(0), r.tok_out.unwrap_or(0)))
+    .unwrap_or((0, 0, 0));
+
+    let local_saved_usd = (local_tok_in  as f64 / 1_000_000.0) * BASELINE_IN_PER_MTOK
+                        + (local_tok_out as f64 / 1_000_000.0) * BASELINE_OUT_PER_MTOK;
+    let vec_local = SavingsVector {
+        id:          "local".to_string(),
+        label:       "Local Model Inference".to_string(),
+        description: "Runs on your own hardware via Ollama — $0 API cost, full capability.".to_string(),
+        saved_usd:   local_saved_usd,
+        detail:      format!(
+            "{} local runs · {}K tokens in / {}K tokens out · would cost {} at baseline",
+            local_runs,
+            local_tok_in  / 1000,
+            local_tok_out / 1000,
+            format!("${:.2}", local_saved_usd)
+        ),
+    };
+
+    // ── Vector 3: Model selection efficiency ─────────────────────────────────
+    // Difference between baseline rate and actual rate paid for API models.
+    let selection_saved: f64 = sqlx::query!(
+        r#"SELECT COALESCE(SUM(
+               CASE WHEN m.provider_type != 'ollama' THEN
+                   (COALESCE(em.token_estimate_in,  0) / 1000000.0)
+                       * (? - COALESCE(m.input_cost_per_mtok,  ?))
+                 + (COALESCE(em.token_estimate_out, 0) / 1000000.0)
+                       * (? - COALESCE(m.output_cost_per_mtok, ?))
+               ELSE 0 END
+           ), 0.0) AS saved
+           FROM execution_metrics em
+           LEFT JOIN models m ON m.id = em.model_id
+           WHERE em.start_ts >= ?"#,
+        BASELINE_IN_PER_MTOK,
+        BASELINE_IN_PER_MTOK,
+        BASELINE_OUT_PER_MTOK,
+        BASELINE_OUT_PER_MTOK,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| r.saved.max(0.0))  // clamp — if user chose pricier model, show $0 not negative
+    .unwrap_or(0.0);
+
+    let vec_selection = SavingsVector {
+        id:          "model_selection".to_string(),
+        label:       "Smart Model Selection".to_string(),
+        description: "More AI picks the best model for each task — not always the priciest one.".to_string(),
+        saved_usd:   selection_saved,
+        detail:      format!(
+            "Difference between {} baseline rate and actual model rates used",
+            BASELINE_LABEL
+        ),
+    };
+
+    // ── Vector 4: Time savings ────────────────────────────────────────────────
+    let all_success: i64 = sqlx::query!(
+        r#"SELECT SUM(CASE WHEN status IN ('success','completed','done') THEN 1 ELSE 0 END) AS n
+           FROM execution_metrics WHERE start_ts >= ?"#,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| r.n.unwrap_or(0))
+    .unwrap_or(0);
+
+    let time_saved_hrs = all_success as f64 * (15.0 / 60.0);
+    let time_saved_usd = time_saved_hrs * 150.0;
+    let vec_time = SavingsVector {
+        id:          "time".to_string(),
+        label:       "Time Value".to_string(),
+        description: "Developer/contractor time saved at $150/hr baseline.".to_string(),
+        saved_usd:   time_saved_usd,
+        detail:      format!(
+            "{} accepted runs × 15 min avg × $150/hr = {} estimated time saved",
+            all_success,
+            format!("{:.1} hrs", time_saved_hrs)
+        ),
+    };
+
+    // ── Total API spend (denominator for ROI ratio) ───────────────────────────
+    let total_api_spent: f64 = sqlx::query!(
+        r#"SELECT COALESCE(SUM(
+               CASE WHEN m.provider_type != 'ollama' THEN
+                   (COALESCE(em.token_estimate_in,  0) / 1000000.0) * COALESCE(m.input_cost_per_mtok,  0.0)
+                 + (COALESCE(em.token_estimate_out, 0) / 1000000.0) * COALESCE(m.output_cost_per_mtok, 0.0)
+               ELSE 0 END
+           ), 0.0) AS spent
+           FROM execution_metrics em
+           LEFT JOIN models m ON m.id = em.model_id
+           WHERE em.start_ts >= ?"#,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| r.spent)
+    .unwrap_or(0.0);
+
+    let total_saved = cache_saved_usd + local_saved_usd + selection_saved + time_saved_usd;
+    let roi_ratio   = if total_api_spent > 0.0 { total_saved / total_api_spent } else { 0.0 };
+
+    let mut vectors = vec![vec_cache, vec_local, vec_selection, vec_time];
+    // Sort descending by saved_usd so biggest saver is first
+    vectors.sort_by(|a, b| b.saved_usd.partial_cmp(&a.saved_usd).unwrap_or(std::cmp::Ordering::Equal));
+
+    Ok(SavingsVectorBreakdown {
+        vectors,
+        total_saved_usd: total_saved,
+        baseline_label:  BASELINE_LABEL.to_string(),
+        total_api_spent_usd: total_api_spent,
+        roi_ratio,
+    })
+}
+
+// ─── Run History Ledger ───────────────────────────────────────────────────────
+
+/// One row in the scrollable run ledger.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LedgerRunRow {
+    pub run_id: String,
+    pub date: String,           // "YYYY-MM-DD HH:MM"
+    pub model_name: String,
+    pub provider_type: String,
+    pub is_local: bool,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub more_ai_cost: f64,       // actual API cost (0 for local/cache)
+    pub platform_equiv_cost: f64, // same tokens at BASELINE rate
+    pub savings: f64,            // platform_equiv - more_ai_cost
+    pub status: String,
+    pub latency_ms: i64,
+}
+
+/// Paginated run history for the scrollable ledger table.
+/// limit: rows per page (default 50), offset: for pagination.
+#[tauri::command]
+pub async fn get_ledger_run_history(
+    limit:  Option<i64>,
+    offset: Option<i64>,
+    period: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<LedgerRunRow>, String> {
+    let pool  = &*state.pool;
+    let n     = limit.unwrap_or(50).min(200);
+    let off   = offset.unwrap_or(0);
+    let p     = period.as_deref().unwrap_or("all");
+    let since = period_since(p);
+
+    let rows = sqlx::query!(
+        r#"SELECT em.id,
+                  COALESCE(em.start_ts, '')                       AS date,
+                  COALESCE(m.display_name, em.model_id)           AS model_name,
+                  COALESCE(m.provider_type, 'unknown')            AS provider_type,
+                  CASE WHEN m.provider_type = 'ollama' THEN 1 ELSE 0 END AS is_local,
+                  COALESCE(em.token_estimate_in,  0)              AS tok_in,
+                  COALESCE(em.token_estimate_out, 0)              AS tok_out,
+                  COALESCE(m.input_cost_per_mtok,  0.0)          AS in_rate,
+                  COALESCE(m.output_cost_per_mtok, 0.0)          AS out_rate,
+                  em.status,
+                  COALESCE(em.latency_ms, 0)                      AS latency_ms
+           FROM execution_metrics em
+           LEFT JOIN models m ON m.id = em.model_id
+           WHERE em.start_ts >= ?
+           ORDER BY em.start_ts DESC
+           LIMIT ? OFFSET ?"#,
+        since, n, off
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.into_iter().map(|r| {
+        let is_local = r.is_local != 0;
+        let tok_in   = r.tok_in;
+        let tok_out  = r.tok_out;
+
+        let more_ai_cost = if is_local { 0.0 } else {
+            (tok_in  as f64 / 1_000_000.0) * r.in_rate
+          + (tok_out as f64 / 1_000_000.0) * r.out_rate
+        };
+        let platform_equiv_cost =
+            (tok_in  as f64 / 1_000_000.0) * BASELINE_IN_PER_MTOK
+          + (tok_out as f64 / 1_000_000.0) * BASELINE_OUT_PER_MTOK;
+        let savings = (platform_equiv_cost - more_ai_cost).max(0.0);
+
+        // Trim timestamp to "YYYY-MM-DD HH:MM"
+        let date = r.date.chars().take(16).collect::<String>().replace('T', " ");
+
+        LedgerRunRow {
+            run_id:               r.id,
+            date,
+            model_name:           r.model_name,
+            provider_type:        r.provider_type,
+            is_local,
+            tokens_in:            tok_in,
+            tokens_out:           tok_out,
+            more_ai_cost,
+            platform_equiv_cost,
+            savings,
+            status:               r.status,
+            latency_ms:           r.latency_ms,
+        }
+    }).collect();
+
+    Ok(result)
+}

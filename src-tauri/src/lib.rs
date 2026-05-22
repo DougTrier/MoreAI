@@ -1421,6 +1421,8 @@ pub fn run() {
             // I5 Work Ledger
             commands::work_ledger::get_work_ledger_summary,
             commands::work_ledger::get_work_ledger_model_breakdown,
+            commands::work_ledger::get_savings_vector_breakdown,
+            commands::work_ledger::get_ledger_run_history,
             // Context Compressor
             commands::context_compressor::compress_context,
             commands::context_compressor::get_compression_stats,
