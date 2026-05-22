@@ -170,13 +170,19 @@ body {
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   margin-left: auto;
-  padding: 8px 12px;
+  padding: 6px 12px;
   flex-shrink: 0;
   border-left: 1px solid rgba(255,255,255,0.06);
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
+
+/* SavingsMeter sits at the top of the support column — aligned center */
+.app-header-support .savings-meter {
+  align-self: center;
+  margin-bottom: 1px;
 }
 
 .btn-support {
