@@ -1462,6 +1462,12 @@ pub fn run() {
             commands::cognitive_load::get_load_history,
             commands::cognitive_load::get_load_thresholds,
             commands::cognitive_load::set_load_thresholds,
+            // I8 Signed Execution Contracts
+            commands::signed_contracts::export_signed_contract,
+            commands::signed_contracts::import_signed_contract,
+            commands::signed_contracts::verify_contract_signature,
+            commands::signed_contracts::revoke_contract,
+            commands::signed_contracts::list_signed_contracts,
             // I2 Shadow Swarm
             commands::shadow_swarm::register_shadow_run,
             commands::shadow_swarm::complete_shadow_run,
