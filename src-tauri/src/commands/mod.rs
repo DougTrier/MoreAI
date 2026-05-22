@@ -214,3 +214,4 @@ pub mod swarm_observatory;
 pub mod work_ledger;
 pub mod execution_debt;
 pub mod intent_clarity;
+pub mod alignment_mirror;
