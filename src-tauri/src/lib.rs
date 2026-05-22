@@ -1468,6 +1468,14 @@ pub fn run() {
             commands::signed_contracts::verify_contract_signature,
             commands::signed_contracts::revoke_contract,
             commands::signed_contracts::list_signed_contracts,
+            // I3 Execution Topology Map
+            commands::topology_map::upsert_topology_node,
+            commands::topology_map::upsert_topology_edge,
+            commands::topology_map::set_topology_node_state,
+            commands::topology_map::set_topology_edge_state,
+            commands::topology_map::get_current_topology,
+            commands::topology_map::get_topology_history,
+            commands::topology_map::prune_topology_ring_buffer,
             // I2 Shadow Swarm
             commands::shadow_swarm::register_shadow_run,
             commands::shadow_swarm::complete_shadow_run,
