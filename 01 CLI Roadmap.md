@@ -1,7 +1,7 @@
 # CLI Agent Communication Roadmap — More AI by Trier OS
 
 **Created:** 2026-05-20  
-**Revised:** 2026-05-21 (v1.8 — Phase 9B Fractal Swarm Governance specced: hardware-adaptive ceilings, heartbeat leases, cascading abort, role compression, P2P conductor federation)  
+**Revised:** 2026-05-21 (v1.9 — Phase 9B enhanced: Signed Peer Capability Envelope, Recursive Budget Propagation, Audit Artifact, Hardware-Adaptive title promoted to official name)  
 **Author:** Doug Trier / Trier OS  
 **Status:** ✅ Phases 1–9 + 7 + 8 complete — Phase 9B specced and ready to build
 
@@ -22,7 +22,7 @@
 | **9** — Conductor Mode | ✅ **DONE** | `conductor_mode.rs`, migrations 0244–0246, 15 Tauri cmds, swarm-bound, audit-out chain, depth-4 hierarchy |
 | **7** — Browser Intelligence | ✅ **DONE** | `browser_cli.rs`, migrations 0247–0249, 25 Tauri cmds, browser mesh, governance profiles, playbooks, LLM proxy |
 | **8** — Integration Surfaces (+ 3E + 3G) | ✅ **DONE** | `integration_surfaces.rs`, migration 0250, 11 Tauri cmds, 30+ integrations seeded, HMAC webhooks, IDE config injection |
-| **9B** — Fractal Swarm Governance | 🔲 **NEXT** | Hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, P2P Joint Master — migrations 0251–0253, 9 Tauri cmds |
+| **9B** — Hardware-Adaptive Fractal Swarm Governance | 🔲 **NEXT** | Signed capability envelopes, hardware-adaptive ceilings, heartbeat leases, cascading abort, role types, recursive budget propagation, audit artifacts — migrations 0251–0253, 9 Tauri cmds |
 
 > **Core thesis:** This is not "just another CLI." It is the execution bus of the platform — a governed intelligence fabric connecting internal agents, external AI applications, peer nodes, local runtimes, and human operators through a single deterministic, auditable command transport system.
 >
@@ -50,7 +50,7 @@
 15. [Phase 8 — Other Integration Surfaces](#15-phase-8--other-integration-surfaces)
 16. [Integration Security Model](#16-integration-security-model)
 17. [Phase 9 — Conductor Mode: Orchestrator-Worker IDE](#17-phase-9--conductor-mode-orchestrator-worker-ide)
-18. [Phase 9B — Fractal Swarm Governance](#18-phase-9b--fractal-swarm-governance)
+18. [Phase 9B — Hardware-Adaptive Fractal Swarm Governance](#18-phase-9b--hardware-adaptive-fractal-swarm-governance)
 
 ---
 
@@ -2432,7 +2432,7 @@ The measure of this system's quality is not how much agents can do. It is how pr
 
 ---
 
-## 18. Phase 9B — Fractal Swarm Governance
+## 18. Phase 9B — Hardware-Adaptive Fractal Swarm Governance
 
 > **Core thesis: The moat is not swarm size. The moat is orchestration stability.**
 >
@@ -2452,6 +2452,75 @@ Distributed systems fail in predictable ways. Phase 9B closes all four of them b
 | **Conductor split-brain** | Two P2P peers both have conductors; one goes offline mid-session → authority conflict, audit chain ambiguity | Joint Master election + peer-scoped authority + graceful degradation |
 
 A fifth concern — **460 agents all burning frontier tokens** — is addressed by worker role types that route cheap work to cheap models, reducing token burn dramatically.
+
+---
+
+### 9B.0 — Signed Peer Capability Envelope
+
+> **"The Joint Master should not blindly assume both machines can contribute equally."**
+
+When two More AI instances connect via P2P Collaborate, each peer publishes a **Signed Capability Envelope** — a self-describing advertisement of exactly what that machine can contribute to the joint swarm. The Joint Master uses this to allocate work intelligently rather than assuming symmetry.
+
+```json
+{
+  "peer_id":                 "peer-uuid-v4",
+  "hardware_profile":        "Pro",
+  "available_worker_budget": 6,
+  "max_depth":               3,
+  "max_fan_out":             6,
+  "reserved_headroom_pct":   20,
+  "trust_level":             "federated",
+  "allowed_role_types":      ["standard", "synthesis", "verifier", "cache", "execution_only"],
+  "current_load_pct":        42,
+  "expires_at":              "2026-05-21T14:30:00Z",
+  "signature":               "sha256-hmac-of-payload-signed-with-p2p-trust-key"
+}
+```
+
+The `signature` is computed using the HMAC key from the existing P2P trust handshake (`p2p_cli_trust`). If the envelope is tampered with in transit, the Joint Master rejects it.
+
+#### Intelligent Allocation by Capability
+
+The envelope makes role assignment empirical, not assumed:
+
+| Scenario | Without envelope | With envelope |
+|---|---|---|
+| Friend 1 is Elite, Friend 2 is Standard | Joint Master splits work 50/50 | Joint Master routes model-heavy synthesis + verifier to Friend 1; cache + deterministic + test review to Friend 2 |
+| Friend 2 is at 85% load | Joint Master keeps sending tasks | `current_load_pct: 85` seen — Joint Master throttles new assignments to Friend 2 |
+| Friend 2 disconnects during session | Work was partially assigned; re-routing is guesswork | Joint Master already has Friend 2's `max_depth`; re-routes unstarted tasks locally within its own ceiling |
+
+**Example allocation for an Elite + Standard P2P pair:**
+
+```
+Friend 1 (Elite tier):
+  → Build roles         (reasoning-heavy, frontier model)
+  → Synthesis roles     (reads all sibling outputs, requires broad context)
+  → Verifier roles      (audit + diff review, mid-to-frontier model)
+  → Model-heavy tasks   (architecture decisions, complex reasoning chains)
+
+Friend 2 (Standard tier):
+  → Cache roles         (lookup, retrieval — cheap or local model)
+  → Execution-only      (deterministic shell commands — no LLM cost)
+  → Documentation       (structured output, lightweight model)
+  → Test review         (pattern matching, not deep reasoning)
+```
+
+Each machine does what its hardware warrants. The swarm operates at actual combined capacity — not at the weakest peer's assumed uniform contribution.
+
+#### Envelope Lifecycle
+
+```
+P2P connection established
+  → each peer computes envelope from current hardware_scan + swarm_headroom
+  → signed envelope published to partner via P2P DataChannel
+  → Joint Master stores envelopes in conductor_p2p_federation
+      (peer1_capability_json, peer2_capability_json)
+  → envelope refreshed every 60 seconds (load and headroom can change)
+  → if refresh fails 3 consecutive times:
+      status → 'degraded'
+      treat partner as Standard fallback (safe assumption, not crisis)
+  → on reconnect: new envelope exchanged before resuming assignments
+```
 
 ---
 
@@ -2671,20 +2740,27 @@ When a P2P connection is established between two users who both have active Cond
 This is stored in a new `conductor_p2p_federation` table (migration 0253):
 ```sql
 CREATE TABLE conductor_p2p_federation (
-    id                  TEXT PRIMARY KEY,
-    master_session_id   TEXT NOT NULL,   -- the Joint Master's conductor_sessions.id
-    peer_session_id     TEXT NOT NULL,   -- the Peer Sub-Orch's conductor_sessions.id
-    master_peer_id      TEXT NOT NULL,   -- p2p_peers.id of the master
-    peer_peer_id        TEXT NOT NULL,   -- p2p_peers.id of the sub-orch
-    status              TEXT NOT NULL DEFAULT 'active'
-                        CHECK(status IN ('active','degraded','disconnected','closed')),
-    authority_mode      TEXT NOT NULL DEFAULT 'master_leads'
-                        CHECK(authority_mode IN ('master_leads','peer_leads','split')),
-    -- 'split' = both autonomous, commands are advisory only
-    combined_max_fan_out INTEGER NOT NULL DEFAULT 0,
-    combined_max_depth   INTEGER NOT NULL DEFAULT 0,
-    established_at      TEXT NOT NULL DEFAULT (datetime('now')),
-    disconnected_at     TEXT
+    id                      TEXT PRIMARY KEY,
+    master_session_id       TEXT NOT NULL,   -- the Joint Master's conductor_sessions.id
+    peer_session_id         TEXT NOT NULL,   -- the Peer Sub-Orch's conductor_sessions.id
+    master_peer_id          TEXT NOT NULL,   -- p2p_peers.id of the master
+    peer_peer_id            TEXT NOT NULL,   -- p2p_peers.id of the sub-orch
+    status                  TEXT NOT NULL DEFAULT 'active'
+                            CHECK(status IN ('active','degraded','disconnected','closed')),
+    authority_mode          TEXT NOT NULL DEFAULT 'master_leads'
+                            CHECK(authority_mode IN ('master_leads','peer_leads','split')),
+    -- 'split' = both autonomous; commands are advisory only
+    combined_max_fan_out    INTEGER NOT NULL DEFAULT 0,
+    combined_max_depth      INTEGER NOT NULL DEFAULT 0,
+    peer1_hardware_tier     TEXT NOT NULL DEFAULT 'standard',
+    peer2_hardware_tier     TEXT NOT NULL DEFAULT 'standard',
+    peer1_capability_json   TEXT NOT NULL DEFAULT '{}',   -- Signed Capability Envelope (9B.0)
+    peer2_capability_json   TEXT NOT NULL DEFAULT '{}',
+    peer1_envelope_updated_at TEXT,
+    peer2_envelope_updated_at TEXT,
+    established_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    disconnected_at         TEXT,
+    reconciliation_json     TEXT NOT NULL DEFAULT '{}'
 );
 ```
 
@@ -2749,6 +2825,147 @@ This is the same headroom logic that already governs the swarm — the Conductor
 
 ---
 
+### 9B.7 — Recursive Budget Propagation
+
+> **Child teams cannot spend unlimited budgets from their parent's allocation.**
+
+Without budget propagation, a single unconstrained sub-conductor can drain the entire session's token budget while the parent conductor believes $2.00 still remains. Recursive Budget Propagation ensures every child team inherits a proportional fraction — no sub-tree can exhaust the whole pool.
+
+#### How It Works
+
+When a Conductor spawns a sub-session, the child's `max_token_budget_usd` is set to a fraction of the parent's **remaining** budget at the time of spawning:
+
+```
+child_budget = parent_remaining_budget × (1 / (expected_sub_sessions + 1))
+
+Example:
+  Parent session budget = $2.00, already spent = $0.50
+  Parent remaining = $1.50
+  Parent plans to spawn 5 sub-sessions
+  child_budget = $1.50 / (5 + 1) = $0.25
+
+  Parent keeps $0.25 as its own continued-work buffer
+  Each of 5 children gets $0.25
+  Total committed = 5×$0.25 + $0.25 = $1.50 = remaining ✓
+```
+
+The child's budget is stored in the existing `conductor_sessions.max_token_budget_usd` column — no schema change is needed. It is set at session creation by the parent conductor, not by the user.
+
+#### Budget Exhaustion at the CLI Bus
+
+When a session's `estimated_total_cost_usd` reaches `max_token_budget_usd`:
+1. All further LLM dispatch for that session is **hard-blocked** at the CLI Bus
+2. A `conductor_event` is written: `{ event_type: 'blocked', detail: 'budget_exhausted' }`
+3. The Conductor panel shows: **"Sub-team budget exhausted — $0.25/$0.25 used. Approve additional $X or abort sub-team."**
+4. Parent conductor receives the budget-exhaustion event and can allocate additional funds from its own remaining balance — with user approval at the Conductor panel
+
+#### Propagation Through the Fractal Tree
+
+The rule applies recursively at every level. No node at any depth can overspend:
+
+```
+Master session:     $5.00 (Elite tier default)
+  ├── Sub-conductor A:  $0.80 (inherits from Master)
+  │     ├── Worker team 1:  $0.13
+  │     ├── Worker team 2:  $0.13
+  │     └── Worker team 3:  $0.13
+  └── Sub-conductor B:  $0.80
+        ├── Worker team 4:  $0.13
+        └── Worker team 5:  $0.13
+Master buffer:      $0.80
+Total committed:    ≤ $5.00  ✓
+```
+
+At 460+ agents across a P2P session, budget constraints propagate all the way to the leaf nodes. No individual worker can overspend — and no sub-conductor can silently burn the Master's full allocation. **This is what prevents the token explosion that kills most recursive agent frameworks.**
+
+---
+
+### 9B.8 — Audit Artifact
+
+> **"Governance adapts to hardware, but the audit proves the adaptation."**
+
+Every governed conductor session produces an immutable **Audit Artifact** — a structured record proving that the governance system did exactly what it said it would do, in exactly the way the hardware warranted. This is the cryptographic proof that the system is not "AI chaos with a nice UI."
+
+The audit artifact is written at session completion (or abort) as a `conductor_event` row with `event_type = 'audit_artifact'`, and its hash is appended to `audit_chain.rs`.
+
+#### Audit Artifact Structure
+
+```json
+{
+  "session_id":       "cs-uuid-v4",
+  "artifact_version": 1,
+
+  "hardware_evidence": {
+    "scan_hash":              "sha256 of hardware_scan output at session start",
+    "tier_assigned":          "Pro",
+    "vram_gb_measured":       16,
+    "ram_gb_measured":        32,
+    "headroom_pct_at_start":  68
+  },
+
+  "governance_proof": {
+    "ceilings_applied": {
+      "max_depth":               3,
+      "max_fan_out":             6,
+      "max_token_budget_usd":    2.00,
+      "heartbeat_interval_secs": 30
+    },
+    "source": "system_profiles tier lookup — not hardcoded"
+  },
+
+  "assignment_log": [
+    { "worker_id": "w-001", "role_type": "synthesis",  "allowed": true,  "reason": "within fan-out ceiling" },
+    { "worker_id": "w-002", "role_type": "verifier",   "allowed": true,  "reason": "within fan-out ceiling" },
+    { "worker_id": "w-009", "role_type": "standard",   "allowed": false, "reason": "fan-out ceiling (6) reached" }
+  ],
+
+  "budget_evidence": {
+    "budget_allocated_usd":    2.00,
+    "budget_consumed_usd":     1.43,
+    "budget_remaining_usd":    0.57,
+    "calls_blocked_by_budget": 0
+  },
+
+  "runtime_evidence": {
+    "started_at":      "2026-05-21T13:00:00Z",
+    "completed_at":    "2026-05-21T13:42:00Z",
+    "runtime_secs":    2520,
+    "abort_triggered": false,
+    "abort_reason":    null
+  },
+
+  "p2p_evidence": {
+    "federated":                       true,
+    "peer_capability_envelope_hash":   "sha256 of partner's signed capability envelope",
+    "peer_tier":                       "Standard",
+    "roles_assigned_to_peer":         ["cache", "execution_only", "documentation"]
+  },
+
+  "artifact_hash": "sha256 of this JSON blob (computed before this field is written)"
+}
+```
+
+#### What the Audit Proves
+
+| Claim | Evidence field |
+|---|---|
+| "Ceilings were set by hardware, not hardcoded" | `hardware_evidence.scan_hash` + `governance_proof.source` |
+| "Fan-out ceiling was enforced" | `assignment_log` — shows the exact denied worker and the reason |
+| "P2P roles were allocated by capability" | `p2p_evidence.roles_assigned_to_peer` + `peer_capability_envelope_hash` |
+| "Token budget was respected" | `budget_evidence.budget_consumed_usd ≤ budget_allocated_usd` |
+| "Abort was clean and cascaded correctly" | `runtime_evidence.abort_triggered: true` + `abort_reason` + cross-reference to cascading abort event |
+
+#### Chain of Custody
+
+The `artifact_hash` is appended to the `audit_chain.rs` hash chain — the same chain targeted by Phase 37 (Cryptographic Audit Chain). This makes every audit artifact:
+- **Tamper-evident**: retroactive modification breaks the hash chain
+- **Exportable**: the chain can be verified by a third party without access to the live system
+- **Regulatorily meaningful**: for EU AI Act Art. 12/13/14/17 compliance
+
+Phase 9B generates the governed-session events. Phase 37 builds the infrastructure that makes those events legally verifiable. The two phases are designed to compose.
+
+---
+
 ### Database Schema
 
 **Migration 0251 — Governance columns on `conductor_sessions`:**
@@ -2788,22 +3005,30 @@ CREATE INDEX IF NOT EXISTS idx_cwl_expiry   ON conductor_worker_leases(lease_exp
 **Migration 0253 — `conductor_p2p_federation`:**
 ```sql
 CREATE TABLE conductor_p2p_federation (
-    id                   TEXT PRIMARY KEY,
-    master_session_id    TEXT NOT NULL REFERENCES conductor_sessions(id),
-    peer_session_id      TEXT NOT NULL,   -- remote peer's session ID
-    master_peer_id       TEXT NOT NULL,   -- p2p_peers.id
-    peer_peer_id         TEXT NOT NULL,
-    status               TEXT NOT NULL DEFAULT 'active'
-                         CHECK(status IN ('active','degraded','disconnected','closed')),
-    authority_mode       TEXT NOT NULL DEFAULT 'master_leads'
-                         CHECK(authority_mode IN ('master_leads','peer_leads','split')),
-    combined_max_fan_out INTEGER NOT NULL DEFAULT 0,
-    combined_max_depth   INTEGER NOT NULL DEFAULT 0,
-    peer1_hardware_tier  TEXT NOT NULL DEFAULT 'standard',
-    peer2_hardware_tier  TEXT NOT NULL DEFAULT 'standard',
-    established_at       TEXT NOT NULL DEFAULT (datetime('now')),
-    disconnected_at      TEXT,
-    reconciliation_json  TEXT NOT NULL DEFAULT '{}'   -- summary of divergence on reconnect
+    id                      TEXT PRIMARY KEY,
+    master_session_id       TEXT NOT NULL REFERENCES conductor_sessions(id),
+    peer_session_id         TEXT NOT NULL,   -- remote peer's session ID
+    master_peer_id          TEXT NOT NULL,   -- p2p_peers.id
+    peer_peer_id            TEXT NOT NULL,
+    status                  TEXT NOT NULL DEFAULT 'active'
+                            CHECK(status IN ('active','degraded','disconnected','closed')),
+    authority_mode          TEXT NOT NULL DEFAULT 'master_leads'
+                            CHECK(authority_mode IN ('master_leads','peer_leads','split')),
+    combined_max_fan_out    INTEGER NOT NULL DEFAULT 0,
+    combined_max_depth      INTEGER NOT NULL DEFAULT 0,
+    peer1_hardware_tier     TEXT NOT NULL DEFAULT 'standard',
+    peer2_hardware_tier     TEXT NOT NULL DEFAULT 'standard',
+    -- Signed Peer Capability Envelopes (9B.0): stored as received JSON blobs.
+    -- Refreshed every 60 seconds by the live P2P connection. On 3 consecutive
+    -- refresh failures the partner transitions to 'degraded' and these fields
+    -- hold the last known-good envelope for fallback ceiling calculations.
+    peer1_capability_json   TEXT NOT NULL DEFAULT '{}',
+    peer2_capability_json   TEXT NOT NULL DEFAULT '{}',
+    peer1_envelope_updated_at TEXT,
+    peer2_envelope_updated_at TEXT,
+    established_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    disconnected_at         TEXT,
+    reconciliation_json     TEXT NOT NULL DEFAULT '{}'   -- summary of divergence on reconnect
 );
 CREATE INDEX IF NOT EXISTS idx_cpf_master ON conductor_p2p_federation(master_session_id);
 CREATE INDEX IF NOT EXISTS idx_cpf_status ON conductor_p2p_federation(status);
@@ -2887,7 +3112,8 @@ And because it's **local-first + federated** (not centralized), it avoids the fa
 
 ---
 
-*CLI Roadmap v1.7 — More AI by Trier OS — 2026-05-21*  
+*CLI Roadmap v1.9 — More AI by Trier OS — 2026-05-21*  
 *v1.7: All buildable phases complete — Ph 1–9 + Ph 7 + Ph 8 + Ph 3E + Ph 3G shipped; 3 phases blocked on external vendors (3B-lsp, 3C-pipe, 3D-pipe)*  
-*v1.7 addendum: Phase 9B Fractal Swarm Governance spec added*  
+*v1.8: Phase 9B Hardware-Adaptive Fractal Swarm Governance spec added — hardware-adaptive ceilings, heartbeat leases, cascading abort, role compression, P2P Joint Master*  
+*v1.9: Phase 9B enhanced — Signed Peer Capability Envelope (9B.0), Recursive Budget Propagation (9B.7), Audit Artifact (9B.8); migration 0253 updated with capability JSON columns*  
 *Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
