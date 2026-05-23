@@ -415,6 +415,121 @@
   margin-left: auto;
 }
 
+/* ── Conductor Files box (inside right Conductor panel) ── */
+.ide-conductor-files-box {
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 7px;
+  background: rgba(251, 191, 36, 0.05);
+  overflow: hidden;
+  flex-shrink: 0;
+  margin-bottom: 8px;
+}
+
+.ide-conductor-files-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.ide-conductor-files-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(251, 191, 36, 0.9);
+  text-transform: uppercase;
+}
+
+.ide-conductor-files-add-btn {
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 5px;
+  color: rgba(251, 191, 36, 0.9);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.ide-conductor-files-add-btn:hover {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.ide-conductor-files-empty {
+  padding: 7px 10px;
+  font-size: 11px;
+  color: var(--color-text-dim, #4b5066);
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.ide-conductor-files-list {
+  padding: 3px 0;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ide-conductor-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px 1px 6px;
+  transition: background 0.1s;
+}
+
+.ide-conductor-file-row:hover {
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.ide-conductor-file-name-btn {
+  flex: 1;
+  background: none;
+  border: none;
+  color: var(--color-text-primary, #e8eaf0);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  padding: 3px 4px;
+  border-radius: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.1s;
+}
+
+.ide-conductor-file-name-btn:hover {
+  color: var(--color-accent, #5b6ef5);
+  text-decoration: underline;
+}
+
+.ide-conductor-file-remove-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-dim, #4b5066);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  opacity: 0;
+  line-height: 1;
+  transition: opacity 0.1s, color 0.1s;
+}
+
+.ide-conductor-file-row:hover .ide-conductor-file-remove-btn {
+  opacity: 1;
+}
+
+.ide-conductor-file-remove-btn:hover {
+  color: var(--color-error, #f87171);
+}
+
 /* ── Main content row (explorer + editor + prompt) ── */
 .ide-main-content {
   display: flex;

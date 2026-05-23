@@ -4,8 +4,8 @@
  * IdeOrchestraPanel.tsx — Agent Orchestra Panel
  *
  * Shows non-conductor agents in individual scrollable windows.
- * Houses the Conductor Files box for plan / roadmap files.
- * Clicking an agent card drills into a full view with breadcrumb navigation.
+ * Cards fill the available space (up to 6 visible without scroll).
+ * Clicking an agent card drills into a full message view with breadcrumb nav.
  */
 
 import { useRef, useEffect, useState } from 'react';
@@ -13,11 +13,6 @@ import type { IdeMessage } from './IdeWorkspace';
 import './IdeOrchestraPanel.css';
 
 // ── Public types ──────────────────────────────────────────────────────────────
-
-export interface ConductorFile {
-  name: string;
-  path: string;
-}
 
 interface AgentModel {
   id: string;
@@ -30,17 +25,12 @@ interface Breadcrumb {
 }
 
 export interface IdeOrchestraPanelProps {
-  /** Non-conductor agent model list (expanded for multi-instance). */
+  /** Non-conductor agent models (expanded for multi-instance). */
   models: AgentModel[];
-  /** All IDE messages — panel filters to show only each agent's slice. */
+  /** All IDE messages — each card filters its own slice. */
   ideMessages: IdeMessage[];
-  /** Files the Conductor reads for context (plans, roadmaps). */
-  conductorFiles: ConductorFile[];
-  /** Panel column width, controlled externally by the resize divider. */
+  /** Panel column width, controlled by the resize divider. */
   width: number;
-  onConductorFileAdd: () => void;
-  onConductorFileOpen: (file: ConductorFile) => void;
-  onConductorFileRemove: (path: string) => void;
 }
 
 // ── Orchestra Panel ───────────────────────────────────────────────────────────
@@ -48,11 +38,7 @@ export interface IdeOrchestraPanelProps {
 export default function IdeOrchestraPanel({
   models,
   ideMessages,
-  conductorFiles,
   width,
-  onConductorFileAdd,
-  onConductorFileOpen,
-  onConductorFileRemove,
 }: IdeOrchestraPanelProps) {
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([
     { label: 'Orchestra', modelId: null },
@@ -100,54 +86,12 @@ export default function IdeOrchestraPanel({
         )}
       </div>
 
-      {/* ── Conductor Files box (root view only) ── */}
-      {isRoot && (
-        <div className="ide-conductor-files-box">
-          <div className="ide-conductor-files-hdr">
-            <span className="ide-conductor-files-title">📋 Conductor Files</span>
-            <button
-              className="ide-conductor-files-add-btn"
-              onClick={onConductorFileAdd}
-              title="Add a plan or roadmap file for the Conductor"
-            >
-              + Add
-            </button>
-          </div>
-          {conductorFiles.length === 0 ? (
-            <div className="ide-conductor-files-empty">
-              Add plan &amp; roadmap files — Conductor uses these as context.
-            </div>
-          ) : (
-            <div className="ide-conductor-files-list">
-              {conductorFiles.map(f => (
-                <div key={f.path} className="ide-conductor-file-row">
-                  <button
-                    className="ide-conductor-file-name-btn"
-                    onClick={() => onConductorFileOpen(f)}
-                    title={f.path}
-                  >
-                    📄 {f.name}
-                  </button>
-                  <button
-                    className="ide-conductor-file-remove-btn"
-                    onClick={() => onConductorFileRemove(f.path)}
-                    title="Remove from Conductor Files"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* ── Agent grid (root) or expanded single-agent view (drilled in) ── */}
       {isRoot ? (
         <div className="ide-orchestra-grid">
           {models.length === 0 ? (
             <div className="ide-orchestra-empty">
-              Select more models to activate the Orchestra.
+              Select more models in the bar above to activate the Orchestra.
             </div>
           ) : (
             models.map(model => (
@@ -184,7 +128,7 @@ export default function IdeOrchestraPanel({
   );
 }
 
-// ── Agent card (grid view) ────────────────────────────────────────────────────
+// ── Individual agent card (fills 1/N of available height) ─────────────────────
 
 function AgentCard({
   model,
@@ -245,7 +189,7 @@ function AgentCard({
   );
 }
 
-// ── Full expanded agent view (drilled-in) ─────────────────────────────────────
+// ── Full expanded single-agent view ──────────────────────────────────────────
 
 function AgentFullView({
   model,

@@ -102,121 +102,6 @@
   background: rgba(91, 110, 245, 0.08);
 }
 
-/* ── Conductor Files box ── */
-.ide-conductor-files-box {
-  margin: 7px 7px 0 7px;
-  border: 1px solid rgba(251, 191, 36, 0.5);
-  border-radius: 7px;
-  background: rgba(251, 191, 36, 0.05);
-  flex-shrink: 0;
-  overflow: hidden;
-}
-
-.ide-conductor-files-hdr {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 8px;
-  border-bottom: 1px solid rgba(251, 191, 36, 0.2);
-  background: rgba(251, 191, 36, 0.08);
-}
-
-.ide-conductor-files-title {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: rgba(251, 191, 36, 0.9);
-  text-transform: uppercase;
-}
-
-.ide-conductor-files-add-btn {
-  background: rgba(251, 191, 36, 0.12);
-  border: 1px solid rgba(251, 191, 36, 0.45);
-  border-radius: 5px;
-  color: rgba(251, 191, 36, 0.9);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  cursor: pointer;
-  transition: background 0.1s, border-color 0.1s;
-}
-
-.ide-conductor-files-add-btn:hover {
-  background: rgba(251, 191, 36, 0.22);
-  border-color: rgba(251, 191, 36, 0.75);
-}
-
-.ide-conductor-files-empty {
-  padding: 7px 10px;
-  font-size: 11px;
-  color: var(--color-text-dim, #4b5066);
-  font-style: italic;
-  line-height: 1.4;
-}
-
-.ide-conductor-files-list {
-  padding: 3px 0;
-  max-height: 150px;
-  overflow-y: auto;
-}
-
-.ide-conductor-file-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 5px 1px 6px;
-  transition: background 0.1s;
-}
-
-.ide-conductor-file-row:hover {
-  background: rgba(251, 191, 36, 0.08);
-}
-
-.ide-conductor-file-name-btn {
-  flex: 1;
-  background: none;
-  border: none;
-  color: var(--color-text-primary, #e8eaf0);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  cursor: pointer;
-  text-align: left;
-  padding: 3px 4px;
-  border-radius: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color 0.1s;
-}
-
-.ide-conductor-file-name-btn:hover {
-  color: var(--color-accent, #5b6ef5);
-  text-decoration: underline;
-}
-
-.ide-conductor-file-remove-btn {
-  background: none;
-  border: none;
-  color: var(--color-text-dim, #4b5066);
-  font-size: 11px;
-  cursor: pointer;
-  padding: 2px 5px;
-  border-radius: 3px;
-  flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.1s, color 0.1s;
-  line-height: 1;
-}
-
-.ide-conductor-file-row:hover .ide-conductor-file-remove-btn {
-  opacity: 1;
-}
-
-.ide-conductor-file-remove-btn:hover {
-  color: var(--color-error, #f87171);
-}
-
 /* ── Agent grid (root orchestra view) ── */
 .ide-orchestra-grid {
   flex: 1;
@@ -224,7 +109,7 @@
   padding: 6px 7px 7px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   min-height: 0;
 }
 
@@ -235,17 +120,20 @@
   font-size: 12px;
 }
 
-/* ── Individual agent card ── */
+/* ── Individual agent card ──
+   flex: 1 0 0 means each card gets equal share of available height.
+   With ≤6 cards they fill the panel without overflow → no scrollbar.
+   When a 7th+ card is added the cards would compress below min-height=80px,
+   triggering the grid's overflow-y: auto scrollbar. */
 .ide-agent-card {
+  flex: 1 0 0;
+  min-height: 80px;
   background: rgba(14, 16, 24, 0.65);
   border: 1px solid var(--color-border, #252936);
   border-radius: 7px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  flex-shrink: 0;
-  min-height: 130px;
-  max-height: 230px;
   transition: border-color 0.2s;
 }
 
