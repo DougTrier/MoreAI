@@ -27,6 +27,7 @@ import { buildUIAwarenessBlock } from '../lib/uiMap';
 import IdeEditor, { detectLanguage } from './IdeEditor';
 import IdeModuleLoader, { type LoadedModule, type ModuleRuntimeProps } from './IdeModuleLoader';
 import './IdeWorkspace.css';
+import IdeOrchestraPanel, { type ConductorFile } from './IdeOrchestraPanel';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
@@ -61,13 +62,13 @@ interface BoundaryEvaluation {
   offending_files: string[];
 }
 
-interface ParsedFileWrite {
+export interface ParsedFileWrite {
   path: string;
   content: string;
   applied: boolean;
 }
 
-interface IdeMessage {
+export interface IdeMessage {
   id: string;
   role: 'user' | 'assistant';
   modelId?: string;
@@ -461,19 +462,24 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem('ide_sidebar_width')) || 250);
   const [promptWidth, setPromptWidth] = useState(() => Number(localStorage.getItem('ide_prompt_width')) || 350);
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
-  const draggingPanel = useRef<'left' | 'right' | null>(null);
+  const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
+  // Conductor Files — plan / roadmap files visible only to user + Conductor, NOT sent to sub-agents
+  const [conductorFiles, setConductorFiles] = useState<ConductorFile[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_conductor_files') ?? '[]'); } catch { return []; }
+  });
+  const draggingPanel = useRef<'left' | 'right' | 'orchestra' | null>(null);
   const draggingTerminal = useRef(false);
   const dragStartX = useRef(0);
   const dragStartY = useRef(0);
   const dragStartWidth = useRef(0);
   const dragStartTerminalHeight = useRef(0);
 
-  const handleDividerMouseDown = useCallback((panel: 'left' | 'right') => (e: React.MouseEvent) => {
+  const handleDividerMouseDown = useCallback((panel: 'left' | 'right' | 'orchestra') => (e: React.MouseEvent) => {
     e.preventDefault();
     draggingPanel.current = panel;
     dragStartX.current = e.clientX;
-    dragStartWidth.current = panel === 'left' ? sidebarWidth : promptWidth;
-  }, [sidebarWidth, promptWidth]);
+    dragStartWidth.current = panel === 'left' ? sidebarWidth : panel === 'right' ? promptWidth : orchestraWidth;
+  }, [sidebarWidth, promptWidth, orchestraWidth]);
 
   const handleTerminalHandleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -489,8 +495,10 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
         const delta = e.clientX - dragStartX.current;
         if (draggingPanel.current === 'left') {
           setSidebarWidth(Math.max(140, Math.min(500, dragStartWidth.current + delta)));
-        } else {
+        } else if (draggingPanel.current === 'right') {
           setPromptWidth(Math.max(200, Math.min(600, dragStartWidth.current - delta)));
+        } else if (draggingPanel.current === 'orchestra') {
+          setOrchestraWidth(Math.max(200, Math.min(600, dragStartWidth.current - delta)));
         }
       }
       if (draggingTerminal.current) {
@@ -921,6 +929,8 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   useEffect(() => { localStorage.setItem('ide_sidebar_width', String(sidebarWidth)); }, [sidebarWidth]);
   useEffect(() => { localStorage.setItem('ide_prompt_width', String(promptWidth)); }, [promptWidth]);
   useEffect(() => { localStorage.setItem('ide_terminal_height', String(terminalHeight)); }, [terminalHeight]);
+  useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
+  useEffect(() => { localStorage.setItem('ide_conductor_files', JSON.stringify(conductorFiles)); }, [conductorFiles]);
 
   // ── Persistence: validate stored model IDs once the model list arrives ──
   useEffect(() => {
@@ -1075,6 +1085,55 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     ...allModels.filter(m => selectedIdeOnlineIds.has(m.id)),
     ...(selectedIdePeerId ? allModels.filter(m => m.id === selectedIdePeerId) : []),
   ];
+
+  // ── Orchestra / Conductor split ──
+  // First model in activeIdeModelIds = Conductor (gets the dedicated right panel).
+  // All remaining models = Orchestra members (shown in the new orchestra panel).
+  const isOrchestra = activeIdeModelIds.length > 1;
+  const conductorModelId = isOrchestra ? activeIdeModelIds[0] : null;
+
+  // Expand orchestra model IDs to include per-instance variants
+  const orchestraModels = isOrchestra
+    ? activeIdeModelIds.slice(1).flatMap(id => {
+        const base = allModels.find(m => m.id === id);
+        const count = ideInstanceCounts[id] ?? 1;
+        if (count > 1) {
+          return Array.from({ length: count }, (_, i) => ({
+            id: `${id}:${i + 1}`,
+            displayName: `${base?.display_name ?? id} #${i + 1}`,
+          }));
+        }
+        return [{ id, displayName: base?.display_name ?? id }];
+      })
+    : [];
+
+  // Messages shown in the right Conductor panel: user turns + conductor model only.
+  // Sub-agent messages are intentionally hidden from this panel (they go in orchestra).
+  const conductorDisplayMessages = isOrchestra && conductorModelId
+    ? ideMessages.filter(m =>
+        m.role === 'user' ||
+        m.modelId === conductorModelId ||
+        m.modelId?.startsWith(conductorModelId + ':')
+      )
+    : ideMessages;
+
+  // ── Conductor File handlers ──
+  // Files are opened in Monaco but NOT injected into any sub-agent system prompts —
+  // they are for the user + Conductor only, invisible to the orchestra.
+  const handleConductorFileAdd = async () => {
+    const selected = await open({ multiple: false });
+    if (!selected || typeof selected !== 'string') return;
+    const name = selected.replace(/\\/g, '/').split('/').pop() ?? selected;
+    setConductorFiles(prev => prev.some(f => f.path === selected) ? prev : [...prev, { name, path: selected }]);
+  };
+
+  const handleConductorFileOpen = async (file: ConductorFile) => {
+    await handleFileSelect({ name: file.name, path: file.path, is_dir: false, size: null });
+  };
+
+  const handleConductorFileRemove = (path: string) => {
+    setConductorFiles(prev => prev.filter(f => f.path !== path));
+  };
 
   // Whether current pills differ from the loaded swarm snapshot
   const swarmModified = activeSwarmId !== null && (() => {
@@ -2477,6 +2536,26 @@ Rules:
         )}
       </main>
 
+      {/* ── Agent Orchestra Panel (swarm mode only) ── */}
+      {isOrchestra && (
+        <>
+          <div
+            className="ide-resize-divider"
+            onMouseDown={handleDividerMouseDown('orchestra')}
+            title="Drag to resize Orchestra panel"
+          />
+          <IdeOrchestraPanel
+            models={orchestraModels}
+            ideMessages={ideMessages}
+            conductorFiles={conductorFiles}
+            width={orchestraWidth}
+            onConductorFileAdd={handleConductorFileAdd}
+            onConductorFileOpen={handleConductorFileOpen}
+            onConductorFileRemove={handleConductorFileRemove}
+          />
+        </>
+      )}
+
       <div
         className="ide-resize-divider"
         onMouseDown={handleDividerMouseDown('right')}
@@ -2491,7 +2570,7 @@ Rules:
             <button
               className={`ide-terminal-tab${rightTab === 'ai' ? ' active' : ''}`}
               onClick={() => setRightTab('ai')}
-            >🤖 AI</button>
+            >{isOrchestra ? '🎼 CONDUCTOR' : '🤖 AI'}</button>
             {loadedModules.filter(m => m.metadata.panel === 'right_tab').map(m => (
               <button
                 key={m.metadata.id}
@@ -2500,7 +2579,7 @@ Rules:
               >{m.metadata.icon} {m.metadata.title}</button>
             ))}
           </div>
-          {rightTab === 'ai' && ideMessages.length > 0 && (
+          {rightTab === 'ai' && conductorDisplayMessages.length > 0 && (
             <div className="ide-chat-export-btns">
               <button className="ide-chat-export-btn" onClick={copyIdeChat} title={t('idews.copyConversationTitle', 'Copy conversation to clipboard')}>
                 {ideCopied ? t('idews.copied', 'Copied!') : t('idews.copy', 'Copy')}
@@ -2537,17 +2616,30 @@ Rules:
           return <div className="ide-module-panel"><mod.Component {...runtimeProps} /></div>;
         })()}
 
-        {/* AI assistant panel */}
+        {/* AI assistant / Conductor panel */}
         {rightTab === 'ai' && <div className="ide-prompt-history" ref={ideScrollRef}>
-          {ideMessages.length === 0 ? (
+          {conductorDisplayMessages.length === 0 ? (
             <>
               <div className="ide-message ai-message">
                 <div className="ai-model-badge">SYSTEM</div>
-                <p>{t('idews.assistantReady', 'IDE Assistant ready.')}</p>
-                <ul>
-                  <li>{t('idews.assistantHint1', 'Open a file and click "Add Context".')}</li>
-                  <li>{t('idews.assistantHint2', 'Type your prompt and click Send.')}</li>
-                </ul>
+                {isOrchestra ? (
+                  <>
+                    <p>🎼 Conductor ready. Send a prompt to start the orchestra.</p>
+                    <ul>
+                      <li>First model in the bar is your Conductor — it responds here.</li>
+                      <li>All other models work in the Orchestra panel (center column).</li>
+                      <li>Add plan / roadmap files via the Conductor Files box — they stay private.</li>
+                    </ul>
+                  </>
+                ) : (
+                  <>
+                    <p>{t('idews.assistantReady', 'IDE Assistant ready.')}</p>
+                    <ul>
+                      <li>{t('idews.assistantHint1', 'Open a file and click "Add Context".')}</li>
+                      <li>{t('idews.assistantHint2', 'Type your prompt and click Send.')}</li>
+                    </ul>
+                  </>
+                )}
               </div>
               <div className="ide-message ai-message" style={{ marginTop: '0.5rem', borderLeft: '3px solid var(--accent-color)' }}>
                 <div className="ai-model-badge" style={{ backgroundColor: 'rgba(var(--accent-color-rgb), 0.2)', color: 'var(--accent-color)' }}>🛡️ GOVERNANCE</div>
@@ -2555,7 +2647,7 @@ Rules:
               </div>
             </>
           ) : (
-            ideMessages.map(msg => (
+            conductorDisplayMessages.map(msg => (
               <div key={msg.id} className={`ide-message ${msg.role === 'user' ? 'user-message' : 'ai-message'}`}>
                 {msg.role === 'user' ? (
                   <div className="ai-model-badge ide-user-badge">YOU</div>
