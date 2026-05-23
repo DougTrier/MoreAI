@@ -1,0 +1,126 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+/* PortHealthToast — zombie / stale port alert toasts
+   Positioned above VramGuardToasts (bottom: 76px) to avoid overlap.
+   Each blocked port gets its own toast card with a Kill & Clear button. */
+
+.port-health-toasts {
+  position: fixed;
+  /* Sit above VramGuardToasts (76px) — each VramGuardToast is ~48px tall,
+     so 76 + 52 = 128px gives a safe 4px gap.  Both toast stacks grow
+     upward from their bottom anchor, so they will never overlap. */
+  bottom: 130px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 10000;
+  pointer-events: none;
+}
+
+.port-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.97);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+  animation: portToastSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  color: white;
+  font-size: 0.875rem;
+  min-width: 340px;
+  max-width: 480px;
+}
+
+.port-toast--zombie {
+  border-color: rgba(239, 68, 68, 0.45);
+  /* Subtle red left accent */
+  border-left: 3px solid rgba(239, 68, 68, 0.8);
+}
+
+.port-toast-icon {
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.port-toast-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.port-toast-title {
+  font-weight: 600;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.port-toast-sub {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.port-toast-btn {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 4px;
+  padding: 4px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.port-toast-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.32);
+  color: #fca5a5;
+}
+
+.port-toast-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.port-toast-close {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 1.2rem;
+  cursor: pointer;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s;
+  flex-shrink: 0;
+}
+
+.port-toast-close:hover {
+  color: white;
+}
+
+@keyframes portToastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

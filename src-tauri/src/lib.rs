@@ -327,31 +327,78 @@ pub fn run() {
                             commands::governance_pack::save_governance_defaults_to_db(&pool_for_gov).await;
                         });
                         commands::hardware_bridge::launch_hardware_monitor(app_handle.clone(), pool.clone());
-                        // Startup cleanup — kill any stale server processes left from a previous
-                        // crashed or force-killed run, so servers start clean on next use.
-                        // Runs after a short delay to let the UI mount first.
+                        // Startup cleanup — two-pass kill for stale server processes from a
+                        // previous crashed or force-killed run.
+                        //
+                        // TIMING RATIONALE:
+                        //   Pass 1 (immediate): kill stale PIDs before our own services bind.
+                        //   Pass 2 (500ms later): retry any ports that survived pass 1.
+                        //   Zombie alert (1700ms total): only fire if a port is STILL blocked
+                        //   after two kill attempts AND is not held by our own child processes.
+                        //   This prevents false positives from our own MCP Server / CLI Operator
+                        //   which bind 7875/7876 during startup and would otherwise trip the check.
                         let app_for_cleanup = app_handle.clone();
+                        let our_pid = std::process::id();
                         tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                            let killed = commands::port_manager::kill_all_app_ports();
-                            if killed > 0 {
-                                println!("[More AI] Startup cleanup: evicted {killed} stale server process(es)");
-                                let _ = app_for_cleanup.emit("services:log", serde_json::json!({
-                                    "msg": format!("Startup: cleared {killed} stale server process(es) from previous session.")
-                                }));
-                            }
-                            // After cleanup, check if anything is still occupied (permission issue?)
-                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                            let statuses = commands::port_manager::check_all_ports();
-                            // Exclude user-managed services: Ollama (11434) and BitNet (11435) are
-                            // expected to survive app restarts — killing them just triggers auto-restart.
+                            // Ports we never kill: user-managed and our own newly-started services.
+                            // MCP Server (7875) and CLI Operator (7876) are auto-started by this
+                            // session — if they're occupied after pass 1, they're ours, not zombies.
                             const USER_MANAGED_PORTS: &[u16] = &[11434, 11435];
-                            let still_blocked: Vec<u16> = statuses.iter()
-                                .filter(|s| s.in_use && !USER_MANAGED_PORTS.contains(&s.port))
+                            const OWN_SERVICE_PORTS:  &[u16] = &[7875, 7876];
+
+                            // ── Pass 1: kill everything before our servers bind ────────────────
+                            let killed1 = commands::port_manager::kill_all_app_ports();
+                            if killed1 > 0 {
+                                println!("[More AI] Startup cleanup pass 1: evicted {killed1} stale process(es)");
+                            }
+
+                            // Wait for OS to release sockets and for our own services to start
+                            // (init_mcp_server + init_operator_terminal bind within ~300ms).
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+                            // ── Pass 2: retry stubborn ports ──────────────────────────────────
+                            let statuses1 = commands::port_manager::check_all_ports();
+                            let pass2_ports: Vec<u16> = statuses1.iter()
+                                .filter(|s| {
+                                    s.in_use
+                                    && !USER_MANAGED_PORTS.contains(&s.port)
+                                    && !OWN_SERVICE_PORTS.contains(&s.port)
+                                    // Skip ports whose PID is our own process or its children
+                                    && s.pid.map_or(true, |pid| pid != our_pid)
+                                })
                                 .map(|s| s.port)
                                 .collect();
-                            if !still_blocked.is_empty() {
-                                eprintln!("[More AI] WARNING: ports still occupied after startup cleanup: {still_blocked:?}");
+
+                            if !pass2_ports.is_empty() {
+                                println!("[More AI] Startup cleanup pass 2: retrying ports {pass2_ports:?}");
+                                for &port in &pass2_ports {
+                                    commands::port_manager::kill_port_direct(port);
+                                }
+                            }
+
+                            // Wait for UI to be fully mounted, then do final check.
+                            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+
+                            // ── Final check: alert only for genuinely stuck ports ─────────────
+                            let statuses2 = commands::port_manager::check_all_ports();
+                            let still_blocked: Vec<u16> = statuses2.iter()
+                                .filter(|s| {
+                                    s.in_use
+                                    && !USER_MANAGED_PORTS.contains(&s.port)
+                                    && !OWN_SERVICE_PORTS.contains(&s.port)
+                                    && s.pid.map_or(true, |pid| pid != our_pid)
+                                })
+                                .map(|s| s.port)
+                                .collect();
+
+                            if still_blocked.is_empty() {
+                                if killed1 > 0 {
+                                    let _ = app_for_cleanup.emit("services:log", serde_json::json!({
+                                        "msg": "Startup: all stale server processes cleared successfully."
+                                    }));
+                                }
+                            } else {
+                                eprintln!("[More AI] WARNING: ports still blocked after 2 kill passes: {still_blocked:?}");
                                 let _ = app_for_cleanup.emit("services:zombie_alert",
                                     serde_json::json!({ "ports": still_blocked }));
                             }
@@ -403,6 +450,13 @@ pub fn run() {
                                 eprintln!("[agent_skills] Seed failed: {e}");
                             }
                         });
+                        // O1 — Seed intent decomposition catalog (INSERT OR IGNORE — never overwrites edits).
+                        let pool_for_decomp = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = commands::intent_decomposer::seed_decomposition_catalog(&pool_for_decomp).await {
+                                eprintln!("[intent_decomposer] Seed failed: {e}");
+                            }
+                        });
                         // Reconcile model enabled flags with current key presence.
                         // If a key was cleared without going through the clear command (e.g.
                         // crash, manual DB edit, or old code path), disable those models now so
@@ -420,6 +474,85 @@ pub fn run() {
                             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                             crate::model_health::run_daily_probe_if_due(&pool_for_probe).await;
                         });
+                        // I0 G8: Runtime Watchdog — auto-pause conductor sessions that
+                        // have exceeded their max_runtime_secs governance ceiling.
+                        // Fires every 60 seconds. Sets status = 'paused' and emits a
+                        // 'blocked' conductor event so the audit trail captures the auto-pause.
+                        let pool_watchdog = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                                let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                                use sqlx::Row;
+                                let overruns = sqlx::query(
+                                    "SELECT id FROM conductor_sessions
+                                     WHERE status = 'active'
+                                       AND max_runtime_secs IS NOT NULL
+                                       AND max_runtime_secs > 0
+                                       AND (CAST(strftime('%s', 'now') AS INTEGER)
+                                            - CAST(strftime('%s', created_at) AS INTEGER))
+                                           > max_runtime_secs"
+                                )
+                                .fetch_all(&pool_watchdog)
+                                .await
+                                .unwrap_or_default();
+
+                                for row in &overruns {
+                                    let session_id: String = row.get(0);
+                                    let _ = sqlx::query(
+                                        "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?"
+                                    )
+                                    .bind(&session_id)
+                                    .execute(&pool_watchdog)
+                                    .await;
+
+                                    // Emit a 'blocked' conductor event for the audit trail
+                                    let event_id = uuid::Uuid::new_v4().to_string();
+                                    let payload = serde_json::json!({
+                                        "reason": "runtime_exceeded",
+                                        "paused_by": "conductor_runtime_watchdog"
+                                    }).to_string();
+                                    let _ = sqlx::query(
+                                        "INSERT INTO conductor_events
+                                             (id, session_id, event_type, source, target, payload, created_at)
+                                         VALUES (?, ?, 'blocked', 'system', 'watchdog', ?, ?)"
+                                    )
+                                    .bind(&event_id)
+                                    .bind(&session_id)
+                                    .bind(&payload)
+                                    .bind(&now)
+                                    .execute(&pool_watchdog)
+                                    .await;
+
+                                    println!(
+                                        "[More AI] G8 Watchdog: paused session {session_id} (runtime exceeded)"
+                                    );
+                                }
+                            }
+                        });
+                        // I0: Invariant Scanner — background workspace scan every 30 minutes.
+                        // Walks ~/.more_ai/workspace (if it exists), writes findings to
+                        // verification_results with run_type='background_scan'.
+                        let pool_scanner = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+                                if let Some(home) = dirs::home_dir() {
+                                    let workspace = home.join(".more_ai").join("workspace");
+                                    if workspace.exists() {
+                                        let count = commands::invariant_scanner::scan_workspace_for_violations(
+                                            &workspace, &pool_scanner,
+                                        ).await;
+                                        if count > 0 {
+                                            println!(
+                                                "[More AI] Invariant Scanner: {count} error-severity violation(s) found in workspace"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        });
+
                         let app_for_browser = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -634,6 +767,7 @@ pub fn run() {
             commands::engine::evaluate_boundaries,
             commands::engine::retry_prompt,
             commands::engine::cancel_prompt,
+            commands::engine::cancel_model,
             commands::engine::record_correction_event,
             commands::engine::mark_session_gate_passed,
             commands::sessions::get_sessions_by_state,
@@ -1433,6 +1567,21 @@ pub fn run() {
             commands::intent_clarity::log_clarity_outcome,
             commands::intent_clarity::get_arch_lint_report,
             commands::intent_clarity::get_session_fatigue,
+            // Chat Pipeline (Feature 1 — 02 Chat Features Roadmap)
+            commands::chat_pipeline::create_pipeline_session,
+            commands::chat_pipeline::update_pipeline_transcript,
+            commands::chat_pipeline::get_pipeline_session,
+            commands::chat_pipeline::list_pipeline_sessions,
+            commands::chat_pipeline::delete_pipeline_session,
+            commands::chat_pipeline::get_artifact_prompt,
+            commands::chat_pipeline::save_artifact,
+            commands::chat_pipeline::get_artifacts,
+            commands::chat_pipeline::get_artifact,
+            commands::chat_pipeline::lock_artifact,
+            commands::chat_pipeline::compare_artifact_versions,
+            commands::chat_pipeline::get_send_to_chat_text,
+            commands::chat_pipeline::lock_and_send_to_orchestrator,
+            commands::chat_pipeline::simulate_pipeline_handoff,
             // I4 Alignment Mirror
             commands::alignment_mirror::record_alignment_signal,
             commands::alignment_mirror::get_alignment_packet,
@@ -1767,8 +1916,6 @@ pub fn run() {
             commands::agent_chatter::list_chatter_policies,
             commands::agent_chatter::save_chatter_policy,
             commands::agent_chatter::get_role_catalog,
-            // Audit Chain
-            commands::audit_chain::export_audit_chain,
             // Causal Attribution
             commands::causal_attribution::compute_attribution,
             commands::causal_attribution::get_run_attribution,
@@ -1829,11 +1976,6 @@ pub fn run() {
             commands::lsp_client::clear_lsp_file_data,
             // Model Probe
             commands::model_probe::probe_all_online_models,
-            // P2P
-            commands::p2p::generate_bridge_invite,
-            commands::p2p::parse_bridge_invite,
-            commands::p2p::import_bridge_invite,
-            commands::p2p::revoke_bridge_pairing,
             commands::p2p::identity::get_p2p_public_key,
             commands::p2p::identity::get_p2p_peer_id,
             commands::p2p::discovery::start_lan_discovery,
@@ -1850,6 +1992,7 @@ pub fn run() {
             commands::p2p::transport::webrtc_create_answer,
             commands::p2p::transport::webrtc_add_ice_candidate,
             commands::p2p::transport::webrtc_set_remote_answer,
+            commands::p2p::transport::p2p_set_remote_peer_id,
             commands::p2p::chat::send_human_message,
             commands::p2p::chat::send_agent_message,
             commands::p2p::presence::broadcast_cursor_position,
@@ -1878,11 +2021,6 @@ pub fn run() {
             commands::p2p::pooling::deny_peer_resource,
             commands::p2p::pooling::invoke_peer_inference,
             commands::p2p::pooling::cancel_peer_inference,
-            // P2P Knowledge
-            commands::p2p_knowledge::export_optimization_profile,
-            commands::p2p_knowledge::import_optimization_profile,
-            commands::p2p_knowledge::share_profile_with_peer,
-            commands::p2p_knowledge::fetch_profiles_from_peer,
             // Recursive Orchestration
             commands::recursive_orchestration::execute_nested_swarm_stage,
             // Red Team Swarm
@@ -2158,6 +2296,94 @@ pub fn run() {
             commands::swarm_observatory::observatory_audit_timeline,
             commands::swarm_observatory::observatory_bottleneck_analysis,
             commands::swarm_observatory::observatory_live_summary,
+            // O7 — Prompt Cache Maximizer
+            commands::prompt_cache::get_prompt_cache_stats,
+            commands::prompt_cache::get_cache_efficiency_summary,
+            commands::prompt_cache::reset_prompt_cache_stats,
+            // O10 — Sub-Query Deduplication
+            commands::sub_query_cache::get_sub_query_stats,
+            commands::sub_query_cache::get_sub_query_run_stats,
+            commands::sub_query_cache::clear_sub_query_history,
+            // O15 — Inference Result Micro-Cache
+            commands::micro_cache::get_micro_cache_stats,
+            commands::micro_cache::get_micro_cache_entries,
+            commands::micro_cache::clear_micro_cache,
+            commands::micro_cache::invalidate_micro_cache_source,
+            // O11 — Token Efficiency Analyzer
+            commands::token_efficiency::run_token_efficiency_analysis,
+            commands::token_efficiency::get_token_efficiency_stats,
+            commands::token_efficiency::get_token_efficiency_rules,
+            commands::token_efficiency::apply_efficiency_rule,
+            commands::token_efficiency::dismiss_efficiency_rule,
+            commands::token_efficiency::delete_efficiency_rule,
+            // O2 — Failure Pattern Memory
+            commands::failure_patterns::analyze_failure_patterns,
+            commands::failure_patterns::get_failure_patterns,
+            commands::failure_patterns::get_corrections_for_context,
+            commands::failure_patterns::record_pattern_application,
+            commands::failure_patterns::record_pattern_outcome,
+            commands::failure_patterns::dismiss_failure_pattern,
+            commands::failure_patterns::delete_failure_pattern,
+            // O14 — Prompt Template Learning
+            commands::prompt_template_learning::analyze_prompt_templates,
+            commands::prompt_template_learning::get_prompt_templates,
+            commands::prompt_template_learning::get_templates_for_run,
+            commands::prompt_template_learning::toggle_prompt_template,
+            commands::prompt_template_learning::dismiss_prompt_template,
+            commands::prompt_template_learning::delete_prompt_template,
+            // O8 — Streaming Merge Pipeline
+            commands::streaming_merge::get_partial_merge,
+            commands::streaming_merge::list_merge_sessions,
+            // O13 — Context Window Budget Manager
+            commands::context_budget::analyze_context_budgets,
+            commands::context_budget::get_context_budget,
+            commands::context_budget::get_budget_stats,
+            commands::context_budget::list_high_pressure_sessions,
+            // O3 — Semantic Context Distillation
+            commands::context_distillation::distill_context,
+            commands::context_distillation::get_distillation_stats,
+            commands::context_distillation::list_distillations,
+            commands::context_distillation::check_distillation_model,
+            // O9 — Local Model Hot Cache
+            commands::model_hot_cache::warm_hot_cache,
+            commands::model_hot_cache::get_hot_cache_status,
+            commands::model_hot_cache::evict_hot_cache_model,
+            commands::model_hot_cache::get_hot_cache_stats,
+            // O12 — Adaptive Quantization Advisor
+            commands::quant_advisor::analyze_quantization,
+            commands::quant_advisor::get_quant_recommendations,
+            commands::quant_advisor::dismiss_quant_recommendation,
+            commands::quant_advisor::get_quant_advisor_stats,
+            // O4 — Dynamic Skill Specialization
+            commands::skill_specialization::build_specialization_profiles,
+            commands::skill_specialization::get_specialization_profile,
+            commands::skill_specialization::list_specialization_profiles,
+            commands::skill_specialization::update_specialization_rule,
+            commands::skill_specialization::reset_specialization_profile,
+            commands::skill_specialization::toggle_specialization_profile,
+            commands::skill_specialization::get_specialization_prompt,
+            // O1 — Intent Decomposer + Parallel Router
+            commands::intent_decomposer::get_decomposition_catalog,
+            commands::intent_decomposer::get_decomposition_entry,
+            commands::intent_decomposer::upsert_decomposition_entry,
+            commands::intent_decomposer::decompose_intent,
+            commands::intent_decomposer::get_decomposition_stats,
+            commands::intent_decomposer::reset_decomposition_catalog,
+            // O5 — Adaptive Replanning
+            commands::adaptive_replanner::create_replan_session,
+            commands::adaptive_replanner::generate_replan,
+            commands::adaptive_replanner::approve_replan,
+            commands::adaptive_replanner::reject_replan,
+            commands::adaptive_replanner::list_replan_sessions,
+            commands::adaptive_replanner::get_replan_session,
+            commands::adaptive_replanner::get_replan_stats,
+            // O6 — Speculative Execution Pipeline
+            commands::speculative_executor::get_speculative_config,
+            commands::speculative_executor::set_speculative_config,
+            commands::speculative_executor::trigger_speculative_execution,
+            commands::speculative_executor::claim_speculative_result,
+            commands::speculative_executor::get_speculative_stats,
+            commands::speculative_executor::list_speculative_executions,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

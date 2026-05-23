@@ -602,9 +602,27 @@ body {
   animation: ollama-pulse 2s ease-in-out infinite;
 }
 
+/* Auto-starting state — amber, spinner dot */
+.btn-ollama--starting {
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: rgb(253, 224, 71);
+}
+
+.btn-ollama--starting .ollama-dot {
+  background: rgb(251, 191, 36);
+  animation: ollama-spin 0.7s linear infinite;
+}
+
 @keyframes ollama-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
+}
+
+@keyframes ollama-spin {
+  0%   { opacity: 1; transform: scale(1); }
+  50%  { opacity: 0.3; transform: scale(0.6); }
+  100% { opacity: 1; transform: scale(1); }
 }
 
 /* ── Ollama parallel stepper ── */

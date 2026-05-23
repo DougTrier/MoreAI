@@ -254,7 +254,7 @@ pub async fn synthesize_responses(
 Do not include markdown blocks or any other text outside the JSON object.");
 
     let model = sqlx::query!(
-        "SELECT endpoint_url, model_name, provider_type FROM models WHERE id = ?",
+        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?",
         synthesis_model_id
     )
     .fetch_optional(pool)
@@ -262,7 +262,10 @@ Do not include markdown blocks or any other text outside the JSON object.");
     .map_err(|e| e.to_string())?
     .ok_or_else(|| "Synthesis model not found".to_string())?;
 
-    let api_key = retrieve_key(&synthesis_model_id).await.unwrap_or_default();
+    // Use the model's api_key_ref (e.g. "direct_key_anthropic") to look up the key.
+    // Falling back to the model UUID only works for local models with no key_ref.
+    let key_ref = if model.api_key_ref.is_empty() { &synthesis_model_id } else { &model.api_key_ref };
+    let api_key = retrieve_key(key_ref).await.unwrap_or_default();
 
     let client = reqwest::Client::new();
     let is_anthropic = model.endpoint_url.contains("api.anthropic.com");

@@ -72,6 +72,11 @@ pub struct TransportState {
     pub stream_dc: Option<Arc<RTCDataChannel>>,
     /// Local audio track added to the PeerConnection.
     pub audio_track: Option<Arc<TrackLocalStaticSample>>,
+    /// G7: The federation peer_id of the remote node we are connected to.
+    /// Set by the frontend via `p2p_set_remote_peer_id` after the P2P session
+    /// establishes its federation identity. Used in on_close to auto-degrade
+    /// the conductor_p2p_federation row when the DataChannel closes.
+    pub remote_peer_id: Option<String>,
 }
 
 impl TransportState {
@@ -81,8 +86,23 @@ impl TransportState {
             control_dc: None,
             stream_dc: None,
             audio_track: None,
+            remote_peer_id: None,
         }
     }
+}
+
+/// Store the federation peer_id of the remote node for this WebRTC session.
+/// Called by the frontend right after the P2P federation identity is resolved
+/// (i.e., after `conductor_p2p_elect_master` returns the remote peer_id).
+/// The stored value is read by the on_close handler to auto-degrade the federation.
+#[tauri::command]
+pub async fn p2p_set_remote_peer_id(
+    ts: State<'_, Arc<Mutex<TransportState>>>,
+    peer_id: String,
+) -> Result<(), String> {
+    let mut guard = ts.lock().await;
+    guard.remote_peer_id = Some(peer_id);
+    Ok(())
 }
 
 /// Send a message over the control DataChannel. No-op if not yet connected.
@@ -302,6 +322,16 @@ pub async fn webrtc_create_offer(
         let app = app_close.clone();
         Box::pin(async move {
             let _ = app.emit("p2p:disconnected", ());
+            // G7: Auto-degrade any active federations for the disconnecting peer
+            let ts_ref = app.state::<Arc<Mutex<TransportState>>>();
+            let peer_id = ts_ref.lock().await.remote_peer_id.clone();
+            if let Some(pid) = peer_id {
+                if let Some(app_state) = app.try_state::<crate::AppState>() {
+                    let _ = crate::commands::fractal_swarm::degrade_federations_for_peer(
+                        &*app_state.pool, &pid,
+                    ).await;
+                }
+            }
         })
     }));
 
@@ -400,6 +430,16 @@ pub async fn webrtc_create_answer(
                     let app = app_close.clone();
                     Box::pin(async move {
                         let _ = app.emit("p2p:disconnected", ());
+                        // G7: Auto-degrade any active federations for the disconnecting peer
+                        let ts_ref = app.state::<Arc<Mutex<TransportState>>>();
+                        let peer_id = ts_ref.lock().await.remote_peer_id.clone();
+                        if let Some(pid) = peer_id {
+                            if let Some(app_state) = app.try_state::<crate::AppState>() {
+                                let _ = crate::commands::fractal_swarm::degrade_federations_for_peer(
+                                    &*app_state.pool, &pid,
+                                ).await;
+                            }
+                        }
                     })
                 }));
 

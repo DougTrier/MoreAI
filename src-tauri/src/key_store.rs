@@ -53,8 +53,14 @@ pub fn set_keys_pool(pool: SqlitePool) {
     let _ = KEYS_POOL.set(pool);
 }
 
-fn get_pool() -> &'static SqlitePool {
-    KEYS_POOL.get().expect("[More AI] Keys DB pool accessed before initialization completed")
+/// Returns the keys pool, or an Err if the DB failed to initialize at startup.
+/// This prevents a panic if keys.db was unavailable (disk full, permissions, etc.)
+/// and lets callers return a descriptive error to the user instead.
+fn get_pool() -> Result<&'static SqlitePool, String> {
+    KEYS_POOL.get().ok_or_else(|| {
+        "[More AI] Keys database is unavailable (initialization failed at startup). \
+         Restart the app or check disk space / permissions.".to_string()
+    })
 }
 
 /// Returns last 4 characters of a key for display hints only.
@@ -82,7 +88,7 @@ pub async fn store_key(model_id: &str, raw_key: &str) -> Result<(), String> {
 /// Reads from whichever backend `store_key` chose — vault or encrypted SQLite.
 /// Returns empty string if no key is stored (local/keyless model).
 pub async fn retrieve_key(model_id: &str) -> Result<String, String> {
-    let pool = get_pool();
+    let pool = get_pool()?;
 
     let row = sqlx::query("SELECT encrypted_key FROM api_keys WHERE model_id = ?")
         .bind(model_id)
@@ -109,7 +115,7 @@ pub async fn retrieve_key(model_id: &str) -> Result<String, String> {
 
 /// Delete an API key for a model from whichever backend holds it.
 pub async fn delete_key(model_id: &str) -> Result<(), String> {
-    let pool = get_pool();
+    let pool = get_pool()?;
     use sqlx::Row;
 
     let row = sqlx::query("SELECT encrypted_key FROM api_keys WHERE model_id = ?")
@@ -138,7 +144,7 @@ pub async fn delete_key(model_id: &str) -> Result<(), String> {
 
 /// Get the key_hint (last 4 chars) for a model. Returns empty string if no key stored.
 pub async fn get_key_hint(model_id: &str) -> String {
-    let pool = get_pool();
+    let pool = match get_pool() { Ok(p) => p, Err(_) => return String::new() };
     use sqlx::Row;
 
     let row = sqlx::query("SELECT key_hint FROM api_keys WHERE model_id = ?")
@@ -156,7 +162,7 @@ pub async fn get_key_hint(model_id: &str) -> String {
 
 /// Delete all stored API keys. Returns count of deleted rows.
 pub async fn clear_all_keys() -> Result<u64, String> {
-    let pool = get_pool();
+    let pool = get_pool()?;
 
     // Best-effort: remove vault entries for any vault-stored keys
     let vault_ids = get_vault_model_ids().await;
@@ -177,7 +183,7 @@ pub async fn clear_all_keys() -> Result<u64, String> {
 
 /// Returns model_ids of keys stored via OS vault. Used for cleanup before bulk deletes.
 pub async fn get_vault_model_ids() -> Vec<String> {
-    let pool = get_pool();
+    let pool = match get_pool() { Ok(p) => p, Err(_) => return Vec::new() };
     use sqlx::Row;
 
     sqlx::query("SELECT model_id FROM api_keys WHERE encrypted_key = '__vault__'")
@@ -193,7 +199,7 @@ pub async fn get_vault_model_ids() -> Vec<String> {
 /// the new `keys.db` if it is empty. Ensures existing users don't lose keys
 /// when upgrading to the isolated-DB scheme.
 pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
-    let keys_pool = get_pool();
+    let keys_pool = match get_pool() { Ok(p) => p, Err(_) => return };
     use sqlx::Row;
 
     // Only migrate if keys.db is currently empty
@@ -259,7 +265,7 @@ fn try_store_in_vault(_model_id: &str, _raw_key: &str) -> bool {
 }
 
 async fn store_vault_marker(model_id: &str, raw_key: &str) -> Result<(), String> {
-    let pool = get_pool();
+    let pool = get_pool()?;
     let hint = key_hint(raw_key);
     let now = chrono::Utc::now().to_rfc3339();
     let key_id = uuid::Uuid::new_v4().to_string();
@@ -281,7 +287,7 @@ async fn store_vault_marker(model_id: &str, raw_key: &str) -> Result<(), String>
 }
 
 async fn store_key_encrypted(model_id: &str, raw_key: &str) -> Result<(), String> {
-    let pool = get_pool();
+    let pool = get_pool()?;
     let ciphertext = encrypt_key(raw_key)?;
     let hint = key_hint(raw_key);
     let now = chrono::Utc::now().to_rfc3339();

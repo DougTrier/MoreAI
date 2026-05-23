@@ -151,3 +151,45 @@ pub async fn get_context_bus_feed(
 ) -> Result<Vec<ContextBusMessage>, String> {
     query_context_bus(vec![], limit, Some(72), state).await
 }
+
+/// I0 wiring — inject recent context bus messages into an agent system prompt.
+///
+/// Returns a short formatted string (or empty string if no messages) suitable
+/// for appending to the system prompt. Reads the last 5 messages from the
+/// last 4 hours that match this session or are session-agnostic.
+/// Called from engine.rs before each API call.
+pub(crate) async fn get_context_snippet(session_id: &str, pool: &sqlx::SqlitePool) -> String {
+    use sqlx::Row;
+    let cutoff = chrono::Utc::now()
+        .checked_sub_signed(chrono::Duration::hours(4))
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default();
+
+    let rows = sqlx::query(
+        "SELECT source_system, message_type, content FROM context_bus_messages
+         WHERE (session_id = ? OR session_id IS NULL)
+           AND created_at > ?
+           AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ORDER BY created_at DESC LIMIT 5"
+    )
+    .bind(session_id)
+    .bind(&cutoff)
+    .fetch_all(pool)
+    .await;
+
+    match rows {
+        Ok(rows) if !rows.is_empty() => {
+            let mut parts = Vec::new();
+            for row in &rows {
+                let src: String = row.get(0);
+                let mtype: String = row.get(1);
+                let content: String = row.get(2);
+                // Truncate very long content so we don't bloat the prompt
+                let snippet = if content.len() > 200 { format!("{}…", &content[..200]) } else { content };
+                parts.push(format!("[{src}/{mtype}] {snippet}"));
+            }
+            format!("\n\n[Context Bus — recent activity]\n{}\n", parts.join("\n"))
+        }
+        _ => String::new(),
+    }
+}

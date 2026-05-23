@@ -51,10 +51,11 @@ import { useBrain } from '../lib/brainContext';
 import { useTranslation } from '../i18n';
 import type { ModelRecord } from '../types/models';
 import { PROVIDER_LABELS } from '../types/models';
-import type { SessionRecord, SessionStateRow, SessionResponseRecord, ConversationRecord } from '../types/engine';
+import type { SessionRecord, SessionStateRow, SessionResponseRecord } from '../types/engine';
 import type { ModelCategory } from '../lib/ollamaCategories';
 import { modelMatchesCategory } from '../lib/ollamaCategories';
 import ResponsePanel from './ResponsePanel';
+import ChatPipelinePanel from './ChatPipelinePanel';
 import VideoResponsePanel from './VideoResponsePanel';
 import VideoQualityPanel, { defaultDisplayState } from './VideoQualityPanel';
 import type { VideoDisplayState } from './VideoQualityPanel';
@@ -68,7 +69,7 @@ import ErrorBanner, { parseTrierError } from './ErrorBanner';
 import DebugContextButton from './DebugContextButton';
 import GuidedModeBar from './GuidedModeBar';
 import { ConsensusPanel, type ConsensusResult } from './ConsensusPanel';
-import { RoutingModeSelector, type RoutingMode as RouterMode } from './RoutingModeSelector';
+import type { RoutingMode as RouterMode } from './RoutingModeSelector';
 import { CleanModeToggle } from './CleanModeToggle';
 import { RiskAssessmentBadge } from './RiskAssessmentBadge';
 import { TurnIntoSkillButton } from './TurnIntoSkillButton';
@@ -79,6 +80,11 @@ import FullSwarmButton from './FullSwarmButton';
 import theBeeImg from '../assets/TheBee.png';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
 import { buildUIAwarenessBlock } from '../lib/uiMap';
+import {
+  classifyAttachmentMedia,
+  getSwarmMediaCapabilities,
+} from '../lib/modelCapabilities';
+import type { AttachmentMediaClass } from '../lib/modelCapabilities';
 import './ChatWorkspace.css';
 
 import type { RoutingMode, TaskIntent, TaskPriority } from '../types/workflow';
@@ -180,6 +186,8 @@ interface Attachment {
   id: string;
   name: string;
   kind: 'image' | 'text' | 'audio' | 'video' | 'document';
+  /** Fine-grained media class used for capability gating and Media Bridge routing. */
+  mediaClass: import('../lib/modelCapabilities').AttachmentMediaClass;
   size: number;
   content: string;   // text content for text, base64 for images
   dataUrl?: string;  // preview URL for images
@@ -257,19 +265,20 @@ async function readFileAsAttachment(file: File): Promise<Attachment> {
   const id = crypto.randomUUID();
   const { name, size, type } = file;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  const mediaClass: AttachmentMediaClass = classifyAttachmentMedia(name, type);
 
   if (type.startsWith('image/')) {
     return new Promise(resolve => {
       const reader = new FileReader();
       reader.onload = e => {
         const dataUrl = e.target?.result as string;
-        resolve({ id, name, kind: 'image', size, content: dataUrl.split(',')[1] ?? '', dataUrl });
+        resolve({ id, name, kind: 'image', mediaClass, size, content: dataUrl.split(',')[1] ?? '', dataUrl });
       };
       reader.readAsDataURL(file);
     });
   }
-  if (type.startsWith('audio/')) return { id, name, kind: 'audio', size, content: '' };
-  if (type.startsWith('video/')) return { id, name, kind: 'video', size, content: '' };
+  if (type.startsWith('audio/')) return { id, name, kind: 'audio', mediaClass, size, content: '' };
+  if (type.startsWith('video/')) return { id, name, kind: 'video', mediaClass, size, content: '' };
 
   // Binary office formats — must extract text via Tauri Rust command
   if (BINARY_DOC_EXTS.has(ext) || type === 'application/pdf') {
@@ -277,21 +286,21 @@ async function readFileAsAttachment(file: File): Promise<Attachment> {
     if (filePath) {
       try {
         const content = await invoke<string>('extract_file_text_for_chat', { path: filePath });
-        return { id, name, kind: 'text', size, content };
+        return { id, name, kind: 'text', mediaClass, size, content };
       } catch (err) {
         const msg = String(err);
-        return { id, name, kind: 'document', size, content: `[${name}: ${msg}]` };
+        return { id, name, kind: 'document', mediaClass, size, content: `[${name}: ${msg}]` };
       }
     }
     // Path not available — drag from outside Tauri sandbox
-    return { id, name, kind: 'document', size, content: `[${ext.toUpperCase()} attached — use the file picker (📎) to attach documents so text can be extracted]` };
+    return { id, name, kind: 'document', mediaClass, size, content: `[${ext.toUpperCase()} attached — use the file picker (📎) to attach documents so text can be extracted]` };
   }
 
   // Plain text / code — read directly
   return new Promise(resolve => {
     const reader = new FileReader();
-    reader.onload = e => resolve({ id, name, kind: 'text', size, content: (e.target?.result as string) ?? '' });
-    reader.onerror = () => resolve({ id, name, kind: 'document', size, content: '' });
+    reader.onload = e => resolve({ id, name, kind: 'text', mediaClass, size, content: (e.target?.result as string) ?? '' });
+    reader.onerror = () => resolve({ id, name, kind: 'document', mediaClass: 'text', size, content: '' });
     reader.readAsText(file);
   });
 }
@@ -396,10 +405,18 @@ export default function ChatWorkspace({
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [prompt, setPrompt] = useState('');
   const [debugContextAttached, setDebugContextAttached] = useState(false);
-  const [aiRouterMode, setAiRouterMode] = useState<RouterMode>('balanced');
+  const [_aiRouterMode, _setAiRouterMode] = useState<RouterMode>('balanced'); // reserved for future auto-router integration
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [isExecuting, setIsExecuting] = useState(false);
+  // Track ALL currently-running sessions so new sends are allowed while agents are still streaming.
+  const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(new Set());
+  const isExecuting = runningSessionIds.size > 0;
+  /** Mark a session as started — adds it to the running set. */
+  const setSessionRunning = (sid: string) =>
+    setRunningSessionIds(prev => new Set([...prev, sid]));
+  /** Mark a session as finished — removes it from the running set. */
+  const setSessionDone = (sid: string) =>
+    setRunningSessionIds(prev => { const s = new Set(prev); s.delete(sid); return s; });
   const [error, setError] = useState<string | null>(null);
   const [execSummarySessionId, setExecSummarySessionId] = useState<string | null>(null);
   const [showExecSummary, setShowExecSummary] = useState(false);
@@ -411,9 +428,6 @@ export default function ChatWorkspace({
   // Sessions used for currentSession checks and sidebar
   const [sessions, setSessions] = useState<SessionStateRow[]>([]);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
-  
-  // Sidebar conversations (legacy, replacing with sessions)
-  const [, setConversations] = useState<ConversationRecord[]>([]);
   // Live chat thread
   const [turns, setTurns] = useState<Turn[]>([]);
   const [consensusResult, setConsensusResult] = useState<ConsensusResult | null>(null);
@@ -450,8 +464,11 @@ export default function ChatWorkspace({
     await navigator.clipboard.writeText(lines.join('\n'));
   }, [turns]);
 
-  // Conversation ID that persists across turns within one chat session
-  const [currentConversationId, setCurrentConversationId] = useState(() => crypto.randomUUID());
+  // Conversation ID that persists across turns within one chat session.
+  // Initialized from localStorage so a page-refresh doesn't orphan the active thread.
+  const [currentConversationId, setCurrentConversationId] = useState(() =>
+    localStorage.getItem('chat_current_conversation_id') ?? crypto.randomUUID()
+  );
   const conversationIdRef = useRef<string>(currentConversationId);
 
   // Historical conversation view (from sidebar click)
@@ -461,10 +478,34 @@ export default function ChatWorkspace({
 
   const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
   const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
-  const [selectedConversationDetails, setSelectedConversationDetails] = useState<ConversationRecord | null>(null);
+  const [selectedConversationDetails, setSelectedConversationDetails] = useState<{
+    conversation_id: string;
+    first_prompt: string;
+    total_cost_usd?: number;
+    total_corrections?: number;
+    all_first_pass?: boolean;
+  } | null>(null);
 
   const [govValid, setGovValid] = useState<boolean | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // ── Media Bridge state ────────────────────────────────────────────────────
+  // Tracks the two-phase attachment analysis pass: 'idle' → 'describing' → 'responding'
+  type MediaBridgePhase = 'idle' | 'describing' | 'responding';
+  const [mediaBridgePhase, setMediaBridgePhase] = useState<MediaBridgePhase>('idle');
+  const [mediaBridgeDescriber, setMediaBridgeDescriber] = useState<string>('');
+
+  // ── llama.cpp context alerts ──────────────────────────────────────────────
+  // Emitted by execute_prompt when a llama_cpp agent is approaching or has
+  // exceeded its context window.  Shown as persistent toasts with a real
+  // "Remove Agent" button that drops the model from the active selection.
+  interface CppContextAlert {
+    model_id: string;
+    model_name: string;
+    level: 'warning' | 'exceeded';
+    pct_used?: number;
+  }
+  const [cppContextAlerts, setCppContextAlerts] = useState<CppContextAlert[]>([]);
 
   // ── Model bar state ──
   const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(new Set());
@@ -475,10 +516,13 @@ export default function ChatWorkspace({
   const [openRouterPopoverOpen, setOpenRouterPopoverOpen] = useState(false);
   const [peerPopoverOpen, setPeerPopoverOpen] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<Record<string, 'testing'|'ok'|'fail'>>({});
-  type ChatOnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
+  type ChatOnlineSortCol = 'name' | 'context' | 'cost' | 'latency' | 'test' | 'active';
   type ChatOnlineSortDir = 'asc' | 'desc';
   const [chatOnlineSortCol, setChatOnlineSortCol] = useState<ChatOnlineSortCol>('name');
   const [chatOnlineSortDir, setChatOnlineSortDir] = useState<ChatOnlineSortDir>('asc');
+  type OrSortCol = 'name' | 'context' | 'cost' | 'latency' | 'active';
+  const [orSortCol, setOrSortCol] = useState<OrSortCol>('name');
+  const [orSortDir, setOrSortDir] = useState<ChatOnlineSortDir>('asc');
   const barRef = useRef<HTMLDivElement>(null);
   const localPopoverRef = useRef<HTMLDivElement>(null);
   const [beeSound, setBeeSound] = useState(() => localStorage.getItem('bee_sound_enabled') !== 'false');
@@ -552,6 +596,33 @@ export default function ChatWorkspace({
       setChatOnlineSortDir('asc');
     }
   };
+  const handleOrSort = (col: OrSortCol) => {
+    if (col === orSortCol) {
+      setOrSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setOrSortCol(col);
+      setOrSortDir('asc');
+    }
+  };
+
+  /** Compute routing-mode badges for a model based on its measured properties. */
+  const getRoutingBadges = (m: ModelRecord): Array<{ icon: string; label: string; tip: string }> => {
+    const badges: Array<{ icon: string; label: string; tip: string }> = [];
+    const cost = m.input_cost_per_mtok;
+    const tier = m.cost_tier;
+    const lat  = m.last_latency_ms;
+    // Fast — has a real latency reading and it's snappy
+    if (lat != null && lat < 900) badges.push({ icon: '⚡', label: 'Fast', tip: `${lat}ms measured latency` });
+    // Cheap — free/cheap tier or sub-$1/MTok
+    if (tier === 'free' || tier === 'cheap' || (cost != null && cost < 1)) badges.push({ icon: '💰', label: 'Cheap', tip: cost != null ? `$${cost}/1M tok` : tier });
+    // Balanced — mid tier or $1–$9/MTok
+    if (tier === 'mid' || (cost != null && cost >= 1 && cost < 10 && tier !== 'free' && tier !== 'cheap')) badges.push({ icon: '⚖', label: 'Balanced', tip: cost != null ? `$${cost}/1M tok` : 'Mid-range cost' });
+    // Quality — premium tier or $10+/MTok
+    if (tier === 'premium' || (cost != null && cost >= 10)) badges.push({ icon: '★', label: 'Quality', tip: cost != null ? `$${cost}/1M tok` : 'Premium model' });
+    return badges;
+  };
+
+  const TEST_SORT_ORDER: Record<string, number> = { ok: 0, fail: 1, testing: 2 };
   const CHAT_COST_ORDER: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
   const sortedOnlineModels = [...onlineModels].sort((a, b) => {
     let cmp = 0;
@@ -559,10 +630,22 @@ export default function ChatWorkspace({
     else if (chatOnlineSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
     else if (chatOnlineSortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
     else if (chatOnlineSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (chatOnlineSortCol === 'test')    cmp = (TEST_SORT_ORDER[modelTestStatus[a.id] ?? ''] ?? 3) - (TEST_SORT_ORDER[modelTestStatus[b.id] ?? ''] ?? 3);
+    else if (chatOnlineSortCol === 'active')  cmp = (selectedOnlineIds.has(b.id) ? 1 : 0) - (selectedOnlineIds.has(a.id) ? 1 : 0);
     return chatOnlineSortDir === 'asc' ? cmp : -cmp;
   });
   const visibleOnlineModels = sortedOnlineModels; // all API models in one list
   const totalOnlineCount = onlineModels.length;
+
+  const sortedOpenRouterModels = [...openRouterModels].sort((a, b) => {
+    let cmp = 0;
+    if (orSortCol === 'name')    cmp = a.display_name.localeCompare(b.display_name);
+    else if (orSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
+    else if (orSortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
+    else if (orSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (orSortCol === 'active')  cmp = (selectedOnlineIds.has(b.id) ? 1 : 0) - (selectedOnlineIds.has(a.id) ? 1 : 0);
+    return orSortDir === 'asc' ? cmp : -cmp;
+  });
 
   // `activeModelIds` is the deduped union of selected local, online API, and peer models.
   const activeModelIds: string[] = (() => {
@@ -852,11 +935,40 @@ export default function ChatWorkspace({
       }
     );
 
+    // llama.cpp context approaching limit (≥80% used) — amber persistent warning.
+    const cppWarnP = listen<{ model_id: string; model_name: string; tokens_used: number; tokens_max: number; pct_used: number }>(
+      'llama_cpp:context_warning',
+      (e) => {
+        const { model_id, model_name, pct_used } = e.payload;
+        setCppContextAlerts(prev => {
+          // Deduplicate: update existing alert for this model rather than stacking duplicates
+          const existing = prev.find(a => a.model_id === model_id);
+          if (existing && existing.level === 'exceeded') return prev; // already at highest severity
+          const filtered = prev.filter(a => a.model_id !== model_id);
+          return [...filtered, { model_id, model_name, level: 'warning', pct_used }];
+        });
+      }
+    );
+
+    // llama.cpp context exceeded (400 from server) — red persistent error.
+    const cppExceedP = listen<{ model_id: string; model_name: string }>(
+      'llama_cpp:context_exceeded',
+      (e) => {
+        const { model_id, model_name } = e.payload;
+        setCppContextAlerts(prev => {
+          const filtered = prev.filter(a => a.model_id !== model_id);
+          return [...filtered, { model_id, model_name, level: 'exceeded' }];
+        });
+      }
+    );
+
     return () => {
       activatedP.then(fn => fn());
       downloadsCompleteP.then(fn => fn());
       stoppedP.then(fn => fn());
       replacedP.then(fn => fn());
+      cppWarnP.then(fn => fn());
+      cppExceedP.then(fn => fn());
     };
   }, []);
 
@@ -889,6 +1001,51 @@ export default function ChatWorkspace({
     );
     return () => { unlisten.then(fn => fn()); };
   }, []);
+
+  // ── Chat Pipeline (Feature 1 — Chat Features Roadmap) ─────────────────────
+  interface PipelineSessionRef {
+    id: string; title: string | null; source_chat_id: string | null;
+    step1_transcript: string; status: string;
+    locked_at: string | null; sent_at: string | null; created_at: string;
+  }
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [pipelineSession, setPipelineSession] = useState<PipelineSessionRef | null>(null);
+  const [showPipelinePanel, setShowPipelinePanel] = useState(false);
+
+  /** Build the full chat transcript from current live turns for seeding step 1. */
+  function buildChatTranscript(): string {
+    return turns.map(t => {
+      const responses = [...turnResponsesRef.current.entries()]
+        .filter(([k]) => k.startsWith(t.sessionId + ':'))
+        .map(([, v]) => v.trim())
+        .filter(Boolean)
+        .join('\n\n');
+      return `User: ${t.userMessage}${responses ? '\n\nAssistant: ' + responses : ''}`;
+    }).join('\n\n---\n\n');
+  }
+
+  async function openPlanFromChat() {
+    const transcript = buildChatTranscript();
+    try {
+      const session = await invoke<PipelineSessionRef>('create_pipeline_session', {
+        sourceChatId: currentConversationId,
+        transcript,
+        title: turns[0]?.userMessage?.slice(0, 60) ?? null,
+      });
+      setPipelineSession(session);
+      setShowPipelinePanel(true);
+      setPlanModalOpen(false);
+    } catch (e) { setError(String(e)); setPlanModalOpen(false); }
+  }
+
+  async function openPlanFromScratch() {
+    try {
+      const session = await invoke<PipelineSessionRef>('create_pipeline_session', {});
+      setPipelineSession(session);
+      setShowPipelinePanel(true);
+      setPlanModalOpen(false);
+    } catch (e) { setError(String(e)); setPlanModalOpen(false); }
+  }
 
   // ── Task-Based UX (Phase 3) — intent/priority come from global WorkflowPrefsPanel ──
 
@@ -1030,24 +1187,114 @@ export default function ChatWorkspace({
     }
   }, [sessionFilter]);
 
-  const loadConversations = useCallback(async () => {
-    try {
-      const result = await invoke<ConversationRecord[]>('list_conversations');
-      setConversations(result);
-    } catch (e) {
-      console.error('Failed to load conversations', e);
-    }
-  }, []);
-
+  // Debounced variant — collapses bursts from session:updated events.
+  // An 8-model swarm emits 8 session:updated events in rapid succession;
+  // without debouncing that triggers 8 sequential DB queries with no benefit.
+  const loadSessionsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadSessionsDebounced = useCallback(() => {
+    if (loadSessionsDebounceRef.current) clearTimeout(loadSessionsDebounceRef.current);
+    loadSessionsDebounceRef.current = setTimeout(() => { void loadSessions(); }, 300);
+  }, [loadSessions]);
 
   useEffect(() => {
     loadModels();
     loadSessions();
-    loadConversations();
-  }, [loadModels, loadSessions, loadConversations]);
+  }, [loadModels, loadSessions]);
+
+  // ── Conversation persistence across page-refresh ────────────────────────────
+  // Save the active conversation ID whenever it changes so a refresh can restore it.
+  useEffect(() => {
+    localStorage.setItem('chat_current_conversation_id', currentConversationId);
+    conversationIdRef.current = currentConversationId;
+  }, [currentConversationId]);
+
+  // On mount: if we have a saved conversation ID, reload that thread from DB into
+  // live `turns` (not historical view) so the user can continue chatting immediately.
+  useEffect(() => {
+    const savedConvId = localStorage.getItem('chat_current_conversation_id');
+    if (!savedConvId) return;
+
+    const restore = async () => {
+      try {
+        const freshModels = await invoke<ModelRecord[]>('list_models');
+        const modelList = freshModels.filter(m => m.selection_status === 'selectable');
+        const sessionList = await invoke<SessionRecord[]>('get_conversation_sessions', { conversationId: savedConvId });
+        if (sessionList.length === 0) return; // nothing in DB yet — fresh start
+
+        const restoredTurns: Turn[] = [];
+        const newHistory: ConversationEntry[] = [];
+
+        for (const session of sessionList) {
+          const responses = await invoke<SessionResponseRecord[]>('get_session_responses', { sessionId: session.id });
+          const modelIds: string[] = JSON.parse(session.selected_models ?? '[]');
+          // Strip instance suffix (e.g. "uuid:2") before searching modelList.
+          // Multi-instance sessions store IDs like "model-uuid:1", "model-uuid:2"
+          // but modelList records always use the bare "model-uuid".
+          const modelRecords: ModelRecord[] = modelIds.map(id => {
+            const baseId = id.includes(':') ? id.split(':')[0] : id;
+            const base = modelList.find(m => m.id === baseId);
+            if (!base) {
+              return {
+                id, display_name: id.substring(0, 8), provider_type: 'custom_openai' as const,
+                source_class: 'online_api' as const, endpoint_url: '', api_key_ref: '', key_hint: '',
+                model_name: id, enabled: false, supports_streaming: false, cert_fingerprint: null,
+                health_status: null, last_seen_at: null, last_latency_ms: null,
+                cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
+                pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null,
+                created_at: '', updated_at: '', selection_status: 'selectable',
+                last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
+              };
+            }
+            // For instance > 1 (#2, #3, …) append label so columns are distinguishable.
+            const instanceNum = id.includes(':') ? parseInt(id.split(':')[1], 10) : 0;
+            if (instanceNum > 1) {
+              return { ...base, id, display_name: `${base.display_name} #${instanceNum}` };
+            }
+            return base;
+          });
+
+          restoredTurns.push({
+            sessionId: session.id,
+            userMessage: session.prompt,
+            models: modelRecords,
+            timestamp: new Date(session.created_at).getTime(),
+          });
+
+          // Rebuild turnResponsesRef so copy/export/chain still work.
+          for (const resp of responses) {
+            if (resp.content && resp.status === 'complete') {
+              turnResponsesRef.current.set(`${session.id}:${resp.model_id}`, resp.content);
+            }
+          }
+
+          // Rebuild conversation history for context injection in the next turn.
+          newHistory.push({ role: 'user', content: session.prompt });
+          const combined = responses
+            .filter(r => r.content && r.status === 'complete')
+            .map(r => r.content.trim())
+            .filter(Boolean)
+            .join('\n\n');
+          if (combined) newHistory.push({ role: 'assistant', content: combined });
+        }
+
+        // Apply restored state — stay in live (non-historical) mode so user can continue.
+        setTurns(restoredTurns);
+        conversationHistoryRef.current = newHistory;
+        setActiveSessionId(sessionList[sessionList.length - 1]?.id ?? null);
+      } catch (e) {
+        console.warn('Could not restore previous chat session:', e);
+      }
+    };
+
+    restore();
+  // Run once on mount only.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    const unlistenSessions = listen('session:updated', () => { loadSessions(); loadConversations(); });
+    // Use debounced loadSessions so an 8-model swarm completion doesn't fire
+    // 8 sequential DB queries — they collapse into one 300 ms-delayed call.
+    const unlistenSessions = listen('session:updated', () => { loadSessionsDebounced(); });
     const unlistenHealth = listen('bridge:health_updated', () => loadModels());
     const unlistenModels = listen('models:updated', () => loadModels());
     return () => {
@@ -1055,15 +1302,26 @@ export default function ChatWorkspace({
       unlistenHealth.then(f => f());
       unlistenModels.then(f => f());
     };
-  }, [loadSessions, loadConversations, loadModels]);
+  }, [loadSessionsDebounced, loadModels]);
 
+  // When any running session reaches a terminal state, remove it from the running set.
+  // This is the primary "execution finished" signal for parallel mode.
   useEffect(() => {
-    if (!isExecuting || !activeSessionId) return;
-    const active = sessions.find(s => s.id === activeSessionId);
-    if (active && ['soft_closed', 'closed_complete', 'abandoned'].includes(active.session_state)) {
-      setIsExecuting(false);
+    if (runningSessionIds.size === 0) return;
+    const TERMINAL = ['soft_closed', 'closed_complete', 'abandoned'];
+    const terminated = [...runningSessionIds].filter(sid => {
+      const s = sessions.find(s => s.id === sid);
+      return s && TERMINAL.includes(s.session_state);
+    });
+    if (terminated.length > 0) {
+      setRunningSessionIds(prev => {
+        const next = new Set(prev);
+        terminated.forEach(sid => next.delete(sid));
+        return next;
+      });
     }
-  }, [sessions, activeSessionId, isExecuting]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions]);
 
   const toggleLocalModel = (id: string) => {
     setSelectedLocalIds(prev => {
@@ -1118,22 +1376,63 @@ export default function ChatWorkspace({
   const buildExecutionPrompt = (raw: string): string => raw.trim();
 
   const handleDebate = () => {
-    // Only debate with the active models that are currently selected in the sidebar,
-    // not necessarily all models that participated in the original turn (some might have been toggled off).
-    const modelsToDebate = models.filter(m => activeModelIds.includes(m.id));
+    if (!lastTurn) return;
+    const modelsToDebate = models.filter(m => activeModelIds.includes(m.id) && m.source_class !== 'local_video');
     if (modelsToDebate.length < 2) return;
-    
-    // Auto-continue sets the sentinel so the prompt bubble renders "continuing…"
-    handleSubmitWithPrompt('__CONTINUE__');
+
+    // Build a debate prompt from the prior responses visible in the last turn.
+    // Each model sees what all others said and is told to challenge / defend.
+    const originalQuestion = lastTurn.userMessage === '__CONTINUE__'
+      ? 'the topic under discussion'
+      : lastTurn.userMessage;
+
+    // Gather responses from the last turn (use turnResponsesRef for live; fall back to empty)
+    const priorResponses = modelsToDebate.map(m => {
+      const key = `${lastTurn.sessionId}:${m.id}`;
+      const text = turnResponsesRef.current.get(key)?.trim();
+      return { name: m.display_name, text: text || '(no response recorded)' };
+    }).filter(r => r.text !== '(no response recorded)');
+
+    if (priorResponses.length < 2) {
+      // Not enough recorded responses — fall back to a generic debate prompt
+      handleSubmitWithPrompt(
+        'DEBATE ROUND: Challenge each other\'s previous positions. ' +
+        'Each of you must: (1) identify at least one weakness in another agent\'s reasoning, ' +
+        '(2) defend your own prior position with new evidence or argument, and ' +
+        '(3) acknowledge any valid points from the other agents. Be direct and specific.'
+      );
+      return;
+    }
+
+    const responseSummary = priorResponses
+      .map(r => `[${r.name}]:\n${r.text}`)
+      .join('\n\n---\n\n');
+
+    const debatePrompt =
+      `DEBATE ROUND — Original question: "${originalQuestion}"\n\n` +
+      `Here is what was said so far:\n\n${responseSummary}\n\n` +
+      `---\n\n` +
+      `Now engage in a formal debate round. Each of you must:\n` +
+      `1. Challenge at least one specific claim made by another agent — quote it and explain why it is wrong or incomplete.\n` +
+      `2. Defend your own prior position with a new argument, evidence, or example.\n` +
+      `3. Acknowledge one point from another agent that you agree with (if any).\n\n` +
+      `Be direct and specific. Do not simply restate what you said before.`;
+
+    handleSubmitWithPrompt(debatePrompt);
   };
 
   const handleSynthesize = async (baseTurn: Turn) => {
     setIsSynthesizing(true);
     try {
-      // Find a fast model for synthesis
-      const synthesisModel = models.find(m => m.source_class === 'online_api' && m.model_name.includes('gpt-4o-mini')) || 
-                             models.find(m => m.source_class === 'online_api') || 
-                             models[0];
+      // Find a model for synthesis — prefer one already active in this session since its
+      // key is proven working; never pick a local video or diffusion model.
+      const synthesisModel =
+        activeModels.find(m => m.source_class === 'online_api' && m.model_name.includes('gpt-4o-mini')) ||
+        activeModels.find(m => m.source_class === 'online_api') ||
+        activeModels.find(m => m.source_class !== 'local_video' && m.source_class !== 'local_image') ||
+        models.find(m => m.source_class === 'online_api' && m.model_name.includes('gpt-4o-mini')) ||
+        models.find(m => m.source_class === 'online_api') ||
+        models[0];
                              
       if (!synthesisModel) throw new Error("No models available for synthesis");
       
@@ -1162,10 +1461,103 @@ export default function ChatWorkspace({
 
   const handleSubmit = () => handleSubmitWithPrompt(prompt);
 
+  /**
+   * Media Bridge — two-phase attachment handling.
+   *
+   * Phase 1 (description): vision-capable models receive the image + a description
+   *   directive.  No token cap — the describer must be thorough.
+   * Phase 2 (response): ALL models receive the original prompt with the description
+   *   injected as a context file.  Normal swarm cap applies.
+   *
+   * Returns the enhanced contextFiles array (original + description block) to be
+   * used in the Phase 2 execute_prompt call.
+   */
+  const runMediaBridgeDescription = async (
+    visionModels: ModelRecord[],
+    images: Array<{ media_type: string; base64_data: string }>,
+    userPrompt: string,
+  ): Promise<string> => {
+    if (visionModels.length === 0 || images.length === 0) return '';
+
+    const descSessionId = `${crypto.randomUUID()}_desc`;
+    setMediaBridgePhase('describing');
+    setMediaBridgeDescriber(visionModels.map(m => m.display_name).join(', '));
+
+    const descSystemPrompt =
+      'You are performing a visual analysis of an attached image for other AI agents that ' +
+      'cannot view it directly. Describe everything you see comprehensively: all text, numbers, ' +
+      'diagrams, visual elements, colors, spatial layout, and any detail that could be relevant ' +
+      'to the user\'s question. Be thorough — your description is the only window other agents ' +
+      'have into this attachment. Do not limit your response length.';
+
+    const descriptions: Record<string, string> = {};
+
+    // Set up listeners before firing the invoke so we don't miss early chunks
+    const listenerCleanup: Array<() => void> = [];
+    await Promise.all(
+      visionModels.map(m => new Promise<void>(resolve => {
+        let acc = '';
+        const p1 = listen<{ chunk: string }>(`stream:chunk:${descSessionId}:${m.id}`, e => { acc += e.payload.chunk; });
+        const p2 = listen(`stream:done:${descSessionId}:${m.id}`, () => {
+          descriptions[m.display_name] = acc.trim();
+          Promise.all([p1, p2]).then(fns => { fns.forEach(f => f()); resolve(); });
+        });
+        // On error: resolve with whatever we have so Phase 2 still runs
+        const p3 = listen(`stream:error:${descSessionId}:${m.id}`, () => {
+          descriptions[m.display_name] = acc.trim();
+          Promise.all([p1, p2, p3]).then(fns => { fns.forEach(f => f()); resolve(); });
+        });
+        listenerCleanup.push(() => Promise.all([p1, p2, p3]).then(fns => fns.forEach(f => f())));
+      }))
+        // Start the description invoke before waiting for promises.
+        // Issue a challenge for descSessionId — execute_prompt validates the challenge by
+        // session_id key so it must match exactly; we cannot reuse the outer complianceBlock.
+        .concat([
+          (async () => {
+            try {
+              const descChallenge = await invoke<{ nonce: string; antigravity_hash: string; expires_at: string }>(
+                'issue_antigravity_challenge', { sessionId: descSessionId }
+              );
+              const descComplianceBlock = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+                acknowledged: true,
+                nonce: descChallenge.nonce,
+                antigravity_hash: descChallenge.antigravity_hash,
+                session_id: descSessionId,
+                timestamp: new Date().toISOString(),
+              });
+              await invoke<string>('execute_prompt', {
+                input: {
+                  prompt: `The user asks: "${userPrompt}"\n\nPlease describe the attached image(s) comprehensively for other AI agents that cannot view them.`,
+                  model_ids: visionModels.map(m => m.id),
+                  session_id: descSessionId,
+                  compliance_block: descComplianceBlock,
+                  images,
+                  context_files: null,
+                  system_prompt_override: descSystemPrompt,
+                  conversation_id: null,  // description phase is not stored in conversation
+                  description_mode: true,
+                }
+              });
+            } catch { /* silent: non-vision agents still get text prompt */ }
+          })() as Promise<void>
+        ])
+    );
+
+    setMediaBridgePhase('responding');
+
+    // Build the description context block for injection into Phase 2
+    const descEntries = Object.entries(descriptions).filter(([, d]) => d.length > 0);
+    if (descEntries.length === 0) return '';
+
+    return descEntries
+      .map(([model, desc]) => `[Visual Analysis by ${model}]\n${desc}\n[End Visual Analysis]`)
+      .join('\n\n');
+  };
+
   const handleSubmitWithPrompt = async (overridePrompt: string) => {
     const isContinue = overridePrompt === '__CONTINUE__';
     if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
-    if (activeModelIds.length === 0 || isExecuting) return;
+    if (activeModelIds.length === 0) return; // agents running is fine — new sends are allowed
 
     // I12 — Intent Clarity Gate (skip for __CONTINUE__ and when user already bypassed once)
     if (!isContinue && !clarityBypassRef.current && overridePrompt.trim().length > 0) {
@@ -1195,7 +1587,8 @@ export default function ChatWorkspace({
     clarityBypassRef.current = false; // reset bypass flag for next submission
 
     setError(null);
-    setIsExecuting(true);
+    // Mark this specific session as running — allows new sends to proceed concurrently.
+    // sessionId is generated below; we use a placeholder here and update after UUID is known.
     setShowExecSummary(false); // Reset exec summary on new prompt
     setIsHistorical(false);
     setHistoricalTurns([]);
@@ -1250,8 +1643,12 @@ export default function ChatWorkspace({
       conversationHistoryRef.current.push({ role: 'user', content: executionPrompt });
     }
 
+    // Declare sessionId before try so the catch block can call setSessionDone(sessionId)
+    const sessionId = crypto.randomUUID();
+    // Register this session as running immediately — allows new sends to proceed concurrently.
+    setSessionRunning(sessionId);
+
     try {
-      const sessionId = crypto.randomUUID();
       const attachmentSnapshot = !isContinue && attachments.length > 0 ? [...attachments] : undefined;
 
       // ── Video models: fire generate_video for each (non-blocking) ────────────
@@ -1265,7 +1662,7 @@ export default function ChatWorkspace({
           vDoneUnsub = listen(`video:done:${sessionId}:${model.id}`, () => {
             videoDoneCount++;
             if (videoDoneCount === videoModels.length && chatModels.length === 0) {
-              setIsExecuting(false);
+              setSessionDone(sessionId);
             }
             vDoneUnsub.then(f => f());
             vErrUnsub.then(f => f());
@@ -1273,7 +1670,7 @@ export default function ChatWorkspace({
           vErrUnsub = listen(`video:error:${sessionId}:${model.id}`, () => {
             videoDoneCount++;
             if (videoDoneCount === videoModels.length && chatModels.length === 0) {
-              setIsExecuting(false);
+              setSessionDone(sessionId);
             }
             vDoneUnsub.then(f => f());
             vErrUnsub.then(f => f());
@@ -1327,7 +1724,6 @@ export default function ChatWorkspace({
           setActiveSessionId(sessionId);
           if (!isContinue) { setPrompt(''); setAttachments([]); }
           await loadSessions();
-          await loadConversations();
 
           // Give React one tick to mount ResponsePanels before streaming begins
           await new Promise(r => setTimeout(r, 50));
@@ -1377,7 +1773,11 @@ export default function ChatWorkspace({
                     history: i === 0 && historySnapshot.length > 0 ? historySnapshot : null,
                     conversation_id: conversationIdRef.current,
                     system_prompt_override: roleSystem,
-                    context_files: i === 0 && contextFiles.length > 0 ? contextFiles : null,
+                    // Text context files go to every chain model — they're plain text
+                    // injected into the prompt, so all agents need the same document context.
+                    // Images only go to the first model; subsequent models receive the
+                    // Media Bridge description (injected by the bridge pre-pass) instead.
+                    context_files: contextFiles.length > 0 ? contextFiles : null,
                     images: i === 0 && imageData.length > 0 ? imageData : null,
                     project_id: activeProjectId,
                     history_depth_override: model.provider_type === 'llama_cpp'
@@ -1396,7 +1796,7 @@ export default function ChatWorkspace({
               .filter(Boolean).join('\n\n---\n\n');
             if (combined) conversationHistoryRef.current.push({ role: 'assistant', content: stripBase64Images(combined) });
           } finally {
-            setIsExecuting(false);
+            setSessionDone(sessionId);
           }
           return; // chain mode handled fully above
         } else {
@@ -1440,13 +1840,61 @@ export default function ChatWorkspace({
             : null;
 
           console.log('[Chat] execute_prompt model_ids:', chatModels.map(m => `${m.display_name}(${m.id.slice(0,8)})`));
+
+          // ── Media Bridge — capability-gated two-phase attachment routing ─────────
+          // Phase 1: vision models describe image attachments for non-vision agents.
+          // Phase 2: all agents respond with the description injected as context.
+          let finalContextFiles = contextFiles;
+          let finalImages: typeof imageData | null = imageData.length > 0 ? imageData : null;
+
+          if (imageData.length > 0) {
+            const caps = getSwarmMediaCapabilities(chatModels);
+
+            if (caps.noVision) {
+              // No model in the swarm can view images — block the send
+              setMediaBridgePhase('idle');
+              setError(
+                'No vision-capable model selected. Add Claude 3+, GPT-4o, or Gemini to process image attachments. ' +
+                'Text-only agents cannot view images.'
+              );
+              setSessionDone(sessionId);
+              return;
+            }
+
+            if (caps.mixedVision) {
+              // Some models have vision, some don't — run the bridge
+              const descriptionText = await runMediaBridgeDescription(
+                caps.visionModels,
+                imageData,
+                overridePrompt,
+              );
+              if (descriptionText) {
+                // Inject description as a synthetic context file for all agents
+                finalContextFiles = [
+                  ...contextFiles,
+                  {
+                    name: 'attachment_description.txt',
+                    path: 'attachment_description.txt',
+                    size: descriptionText.length,
+                    content: descriptionText,
+                  },
+                ];
+                // Non-vision models will use the description; vision models get real images
+                // The engine handles per-model vision routing via supports_vision
+                finalImages = imageData; // Keep images — engine ignores them for non-vision adapters
+              }
+              setMediaBridgePhase('idle');
+            }
+            // caps.allVision → send normally, no bridge needed
+          }
+
           await invoke<string>('execute_prompt', {
             input: {
               prompt: executionPrompt,
               model_ids: chatModels.map(m => m.id),
               model_instances: modelInstances,
-              context_files: contextFiles.length > 0 ? contextFiles : null,
-              images: imageData.length > 0 ? imageData : null,
+              context_files: finalContextFiles.length > 0 ? finalContextFiles : null,
+              images: finalImages,
               session_id: sessionId,
               compliance_block: complianceBlock,
               conversation_id: conversationIdRef.current,
@@ -1478,7 +1926,6 @@ export default function ChatWorkspace({
       setActiveSessionId(sessionId);
       if (!isContinue) { setPrompt(''); setAttachments([]); }
       await loadSessions();
-      await loadConversations();
 
       // ── Chat model response listeners ─────────────────────────────────────────
       if (chatModels.length > 0) {
@@ -1522,6 +1969,10 @@ export default function ChatWorkspace({
               if (autoContinueRef.current && totalChatModels > 1) {
                 setTimeout(() => handleContinue(), 800);
               }
+              // All models done — mark session complete so Continue/Debate/Synthesize unlock.
+              // The DB-polling mechanism (sessions useEffect) is a reliable backup but has
+              // latency and a 100-row limit.  Direct call here is immediate.
+              setSessionDone(sessionId);
               // Trigger Execution Summary Panel after all streams complete (Task 6)
               setExecSummarySessionId(sessionId);
               setShowExecSummary(true);
@@ -1548,10 +1999,35 @@ export default function ChatWorkspace({
           });
           unsubError = listen(`stream:error:${sessionId}:${model.id}`, () => {
             doneCount++;
+            // Error counts as terminal for this model — if all models are now done, unlock.
+            if (doneCount === totalChatModels) setSessionDone(sessionId);
             unsubChunk.then(f => f());
             unsubDone.then(f => f());
             unsubError.then(f => f());
           });
+        }
+
+        // ── Catch-up for fast models ───────────────────────────────────────────
+        // If a model fires stream:done before its listen() Promise resolves
+        // (common with Gemini Flash, GPT-4o mini, or fast local models), doneCount
+        // never increments for it. The check below runs after all listeners are
+        // registered; any models already in a terminal DB state are counted now
+        // so the session always unlocks regardless of event timing.
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        if (doneCount < totalChatModels) {
+          try {
+            const terminalStatuses = new Set(['complete', 'error', 'cancelled']);
+            const rows = await invoke<SessionResponseRecord[]>('get_session_responses', { sessionId });
+            const alreadyDone = rows.filter(r => terminalStatuses.has(r.status)).length;
+            if (alreadyDone > doneCount) {
+              doneCount = alreadyDone;
+              if (doneCount >= totalChatModels) {
+                setSessionDone(sessionId);
+                setExecSummarySessionId(sessionId);
+                setShowExecSummary(true);
+              }
+            }
+          } catch { /* best-effort: normal listener path will still fire for pending models */ }
         }
       }
 
@@ -1569,7 +2045,7 @@ export default function ChatWorkspace({
       // Roll back user message from history on failure (only relevant for chat models)
       if (chatModels.length > 0) conversationHistoryRef.current.pop();
       setError(String(e));
-      setIsExecuting(false);
+      setSessionDone(sessionId);
     }
   };
 
@@ -1577,10 +2053,20 @@ export default function ChatWorkspace({
     // Stop auto-continue first so it doesn't fire another turn after cancellation
     autoContinueRef.current = false;
     setAutoContinue(false);
-    if (!activeSessionId) return;
-    try { await invoke('cancel_prompt', { sessionId: activeSessionId }); } catch (e) { console.error('Cancel failed:', e); }
-    setIsExecuting(false);
+    // Cancel ALL running sessions, not just the most recent one.
+    // runningSessionIds can contain multiple IDs when the user sends a new
+    // prompt before the previous one finishes.
+    const toCancel = [...runningSessionIds];
+    if (toCancel.length === 0 && !activeSessionId) return;
+    const ids = toCancel.length > 0 ? toCancel : (activeSessionId ? [activeSessionId] : []);
+    await Promise.allSettled(ids.map(sid => invoke('cancel_prompt', { sessionId: sid }).catch(() => {})));
+    ids.forEach(sid => setSessionDone(sid));
     await loadSessions();
+  };
+
+  /** Cancel a single model's stream within the active session without stopping others. */
+  const handleCancelModel = async (sessionId: string, modelId: string) => {
+    try { await invoke('cancel_model', { sessionId, modelId }); } catch (e) { console.error('Cancel model failed:', e); }
   };
 
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
@@ -1654,9 +2140,9 @@ export default function ChatWorkspace({
       conversationHistoryRef.current = [];
       setIsHistorical(false); setActiveSessionId(null); setPrompt('');
       setHistoricalTurns([]); setActiveConversationId(null);
-      setIsExecuting(false);
+      setRunningSessionIds(new Set()); // clear all running sessions
+      setReferencedChatIds([]); // clear prior chat references — old context must not bleed into the fresh slate
       await loadSessions();
-      await loadConversations();
     } catch (err) { console.error('Failed to clear sessions:', err); }
     setShowClearAllConfirm(false);
   };
@@ -1672,8 +2158,9 @@ export default function ChatWorkspace({
     conversationHistoryRef.current = [];
     setIsHistorical(false); setActiveSessionId(null); setPrompt('');
     setHistoricalTurns([]); setActiveConversationId(null);
-    setIsExecuting(false);
+    setRunningSessionIds(new Set()); // clear all running sessions
     setContextTrimInfo(null);
+    setReferencedChatIds([]); // clear prior chat references so old context doesn't bleed into the new conversation
   };
 
   const exitHistoricalView = () => {
@@ -1690,17 +2177,24 @@ export default function ChatWorkspace({
       for (const session of sessionList) {
         const responses = await invoke<SessionResponseRecord[]>('get_session_responses', { sessionId: session.id });
         const modelIds: string[] = JSON.parse(session.selected_models);
-        const modelRecords = modelIds.map(id =>
-          models.find(m => m.id === id) ?? {
-            id, display_name: id.substring(0, 8), provider_type: 'custom_openai' as const,
-            source_class: 'online_api' as const, endpoint_url: '', api_key_ref: '', key_hint: '',
-            model_name: id, enabled: false, supports_streaming: false, cert_fingerprint: null,
-            health_status: null, last_seen_at: null, last_latency_ms: null,
-            cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
-            pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '', selection_status: 'selectable',
-            last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
+        // Strip instance suffix before searching (same fix as the mount-time restore path).
+        const modelRecords = modelIds.map(id => {
+          const baseId = id.includes(':') ? id.split(':')[0] : id;
+          const base = models.find(m => m.id === baseId);
+          if (!base) {
+            return {
+              id, display_name: id.substring(0, 8), provider_type: 'custom_openai' as const,
+              source_class: 'online_api' as const, endpoint_url: '', api_key_ref: '', key_hint: '',
+              model_name: id, enabled: false, supports_streaming: false, cert_fingerprint: null,
+              health_status: null, last_seen_at: null, last_latency_ms: null,
+              cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
+              pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '', selection_status: 'selectable',
+              last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
+            };
           }
-        );
+          const instanceNum = id.includes(':') ? parseInt(id.split(':')[1], 10) : 0;
+          return instanceNum > 1 ? { ...base, id, display_name: `${base.display_name} #${instanceNum}` } : base;
+        });
         builtTurns.push({ sessionId: session.id, userMessage: session.prompt, modelRecords, responses });
       }
       setHistoricalTurns(builtTurns);
@@ -1733,7 +2227,6 @@ export default function ChatWorkspace({
         conversationHistoryRef.current = [];
       }
       await loadSessions();
-      await loadConversations();
     } catch (err) { console.error('Failed to delete conversation:', err); }
     setDeleteConversationId(null);
   };
@@ -1816,6 +2309,7 @@ export default function ChatWorkspace({
   const [copiedConversation, setCopiedConversation] = useState(false);
   const [savedConversation, setSavedConversation] = useState(false);
   const [printingPdf, setPrintingPdf] = useState(false);
+  const [copiedHistoryItemId, setCopiedHistoryItemId] = useState<string | null>(null);
 
   const buildConversationMd = (): string => {
     const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
@@ -2255,29 +2749,35 @@ export default function ChatWorkspace({
                     <div className="chat-online-table-wrap">
                       <table className="chat-online-table">
                         <colgroup>
-                          <col style={{ width: '38%' }} />
+                          <col style={{ width: '36%' }} />
+                          <col style={{ width: '10%' }} />
                           <col style={{ width: '12%' }} />
+                          <col style={{ width: '10%' }} />
+                          <col style={{ width: '10%' }} />
                           <col style={{ width: '12%' }} />
-                          <col style={{ width: '12%' }} />
-                          <col style={{ width: '13%' }} />
-                          <col style={{ width: '13%' }} />
+                          <col style={{ width: '10%' }} />
                         </colgroup>
                         <thead>
                           <tr>
-                            <th className="chat-online-th" onClick={() => handleChatOnlineSort('name')}>
-                              {t('chat.colModel', 'Model')}{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            <th className="chat-online-th chat-online-th--sortable" onClick={() => handleChatOnlineSort('name')}>
+                              {t('chat.colModel', 'Model')}{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
                             </th>
-                            <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('context')}>
-                              {t('chat.colContext', 'Context')}{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleChatOnlineSort('context')}>
+                              {t('chat.colContext', 'Context')}{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
                             </th>
-                            <th className="chat-online-th chat-online-th--c" onClick={() => handleChatOnlineSort('cost')}>
-                              {t('chat.colCostPerMtok', 'Cost /1M tok')}{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('cost')}>
+                              {t('chat.colCostPerMtok', 'Cost /1M tok')}{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
                             </th>
-                            <th className="chat-online-th chat-online-th--r" onClick={() => handleChatOnlineSort('latency')}>
-                              {t('chat.colLatency', 'Latency')}{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                            <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleChatOnlineSort('latency')}>
+                              {t('chat.colLatency', 'Latency')}{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
                             </th>
-                            <th className="chat-online-th chat-online-th--c">{t('chat.colTest', 'Test')}</th>
-                            <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
+                            <th className="chat-online-th chat-online-th--c">Best For</th>
+                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('test')}>
+                              {t('chat.colTest', 'Test')}{chatOnlineSortCol === 'test' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
+                            </th>
+                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('active')}>
+                              {t('chat.colActive', 'Active')}{chatOnlineSortCol === 'active' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2298,6 +2798,7 @@ export default function ChatWorkspace({
                               : String(ctx);
                             const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
                             const testStatus = modelTestStatus[m.id];
+                            const routingBadges = getRoutingBadges(m);
                             return (
                               <tr
                                 key={m.id}
@@ -2318,11 +2819,23 @@ export default function ChatWorkspace({
                                     title={m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok}/1M in · $${m.output_cost_per_mtok ?? '?'}/1M out` : tier}
                                   >
                                     {m.input_cost_per_mtok != null
-                                      ? `$${m.input_cost_per_mtok < 1 ? m.input_cost_per_mtok.toFixed(2) : m.input_cost_per_mtok.toFixed(2)}`
+                                      ? `$${m.input_cost_per_mtok.toFixed(2)}`
                                       : tier || '?'}
                                   </span>
                                 </td>
                                 <td className="chat-online-td chat-online-td--r">{latLabel}</td>
+                                <td className="chat-online-td chat-online-td--c">
+                                  <div className="chat-routing-badges">
+                                    {routingBadges.length > 0
+                                      ? routingBadges.map(b => (
+                                          <span key={b.label} className="chat-routing-badge" title={b.tip}>
+                                            {b.icon}
+                                          </span>
+                                        ))
+                                      : <span className="chat-routing-badge-none">—</span>
+                                    }
+                                  </div>
+                                </td>
                                 <td className="chat-online-td chat-online-td--c">
                                   <button
                                     className={`chat-test-key-btn${testStatus === 'ok' ? ' chat-test-key-btn--ok' : testStatus === 'fail' ? ' chat-test-key-btn--fail' : ''}`}
@@ -2380,18 +2893,19 @@ export default function ChatWorkspace({
                     ) : (
                       <div className="chat-online-table-wrap">
                         <table className="chat-online-table">
-                          <colgroup><col /><col /><col /><col /><col /></colgroup>
+                          <colgroup><col style={{ width: '36%' }}/><col style={{ width: '10%' }}/><col style={{ width: '12%' }}/><col style={{ width: '10%' }}/><col style={{ width: '12%' }}/><col style={{ width: '10%' }}/></colgroup>
                           <thead>
                             <tr>
-                              <th className="chat-online-th">{t('chat.colModel', 'Model')}</th>
-                              <th className="chat-online-th chat-online-th--r">{t('chat.colContext', 'Context')}</th>
-                              <th className="chat-online-th chat-online-th--c">{t('chat.colCostPerMtok', 'Cost /1M tok')}</th>
-                              <th className="chat-online-th chat-online-th--r">{t('chat.colLatency', 'Latency')}</th>
-                              <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
+                              <th className="chat-online-th chat-online-th--sortable" onClick={() => handleOrSort('name')}>{t('chat.colModel', 'Model')}{orSortCol === 'name' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
+                              <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleOrSort('context')}>{t('chat.colContext', 'Context')}{orSortCol === 'context' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
+                              <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleOrSort('cost')}>{t('chat.colCostPerMtok', 'Cost /1M tok')}{orSortCol === 'cost' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
+                              <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleOrSort('latency')}>{t('chat.colLatency', 'Latency')}{orSortCol === 'latency' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
+                              <th className="chat-online-th chat-online-th--c">Best For</th>
+                              <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleOrSort('active')}>{t('chat.colActive', 'Active')}{orSortCol === 'active' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {openRouterModels.map(m => {
+                            {sortedOpenRouterModels.map(m => {
                               const active = selectedOnlineIds.has(m.id);
                               const knownTiers = ['free', 'cheap', 'mid', 'premium'];
                               const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
@@ -2399,6 +2913,7 @@ export default function ChatWorkspace({
                               const ctx = m.max_context_tokens;
                               const ctxLabel = ctx == null ? '—' : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M` : ctx >= 1000 ? `${Math.round(ctx / 1000)}K` : String(ctx);
                               const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
+                              const routingBadges = getRoutingBadges(m);
                               return (
                                 <tr key={m.id} className={`chat-online-row${active ? ' chat-online-row--active' : ''}`} onClick={() => toggleOnlineModel(m.id)}>
                                   <td className="chat-online-td">
@@ -2412,6 +2927,16 @@ export default function ChatWorkspace({
                                     </span>
                                   </td>
                                   <td className="chat-online-td chat-online-td--r">{latLabel}</td>
+                                  <td className="chat-online-td chat-online-td--c">
+                                    <div className="chat-routing-badges">
+                                      {routingBadges.length > 0
+                                        ? routingBadges.map(b => (
+                                            <span key={b.label} className="chat-routing-badge" title={b.tip}>{b.icon}</span>
+                                          ))
+                                        : <span className="chat-routing-badge-none">—</span>
+                                      }
+                                    </div>
+                                  </td>
                                   <td className="chat-online-td chat-online-td--c">
                                     <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
                                       {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
@@ -2532,9 +3057,8 @@ export default function ChatWorkspace({
           </div>{/* end model-bar-right */}
         </div>
 
-        {/* ── Routing + Clean Mode toolbar row ── */}
+        {/* ── Clean Mode toolbar row ── */}
         <div className="chat-routing-bar">
-          <RoutingModeSelector compact value={aiRouterMode} onChange={setAiRouterMode} />
           <CleanModeToggle />
         </div>
 
@@ -2676,8 +3200,38 @@ export default function ChatWorkspace({
           </div>
         )}
 
+        {/* ── Plan/Chat tab strip — only shown when a plan session is active ── */}
+        {pipelineSession && (
+          <div className="chat-plan-tabs">
+            <button
+              className={`chat-plan-tab${!showPipelinePanel ? ' chat-plan-tab--active' : ''}`}
+              onClick={() => setShowPipelinePanel(false)}
+            >💬 Chat</button>
+            <button
+              className={`chat-plan-tab${showPipelinePanel ? ' chat-plan-tab--active' : ''}`}
+              onClick={() => setShowPipelinePanel(true)}
+            >📋 Plan</button>
+          </div>
+        )}
+
         {/* ── Content Area ── */}
-        {models.length === 0 ? (
+        {showPipelinePanel && pipelineSession ? (
+          <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <ChatPipelinePanel
+              session={pipelineSession}
+              selectedModelIds={activeModelIds}
+              onSendToChat={text => {
+                setPrompt(text);
+                setShowPipelinePanel(false);
+                setTimeout(() => promptInputRef.current?.focus(), 60);
+              }}
+              onClose={() => {
+                setShowPipelinePanel(false);
+                setPipelineSession(null);
+              }}
+            />
+          </div>
+        ) : models.length === 0 ? (
           <div className="chat-onboarding-empty">
             <h2>{t('chat.welcomeTitle', 'Welcome to More AI')}</h2>
             <p>{t('chat.welcomeNoModels', "You don't have any active models configured yet.")}</p>
@@ -2771,6 +3325,7 @@ export default function ChatWorkspace({
                               sessionId={effectiveSessionId}
                               isHistorical={false}
                               onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
+                              onStop={turn.sessionId === activeSessionId && isExecuting ? () => handleCancelModel(effectiveSessionId, m.id) : undefined}
                             />
                           )}
                         </div>
@@ -2850,6 +3405,7 @@ export default function ChatWorkspace({
                               sessionId={effectiveSessionId}
                               isHistorical={false}
                               onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
+                              onStop={turn.sessionId === activeSessionId && isExecuting ? () => handleCancelModel(effectiveSessionId, model.id) : undefined}
                             />
                           )}
                         </div>
@@ -2927,24 +3483,65 @@ export default function ChatWorkspace({
               <button onClick={() => setAttachWarn(null)} className="chat-attach-warn-dismiss">×</button>
             </div>
           )}
+          {/* ── Media Bridge status banner ─────────────────────────────────── */}
+          {mediaBridgePhase !== 'idle' && (
+            <div className="media-bridge-banner">
+              {mediaBridgePhase === 'describing' ? (
+                <>
+                  <span className="media-bridge-spinner" />
+                  <span>
+                    <strong>Analyzing attachment…</strong>
+                    {mediaBridgeDescriber && <> — {mediaBridgeDescriber} is describing the image for other agents</>}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="media-bridge-spinner" />
+                  <span><strong>Sending responses…</strong> — all agents now have the visual description</span>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Attachment previews */}
           {attachments.length > 0 && (
             <div className="chat-attachments">
-              {attachments.map(att => (
-                <div key={att.id} className={`attachment-pill attachment-pill--${att.kind}`}>
-                  {att.dataUrl && (
-                    <img src={att.dataUrl} className="attachment-thumb" alt={att.name} />
-                  )}
-                  {!att.dataUrl && (
-                    <span className="attachment-icon">
-                      {att.kind === 'audio' ? '🎵' : att.kind === 'video' ? '🎬' : att.kind === 'document' ? '📄' : '📝'}
-                    </span>
-                  )}
-                  <span className="attachment-name" title={att.name}>{att.name}</span>
-                  <span className="attachment-size">{formatAttachmentSize(att.size)}</span>
-                  <button className="attachment-remove" onClick={() => removeAttachment(att.id)} title="Remove">{t('chat.dismiss', '×')}</button>
-                </div>
-              ))}
+              {attachments.map(att => {
+                // Compute vision badge for image attachments when multiple models are active
+                // In render scope, derive non-video active models same way as handleSubmitWithPrompt
+                const activeChatModels = activeModels.filter(m => m.source_class !== 'local_video');
+                let visionBadge: ReactNode = null;
+                if ((att.mediaClass === 'image' || att.kind === 'image') && activeChatModels.length > 1) {
+                  const caps = getSwarmMediaCapabilities(activeChatModels);
+                  if (caps.noVision) {
+                    visionBadge = <span className="att-badge att-badge--warn" title="No agent can view this image">⚠️ No vision agent</span>;
+                  } else if (caps.mixedVision) {
+                    visionBadge = (
+                      <span className="att-badge att-badge--partial" title={`${caps.visionModels.map(m => m.display_name).join(', ')} can view; others get a description`}>
+                        👁️ {caps.visionModels.length}/{activeChatModels.length} agents
+                      </span>
+                    );
+                  } else {
+                    visionBadge = <span className="att-badge att-badge--ok" title="All agents can view this image">👁️ All agents</span>;
+                  }
+                }
+                return (
+                  <div key={att.id} className={`attachment-pill attachment-pill--${att.kind}`}>
+                    {att.dataUrl && (
+                      <img src={att.dataUrl} className="attachment-thumb" alt={att.name} />
+                    )}
+                    {!att.dataUrl && (
+                      <span className="attachment-icon">
+                        {att.kind === 'audio' ? '🎵' : att.kind === 'video' ? '🎬' : att.kind === 'document' ? '📄' : '📝'}
+                      </span>
+                    )}
+                    <span className="attachment-name" title={att.name}>{att.name}</span>
+                    <span className="attachment-size">{formatAttachmentSize(att.size)}</span>
+                    {visionBadge}
+                    <button className="attachment-remove" onClick={() => removeAttachment(att.id)} title="Remove">{t('chat.dismiss', '×')}</button>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -2964,7 +3561,7 @@ export default function ChatWorkspace({
             }
             value={prompt}
             onChange={e => !isHistorical && setPrompt(e.target.value)}
-            disabled={isExecuting || isHistorical || models.length === 0}
+            disabled={isHistorical || models.length === 0}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
             }}
@@ -3079,10 +3676,17 @@ export default function ChatWorkspace({
                   )}
                 </div>
                 <button
+                  className="btn-chat-action btn-plan"
+                  onClick={() => setPlanModalOpen(true)}
+                  title="Convert this conversation into a structured Plan → Roadmap → Task List → Handoff"
+                >
+                  📋 Plan
+                </button>
+                <button
                   className="btn-chat-action btn-debate"
                   onClick={() => handleDebate()}
-                  title="Have the models formally debate each other"
-                  disabled={!isLastTurnMultiModel}
+                  title="Have the models formally debate each other — waits for all agents to finish"
+                  disabled={!isLastTurnMultiModel || (!!lastTurn && runningSessionIds.has(lastTurn.sessionId))}
                 >
                   {t('chat.debate', 'Debate →')}
                 </button>
@@ -3097,8 +3701,12 @@ export default function ChatWorkspace({
                 <button
                   className="btn-chat-action btn-continue"
                   onClick={handleContinue}
-                  title="Have the models continue the conversation"
-                  disabled={!isLastTurnMultiModel}
+                  title={
+                    lastTurn && runningSessionIds.has(lastTurn.sessionId)
+                      ? 'Waiting for all models to finish…'
+                      : 'Have the models continue the conversation'
+                  }
+                  disabled={!isLastTurnMultiModel || (!!lastTurn && runningSessionIds.has(lastTurn.sessionId))}
                 >
                   {t('chat.continueAll', 'Continue All')}
                 </button>
@@ -3119,20 +3727,21 @@ export default function ChatWorkspace({
                 {activeSessionId && turns.length > 0 && (
                   <TurnIntoSkillButton sessionId={activeSessionId} />
                 )}
-                {isExecuting ? (
-                  <button className="btn-cancel" onClick={handleCancel} title="Cancel (Esc)">
-                    {t('chat.stop', 'Stop')}
-                  </button>
-                ) : (
-                  <button
-                    className="btn-send"
-                    onClick={handleSubmit}
-                    disabled={(!prompt.trim() && attachments.length === 0) || activeModelIds.length === 0}
-                    title="Send (Enter)"
-                  >
-                    {t('chat.send', 'Send')}
+                {/* Stop All — always visible while any session is running */}
+                {isExecuting && (
+                  <button className="btn-cancel" onClick={handleCancel} title="Stop all agents (Esc)">
+                    {t('chat.stop', 'Stop All')}
                   </button>
                 )}
+                {/* Send — always active; users can send a new message mid-stream */}
+                <button
+                  className="btn-send"
+                  onClick={handleSubmit}
+                  disabled={(!prompt.trim() && attachments.length === 0) || activeModelIds.length === 0 || isHistorical}
+                  title="Send (Enter)"
+                >
+                  {t('chat.send', 'Send')}
+                </button>
               </>
             )}
           </div>
@@ -3148,6 +3757,52 @@ export default function ChatWorkspace({
             e.target.value = '';
           }}
         />
+
+        {/* ── Chat → Plan modal ── */}
+        {planModalOpen && (
+          <div
+            style={{ position: 'fixed', inset: 0, zIndex: 10200, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.72)' }}
+            onClick={e => { if (e.target === e.currentTarget) setPlanModalOpen(false); }}
+          >
+            <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-active)', borderRadius: 12, padding: 28, width: 400, display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--color-text-primary)' }}>📋 Start a Plan</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                A Plan takes your conversation through three structured stages:<br />
+                <strong>Roadmap → Task List → Handoff</strong>.<br />
+                Each stage is generated by your selected models and can be locked, edited, or sent to the orchestrator.
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  style={{ background: 'var(--color-accent)', border: 'none', borderRadius: 8, padding: '12px 18px', color: '#fff', fontWeight: 600, fontSize: 14, cursor: 'pointer', textAlign: 'left' }}
+                  onClick={openPlanFromChat}
+                  disabled={turns.length === 0}
+                  title={turns.length === 0 ? 'No chat to import yet' : ''}
+                >
+                  📥 Move Chat to Plan
+                  <div style={{ fontWeight: 400, fontSize: 12, marginTop: 4, opacity: 0.85 }}>
+                    Import your current conversation as the starting context for the plan.
+                  </div>
+                </button>
+                <button
+                  style={{ background: 'var(--color-bg-elevated, #1e2030)', border: '1px solid var(--color-border-active)', borderRadius: 8, padding: '12px 18px', color: 'var(--color-text-primary)', fontWeight: 600, fontSize: 14, cursor: 'pointer', textAlign: 'left' }}
+                  onClick={openPlanFromScratch}
+                >
+                  ✨ Start from Scratch
+                  <div style={{ fontWeight: 400, fontSize: 12, marginTop: 4, opacity: 0.75 }}>
+                    Open a blank plan and define the project intent yourself.
+                  </div>
+                </button>
+              </div>
+              <button
+                style={{ background: 'none', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 13, alignSelf: 'flex-end', padding: '4px 8px' }}
+                onClick={() => setPlanModalOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
       </main>
 
       {/* ── History Sidebar ── */}
@@ -3188,7 +3843,12 @@ export default function ChatWorkspace({
               <li
                 key={sess.id}
                 className={`history-item${isActive ? ' active' : ''}`}
-                onClick={() => handleOpenConversation(sess.id)}
+                onClick={e => {
+                  // If the click originated from any button inside this item
+                  // (copy, delete, badge, etc.) don't open the historical view.
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  handleOpenConversation(sess.id);
+                }}
               >
                 <div className="history-item-header">
                   <span className="history-time">{new Date(sess.last_activity_at || sess.created_at).toLocaleString()}</span>
@@ -3219,6 +3879,19 @@ export default function ChatWorkspace({
                         🔄 {sess.correction_count}
                       </span>
                     ) : null}
+                    <button
+                      className="btn-copy-history-item"
+                      title="Copy question to clipboard"
+                      onClick={e => {
+                        e.stopPropagation();
+                        const text = cleanPromptPreview(sess.title || 'Empty session');
+                        navigator.clipboard.writeText(text);
+                        setCopiedHistoryItemId(sess.id);
+                        setTimeout(() => setCopiedHistoryItemId(id => id === sess.id ? null : id), 2000);
+                      }}
+                    >
+                      {copiedHistoryItemId === sess.id ? '✓' : '⎘'}
+                    </button>
                     <button
                       className="btn-delete-session"
                       onClick={e => handleDeleteConversation(e, sess.id)}
@@ -3370,6 +4043,45 @@ export default function ChatWorkspace({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── llama.cpp context alerts ──────────────────────────────────────── */}
+      {cppContextAlerts.length > 0 && (
+        <div className="cpp-ctx-toasts">
+          {cppContextAlerts.map(alert => (
+            <div
+              key={alert.model_id}
+              className={`cpp-ctx-toast cpp-ctx-toast--${alert.level}`}
+            >
+              <span className="cpp-ctx-toast__icon">
+                {alert.level === 'exceeded' ? '🔴' : '⚠️'}
+              </span>
+              <span className="cpp-ctx-toast__text">
+                {alert.level === 'exceeded'
+                  ? <><strong>{alert.model_name}</strong> hit its context limit and stopped responding.</>
+                  : <><strong>{alert.model_name}</strong> is at {alert.pct_used}% context capacity.</>
+                }
+              </span>
+              <button
+                className="cpp-ctx-toast__remove"
+                onClick={() => {
+                  const id = alert.model_id;
+                  setSelectedLocalIds(prev => { const s = new Set(prev); s.delete(id); return s; });
+                  setSelectedOnlineIds(prev => { const s = new Set(prev); s.delete(id); return s; });
+                  setCppContextAlerts(prev => prev.filter(a => a.model_id !== id));
+                }}
+              >
+                Remove Agent
+              </button>
+              <button
+                className="cpp-ctx-toast__dismiss"
+                onClick={() => setCppContextAlerts(prev => prev.filter(a => a.model_id !== alert.model_id))}
+              >
+                ×
+              </button>
+            </div>
+          ))}
         </div>
       )}
 

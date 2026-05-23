@@ -210,7 +210,7 @@ pub async fn probe_all_online_models(
 
     // Load all enabled online models except OR-managed ones
     let rows = sqlx::query!(
-        "SELECT id, model_name, display_name, provider_type, endpoint_url
+        "SELECT id, model_name, display_name, provider_type, endpoint_url, api_key_ref
          FROM models
          WHERE source_class = 'online_api' AND enabled = 1
            AND api_key_ref != 'openrouter_key'
@@ -243,8 +243,11 @@ pub async fn probe_all_online_models(
     let mut results: Vec<ModelProbeResult> = Vec::new();
 
     for (provider_type, endpoint_url, group) in groups {
-        // Retrieve key using the first model's UUID (keys stored per-model-id)
-        let key = crate::key_store::retrieve_key(&group[0].id)
+        // Keys are stored under api_key_ref (e.g. "direct_key_anthropic"), NOT under
+        // the model UUID. All models in the same (provider, endpoint) group share the
+        // same api_key_ref, so using group[0] is correct — but we must use the ref, not the UUID.
+        let key_ref = if group[0].api_key_ref.is_empty() { &group[0].id } else { &group[0].api_key_ref };
+        let key = crate::key_store::retrieve_key(key_ref)
             .await
             .unwrap_or_default();
 

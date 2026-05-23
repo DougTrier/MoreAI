@@ -900,6 +900,9 @@
   gap: 10px;
   flex-shrink: 0;
   position: relative;
+  /* z-index ensures the prompt bar (and its absolutely-positioned children,
+     e.g. the DebugContext popover) always paint above the chat thread area */
+  z-index: 10;
   transition: background 0.15s ease;
 }
 
@@ -1774,6 +1777,22 @@
 }
 .btn-delete-session:hover { opacity: 0.7; }
 
+/* Copy-question button in the history sidebar */
+.btn-copy-history-item {
+  background: none;
+  border: none;
+  color: var(--color-text-dim);
+  font-size: 13px;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 2px;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+  opacity: 0;
+}
+.history-item:hover .btn-copy-history-item { opacity: 1; }
+.btn-copy-history-item:hover { color: var(--color-accent); }
+
 .history-empty {
   font-size: 12px;
   color: var(--color-text-dim);
@@ -1894,9 +1913,9 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 700px;
+  width: 820px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 80px);
+  max-height: calc(100vh - 60px);
   padding: 0;
   background: #000 !important;
   background-color: #000 !important;
@@ -1910,7 +1929,7 @@
 }
 
 .chat-online-model-popover {
-  width: 720px;
+  width: 960px;
 }
 
 .chat-online-popover-header {
@@ -1975,7 +1994,7 @@
 .chat-online-table-wrap {
   overflow-y: auto;
   flex: 1;
-  max-height: 460px;
+  max-height: 600px;
   background: #000 !important;
   background-color: #000 !important;
 }
@@ -2005,6 +2024,25 @@
 .chat-online-th:hover { color: rgba(255,255,255,0.7); }
 .chat-online-th--r { text-align: right; }
 .chat-online-th--c { text-align: center; }
+.chat-online-th--sortable { cursor: pointer; user-select: none; }
+.chat-online-th--sortable:hover { color: var(--color-accent, #6366f1); background: rgba(99,102,241,0.07); border-radius: 4px; }
+
+/* ── Routing strength badges in model tables ── */
+.chat-routing-badges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.chat-routing-badge {
+  font-size: 13px;
+  line-height: 1;
+  cursor: default;
+  filter: saturate(0.85);
+}
+.chat-routing-badge:hover { filter: saturate(1.4) brightness(1.2); }
+.chat-routing-badge-none { font-size: 11px; color: rgba(255,255,255,0.2); }
 
 .chat-online-row {
   background: #000 !important;
@@ -2249,3 +2287,192 @@
   border-top: 1px solid #1e293b;
 }
 
+
+/* ── Plan / Chat tab strip ─────────────────────────────────────────────────── */
+
+.chat-plan-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 12px 0;
+  background: var(--color-bg-base, #0d0f1a);
+  border-bottom: 1px solid var(--color-border, #1e293b);
+  flex-shrink: 0;
+}
+
+.chat-plan-tab {
+  padding: 5px 16px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.chat-plan-tab:hover {
+  background: var(--color-bg-surface, #1e2030);
+  color: var(--color-text-primary, #e2e8f0);
+}
+
+.chat-plan-tab--active {
+  background: var(--color-bg-surface, #1e2030);
+  border-color: var(--color-border-active, #334155);
+  color: var(--color-text-primary, #e2e8f0);
+  font-weight: 600;
+}
+
+/* ── llama.cpp context alert toasts ───────────────────────────────────────── */
+.cpp-ctx-toasts {
+  position: fixed;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 9998;
+  pointer-events: none;
+}
+
+.cpp-ctx-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5);
+  pointer-events: auto;
+  animation: cppCtxSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  color: white;
+  font-size: 0.875rem;
+  max-width: 480px;
+}
+
+.cpp-ctx-toast--warning {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.cpp-ctx-toast--exceeded {
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.cpp-ctx-toast__icon {
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.cpp-ctx-toast__text {
+  flex: 1;
+  line-height: 1.4;
+}
+
+.cpp-ctx-toast__remove {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.cpp-ctx-toast__remove:hover {
+  background: rgba(239, 68, 68, 0.35);
+}
+
+.cpp-ctx-toast__dismiss {
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,0.45);
+  font-size: 1.2rem;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  line-height: 1;
+  transition: color 0.15s;
+}
+
+.cpp-ctx-toast__dismiss:hover {
+  color: white;
+}
+
+@keyframes cppCtxSlideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Media Bridge banner ───────────────────────────────────────────────────── */
+.media-bridge-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 8px;
+  padding: 8px 14px;
+  margin: 0 0 8px 0;
+  font-size: 0.83rem;
+  color: rgba(255, 255, 255, 0.88);
+  animation: mediaBridgeFadeIn 0.2s ease;
+}
+
+@keyframes mediaBridgeFadeIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.media-bridge-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(99, 102, 241, 0.35);
+  border-top-color: rgb(99, 102, 241);
+  border-radius: 50%;
+  animation: mediaBridgeSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes mediaBridgeSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Attachment vision badges ──────────────────────────────────────────────── */
+.att-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.att-badge--ok {
+  background: rgba(34, 197, 94, 0.15);
+  color: rgb(134, 239, 172);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.att-badge--partial {
+  background: rgba(251, 191, 36, 0.12);
+  color: rgb(253, 224, 71);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.att-badge--warn {
+  background: rgba(239, 68, 68, 0.12);
+  color: rgb(252, 165, 165);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}

@@ -298,7 +298,33 @@ async fn finalize_run(pool: &SqlitePool, run_id: &str, status: &str) -> Result<(
         .bind(status).bind(now_iso()).bind(run_id)
         .execute(pool).await
         .map_err(|e| format!("DB error finalizing run: {e}"))?;
+
+    // O10 — evict the run-scoped sub-query cache and persist the stats
+    evict_sub_query_cache(pool, run_id).await;
+
     Ok(())
+}
+
+/// O10: Evict the in-memory sub-query cache for this run and persist hit/miss stats.
+async fn evict_sub_query_cache(pool: &SqlitePool, run_id: &str) {
+    let stats = super::sub_query_cache::cache_evict_run(run_id);
+    if stats.hit_count == 0 && stats.miss_count == 0 {
+        return; // nothing to persist — run never used the cache
+    }
+    let id = Uuid::new_v4().to_string();
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO sub_query_cache_stats
+         (id, run_id, hit_count, miss_count, ops_deduped, bytes_saved)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(run_id)
+    .bind(stats.hit_count as i64)
+    .bind(stats.miss_count as i64)
+    .bind(stats.ops_deduped as i64)
+    .bind(stats.bytes_saved as i64)
+    .execute(pool)
+    .await;
 }
 
 // ─────────────────────────────────────────────
@@ -308,14 +334,14 @@ async fn finalize_run(pool: &SqlitePool, run_id: &str, status: &str) -> Result<(
 async fn dispatch_step(
     pool: &SqlitePool,
     app: &AppHandle,
-    _run_id: &str,
+    run_id: &str,
     step: &StepNode,
     idempotency_key: &str,
 ) -> Result<WorkerResult, String> {
     use tauri::Manager;
     let app_data_dir = app.path().app_data_dir()
         .map_err(|e| format!("EXC-E-008: cannot resolve app data dir: {e}"))?;
-    super::worker_dispatch::dispatch(pool, _run_id, step, idempotency_key, app_data_dir).await
+    super::worker_dispatch::dispatch(pool, run_id, step, idempotency_key, app_data_dir).await
 }
 
 // ─────────────────────────────────────────────

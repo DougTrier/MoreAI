@@ -197,6 +197,78 @@ pub struct ExecutionContext {
     pub intent_nonce: Option<String>,
 }
 
+/// Inner version of the verification gate — takes `&SqlitePool` directly so
+/// callers without Tauri `State<>` (cli_bus, engine) can use it.
+/// Returns `Ok(())` when all blocking rules pass; `Err(message)` when any block fires.
+pub(crate) async fn verify_run_invariants_inner(
+    pool: &sqlx::SqlitePool,
+    context: &ExecutionContext,
+) -> Result<(), String> {
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+
+    let rule_rows = sqlx::query(
+        "SELECT id, name, description, rule_type, assertion_expr, severity, is_active, created_at, updated_at
+         FROM invariant_rules WHERE is_active=1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    use sqlx::Row;
+    let rules: Vec<InvariantRule> = rule_rows
+        .into_iter()
+        .map(|r| InvariantRule {
+            id: r.try_get("id").unwrap_or_default(),
+            name: r.try_get("name").unwrap_or_default(),
+            description: r.try_get("description").unwrap_or_default(),
+            rule_type: r.try_get("rule_type").unwrap_or_default(),
+            assertion_expr: r.try_get("assertion_expr").unwrap_or_default(),
+            severity: r.try_get("severity").unwrap_or_default(),
+            is_active: r.try_get::<i64, _>("is_active").unwrap_or(1) == 1,
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            updated_at: r.try_get("updated_at").unwrap_or_default(),
+        })
+        .collect();
+
+    let mut blocking_names: Vec<String> = Vec::new();
+
+    for rule in &rules {
+        let (passed, detail) = evaluate_rule(rule, context);
+        let result_id = uuid::Uuid::new_v4().to_string();
+        let passed_i64: i64 = if passed { 1 } else { 0 };
+        sqlx::query(
+            r#"INSERT INTO verification_results
+               (id, run_id, run_type, rule_id, rule_name, passed, severity, violation_detail, checked_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+        )
+        .bind(&result_id)
+        .bind(&context.run_id)
+        .bind(&context.run_type)
+        .bind(&rule.id)
+        .bind(&rule.name)
+        .bind(passed_i64)
+        .bind(&rule.severity)
+        .bind(&detail)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .ok();
+
+        if !passed && rule.severity == "block" {
+            blocking_names.push(rule.name.clone());
+        }
+    }
+
+    if !blocking_names.is_empty() {
+        return Err(format!(
+            "Invariant rule(s) violated: {}",
+            blocking_names.join(", ")
+        ));
+    }
+
+    Ok(())
+}
+
 /// Core verification gate. Run ALL active invariant rules against the provided
 /// execution context. Returns Err(GovernanceVerificationError) if any blocking
 /// rule fails. Warnings are persisted but do not block execution.

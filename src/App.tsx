@@ -67,6 +67,7 @@ import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
 import WorkflowCoachPanel from './components/WorkflowCoachPanel';
 import VramGuardToasts from './components/VramGuardToasts';
+import PortHealthToast from './components/PortHealthToast';
 import ResizeSizeIndicator from './components/ResizeSizeIndicator';
 import BrowserWorkspace from './components/BrowserWorkspace';
 import AIWebViewWorkspace from './components/AIWebViewWorkspace';
@@ -151,7 +152,10 @@ function AppInner() {
 
   const [gpuVram, setGpuVram] = useState<{ name: string; dedicated_mb: number; source: string }[] | null>(null);
 
-  const [_optimizationBadgeCount, _setOptimizationBadgeCount] = useState(0);
+  // Optimization badge count: setter is passed to OptimizationNotificationPanel so
+  // the panel can signal pending optimizations. The value itself is not yet rendered
+  // in this component (reserved for a future badge indicator in the nav).
+  const [, setOptimizationBadgeCount] = useState(0);
   const [coachBadgeCount, setCoachBadgeCount] = useState(0);
   const [coachOpen, setCoachOpen] = useState(false);
 
@@ -167,7 +171,6 @@ function AppInner() {
   // Tracks which tabs have ever been visited so we can lazy-mount heavy servers.
   // Tabs in this set are rendered (but may be hidden); tabs not in it are never mounted.
   const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['chat']));
-  const [_activeTabContext, _setActiveTabContext] = useState<TabId | null>(null);
   const [aiSubTab, setAiSubTab] = useState<'registry' | 'performance'>('registry');
   const [expandedCat, setExpandedCat] = useState<CategoryId | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('governance');
@@ -220,6 +223,7 @@ function AppInner() {
   }, []);
   const [ollamaRunning, setOllamaRunning] = useState<boolean>(false);
   const [ollamaToggling, setOllamaToggling] = useState(false);
+  const [ollamaAutoStarting, setOllamaAutoStarting] = useState(false);
   const [zombieAlert, setZombieAlert] = useState<number[]>([]);
 
   const previousTabRef = useRef<TabId>(activeTab);
@@ -251,6 +255,11 @@ function AppInner() {
     const unl = listen<{ running: boolean }>('ollama:status', e => {
       setOllamaRunning(e.payload.running);
       setOllamaToggling(false);
+      setOllamaAutoStarting(false); // auto-start complete
+    });
+
+    const unlAutoStart = listen('ollama:auto_starting', () => {
+      setOllamaAutoStarting(true);
     });
 
     const unlZombie = listen<{ ports: number[] }>('services:zombie_alert', e => {
@@ -261,6 +270,7 @@ function AppInner() {
       clearInterval(interval);
       unl.then(f => f());
       unlZombie.then(f => f());
+      unlAutoStart.then(f => f());
     };
   }, []);
 
@@ -439,7 +449,7 @@ function AppInner() {
               {t('app.workflowPrefs', '⚙️ Workflow Prefs')}
             </button>
           )}
-          <OptimizationNotificationPanel onBadgeCountChange={_setOptimizationBadgeCount} />
+          <OptimizationNotificationPanel onBadgeCountChange={setOptimizationBadgeCount} />
           <StreamingToolbar />
           <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
           <button
@@ -484,15 +494,23 @@ function AppInner() {
                 </div>
               )}
               <button
-                className={`btn-ollama-toggle ${ollamaRunning ? 'btn-ollama--running' : 'btn-ollama--stopped'}`}
+                className={`btn-ollama-toggle ${ollamaRunning ? 'btn-ollama--running' : ollamaAutoStarting ? 'btn-ollama--starting' : 'btn-ollama--stopped'}`}
                 onClick={handleToggleOllama}
-                disabled={ollamaToggling}
+                disabled={ollamaToggling || ollamaAutoStarting}
                 title={ollamaRunning
                   ? 'Stop Ollama Server'
-                  : `Start Ollama with ${ollamaNumParallel} concurrent slot${ollamaNumParallel !== 1 ? 's' : ''}`}
+                  : ollamaAutoStarting
+                    ? 'Ollama is starting automatically for this swarm…'
+                    : `Start Ollama with ${ollamaNumParallel} concurrent slot${ollamaNumParallel !== 1 ? 's' : ''}`}
               >
                 <span className="ollama-dot" />
-                {ollamaToggling ? '…' : ollamaRunning ? t('app.stopLocalServer', 'Stop Local Server') : t('app.startLocalServer', 'Start Local Server')}
+                {ollamaAutoStarting
+                  ? 'Starting Ollama…'
+                  : ollamaToggling
+                    ? '…'
+                    : ollamaRunning
+                      ? t('app.stopLocalServer', 'Stop Local Server')
+                      : t('app.startLocalServer', 'Start Local Server')}
               </button>
             </div>
           )}
@@ -791,6 +809,7 @@ function AppInner() {
       />
 
       <VramGuardToasts />
+      <PortHealthToast />
       <ResizeSizeIndicator />
 
       {/* ── Savings proof popup (opens from SavingsMeter badge click) ── */}

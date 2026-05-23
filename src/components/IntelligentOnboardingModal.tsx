@@ -16,8 +16,6 @@ export default function IntelligentOnboardingModal({ isOpen, onSelect, onDismiss
     { id: 'app', title: t('onboard.recipe.app.title', 'Build a Web App'), desc: t('onboard.recipe.app.desc', 'AI-assisted coding with hot-reload'), tab: 'ide', icon: '💻' },
     { id: 'song', title: t('onboard.recipe.song.title', 'Make a Song'), desc: t('onboard.recipe.song.desc', 'Generate stems and mix tracks'), tab: 'music', icon: '🎵' },
     { id: 'research', title: t('onboard.recipe.research.title', 'Automate Research'), desc: t('onboard.recipe.research.desc', 'Deep dive into local documents'), tab: 'knowledge', icon: '📚' },
-    { id: 'video', title: t('onboard.recipe.video.title', 'Create a YouTube Short'), desc: t('onboard.recipe.video.desc', 'Avatars, TTS, and auto-captions'), tab: 'avatar', icon: '🎥' },
-    { id: 'game', title: t('onboard.recipe.game.title', 'Design a Game Prop'), desc: t('onboard.recipe.game.desc', '3D modeling from text/images'), tab: 'threed', icon: '🎲' },
     { id: 'pipeline', title: t('onboard.recipe.pipeline.title', 'Automate Work'), desc: t('onboard.recipe.pipeline.desc', 'Build a visual node pipeline'), tab: 'workflow', icon: '⚙️' },
   ];
 

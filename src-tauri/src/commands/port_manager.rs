@@ -37,6 +37,8 @@ const APP_PORTS: &[(u16, &str, &str, bool)] = &[
     (7871,  "Bridge Agent",     "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute",                  true),
     (7872,  "Doc Extractor",    "Document-to-Excel extraction server — auto-started when running an extraction job",     true),
     (7873,  "DMARC Server",     "Email Reputation server — local DMARC analysis",                                        true),
+    (7875,  "MCP Server",       "More AI MCP Server — exposes local models as MCP tools",                                true),
+    (7876,  "CLI Operator",     "Operator terminal bridge — WebSocket-based CLI relay",                                   true),
     (11434, "Ollama AI",        "Local AI server — managed via the Start/Stop button in the header",                     false),
     (11435, "BitNet Engine",    "bitnet.cpp llama-server — required for BitNet b1.58 1-bit models",                      false),
 ];
@@ -184,6 +186,25 @@ pub fn kill_all_app_ports() -> usize {
         }
     }
     killed
+}
+
+/// Kill whatever is on a specific port without needing an AppHandle.
+/// Used by the startup cleanup pass 2 retry loop.
+/// Returns true if the kill succeeded or the port was already free.
+pub fn kill_port_direct(port: u16) -> bool {
+    let pids = get_occupied_pids();
+    match pids.get(&port) {
+        None => true, // already free
+        Some(&pid) => {
+            let ok = kill_pid(pid);
+            if ok {
+                println!("[More AI] kill_port_direct: killed PID {pid} on port {port}");
+            } else {
+                eprintln!("[More AI] kill_port_direct: failed to kill PID {pid} on port {port}");
+            }
+            ok
+        }
+    }
 }
 
 // ── Tauri commands ────────────────────────────────────────────────────────────

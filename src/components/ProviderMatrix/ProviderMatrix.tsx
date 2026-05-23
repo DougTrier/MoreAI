@@ -1,22 +1,22 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * ProviderMatrix.tsx — Shared model picker across all four studios.
- * ===================================================================
- * See PLAN_PROVIDER_MATRIX.md. Drop into 3D / Game / Avatar / Music
- * studios via <ProviderMatrix studioId="threed" onModelSelect={…} />.
+ * ProviderMatrix.tsx — Shared model picker for music studio.
+ * ============================================================
+ * See PLAN_PROVIDER_MATRIX.md. Currently used by Music Studio.
+ * 3D / Game / Avatar studios are permanently removed.
  *
  * Surfaces both local and hosted-API models, with verified health.
  * Click a row to select; click "Set up" to open the wizard.
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ProviderSetupModal from './ProviderSetupModal';
 import { useTranslation } from '../../i18n';
 import './ProviderMatrix.css';
 
-export type StudioId = 'threed' | 'game' | 'avatar' | 'music';
+export type StudioId = 'music';
 
 export interface MatrixRow {
   model_id: string;
@@ -75,7 +75,7 @@ const BUCKET_CAPS: Record<string, string[]> = {
          'general_chat', 'summarization', 'extraction', 'creative_writing', 'translation',
          'math_reasoning', 'planning', 'embedding'],
   pictures: ['image-gen', 'image-edit', 'vision', 'sprite-gen', 'texture-gen',
-             'face-gen', 'face-swap', 'text-to-3d', 'image-to-3d', 'photo-to-3d'],
+             'face-gen', 'face-swap'],
   audio: ['music-gen', 'tts', 'stt', 'voice-clone', 'sfx'],
   video: ['video-gen', 'talking-head', 'motion-gen'],
 };
@@ -119,31 +119,30 @@ export default function ProviderMatrix({
 
   // Phase 19D — listen for catalog updates to auto-refresh when new models appear or
   // existing ones are deprecated server-side.
+  // Uses a mountedRef so the unlisten is captured even if the component unmounts
+  // in the brief window before the async import + listen promises resolve.
+  const catalogUnlistenRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    let off: undefined | (() => void);
+    let cancelled = false;
     import('@tauri-apps/api/event').then(({ listen }) => {
-      listen<unknown>('catalog:updated', () => { void refresh(); }).then(unl => { off = unl; });
+      if (cancelled) return; // component already unmounted — skip registration
+      listen<unknown>('catalog:updated', () => { void refresh(); }).then(unl => {
+        if (cancelled) { unl(); return; } // unmounted between listen() and .then()
+        catalogUnlistenRef.current = unl;
+      });
     });
-    return () => { if (off) off(); };
+    return () => {
+      cancelled = true;
+      catalogUnlistenRef.current?.();
+      catalogUnlistenRef.current = undefined;
+    };
   }, [refresh]);
 
   const [recommendation, setRecommendation] = useState<{model: string, provider: string, conf: number, reason: string} | null>(null);
   
   useEffect(() => {
-    if (studioId === 'threed' && intentPrompt) {
-      const lower = intentPrompt.toLowerCase();
-      if (lower.includes('prop') || lower.includes('game')) {
-        setRecommendation({ model: 'TRELLIS Local', provider: 'Local WASM', conf: 94, reason: 'Game prop intent detected' });
-      } else if (lower.includes('cad') || lower.includes('hard surface')) {
-        setRecommendation({ model: 'SPAR3D', provider: 'Local', conf: 88, reason: 'CAD intent detected' });
-      } else if (lower.includes('photo') || lower.includes('realistic')) {
-        setRecommendation({ model: 'Hunyuan3D', provider: 'Cloud / Local', conf: 92, reason: 'Photorealistic intent detected' });
-      } else {
-        setRecommendation(null);
-      }
-    } else {
-      setRecommendation(null);
-    }
+    // Recommendation engine — music studio only (3D/Game/Avatar permanently removed)
+    setRecommendation(null);
   }, [intentPrompt, studioId]);
 
   const bucketCaps = verticalBucket ? BUCKET_CAPS[verticalBucket] : null;
@@ -288,9 +287,6 @@ export default function ProviderMatrix({
 
 function prettyCapability(cap: string): string {
   const map: Record<string, string> = {
-    'text-to-3d':   'Text → 3D',
-    'image-to-3d':  'Image → 3D',
-    'photo-to-3d':  'Photo → 3D',
     'image-gen':    'Image Generation',
     'image-edit':   'Image Editing',
     'sprite-gen':   'Sprite Generation',

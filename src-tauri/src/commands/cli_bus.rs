@@ -853,6 +853,30 @@ pub async fn cli_send(
         }
     };
 
+    // I0: Invariant Engine Pre-Execution Gate — runs on every non-blocked command
+    {
+        let inv_ctx = crate::commands::invariant_engine::ExecutionContext {
+            run_id: cmd.command_id.clone(),
+            run_type: "cli_command".to_string(),
+            action_type: format!("{}/{}", cmd.target_agent, cmd.intent),
+            sql_fragments: vec![],
+            log_fragments: vec![],
+            source: match cmd.trust_domain {
+                TrustDomain::External | TrustDomain::P2p | TrustDomain::Federated => "external".to_string(),
+                _ => "internal".to_string(),
+            },
+            environment: "production".to_string(),
+            estimated_row_count: 0,
+            has_migration_guard: false,
+            has_explicit_approval: false,
+            intent_nonce: cmd.provenance_sig.clone(),
+        };
+        if let Err(reason) = crate::commands::invariant_engine::verify_run_invariants_inner(pool, &inv_ctx).await {
+            log_command(&cmd, "blocked", None, Some(&reason), pool).await;
+            return Ok(CLIResponse::blocked(&cmd, format!("Invariant gate: {reason}")));
+        }
+    }
+
     // APPROVAL mode, or external/P2P requiring approval in TRUSTED/FEDERATED mode:
     // add to pending_approvals and return pending_approval response
     let needs_approval = mode == CLIMode::Approval
@@ -938,6 +962,36 @@ pub async fn cli_approve(
                     crate::commands::flight_recorder::record_cli_completion(
                         &cmd.command_id, "completed", None, &dispatch_ts, pool,
                     ).await;
+                    // I4: Record alignment signal — human approved this command type
+                    {
+                        let pool_am = pool.clone();
+                        let intent_am = cmd.intent.clone();
+                        let cmd_am   = cmd.command.clone();
+                        tokio::spawn(async move {
+                            crate::commands::alignment_mirror::record_signal_inner(
+                                &pool_am,
+                                "accepted",
+                                &crate::commands::alignment_mirror::sha256_hex(&intent_am),
+                                "cli_command_approved",
+                                &cmd_am,
+                            ).await;
+                        });
+                    }
+                    // I0: Update behavior profile — approved command signals intent preference
+                    {
+                        let pool_bt = pool.clone();
+                        let agent_bt = cmd.target_agent.clone();
+                        tokio::spawn(async move {
+                            crate::commands::behavior_tracker::update_behavior_from_session_inner(
+                                &pool_bt,
+                                &[agent_bt.clone()],
+                                Some(&agent_bt),
+                                None,
+                                None,
+                                Some(1.0), // acceptance = high quality signal
+                            ).await;
+                        });
+                    }
                     Ok(CLIResponse::success(&cmd, r))
                 }
                 Err(e) => {
@@ -969,6 +1023,34 @@ pub async fn cli_deny(
 
     let reason_str = reason.as_deref().unwrap_or("User denied");
     update_command_status(&command_id, "denied", None, Some(reason_str), pool).await;
+    // I4: Record alignment signal — human denied this command
+    {
+        let pool_am = pool.clone();
+        let cmd_id_am = command_id.clone();
+        tokio::spawn(async move {
+            crate::commands::alignment_mirror::record_signal_inner(
+                &pool_am,
+                "approval_denied",
+                &cmd_id_am,
+                "cli_command_approved",
+                "false",
+            ).await;
+        });
+    }
+    // I0: Update behavior profile — denied command signals quality rejection
+    {
+        let pool_bt = pool.clone();
+        tokio::spawn(async move {
+            crate::commands::behavior_tracker::update_behavior_from_session_inner(
+                &pool_bt,
+                &[],
+                None,
+                None,
+                None,
+                Some(0.0), // rejection = low quality signal
+            ).await;
+        });
+    }
     Ok(())
 }
 

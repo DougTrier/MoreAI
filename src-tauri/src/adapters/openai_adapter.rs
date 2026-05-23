@@ -81,6 +81,15 @@ struct ChatRequest {
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<StreamOptions>,
+    /// Used for non-OpenAI OAI-compatible endpoints (Ollama, DeepSeek, OpenRouter, custom).
+    /// OpenAI native (api.openai.com / Azure) rejects this on newer models — use
+    /// `max_completion_tokens` there instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    /// Used for OpenAI native endpoints only.  Required by gpt-4.1+, gpt-5-series, and all
+    /// o1/o3/o4 reasoning models.  Older OAI-compat hosts silently ignore or error on this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -108,49 +117,18 @@ struct Delta {
 }
 
 // ── Anthropic Messages API types ──
-
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum AnthropicContent {
-    Text(String),
-    Parts(Vec<AnthropicPart>),
-}
-
-#[derive(serde::Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum AnthropicPart {
-    Text { text: String },
-    Image { source: AnthropicImageSource },
-}
-
-#[derive(serde::Serialize)]
-struct AnthropicImageSource {
-    #[serde(rename = "type")]
-    source_type: String, // "base64"
-    media_type: String,
-    data: String,
-}
-
-#[derive(serde::Serialize)]
-struct AnthropicMessage {
-    role: String,
-    content: AnthropicContent,
-}
-
-#[derive(serde::Serialize)]
-struct AnthropicRequest {
-    model: String,
-    max_tokens: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system: Option<String>,
-    messages: Vec<AnthropicMessage>,
-    stream: bool,
-}
+// As of O7 (Prompt Cache Maximizer), Anthropic requests are built as
+// serde_json::Value directly to support cache_control blocks per the
+// prompt-caching-2024-07-31 API. Old struct-based request path removed.
 
 #[derive(serde::Deserialize)]
 struct AnthropicUsageData {
     input_tokens: Option<u32>,
     output_tokens: Option<u32>,
+    /// Tokens added to the cache this request (creation cost).
+    cache_creation_input_tokens: Option<u32>,
+    /// Tokens read from the cache this request (read cost, ~10% of normal).
+    cache_read_input_tokens: Option<u32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -183,6 +161,8 @@ fn is_google_image_model(model_name: &str) -> bool {
     bare.starts_with("imagen")
         || bare.contains("nano-banana")
         || bare.contains("imagegeneration")
+        || bare.contains("image-preview")
+        || bare.contains("-image-generation")
 }
 
 /// Returns true if this endpoint/model is known to support vision (multimodal) input.
@@ -208,23 +188,6 @@ fn is_vision_capable(endpoint_url: &str, model_name: &str) -> bool {
         || m.contains("qwen-vl")
         || m.contains("internvl")
         || m.contains("cogvlm")
-}
-
-fn build_anthropic_content(text: String, images: &[ImageAttachment]) -> AnthropicContent {
-    if images.is_empty() {
-        return AnthropicContent::Text(text);
-    }
-    let mut parts: Vec<AnthropicPart> = images.iter().map(|img| {
-        AnthropicPart::Image {
-            source: AnthropicImageSource {
-                source_type: "base64".to_string(),
-                media_type: img.media_type.clone(),
-                data: img.base64_data.clone(),
-            },
-        }
-    }).collect();
-    parts.push(AnthropicPart::Text { text });
-    AnthropicContent::Parts(parts)
 }
 
 fn build_oai_content(text: String, images: &[ImageAttachment], vision_capable: bool) -> OaiContent {
@@ -265,6 +228,7 @@ impl ModelAdapter for OpenAIAdapter {
         endpoint_url: String,
         model_name: String,
         cert_fingerprint: Option<String>,
+        max_tokens: Option<u32>,
         cancel_token: tokio_util::sync::CancellationToken,
         tx: Sender<AdapterEvent>,
     ) -> Result<(), String> {
@@ -369,36 +333,90 @@ impl ModelAdapter for OpenAIAdapter {
                 }
             }
         } else if is_anthropic {
+            // O7 — Prompt Cache Maximizer: structure request for optimal Anthropic cache hit rates.
+            //
+            // Cache-optimal layer order (stable → variable):
+            //   Layer 1 (always cached): system prompt + governance rules
+            //   Layer 2 (cached within session): history messages up to but not including new message
+            //   Layer 3 (never cached): current user message
+            //
+            // We add cache_control: {type: "ephemeral"} to:
+            //   (a) the system prompt content block
+            //   (b) the last history message content (marks everything before it as cacheable)
+            //
+            // Anthropic silently ignores cache_control when content is < 1024 tokens —
+            // so this is always safe to send; no conditional logic needed.
             let base = endpoint_url.trim_end_matches('/');
             let url = format!("{}/v1/messages", base);
 
-            let mut messages: Vec<AnthropicMessage> = Vec::new();
-            if let Some(hist) = history.clone() {
-                for (role, content) in hist {
-                    messages.push(AnthropicMessage {
-                        role,
-                        content: AnthropicContent::Text(content),
-                    });
-                }
-            }
-            messages.push(AnthropicMessage {
-                role: "user".to_string(),
-                content: build_anthropic_content(prompt, &imgs),
+            // Build system as a cacheable content block array
+            let system_value: Option<serde_json::Value> = system_prompt.as_ref().map(|sys| {
+                serde_json::json!([{
+                    "type": "text",
+                    "text": sys,
+                    "cache_control": { "type": "ephemeral" }
+                }])
             });
 
-            let request_body = AnthropicRequest {
-                model: model_name,
-                max_tokens: 4096,
-                system: system_prompt,
-                messages,
-                stream: true,
+            // Build message list — history messages get cache_control on the last one
+            let hist_entries: Vec<(String, String)> = history.clone().unwrap_or_default();
+            let hist_len = hist_entries.len();
+            let mut messages_json: Vec<serde_json::Value> = Vec::new();
+
+            for (idx, (role, content)) in hist_entries.into_iter().enumerate() {
+                let is_last_history = idx + 1 == hist_len;
+                // Add cache_control to the last history entry — everything before it
+                // (including system prompt) is then a stable prefix the provider can cache.
+                let content_value: serde_json::Value = if is_last_history {
+                    serde_json::json!([{
+                        "type": "text",
+                        "text": content,
+                        "cache_control": { "type": "ephemeral" }
+                    }])
+                } else {
+                    serde_json::json!(content)
+                };
+                messages_json.push(serde_json::json!({ "role": role, "content": content_value }));
+            }
+
+            // Current user message — no cache_control (it's variable)
+            let user_content: serde_json::Value = if imgs.is_empty() {
+                serde_json::json!(prompt)
+            } else {
+                // Multimodal: image parts first, then text
+                let mut parts: Vec<serde_json::Value> = imgs.iter().map(|img| {
+                    serde_json::json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img.media_type,
+                            "data": img.base64_data
+                        }
+                    })
+                }).collect();
+                parts.push(serde_json::json!({ "type": "text", "text": prompt }));
+                serde_json::Value::Array(parts)
             };
+            messages_json.push(serde_json::json!({ "role": "user", "content": user_content }));
+
+            let anthropic_max_tokens = max_tokens.unwrap_or(4096);
+            let mut request_body = serde_json::json!({
+                "model": model_name,
+                "max_tokens": anthropic_max_tokens,
+                "messages": messages_json,
+                "stream": true,
+            });
+            if let Some(sys_val) = system_value {
+                request_body["system"] = sys_val;
+            }
 
             let key = api_key.unwrap_or_default();
             let response = client
                 .post(&url)
                 .header("x-api-key", &key)
                 .header("anthropic-version", "2023-06-01")
+                // Enable Anthropic prompt caching (O7) — ephemeral cache, 5-min TTL
+                .header("anthropic-beta", "prompt-caching-2024-07-31")
                 .json(&request_body)
                 .send()
                 .await
@@ -413,6 +431,8 @@ impl ModelAdapter for OpenAIAdapter {
             let mut stream = response.bytes_stream().eventsource();
             let mut anthropic_input_tokens: u32 = 0;
             let mut anthropic_output_tokens: u32 = 0;
+            let mut cache_read_tokens: u32 = 0;
+            let mut cache_creation_tokens: u32 = 0;
 
             while let Some(event_res) = stream.next().await {
                 if cancel_token.is_cancelled() {
@@ -426,6 +446,9 @@ impl ModelAdapter for OpenAIAdapter {
                                     if let Some(msg) = ev.message {
                                         if let Some(usage) = msg.usage {
                                             anthropic_input_tokens = usage.input_tokens.unwrap_or(0);
+                                            // O7: track prompt cache performance
+                                            cache_read_tokens = usage.cache_read_input_tokens.unwrap_or(0);
+                                            cache_creation_tokens = usage.cache_creation_input_tokens.unwrap_or(0);
                                         }
                                     }
                                 }
@@ -465,6 +488,16 @@ impl ModelAdapter for OpenAIAdapter {
                 }
             }
 
+            // O7: Emit CacheHit event with the number of tokens read from cache.
+            // The engine wires this to context_tokens_saved in execution_traces.
+            if cache_read_tokens > 0 {
+                let _ = tx.send(AdapterEvent::CacheHit(cache_read_tokens.to_string())).await;
+            }
+            // Also emit cache creation count as a separate metric (tokens written to cache this turn)
+            if cache_creation_tokens > 0 {
+                let _ = tx.send(AdapterEvent::CacheHit(format!("creation:{cache_creation_tokens}"))).await;
+            }
+
             // Emit Usage just before Done. input_tokens comes from `message_start`,
             // output_tokens from `message_delta`. Both are 0 only if the API returned no
             // usage data at all (e.g., network truncation before message_start).
@@ -477,6 +510,12 @@ impl ModelAdapter for OpenAIAdapter {
         } else {
             // ── OpenAI-compatible API ──
             let is_google_compat = endpoint_url.contains("googleapis.com");
+            // Native OpenAI and Azure endpoints use `max_completion_tokens`.
+            // Every other OAI-compatible host (Ollama, DeepSeek, OpenRouter, custom) uses
+            // `max_tokens`.  This split is necessary because newer OpenAI models
+            // (gpt-4.1, gpt-5-series, o1/o3/o4) return HTTP 400 if they see `max_tokens`.
+            let is_openai_native = endpoint_url.contains("api.openai.com")
+                || endpoint_url.contains("openai.azure.com");
             let url = if endpoint_url.ends_with("/chat/completions") {
                 endpoint_url
             } else if endpoint_url.contains("/v1") {
@@ -514,11 +553,30 @@ impl ModelAdapter for OpenAIAdapter {
             } else {
                 model_name
             };
+            // Route the token cap to the right field based on host.
+            // OpenAI native: `max_completion_tokens` (required for gpt-4.1+, gpt-5, o1/o3/o4).
+            // Everything else: `max_tokens` (Ollama, DeepSeek, OpenRouter, custom OAI-compat).
+            //
+            // IMPORTANT: for OpenAI native, enforce a minimum of 8192.
+            // The swarm engine passes 1500 for conciseness, but newer OpenAI models
+            // (gpt-5-nano, o3, o4-mini) consume `max_completion_tokens` for internal
+            // reasoning *before* emitting visible output.  A 1500-token cap is silently
+            // exhausted by thinking tokens, resulting in a successful 200 response with
+            // zero visible content.  8192 gives reasoning models enough budget to think
+            // AND respond; the conciseness system prompt keeps the output brief.
+            let (oai_max_tokens, oai_max_completion_tokens) = if is_openai_native {
+                let cap = max_tokens.map(|t| t.max(8192));
+                (None, cap)
+            } else {
+                (max_tokens, None)
+            };
             let request_body = ChatRequest {
                 model: effective_model,
                 messages,
                 stream: true,
                 stream_options: Some(StreamOptions { include_usage: true }),
+                max_tokens: oai_max_tokens,
+                max_completion_tokens: oai_max_completion_tokens,
             };
 
             let mut req = client.post(&url).json(&request_body);
@@ -546,6 +604,7 @@ impl ModelAdapter for OpenAIAdapter {
 
             let mut stream = response.bytes_stream().eventsource();
             let mut oai_usage: Option<(u32, u32)> = None;
+            let mut content_chunks: u32 = 0;
 
             loop {
                 if cancel_token.is_cancelled() {
@@ -582,13 +641,19 @@ impl ModelAdapter for OpenAIAdapter {
                                 // in reasoning_content before populating content. Emit both
                                 // so the user sees something instead of a blank panel.
                                 if let Some(rc) = &choice.delta.reasoning_content {
-                                    if !rc.is_empty() && tx.send(AdapterEvent::Chunk(rc.clone())).await.is_err() {
-                                        return Err("Channel closed".to_string());
+                                    if !rc.is_empty() {
+                                        content_chunks += 1;
+                                        if tx.send(AdapterEvent::Chunk(rc.clone())).await.is_err() {
+                                            return Err("Channel closed".to_string());
+                                        }
                                     }
                                 }
                                 if let Some(content) = &choice.delta.content {
-                                    if tx.send(AdapterEvent::Chunk(content.clone())).await.is_err() {
-                                        return Err("Channel closed".to_string());
+                                    if !content.is_empty() {
+                                        content_chunks += 1;
+                                        if tx.send(AdapterEvent::Chunk(content.clone())).await.is_err() {
+                                            return Err("Channel closed".to_string());
+                                        }
                                     }
                                 }
                             }
@@ -614,6 +679,21 @@ impl ModelAdapter for OpenAIAdapter {
             // always be None and the engine will fall back to byte-based estimates.
             if let Some((input, output)) = oai_usage {
                 let _ = tx.send(AdapterEvent::Usage { input_tokens: input, output_tokens: output }).await;
+            }
+
+            // Guard: if the stream completed successfully but no content was emitted,
+            // surface a visible error rather than a silent green checkmark with blank text.
+            // This catches cases where reasoning models (gpt-5-nano, o-series) exhaust
+            // their token budget on internal thinking and emit zero visible tokens.
+            if content_chunks == 0 {
+                let cap_note = oai_max_completion_tokens
+                    .map(|c| format!(" (max_completion_tokens={})", c))
+                    .unwrap_or_default();
+                return Err(format!(
+                    "Model returned no content{cap_note}. \
+                     If this is a reasoning model, try increasing the token limit \
+                     or use a non-reasoning variant."
+                ));
             }
         }
 

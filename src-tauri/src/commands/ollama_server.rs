@@ -155,6 +155,108 @@ pub fn get_ollama_server_running() -> bool {
     SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+/// Called automatically before any swarm or chat that contains Ollama models.
+///
+/// 1. Pings `/api/tags` — if Ollama is already healthy (our process OR the tray app OR
+///    an external service), returns immediately so there's no visible delay.
+/// 2. Otherwise starts `ollama serve` and polls up to 15 s.
+/// 3. Emits `ollama:auto_starting` → `ollama:status { running: true }` so the UI can
+///    show a brief "Starting Ollama…" indicator.
+///
+/// This is idempotent: calling it when Ollama is already up is a no-op.
+pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String> {
+    // Step 1: fast health ping — works even when started externally
+    let probe = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if probe.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+    {
+        // Already healthy — nothing to do
+        return Ok(());
+    }
+
+    // Step 2: not healthy → auto-start
+    emit_log(app, "[More AI] Ollama not running — auto-starting for swarm…");
+    let _ = app.emit("ollama:auto_starting", ());
+
+    USER_STOPPED.store(false, Ordering::Relaxed);
+
+    // If we already have a PID but health failed, the process died — clear it.
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
+
+    let parallel = *NUM_PARALLEL.lock().unwrap_or_else(|e| e.into_inner());
+
+    let mut child = TokioCmd::new("ollama")
+        .arg("serve")
+        .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            let msg = format!("Could not auto-start Ollama (is it installed and on PATH?): {e}");
+            let _ = app.emit("ollama:log", serde_json::json!({ "line": msg.clone() }));
+            msg
+        })?;
+
+    let pid = child.id().unwrap_or(0);
+    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
+    emit_log(app, format!("[More AI] Ollama auto-started (PID {pid}), waiting for health…"));
+
+    // Stream stderr in background
+    if let Some(stderr) = child.stderr.take() {
+        let app2 = app.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                emit_log(&app2, line);
+            }
+        });
+    }
+    if let Some(stdout) = child.stdout.take() {
+        let app2 = app.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                emit_log(&app2, line);
+            }
+        });
+    }
+
+    // Watch exit
+    let app_exit = app.clone();
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+        *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        emit_status(&app_exit, false);
+    });
+
+    // Poll health up to 15 s
+    let health = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    for _ in 0..15 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if health.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+        {
+            emit_log(app, "[More AI] Ollama ready.");
+            emit_status(app, true);
+            return Ok(());
+        }
+    }
+
+    emit_log(app, "[More AI] Warning: Ollama auto-started but did not respond within 15 s — proceeding anyway.");
+    emit_status(app, true);
+    Ok(())
+}
+
 // ── Platform kill helpers ─────────────────────────────────────────────────────
 
 fn kill_pid(pid: u32) {

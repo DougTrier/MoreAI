@@ -62,6 +62,76 @@ pub async fn get_user_behavior_profile(
     })
 }
 
+/// Inner version — takes `&SqlitePool` directly so engine.rs can call it
+/// without Tauri `State<>`. Full EMA-based profile merge.
+pub(crate) async fn update_behavior_from_session_inner(
+    pool: &sqlx::SqlitePool,
+    models_used: &[String],
+    task_type: Option<&str>,
+    tokens_used: Option<i64>,
+    session_length_mins: Option<f64>,
+    quality_score: Option<f64>,
+) {
+    // Fetch current profile (fail silently — profile may not exist yet)
+    let cr = sqlx::query!(
+        r#"SELECT id, preferred_models, preferred_task_types, peak_usage_hours,
+                  avg_session_length_mins, quality_threshold, total_sessions, total_tokens_used
+           FROM user_behavior_profile LIMIT 1"#)
+    .fetch_one(pool)
+    .await;
+    let cr = match cr { Ok(r) => r, Err(_) => return };
+
+    let mut model_freq: std::collections::HashMap<String, u32> =
+        serde_json::from_str(&cr.preferred_models).unwrap_or_default();
+    for m in models_used {
+        *model_freq.entry(m.clone()).or_insert(0) += 1;
+    }
+    let preferred_models = serde_json::to_string(&model_freq).unwrap_or_default();
+
+    let mut task_freq: std::collections::HashMap<String, u32> =
+        serde_json::from_str(&cr.preferred_task_types).unwrap_or_default();
+    if let Some(tt) = task_type {
+        *task_freq.entry(tt.to_string()).or_insert(0) += 1;
+    }
+    let preferred_task_types = serde_json::to_string(&task_freq).unwrap_or_default();
+
+    let hour = chrono::Utc::now().format("%H").to_string();
+    let mut hour_freq: std::collections::HashMap<String, u32> =
+        serde_json::from_str(&cr.peak_usage_hours).unwrap_or_default();
+    *hour_freq.entry(hour).or_insert(0) += 1;
+    let peak_usage_hours = serde_json::to_string(&hour_freq).unwrap_or_default();
+
+    let alpha = 0.1_f64;
+    let avg_session_length_mins = if let Some(slen) = session_length_mins {
+        cr.avg_session_length_mins * (1.0 - alpha) + slen * alpha
+    } else {
+        cr.avg_session_length_mins
+    };
+    let quality_threshold = if let Some(qs) = quality_score {
+        cr.quality_threshold * (1.0 - alpha) + qs * alpha
+    } else {
+        cr.quality_threshold
+    };
+
+    let new_sessions = cr.total_sessions + 1;
+    let new_tokens = cr.total_tokens_used + tokens_used.unwrap_or(0);
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+
+    let _ = sqlx::query!(
+        r#"UPDATE user_behavior_profile
+           SET preferred_models = ?, preferred_task_types = ?, peak_usage_hours = ?,
+               avg_session_length_mins = ?, quality_threshold = ?,
+               total_sessions = ?, total_tokens_used = ?, last_updated = ?
+           WHERE id = ?"#,
+        preferred_models, preferred_task_types, peak_usage_hours,
+        avg_session_length_mins, quality_threshold,
+        new_sessions, new_tokens, now,
+        cr.id
+    )
+    .execute(pool)
+    .await;
+}
+
 /// Update the behavior profile from a completed session's data.
 /// Merges new signals into existing preferences using exponential moving averages.
 #[tauri::command]

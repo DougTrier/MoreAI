@@ -29,7 +29,6 @@ export default function GlobalSearchModal({ isOpen, onClose, onNavigate }: Props
     { id: 't_chat', type: 'tab', title: t('gsearch.tab_chat', 'Chat Workspace'), subtitle: t('gsearch.tab_chat_sub', 'Multi-model conversation'), action: () => onNavigate('chat') },
     { id: 't_ide', type: 'tab', title: t('gsearch.tab_ide', 'Code IDE'), subtitle: t('gsearch.tab_ide_sub', 'Write code with AI'), action: () => onNavigate('ide') },
     { id: 't_music', type: 'tab', title: t('gsearch.tab_music', 'Music Studio'), subtitle: t('gsearch.tab_music_sub', 'Generate audio'), action: () => onNavigate('music') },
-    { id: 't_threed', type: 'tab', title: t('gsearch.tab_threed', '3D Studio'), subtitle: t('gsearch.tab_threed_sub', 'Generate 3D assets'), action: () => onNavigate('threed') },
     { id: 't_workflow', type: 'tab', title: t('gsearch.tab_workflow', 'Workflows'), subtitle: t('gsearch.tab_workflow_sub', 'Pipeline builder'), action: () => onNavigate('workflow') },
     { id: 't_settings', type: 'tab', title: t('gsearch.tab_settings', 'Settings'), subtitle: t('gsearch.tab_settings_sub', 'Application preferences'), action: () => onNavigate('settings') },
     { id: 's_models', type: 'setting', title: t('gsearch.setting_models', 'Model Registry'), subtitle: t('gsearch.setting_models_sub', 'Configure local & API models'), action: () => onNavigate('ai') },

@@ -54,6 +54,8 @@ interface WorkLedgerSummary {
   roi_estimate_usd: number;
   roi_basis: string;
   total_cost_usd_all_time: number;
+  /** Distinct completed sessions in the selected period (not individual model responses) */
+  success_sessions: number;
   model_breakdown: ModelLedgerRow[];
 }
 
@@ -204,7 +206,8 @@ function ProofModal({
         </div>
 
         <div className="wl-modal__footnote">
-          Time savings use a $150/hr contractor baseline at 15 min/task.
+          Time savings use a $150/hr contractor baseline at 15 min per conversation.
+          One conversation = one session, regardless of how many models responded.
           Cache and local savings use the Claude Sonnet API rate as the counterfactual.
           All source data is in your local more_ai.db — never sent anywhere.
         </div>
@@ -466,7 +469,7 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
             <span className="wl__hours-bar__text">
               Estimated time saved this period:&nbsp;
               <strong>{fmtHours(summary.estimated_hours_saved)}</strong>
-              &nbsp;({summary.success_count} accepted runs × 15 min avg)
+              &nbsp;({summary.success_sessions} conversations × 15 min avg)
             </span>
             {summary.cache_hits > 0 && (
               <span className="wl__hours-bar__cache">

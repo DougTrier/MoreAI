@@ -79,6 +79,10 @@ pub struct WorkLedgerSummary {
     pub roi_estimate_usd: f64,       // all-time lifetime savings estimate
     pub roi_basis: String,            // explanation label for transparency
     pub total_cost_usd_all_time: f64, // cumulative API spend
+    /// Number of SESSIONS (conversations) completed successfully in the selected period.
+    /// Used for the "time saved" bar.  Distinct from success_count which counts individual
+    /// model responses — a 12-agent swarm is 1 conversation, not 12 tasks.
+    pub success_sessions: i64,
 
     // Breakdown
     pub model_breakdown: Vec<ModelLedgerRow>,
@@ -312,24 +316,39 @@ pub async fn get_work_ledger_summary(
         .unwrap_or(0.0);
 
     // ── 6. ROI estimate (all-time basis, shown in donation CTA) ──────────────
-    // $150/hr contractor baseline, 15 min per accepted task on average.
-    let all_time_success: i64 = sqlx::query!(
-        r#"SELECT SUM(CASE WHEN status IN ('success','completed','done') THEN 1 ELSE 0 END) AS n
-           FROM execution_metrics WHERE start_ts >= ?"#,
+    // Count DISTINCT sessions (conversations), NOT individual model responses.
+    // A 12-agent swarm is 1 conversation — counting per model inflated savings by 12×.
+    let success_sessions: i64 = sqlx::query!(
+        r#"SELECT COUNT(*) AS n
+           FROM sessions
+           WHERE created_at >= ?
+             AND status IN ('complete','partial')"#,
+        since
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| r.n)
+    .unwrap_or(0);
+
+    let all_time_success_sessions: i64 = sqlx::query!(
+        r#"SELECT COUNT(*) AS n
+           FROM sessions
+           WHERE created_at >= ?
+             AND status IN ('complete','partial')"#,
         since_all
     )
     .fetch_one(pool)
     .await
-    .map(|r| r.n.unwrap_or(0))
+    .map(|r| r.n)
     .unwrap_or(0);
 
     let contractor_rate_usd  = 150.0f64;
     let minutes_per_task     = 15.0f64;
-    let estimated_hours_saved = success_count as f64 * (minutes_per_task / 60.0);
-    let roi_estimate_usd      = all_time_success as f64 * (minutes_per_task / 60.0) * contractor_rate_usd;
+    let estimated_hours_saved = success_sessions as f64 * (minutes_per_task / 60.0);
+    let roi_estimate_usd      = all_time_success_sessions as f64 * (minutes_per_task / 60.0) * contractor_rate_usd;
     let roi_basis = format!(
-        "{} lifetime accepted runs × {:.0} min avg task baseline @ ${:.0}/hr",
-        all_time_success, minutes_per_task, contractor_rate_usd
+        "{} lifetime conversations × {:.0} min avg task baseline @ ${:.0}/hr",
+        all_time_success_sessions, minutes_per_task, contractor_rate_usd
     );
 
     // ── 7. Per-model breakdown ────────────────────────────────────────────────
@@ -365,6 +384,7 @@ pub async fn get_work_ledger_summary(
         roi_estimate_usd,
         roi_basis,
         total_cost_usd_all_time: all_time_cost,
+        success_sessions,
         model_breakdown,
     })
 }

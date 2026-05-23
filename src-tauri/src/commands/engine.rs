@@ -285,6 +285,10 @@ pub struct ExecutePromptInput {
     /// Max number of conversation turns to inject into context.
     /// Used by local models (llama_cpp) with small context windows.
     pub history_depth_override: Option<usize>,
+    /// When true this is the Media Bridge description phase.
+    /// Bypasses the swarm 1500-token cap so the describing model can be thorough,
+    /// and substitutes a "describe for your peers" directive instead of the prose cap.
+    pub description_mode: Option<bool>,
 }
 
 #[tauri::command]
@@ -567,6 +571,28 @@ pub async fn execute_prompt(
         }
     }
 
+    // I0: Dynamic Router — call route_internal to emit a routing decision event and
+    // build routing intelligence for the DNA layer. Does not override user's model selection.
+    {
+        let intent_json = serde_json::json!({
+            "task_type": "general",
+            "prompt_preview": input.prompt.chars().take(200).collect::<String>()
+        }).to_string();
+        let available_json = serde_json::to_string(&input.model_ids).unwrap_or_else(|_| "[]".to_string());
+        if let Ok(decision) = crate::commands::dynamic_router::route_internal(
+            &intent_json, "balanced", &available_json, &*state.pool,
+        ).await {
+            let _ = app.emit("router:decision", serde_json::json!({
+                "timestamp": Utc::now().to_rfc3339(),
+                "session_id": &input.session_id,
+                "mode": decision.mode,
+                "selected_models": decision.selected_models,
+                "reasoning": decision.reasoning,
+                "is_local_only": decision.is_local_only,
+            }));
+        }
+    }
+
     let session_id = input.session_id.clone();
     let now = Utc::now().to_rfc3339();
 
@@ -702,7 +728,29 @@ pub async fn execute_prompt(
         return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
     }
 
-    // 3. Setup cancellation token
+    // 3. Ensure Ollama is running if any model in this session uses it.
+    //    This is a no-op when Ollama is already healthy (health ping returns immediately).
+    //    It auto-starts `ollama serve` otherwise, waiting up to 15 s for health.
+    let has_ollama = models_to_run.iter().any(|m| m.provider_type == "ollama");
+    if has_ollama {
+        if let Err(e) = crate::commands::ollama_server::ensure_ollama_running(&app).await {
+            // Non-fatal — log and proceed; the adapter will surface a connection error
+            emit_trace(&app, &format!("Ollama auto-start warning: {e}"));
+        }
+    }
+
+    // 4. Setup cancellation token.
+    // Cancel any still-running tasks from a PREVIOUS turn in this session before
+    // inserting the new token. Without this, a slow model on turn N keeps an
+    // in-flight API request alive when turn N+1 fires — two concurrent requests
+    // hit the same endpoint simultaneously, causing rate-limit errors or a silent
+    // hang on the slow model (the DeepSeek Pro "stuck on second turn" bug).
+    {
+        let mut tokens = engine_state.cancel_tokens.lock().await;
+        if let Some(old_token) = tokens.remove(&session_id) {
+            old_token.cancel(); // signals all child tokens derived from it
+        }
+    }
     let cancel_token = CancellationToken::new();
     {
         let mut tokens = engine_state.cancel_tokens.lock().await;
@@ -767,75 +815,11 @@ pub async fn execute_prompt(
     }
     let all_instance_labels: Vec<String> = expanded_runs.iter().map(|r| r.instance_label.clone()).collect();
 
-    // Build DB-based history for context (replaces frontend-supplied history array)
-    let history_from_db: Vec<(String, String)> = {
-        let rows = sqlx::query(
-            "SELECT turn, role, model_label, content FROM swarm_messages
-             WHERE conversation_id = ? AND turn < ?
-             ORDER BY turn ASC, id ASC LIMIT 200"
-        )
-        .bind(&conv_id_for_swarm)
-        .bind(turn_number)
-        .fetch_all(&*state.pool)
-        .await
-        .unwrap_or_default();
-
-        let mut result: Vec<(String, String)> = Vec::new();
-        let mut current_turn: i64 = -1;
-        let mut current_role = String::new();
-        let mut current_parts: Vec<String> = Vec::new();
-
-        for row in &rows {
-            let t: i64 = row.get("turn");
-            let role: String = row.get("role");
-            let label: String = row.get("model_label");
-            let content: String = row.get("content");
-
-            if t != current_turn {
-                if !current_parts.is_empty() {
-                    let combined = if current_parts.len() == 1 {
-                        current_parts[0].clone()
-                    } else {
-                        current_parts.join("\n\n---\n\n")
-                    };
-                    result.push((current_role.clone(), combined));
-                    current_parts.clear();
-                }
-                current_turn = t;
-                current_role = role.clone();
-            }
-            if role == "user" {
-                current_parts.push(content);
-            } else {
-                current_parts.push(format!("[{}]: {}", label, content));
-            }
-        }
-        if !current_parts.is_empty() {
-            let combined = if current_parts.len() == 1 { current_parts[0].clone() }
-            else { current_parts.join("\n\n---\n\n") };
-            result.push((current_role, combined));
-        }
-
-        // Fall back to frontend-supplied history for conversations predating swarm_messages
-        let mut out = if result.is_empty() {
-            input.history.as_ref()
-                .map(|h| h.iter().map(|m| (m.role.clone(), m.content.clone())).collect())
-                .unwrap_or_default()
-        } else {
-            result
-        };
-
-        // Trim to the most recent N turns if caller requested a depth limit.
-        // Each element is one message (role + content); pairs of 2 = 1 conversation turn.
-        if let Some(depth) = input.history_depth_override {
-            let max_msgs = depth * 2; // each turn = 1 user + 1 assistant message
-            if out.len() > max_msgs {
-                out = out.split_off(out.len() - max_msgs);
-            }
-        }
-
-        out
-    };
+    // NOTE: Combined-history building was removed in the multi-turn swarm fix.
+    // Per-model history (inside the for loop below) now queries swarm_messages
+    // directly for each model's own prior responses + user messages only.
+    // This eliminates the N-models × M-tokens combined-history blowup that
+    // caused all models to hang on turn 2 of an 8-model swarm.
 
     // Inject any referenced previous conversations as additional context
     let ref_context: String = if let Some(ref ref_ids) = input.referenced_conversation_ids {
@@ -868,6 +852,17 @@ pub async fn execute_prompt(
             parts.join("\n\n")
         } else { String::new() }
     } else { String::new() };
+
+    // ── Swarm mode flags ──────────────────────────────────────────────────────
+    // A "swarm" is any run with 2+ distinct model IDs (before instance expansion).
+    // Swarm mode injects a conciseness directive + caps completion tokens so agents
+    // stay focused and no single model crowds out the others' context contribution.
+    let is_swarm       = input.model_ids.len() > 1;
+    let is_description = input.description_mode.unwrap_or(false);
+    // 1500-token ceiling applies to normal swarm turns only.
+    // Description-mode runs are uncapped — the describer must be thorough so
+    // text-only agents get full context about the attachment.
+    let swarm_max_tokens: Option<u32> = if is_swarm && !is_description { Some(1500) } else { None };
 
     for run in expanded_runs {
         // Create initial session_responses row — model_id stores effective_id (e.g. "flash#2")
@@ -910,7 +905,13 @@ pub async fn execute_prompt(
         let session_id_adapter = session_id.clone();
         let m_id_adapter = run.model_id.clone();
         let api_key_ref_adapter = run.api_key_ref.clone();
-        let ct_adapter = cancel_token.clone();
+        // Per-model child token — inherits session cancellation but can also be cancelled alone.
+        let model_ct = cancel_token.child_token();
+        {
+            let mut tokens = engine_state.cancel_tokens.lock().await;
+            tokens.insert(format!("{}:{}", session_id, run.effective_id), model_ct.clone());
+        }
+        let ct_adapter = model_ct.clone();
 
         let mut prompt_adapter = input.prompt.clone();
         if let Some(ref files) = input.context_files {
@@ -1071,22 +1072,143 @@ pub async fn execute_prompt(
                 with_ref
             };
 
+            // Swarm directive injection — two modes:
+            //
+            // Normal swarm: prose cap (400-600 words) with code exempt.
+            // Description mode (Media Bridge Phase 1): comprehensive visual analysis,
+            //   no word limit — the describer must give text-only agents full context.
+            let with_conciseness = if is_swarm && is_description {
+                format!(
+                    "{}\n\nDESCRIPTION MODE: You are performing a visual analysis of the attached \
+                     media for other AI agents that cannot view it directly. Be comprehensive and \
+                     thorough — describe all visible text, visual elements, spatial layout, colors, \
+                     numbers, diagrams, and any detail that could be relevant to the user's question. \
+                     Do not limit your response length. Your description is the only window other \
+                     agents have into this attachment.",
+                    with_role
+                )
+            } else if is_swarm {
+                format!(
+                    "{}\n\nRESPONSE GUIDELINE: Keep all prose, explanation, and analysis concise — \
+                     target 400–600 words. Code blocks are exempt from this limit; always write \
+                     complete, working code and never truncate or abbreviate a code block. \
+                     Do not repeat information already covered by other agents in this thread.",
+                    with_role
+                )
+            } else {
+                with_role
+            };
+
+            // ── Peer awareness block ──────────────────────────────────────────
+            // On turn 2+, each model gets a brief summary of what the other agents
+            // said in the PREVIOUS turn injected into the system prompt.
+            //
+            // History only carries this model's own prior responses (to avoid the
+            // 10K-token combined-history blowup that caused all models to hang).
+            // This peer block gives cross-model awareness without the cost:
+            //   ~400 chars × N peers ≈ 600–800 tokens in the system prompt.
+            let with_peers = if is_swarm && !is_description && turn_number > 0 {
+                let last_turn = turn_number - 1;
+                // Exclude [cut short] entries — these are partial responses from
+                // cancelled models. Including them gives peers garbled context.
+                let peer_rows = sqlx::query(
+                    "SELECT model_label, content FROM swarm_messages
+                     WHERE conversation_id = ? AND turn = ?
+                       AND role = 'assistant' AND model_label != ?
+                       AND content NOT LIKE '%[cut short]'
+                     ORDER BY id ASC LIMIT 10"
+                )
+                .bind(&conv_id_for_swarm)
+                .bind(last_turn)
+                .bind(&run.instance_label)
+                .fetch_all(&*state.pool)
+                .await
+                .unwrap_or_default();
+
+                if peer_rows.is_empty() {
+                    with_conciseness
+                } else {
+                    let peer_lines: Vec<String> = peer_rows.iter().map(|row| {
+                        let label: String    = row.get("model_label");
+                        let content: String  = row.get("content");
+                        // Truncate to ~400 chars so peer block stays ~600 tokens total
+                        let snippet = if content.len() > 400 {
+                            format!("{}…", &content[..400])
+                        } else {
+                            content.clone()
+                        };
+                        format!("[{}]: {}", label, snippet)
+                    }).collect();
+                    format!(
+                        "{}\n\n--- Your Colleagues' Last Response (for context only — do not repeat or re-address unless the user asks) ---\n{}\n---",
+                        with_conciseness,
+                        peer_lines.join("\n\n")
+                    )
+                }
+            } else {
+                with_conciseness
+            };
+
             Some(match input.system_prompt_override.clone().or(system_prompt_opt.clone()) {
-                Some(existing) => format!("{}\n\n{}", with_role, existing),
-                None => with_role,
+                Some(existing) => format!("{}\n\n{}", with_peers, existing),
+                None => with_peers,
             })
         };
 
         let effective = run.effective_context_tokens.unwrap_or((run.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
         let margin = run.context_safety_margin_pct.unwrap_or(0.85);
         let usable = (effective as f64 * margin) as i64;
-        
-        let history_chars: usize = history_from_db.iter().map(|(r, c)| r.len() + c.len()).sum();
+
+        // ── Per-model history ──────────────────────────────────────────────────
+        // Each model gets only its OWN prior responses + the user messages.
+        // The shared `history_from_db` combines ALL agents' responses into one
+        // giant assistant block (N agents × M tokens = N×M tokens of context).
+        // For an 8-model swarm on turn 2 that meant ~10K tokens of history sent to
+        // every model, stalling local 3-7B models for the full 90-second timeout.
+        // Per-model history reduces this to ~1 user + ~1 assistant pair per turn.
+        let effective_history: Vec<(String, String)> = {
+            let per_model_rows = sqlx::query(
+                "SELECT role, content FROM swarm_messages
+                 WHERE conversation_id = ? AND turn < ?
+                   AND (role = 'user' OR model_label = ?)
+                 ORDER BY turn ASC, id ASC LIMIT 100"
+            )
+            .bind(&conv_id_for_swarm)
+            .bind(turn_number)
+            .bind(&run.instance_label)
+            .fetch_all(&*state.pool)
+            .await
+            .unwrap_or_default();
+
+            if !per_model_rows.is_empty() {
+                per_model_rows.into_iter().map(|row| {
+                    let role: String = row.get("role");
+                    let content: String = row.get("content");
+                    (role, content)
+                }).collect()
+            } else {
+                // Fallback: if swarm_messages has no rows for this model (e.g. the model
+                // is still generating turn 1 when turn 2 fires, or a transient DB error),
+                // use an EMPTY history rather than history_from_db.
+                // history_from_db combines ALL agents' responses into a single "user"
+                // role blob (~10K tokens for an 8-model swarm) which causes hangs and
+                // produces invalid [user, user] message sequences that OpenAI rejects.
+                // An empty history is safer: the peer awareness block in the system
+                // prompt already gives each model cross-agent context for turn 2+.
+                emit_trace(&app, &format!(
+                    "per_model_history: no rows found for '{}' in conv {} turn<{} — using empty fallback",
+                    run.instance_label, &conv_id_for_swarm[..8.min(conv_id_for_swarm.len())], turn_number
+                ));
+                Vec::new()
+            }
+        };
+
+        let history_chars: usize = effective_history.iter().map(|(r, c)| r.len() + c.len()).sum();
         let history_tokens = history_chars / 4;
-        
-        let mut final_history = history_from_db.clone();
+
+        let mut final_history = effective_history.clone();
         let mut final_sys_prompt = sys_prompt_adapter.clone();
-        
+
         if effective <= 4000 {
             // UTILITY mode enforcement: no conversation history, no rolling summary
             emit_trace(&app, &format!("UTILITY mode enforced for {}: dropping conversation history.", run.model_id));
@@ -1095,22 +1217,22 @@ pub async fn execute_prompt(
             // context overflow!
             emit_trace(&app, &format!("Context overflow for {} ({} > {}). Extracting rolling summary...", run.model_id, history_tokens, usable));
             let mut rs = crate::rolling_summary::RollingSummary::default();
-            for (_role, content) in &history_from_db {
+            for (_role, content) in &effective_history {
                 rs.extract_from_turn(content);
             }
             let summary_str = rs.to_context_string();
-            
+
             let current_sys = final_sys_prompt.unwrap_or_default();
             let new_sys = format!("{}\n\n{}", current_sys, summary_str);
-            
+
             let summary_tokens = summary_str.len() / 4;
             let mut remaining_budget = usable - summary_tokens as i64 - (input.prompt.len() / 4) as i64 - (new_sys.len() / 4) as i64;
             if remaining_budget < 0 { remaining_budget = 0; }
             final_sys_prompt = Some(new_sys);
-            
+
             let mut current_budget = 0;
             let mut trimmed_history = Vec::new();
-            for (role, content) in history_from_db.iter().rev() {
+            for (role, content) in effective_history.iter().rev() {
                 let t = (role.len() + content.len()) / 4;
                 if current_budget + t as i64 <= remaining_budget {
                     trimmed_history.push((role.clone(), content.clone()));
@@ -1136,19 +1258,95 @@ pub async fn execute_prompt(
             });
         }
         
+        // ── llama.cpp pre-flight context warning ─────────────────────────────
+        // When a llama_cpp model is running in a swarm (or manually alongside other models)
+        // and the history has already consumed ≥80% of the usable context window, emit
+        // a persistent frontend warning so the user can remove the agent before it
+        // hits a 400 context-exceeded error.  This covers manually-built swarms where
+        // ctx_size may not have been auto-computed from RAM.
+        if run.provider_type == "llama_cpp" && history_tokens as i64 > (usable * 8 / 10) {
+            use tauri::Emitter;
+            let pct = if usable > 0 {
+                ((history_tokens as f64 / usable as f64) * 100.0) as u8
+            } else { 100u8 };
+            let _ = app.emit("llama_cpp:context_warning", serde_json::json!({
+                "model_id":   run.model_id,
+                "model_name": run.model_name,
+                "tokens_used": history_tokens,
+                "tokens_max":  usable,
+                "pct_used":    pct
+            }));
+        }
+
+        // ── History depth limit (llama.cpp / small-context override) ─────────
+        // The caller can request at most N turns of history regardless of token budget.
+        // Each element is one message (role + content); pairs of 2 = 1 conversation turn.
+        if let Some(depth) = input.history_depth_override {
+            let max_msgs = depth * 2; // 1 turn = user msg + assistant msg
+            if final_history.len() > max_msgs {
+                final_history = final_history.split_off(final_history.len() - max_msgs);
+            }
+        }
+
+        // ── History normalization ─────────────────────────────────────────────
+        // OpenAI (and most chat APIs) require messages to alternate user/assistant.
+        // A history ending with "user" followed by the new prompt message creates
+        // [user, user] which returns HTTP 400 "Bad Request" from OpenAI, causing a
+        // silent hang on the frontend.  This happens when a model's turn-1 response
+        // hasn't been stored yet (still generating) when turn 2 fires — only the
+        // turn-0 user message was found, so per_model_history = [("user", ...)].
+        // Drop any trailing "user" entries: the new prompt is always the final user
+        // turn, so the preceding history must end with "assistant" or be empty.
+        while matches!(final_history.last(), Some((r, _)) if r == "user") {
+            final_history.pop();
+        }
+
         let history_adapter: Option<Vec<(String, String)>> = if final_history.is_empty() {
             None
         } else {
             Some(final_history)
         };
-        let sys_prompt_adapter = final_sys_prompt;
+        // I0: Inject recent context bus messages into the system prompt so
+        // every agent knows what the platform has been doing in this session.
+        let sys_prompt_adapter = {
+            let ctx_snippet = crate::commands::context_bus::get_context_snippet(
+                &input.session_id, &pool_adapter,
+            ).await;
+            if ctx_snippet.is_empty() {
+                final_sys_prompt
+            } else {
+                let base = final_sys_prompt.unwrap_or_default();
+                Some(format!("{base}{ctx_snippet}"))
+            }
+        };
         let images_adapter = input.images.clone();
+
+        // Per-model swarm token cap.
+        // Local inference (Ollama, llama.cpp) generates at ~10-20 tok/s.
+        // At the global swarm cap of 1500 tokens that means 75–150 s per response,
+        // during which a second turn queues up and eventually times out.
+        // Cap local models at 500 tokens (~25-50 s) to keep the swarm responsive
+        // while still producing a meaningful answer.
+        // API/cloud providers keep the 1500-token swarm cap (enforced by the
+        // conciseness system prompt).
+        let run_max_tokens: Option<u32> = if is_swarm && !is_description {
+            match run.provider_type.as_str() {
+                "ollama" | "llama_cpp" | "lm_studio" | "vllm" => Some(500),
+                _ => swarm_max_tokens,
+            }
+        } else {
+            None
+        };
 
         tokio::spawn(async move {
             // I0: Semantic cache check — skip model API call if this exact prompt was
             // recently answered by the same model. Zero token cost, instant response.
             // Gate: only cache non-streaming, text-only queries (no diffusion models).
-            if provider_type != "local_diffusion" {
+            // Swarm sessions are excluded: each swarm response embeds peer model names
+            // (e.g. "Owl Alpha") from the session-specific identity block, so a cached
+            // response from session A with 7 models would be served verbatim to session B
+            // with a completely different swarm composition — causing cross-session bleed.
+            if provider_type != "local_diffusion" && !is_swarm {
                 let cache_row = sqlx::query!(
                     r#"SELECT id, value FROM semantic_cache
                        WHERE cache_type = 'exact_prompt' AND key_hash = ?
@@ -1234,6 +1432,7 @@ pub async fn execute_prompt(
                 endpoint_url,
                 model_name,
                 cert_fingerprint,
+                run_max_tokens,
                 ct_adapter,
                 tx_adapter.clone(),
             ).await;
@@ -1254,8 +1453,13 @@ pub async fn execute_prompt(
         let turn_number_rx = turn_number;
         let instance_label_rx = instance_label_for_task.clone();
         let provider_type_rx = run.provider_type.clone();
+        // Captured for llama_cpp:context_exceeded event — base model_id (no instance suffix)
+        let model_id_rx = run.model_id.clone();
+        let model_name_rx = run.model_name.clone();
         let in_cost_rx = run.input_cost_per_mtok;
         let out_cost_rx = run.output_cost_per_mtok;
+        // Used to remove the per-model child cancel token on completion
+        let effective_id_rx = run.effective_id.clone();
 
         tokio::spawn(async move {
             use crate::adapters::{StreamChunkPayload, AdapterEvent};
@@ -1264,6 +1468,8 @@ pub async fn execute_prompt(
             let mut last_flush = std::time::Instant::now();
             let mut actual_tokens_in: Option<i64> = None;
             let mut actual_tokens_out: Option<i64> = None;
+            // O7 — Prompt Cache Maximizer: track Anthropic cache read tokens
+            let mut cache_read_toks: i64 = 0;
 
             while let Some(event) = rx.recv().await {
                 let now = Utc::now().to_rfc3339();
@@ -1359,18 +1565,41 @@ pub async fn execute_prompt(
                     AdapterEvent::Done => {
                         let end_ts_dt = chrono::Utc::now();
                         let end_ts_str = end_ts_dt.to_rfc3339();
-                        
+
+                        // Remove per-model child cancel token — this model is finished.
+                        if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
+                            eng.cancel_tokens.lock().await
+                                .remove(&format!("{}:{}", session_id_rx, effective_id_rx));
+                        }
+
                         let out_bytes = full_text.len() as i64;
                         let final_tokens_in = actual_tokens_in.unwrap_or(0);
                         let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
                         let actual_cost = compute_response_cost(final_tokens_in, final_tokens_out, in_cost_rx, out_cost_rx, &provider_type_rx);
 
+                        // Empty-response guard: if the adapter signalled Done but produced
+                        // zero text (common for llama.cpp when the context window is
+                        // exhausted — the server silently closes the stream), mark this as
+                        // an error rather than a green-checkmark success so the user can
+                        // see something went wrong instead of a blank panel.
+                        let (done_status, done_content) = if full_text.trim().is_empty() {
+                            let msg = format!(
+                                "[No response — {} returned an empty completion. \
+                                 The prompt may have exceeded the model's context window \
+                                 or the server closed the stream unexpectedly.]",
+                                model_name_rx
+                            );
+                            ("error", msg)
+                        } else {
+                            ("complete", full_text.clone())
+                        };
+
                         let _ = sqlx::query!(
                             "UPDATE session_responses
-                             SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?,
+                             SET content = ?, chunks_received = ?, status = ?, completed_at = ?,
                                  input_tokens = ?, output_tokens = ?, actual_cost_usd = ?, model_id = ?
                              WHERE id = ?",
-                            full_text, chunks_received, end_ts_str,
+                            done_content, chunks_received, done_status, end_ts_str,
                             final_tokens_in, final_tokens_out,
                             actual_cost,
                             m_id_rx,
@@ -1444,27 +1673,31 @@ pub async fn execute_prompt(
                             let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
                                 .bind(&session_id_rx)
                                 .execute(&pool_rx).await;
-                            // Remove the cancellation token now that all models are done.
+                            // Remove the session-level token and all per-model child tokens.
                             if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
-                                eng.cancel_tokens.lock().await.remove(&session_id_rx);
+                                let mut tokens = eng.cancel_tokens.lock().await;
+                                tokens.remove(&session_id_rx);
+                                // Prune any per-model child tokens still lingering for this session
+                                let prefix = format!("{}:", session_id_rx);
+                                tokens.retain(|k, _| !k.starts_with(&prefix));
                             }
 
-                            // I0: Update behavior profile — session count + token tally
+                            // I0: Update behavior profile via behavior_tracker inner —
+                            // full EMA-based merge: model freq, task type, peak hours, quality
                             {
                                 let pool_bt = pool_rx.clone();
+                                let model_bt = m_id_rx.clone();
                                 let tokens_bt = final_tokens_out;
-                                let now_bt = end_ts_str.clone();
+                                let latency_bt = latency_ms;
                                 tokio::spawn(async move {
-                                    let _ = sqlx::query!(
-                                        r#"UPDATE user_behavior_profile
-                                           SET total_sessions    = total_sessions + 1,
-                                               total_tokens_used = total_tokens_used + ?,
-                                               last_updated      = ?
-                                           WHERE id = (SELECT id FROM user_behavior_profile LIMIT 1)"#,
-                                        tokens_bt, now_bt
-                                    )
-                                    .execute(&pool_bt)
-                                    .await;
+                                    crate::commands::behavior_tracker::update_behavior_from_session_inner(
+                                        &pool_bt,
+                                        &[model_bt],
+                                        None, // task_type not available in engine context
+                                        Some(tokens_bt),
+                                        Some(latency_bt as f64 / 60_000.0), // ms → minutes
+                                        None, // quality_score derived from acceptance after the fact
+                                    ).await;
                                 });
                             }
 
@@ -1502,8 +1735,11 @@ pub async fn execute_prompt(
                             }
                         }
 
-                        // I0: Write response to semantic cache for future identical prompts
-                        if full_text.len() > 50 {
+                        // I0: Write response to semantic cache for future identical prompts.
+                        // Skip swarm sessions: their responses embed peer model names from the
+                        // session-specific identity block and must not be replayed to a different
+                        // swarm composition in a future session (cross-session bleed).
+                        if full_text.len() > 50 && !is_swarm {
                             let pool_sc = pool_rx.clone();
                             let hash_sc = cache_key_for_write.clone();
                             let text_sc = full_text.clone();
@@ -1530,12 +1766,74 @@ pub async fn execute_prompt(
                             });
                         }
 
-                        let payload = StreamDonePayload {
-                            session_id: session_id_rx.clone(),
-                            model_id: m_id_rx.clone(),
-                            timestamp: end_ts_str,
-                        };
-                        let _ = app_handle_for_rx.emit(&format!("stream:done:{}:{}", session_id_rx, m_id_rx), payload);
+                        // I0: Run learned_execution learning cycle (fire-and-forget)
+                        {
+                            let pool_le = pool_rx.clone();
+                            tokio::spawn(async move {
+                                crate::commands::learned_execution::run_learning_cycle_inner(&pool_le).await;
+                            });
+                        }
+
+                        // I0: Trigger predictive prewarmer for next model requests
+                        {
+                            let pool_pw = pool_rx.clone();
+                            tokio::spawn(async move {
+                                crate::commands::predictive_prewarmer::trigger_keepalive_for_recent_models(&pool_pw).await;
+                            });
+                        }
+
+                        // O7 — write execution trace with real cache metrics
+                        {
+                            let pool_tr = pool_rx.clone();
+                            let tr_id = uuid::Uuid::new_v4().to_string();
+                            let tr_sid = session_id_rx.clone();
+                            let tr_mid = m_id_rx.clone();
+                            let tr_lat = latency_ms;
+                            let tr_ti = final_tokens_in;
+                            let tr_to = final_tokens_out;
+                            let tr_cache_hit = cache_read_toks > 0;
+                            let tr_cache_saved = cache_read_toks;
+                            tokio::spawn(async move {
+                                let _ = crate::commands::trace_writer::write_execution_trace(
+                                    &pool_tr,
+                                    crate::commands::trace_writer::ExecutionTrace {
+                                        id: tr_id,
+                                        session_id: tr_sid,
+                                        model_id: tr_mid,
+                                        task_type: "chat".to_string(),
+                                        latency_ms: tr_lat,
+                                        tokens_in: tr_ti,
+                                        tokens_out: tr_to,
+                                        cache_hit: tr_cache_hit,
+                                        confidence_score: None,
+                                        retries: 0,
+                                        output_accepted: false,
+                                        error_message: None,
+                                        created_at: chrono::Utc::now().to_rfc3339(),
+                                        context_tokens_saved: Some(tr_cache_saved),
+                                    }
+                                ).await;
+                            });
+                        }
+
+                        // Route to stream:error vs stream:done based on whether
+                        // we actually got any content. An empty Done is not a success.
+                        if full_text.trim().is_empty() {
+                            let error_payload = StreamErrorPayload {
+                                session_id: session_id_rx.clone(),
+                                model_id: m_id_rx.clone(),
+                                error: done_content.clone(),
+                                timestamp: end_ts_str.clone(),
+                            };
+                            let _ = app_handle_for_rx.emit(&format!("stream:error:{}:{}", session_id_rx, m_id_rx), error_payload);
+                        } else {
+                            let done_payload = StreamDonePayload {
+                                session_id: session_id_rx.clone(),
+                                model_id: m_id_rx.clone(),
+                                timestamp: end_ts_str.clone(),
+                            };
+                            let _ = app_handle_for_rx.emit(&format!("stream:done:{}:{}", session_id_rx, m_id_rx), done_payload);
+                        }
                         let _ = app_handle_for_rx.emit("session:updated", ());
 
                         // Emit metrics:end event for debugging/trace
@@ -1543,11 +1841,17 @@ pub async fn execute_prompt(
                             "session_id": session_id_rx,
                             "model_id": m_id_rx,
                             "latency_ms": latency_ms,
-                            "status": "success"
+                            "status": if full_text.trim().is_empty() { "empty" } else { "success" }
                         }));
                         break;
                     }
-                    AdapterEvent::CacheHit(_) => {}
+                    // O7 — Prompt Cache Maximizer: accumulate cache read tokens
+                    AdapterEvent::CacheHit(payload) => {
+                        // "creation:N" format = tokens written to cache (not a read hit)
+                        if !payload.starts_with("creation:") {
+                            cache_read_toks += payload.parse::<i64>().unwrap_or(0);
+                        }
+                    }
                     AdapterEvent::Error(err_msg) => {
                         let final_status = if err_msg == "Cancelled by user" { "cancelled" } else { "error" };
                         let end_ts_dt = chrono::Utc::now();
@@ -1560,6 +1864,32 @@ pub async fn execute_prompt(
                             full_text, chunks_received, final_status, err_msg, end_ts_str, response_id_rx
                         ).execute(&pool_rx).await;
 
+                        // Persist any partial content to swarm_messages so the model retains
+                        // conversation context on the next "Continue" turn even after being
+                        // stopped or erroring mid-response.  Without this, the model gets an
+                        // empty history, treats every continue as a cold-start, and gives the
+                        // same generic "what shall we talk about?" reply in every subsequent turn.
+                        if !full_text.trim().is_empty() {
+                            let partial_label = if final_status == "cancelled" {
+                                format!("{} [cut short]", full_text.trim())
+                            } else {
+                                full_text.clone()
+                            };
+                            let tok_est = (full_text.len() as i64) / 4;
+                            let _ = sqlx::query(
+                                "INSERT INTO swarm_messages \
+                                 (conversation_id, turn, model_label, role, content, token_est) \
+                                 VALUES (?, ?, ?, 'assistant', ?, ?)"
+                            )
+                            .bind(&conv_id_rx)
+                            .bind(turn_number_rx)
+                            .bind(&instance_label_rx)
+                            .bind(&partial_label)
+                            .bind(tok_est)
+                            .execute(&pool_rx)
+                            .await;
+                        }
+
                         if final_status == "error" {
                             let error_id = Uuid::new_v4().to_string();
                             let _ = sqlx::query!(
@@ -1568,10 +1898,27 @@ pub async fn execute_prompt(
                                 error_id, session_id_rx, m_id_rx, err_msg, end_ts_str
                             ).execute(&pool_rx).await;
 
+                            // llama.cpp context-exceeded: the server returns a 400 with a
+                            // body containing "exceed_context_size" or similar phrasing.
+                            // Emit a persistent frontend warning so the user can remove the
+                            // agent rather than watching it fail every turn.
+                            let err_lower = err_msg.to_lowercase();
+                            if provider_type_rx == "llama_cpp"
+                                && (err_lower.contains("exceed")
+                                    || err_lower.contains("context_size")
+                                    || err_lower.contains("context size")
+                                    || (err_lower.contains("400") && err_lower.contains("context")))
+                            {
+                                use tauri::Emitter;
+                                let _ = app_handle_for_rx.emit("llama_cpp:context_exceeded", serde_json::json!({
+                                    "model_id":   model_id_rx,
+                                    "model_name": model_name_rx,
+                                }));
+                            }
+
                             // Circuit breaker: detect deprecated / gone models and hot-swap them.
                             // Patterns: HTTP 404, "deprecated", "does not exist", "not available",
                             // "no longer supported", "model not found" in the error message.
-                            let err_lower = err_msg.to_lowercase();
                             let is_gone = err_lower.contains("404")
                                 || err_lower.contains("deprecated")
                                 || err_lower.contains("does not exist")
@@ -1697,7 +2044,27 @@ pub async fn cancel_prompt(
     engine_state: State<'_, EngineState>,
 ) -> Result<(), String> {
     let mut tokens = engine_state.cancel_tokens.lock().await;
+    // Cancel the session-level token (propagates to all child model tokens)
     if let Some(token) = tokens.remove(&session_id) {
+        token.cancel();
+    }
+    // Also remove all per-model child tokens for this session
+    let prefix = format!("{}:", session_id);
+    tokens.retain(|k, _| !k.starts_with(&prefix));
+    Ok(())
+}
+
+/// Cancel a single model's stream within a running session without stopping the others.
+/// Uses the per-model child cancel token stored under "session_id:model_id".
+#[tauri::command]
+pub async fn cancel_model(
+    session_id: String,
+    model_id: String,
+    engine_state: State<'_, EngineState>,
+) -> Result<(), String> {
+    let mut tokens = engine_state.cancel_tokens.lock().await;
+    let key = format!("{}:{}", session_id, model_id);
+    if let Some(token) = tokens.remove(&key) {
         token.cancel();
     }
     Ok(())
@@ -1829,11 +2196,17 @@ pub async fn retry_prompt(
         }
     }
 
-    // 3. Setup token
+    // 3. Setup token — cancel any still-in-flight task from a previous attempt
+    // before inserting the replacement, same as execute_prompt.
+    {
+        let mut tokens = engine_state.cancel_tokens.lock().await;
+        if let Some(old_token) = tokens.remove(&input.session_id) {
+            old_token.cancel();
+        }
+    }
     let cancel_token = CancellationToken::new();
     {
         let mut tokens = engine_state.cancel_tokens.lock().await;
-        // In a real retry we might want a compound token, but replacing the session token works if only one is retrying
         tokens.insert(input.session_id.clone(), cancel_token.clone());
     }
 
@@ -2017,6 +2390,7 @@ pub async fn retry_prompt(
             endpoint_url,
             model_name,
             cert_fingerprint,
+            None, // single-model governance path — no per-agent cap
             ct_adapter,
             tx_adapter.clone(),
         ).await;
@@ -2043,6 +2417,8 @@ pub async fn retry_prompt(
         let flush_interval = std::time::Duration::from_millis(500);
         let mut actual_tokens_in: Option<i64> = None;
         let mut actual_tokens_out: Option<i64> = None;
+        // O7 — track cache tokens (debate/chain path; future trace integration)
+        let mut _cache_read_toks2: i64 = 0;
 
         while let Some(event) = rx.recv().await {
             let now = Utc::now().to_rfc3339();
@@ -2158,7 +2534,12 @@ pub async fn retry_prompt(
                     }));
                     break;
                 }
-                AdapterEvent::CacheHit(_) => {}
+                // O7 — accumulate cache tokens in debate/chain path too
+                AdapterEvent::CacheHit(payload) => {
+                    if !payload.starts_with("creation:") {
+                        _cache_read_toks2 += payload.parse::<i64>().unwrap_or(0);
+                    }
+                }
                 AdapterEvent::Error(err_msg) => {
                     let final_status = if err_msg == "Cancelled by user" { "cancelled" } else { "error" };
                     let end_ts_dt = chrono::Utc::now();
