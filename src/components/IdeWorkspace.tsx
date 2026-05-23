@@ -469,16 +469,21 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   const [promptWidth, setPromptWidth] = useState(() => Number(localStorage.getItem('ide_prompt_width')) || 350);
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
+  const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
   // Conductor Files — plan / roadmap files visible only to user + Conductor, NOT sent to sub-agents
   const [conductorFiles, setConductorFiles] = useState<ConductorFile[]>(() => {
     try { return JSON.parse(localStorage.getItem('ide_conductor_files') ?? '[]'); } catch { return []; }
   });
+  const [conductorFilesHeight, setConductorFilesHeight] = useState(() => Number(localStorage.getItem('ide_conductor_files_height')) || 160);
   const draggingPanel = useRef<'left' | 'right' | 'orchestra' | null>(null);
   const draggingTerminal = useRef(false);
+  const draggingConductorFiles = useRef(false);
   const dragStartX = useRef(0);
   const dragStartY = useRef(0);
   const dragStartWidth = useRef(0);
   const dragStartTerminalHeight = useRef(0);
+  const dragStartConductorFilesY = useRef(0);
+  const dragStartConductorFilesH = useRef(0);
 
   const handleDividerMouseDown = useCallback((panel: 'left' | 'right' | 'orchestra') => (e: React.MouseEvent) => {
     e.preventDefault();
@@ -494,6 +499,14 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     dragStartY.current = e.clientY;
     dragStartTerminalHeight.current = terminalHeight;
   }, [terminalHeight]);
+
+  const handleConductorFilesHandleMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    draggingConductorFiles.current = true;
+    dragStartConductorFilesY.current = e.clientY;
+    dragStartConductorFilesH.current = conductorFilesHeight;
+  }, [conductorFilesHeight]);
 
   useLayoutEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
@@ -512,10 +525,16 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
         const delta = dragStartY.current - e.clientY;
         setTerminalHeight(Math.max(80, Math.min(600, dragStartTerminalHeight.current + delta)));
       }
+      if (draggingConductorFiles.current) {
+        // dragging down = taller conductor files box
+        const delta = e.clientY - dragStartConductorFilesY.current;
+        setConductorFilesHeight(Math.max(80, Math.min(500, dragStartConductorFilesH.current + delta)));
+      }
     };
     const onMouseUp = () => {
       draggingPanel.current = null;
       draggingTerminal.current = false;
+      draggingConductorFiles.current = false;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
@@ -525,6 +544,10 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
         document.body.style.userSelect = 'none';
       }
       if (draggingTerminal.current) {
+        document.body.style.cursor = 'row-resize';
+        document.body.style.userSelect = 'none';
+      }
+      if (draggingConductorFiles.current) {
         document.body.style.cursor = 'row-resize';
         document.body.style.userSelect = 'none';
       }
@@ -936,7 +959,9 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
   useEffect(() => { localStorage.setItem('ide_prompt_width', String(promptWidth)); }, [promptWidth]);
   useEffect(() => { localStorage.setItem('ide_terminal_height', String(terminalHeight)); }, [terminalHeight]);
   useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
+  useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
   useEffect(() => { localStorage.setItem('ide_conductor_files', JSON.stringify(conductorFiles)); }, [conductorFiles]);
+  useEffect(() => { localStorage.setItem('ide_conductor_files_height', String(conductorFilesHeight)); }, [conductorFilesHeight]);
 
   // ── Persistence: validate stored model IDs once the model list arrives ──
   useEffect(() => {
@@ -2602,6 +2627,8 @@ Rules:
             models={orchestraModels}
             ideMessages={ideMessages}
             width={orchestraWidth}
+            slotCount={orchestraSlotCount}
+            onSlotCountChange={setOrchestraSlotCount}
           />
         </>
       )}
@@ -2666,6 +2693,62 @@ Rules:
           return <div className="ide-module-panel"><mod.Component {...runtimeProps} /></div>;
         })()}
 
+        {/* ── Conductor Files (swarm / orchestra mode only) ──
+             Box sits above the chat history; drag the handle below it to resize.
+             Files live outside the workspace dir so sub-agents never see them
+             in the file tree or Monaco context injection — only the Conductor
+             gets private file content via per_model_system_prompts. */}
+        {rightTab === 'ai' && isOrchestra && (
+          <>
+            <div
+              className="ide-conductor-files-box"
+              style={{ height: conductorFilesHeight }}
+            >
+              <div className="ide-conductor-files-hdr">
+                <span className="ide-conductor-files-title">📋 Conductor Files</span>
+                <button
+                  className="ide-conductor-files-add-btn"
+                  onClick={handleConductorFileAdd}
+                  title="Add a plan or roadmap file — visible to you and the Conductor only"
+                >
+                  + Add
+                </button>
+              </div>
+              {conductorFiles.length === 0 ? (
+                <div className="ide-conductor-files-empty">
+                  Add plan &amp; roadmap files — only you and the Conductor can read these.
+                </div>
+              ) : (
+                <div className="ide-conductor-files-list">
+                  {conductorFiles.map(f => (
+                    <div key={f.path} className="ide-conductor-file-row">
+                      <button
+                        className="ide-conductor-file-name-btn"
+                        onClick={() => handleConductorFileOpen(f)}
+                        title={f.path}
+                      >
+                        📄 {f.name}
+                      </button>
+                      <button
+                        className="ide-conductor-file-remove-btn"
+                        onClick={() => handleConductorFileRemove(f.path)}
+                        title="Remove from Conductor Files"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div
+              className="ide-conductor-files-resize-handle"
+              onMouseDown={handleConductorFilesHandleMouseDown}
+              title="Drag to resize Conductor Files"
+            />
+          </>
+        )}
+
         {/* AI assistant / Conductor panel */}
         {rightTab === 'ai' && <div className="ide-prompt-history" ref={ideScrollRef}>
           {conductorDisplayMessages.length === 0 ? (
@@ -2722,52 +2805,6 @@ Rules:
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
         {rightTab === 'ai' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-
-          {/* ── Conductor Files (only in swarm/orchestra mode) ──
-               Files live outside the workspace directory so sub-agents never see them
-               in the file tree. Opening one in Monaco does NOT inject it into any
-               model's context — only the Conductor gets private file content via
-               the per_model_system_prompts override. */}
-          {isOrchestra && (
-            <div className="ide-conductor-files-box">
-              <div className="ide-conductor-files-hdr">
-                <span className="ide-conductor-files-title">📋 Conductor Files</span>
-                <button
-                  className="ide-conductor-files-add-btn"
-                  onClick={handleConductorFileAdd}
-                  title="Add a plan or roadmap file — visible to you and the Conductor only"
-                >
-                  + Add
-                </button>
-              </div>
-              {conductorFiles.length === 0 ? (
-                <div className="ide-conductor-files-empty">
-                  Add plan &amp; roadmap files — only you and the Conductor can read these.
-                </div>
-              ) : (
-                <div className="ide-conductor-files-list">
-                  {conductorFiles.map(f => (
-                    <div key={f.path} className="ide-conductor-file-row">
-                      <button
-                        className="ide-conductor-file-name-btn"
-                        onClick={() => handleConductorFileOpen(f)}
-                        title={f.path}
-                      >
-                        📄 {f.name}
-                      </button>
-                      <button
-                        className="ide-conductor-file-remove-btn"
-                        onClick={() => handleConductorFileRemove(f.path)}
-                        title="Remove from Conductor Files"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
 
           {/* ── Context Scope Controls (Phase 2 — ROADMAP) ── */}
           <div className="ide-context-scope-bar">

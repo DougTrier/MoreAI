@@ -4,6 +4,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -185,6 +186,35 @@ function ArtifactPane({
     } catch (e) { setErr(String(e)); }
   }
 
+  async function handleSendToConductorFiles() {
+    if (!content) return;
+    setErr('');
+    try {
+      const savePath = await saveDialog({
+        defaultPath: meta.file,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+        title: `Save ${meta.label} to Conductor Files`,
+      });
+      if (!savePath) return;
+
+      // Write file to disk
+      await invoke('save_text_file', { path: savePath, content });
+
+      // Register in IDE conductor files list
+      const existing: Array<{ name: string; path: string }> = JSON.parse(
+        localStorage.getItem('ide_conductor_files') ?? '[]',
+      );
+      const fileName = savePath.replace(/\\/g, '/').split('/').pop() ?? meta.file;
+      if (!existing.some(f => f.path === savePath)) {
+        existing.push({ name: fileName, path: savePath });
+        localStorage.setItem('ide_conductor_files', JSON.stringify(existing));
+      }
+
+      setMsg(`✅ ${meta.label} added to IDE Conductor Files. Go to the IDE tab to continue.`);
+      setTimeout(() => setMsg(''), 7000);
+    } catch (e) { setErr(String(e)); }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', minWidth: 0 }}>
       {/* Pane header */}
@@ -258,6 +288,14 @@ function ArtifactPane({
           <button className="exec-btn exec-btn--outline exec-btn--sm" onClick={handleSaveFile}>Save MD</button>
           <button className="exec-btn exec-btn--outline exec-btn--sm" onClick={handleCopy}>Copy</button>
           <button className="exec-btn exec-btn--outline exec-btn--sm" onClick={handleSendToChat}>→ Chat</button>
+          <button
+            className="exec-btn exec-btn--outline exec-btn--sm"
+            onClick={handleSendToConductorFiles}
+            title="Save this file and add it to the IDE Conductor Files list"
+            style={{ color: '#fbbf24', borderColor: 'rgba(251,191,36,0.4)' }}
+          >
+            📋 → IDE
+          </button>
           <button className="exec-btn exec-btn--outline exec-btn--sm" onClick={handleLock} style={{ color: artifact?.locked ? '#4ade80' : undefined }}>
             {artifact?.locked ? '🔒 Locked' : 'Lock Ver'}
           </button>
@@ -462,6 +500,47 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
     } catch (e) { setErr(String(e)); }
   }
 
+  /** Save all generated plan artifacts to a user-chosen folder and register them
+   *  in the IDE Conductor Files list so the Conductor can read them privately. */
+  async function handleSendAllToConductorFiles() {
+    const generated = [2, 3, 4].filter(s => artifacts[s]?.content_md);
+    if (!generated.length) { setErr('No generated artifacts to send yet.'); return; }
+    setErr('');
+    try {
+      const folder = await openDialog({
+        directory: true,
+        title: 'Choose folder to save Conductor Files',
+      });
+      if (!folder || Array.isArray(folder)) return;
+
+      const results: Array<{ name: string; path: string }> = [];
+      for (const step of generated) {
+        const art = artifacts[step];
+        const meta = STEP_META[step];
+        const filePath = `${folder}/${meta.file}`.replace(/\\/g, '/');
+        await invoke('save_text_file', { path: filePath, content: art.content_md });
+        results.push({ name: meta.file, path: filePath });
+      }
+
+      // Register all files in IDE Conductor Files list
+      const existing: Array<{ name: string; path: string }> = JSON.parse(
+        localStorage.getItem('ide_conductor_files') ?? '[]',
+      );
+      for (const r of results) {
+        if (!existing.some(f => f.path === r.path)) {
+          existing.push(r);
+        }
+      }
+      localStorage.setItem('ide_conductor_files', JSON.stringify(existing));
+
+      setMsg(
+        `✅ ${results.length} plan file${results.length !== 1 ? 's' : ''} added to IDE Conductor Files. ` +
+        `Switch to the IDE tab to continue work with the Conductor.`,
+      );
+      setTimeout(() => setMsg(''), 10000);
+    } catch (e) { setErr(String(e)); }
+  }
+
   async function handleLockAndSend(profile: string) {
     setSending(true); setErr('');
     try {
@@ -488,6 +567,17 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
           <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#e2e8f0' }}>{title}</span>
         </div>
         <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+          {/* Send all plan files to IDE Conductor Files — available once any artifact is generated */}
+          {[2, 3, 4].some(s => artifacts[s]?.content_md) && (
+            <button
+              className="exec-btn exec-btn--outline exec-btn--sm"
+              onClick={handleSendAllToConductorFiles}
+              title="Save all generated plan files and add them to the IDE Conductor Files list"
+              style={{ color: '#fbbf24', borderColor: 'rgba(251,191,36,0.5)' }}
+            >
+              📋 → Conductor Files
+            </button>
+          )}
           {allGenerated && !sendResult && (
             <>
               <button className="exec-btn exec-btn--outline exec-btn--sm" onClick={handleSimulate}>

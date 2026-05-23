@@ -102,6 +102,47 @@
   background: rgba(91, 110, 245, 0.08);
 }
 
+/* ── Slot count controls (root view only) ── */
+.ide-orchestra-slot-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ide-orchestra-slot-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 4px;
+  color: var(--color-text-secondary, #8b90a8);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.1s, background 0.1s, border-color 0.1s;
+  padding: 0;
+}
+
+.ide-orchestra-slot-btn:hover {
+  color: var(--color-text-primary, #e8eaf0);
+  border-color: var(--color-accent, #5b6ef5);
+  background: rgba(91, 110, 245, 0.08);
+}
+
+.ide-orchestra-slot-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-text-dim, #4b5066);
+  min-width: 14px;
+  text-align: center;
+}
+
 /* ── Agent grid (root orchestra view) ── */
 .ide-orchestra-grid {
   flex: 1;
@@ -228,6 +269,25 @@
 .ide-agent-card-error {
   color: var(--color-error, #f87171);
   font-size: 10.5px;
+}
+
+/* ── Empty slot placeholder ── */
+.ide-agent-card--empty {
+  opacity: 0.38;
+  border-style: dashed;
+  pointer-events: none;
+}
+
+.ide-agent-empty-label {
+  font-style: italic;
+  font-weight: 400;
+  color: var(--color-text-dim, #4b5066);
+}
+
+.ide-agent-empty-body {
+  font-size: 11px;
+  font-style: italic;
+  padding: 6px 0;
 }
 
 /* ── Shared typing cursor ── */
