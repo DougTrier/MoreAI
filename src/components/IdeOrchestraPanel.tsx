@@ -4,8 +4,9 @@
  * IdeOrchestraPanel.tsx — Agent Orchestra Panel
  *
  * Shows non-conductor agents in individual scrollable windows.
- * Cards fill the available space (up to 6 visible without scroll).
- * Clicking an agent card drills into a full message view with breadcrumb nav.
+ * Always renders exactly `slotCount` cards (or more if orchestraModels > slotCount).
+ * Filled cards show the agent's streaming output; empty cards are grey placeholders.
+ * Clicking a filled card drills into a full message view with breadcrumb nav.
  */
 
 import { useRef, useEffect, useState } from 'react';
@@ -31,6 +32,10 @@ export interface IdeOrchestraPanelProps {
   ideMessages: IdeMessage[];
   /** Panel column width, controlled by the resize divider. */
   width: number;
+  /** Fixed number of slots to show (empty ones are grey placeholders). */
+  slotCount: number;
+  /** Called when user clicks +/− to adjust slot count. */
+  onSlotCountChange: (n: number) => void;
 }
 
 // ── Orchestra Panel ───────────────────────────────────────────────────────────
@@ -39,6 +44,8 @@ export default function IdeOrchestraPanel({
   models,
   ideMessages,
   width,
+  slotCount,
+  onSlotCountChange,
 }: IdeOrchestraPanelProps) {
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([
     { label: 'Orchestra', modelId: null },
@@ -55,12 +62,19 @@ export default function IdeOrchestraPanel({
     setBreadcrumbs(prev => prev.slice(0, index + 1));
   };
 
+  // Build slot array: at least slotCount entries; auto-expand if more models are active.
+  const displayCount = Math.max(slotCount, models.length);
+  const slots: (AgentModel | null)[] = Array.from(
+    { length: displayCount },
+    (_, i) => models[i] ?? null,
+  );
+
   return (
     <aside
       className="ide-orchestra-panel"
       style={{ width, minWidth: width, maxWidth: width }}
     >
-      {/* ── Header: breadcrumb navigation ── */}
+      {/* ── Header: breadcrumb navigation + slot controls ── */}
       <div className="ide-orchestra-header">
         <div className="ide-orchestra-breadcrumbs">
           {breadcrumbs.map((crumb, i) => (
@@ -76,7 +90,23 @@ export default function IdeOrchestraPanel({
             </span>
           ))}
         </div>
-        {!isRoot && (
+
+        {isRoot ? (
+          /* Slot count controls — shown only in root grid view */
+          <div className="ide-orchestra-slot-controls">
+            <button
+              className="ide-orchestra-slot-btn"
+              onClick={() => onSlotCountChange(Math.max(1, slotCount - 1))}
+              title="Remove a slot"
+            >−</button>
+            <span className="ide-orchestra-slot-count">{slotCount}</span>
+            <button
+              className="ide-orchestra-slot-btn"
+              onClick={() => onSlotCountChange(Math.min(16, slotCount + 1))}
+              title="Add a slot"
+            >+</button>
+          </div>
+        ) : (
           <button
             className="ide-orchestra-back-btn"
             onClick={() => navigateTo(breadcrumbs.length - 2)}
@@ -89,23 +119,22 @@ export default function IdeOrchestraPanel({
       {/* ── Agent grid (root) or expanded single-agent view (drilled in) ── */}
       {isRoot ? (
         <div className="ide-orchestra-grid">
-          {models.length === 0 ? (
-            <div className="ide-orchestra-empty">
-              Select more models in the bar above to activate the Orchestra.
-            </div>
-          ) : (
-            models.map(model => (
+          {slots.map((model, i) =>
+            model ? (
               <AgentCard
                 key={model.id}
                 model={model}
+                slotNumber={i + 1}
                 messages={ideMessages.filter(
                   m =>
                     m.role === 'assistant' &&
-                    (m.modelId === model.id || m.modelId?.startsWith(model.id + ':'))
+                    (m.modelId === model.id || m.modelId?.startsWith(model.id + ':')),
                 )}
                 onDrillIn={() => drillInto(model)}
               />
-            ))
+            ) : (
+              <EmptySlot key={`empty-${i}`} slotNumber={i + 1} />
+            ),
           )}
         </div>
       ) : (
@@ -120,7 +149,7 @@ export default function IdeOrchestraPanel({
             m =>
               m.role === 'assistant' &&
               (m.modelId === current.modelId ||
-                m.modelId?.startsWith(current.modelId + ':'))
+                m.modelId?.startsWith(current.modelId + ':')),
           )}
         />
       )}
@@ -128,14 +157,33 @@ export default function IdeOrchestraPanel({
   );
 }
 
+// ── Empty slot placeholder ────────────────────────────────────────────────────
+
+function EmptySlot({ slotNumber }: { slotNumber: number }) {
+  return (
+    <div className="ide-agent-card ide-agent-card--empty">
+      <div className="ide-agent-card-hdr">
+        <div className="ide-agent-card-name">
+          <span className="ide-agent-empty-label">Slot {slotNumber}</span>
+        </div>
+      </div>
+      <div className="ide-agent-card-body ide-agent-card-waiting ide-agent-empty-body">
+        Waiting for conductor assignment
+      </div>
+    </div>
+  );
+}
+
 // ── Individual agent card (fills 1/N of available height) ─────────────────────
 
 function AgentCard({
   model,
+  slotNumber: _slotNumber,
   messages,
   onDrillIn,
 }: {
   model: AgentModel;
+  slotNumber: number;
   messages: IdeMessage[];
   onDrillIn: () => void;
 }) {

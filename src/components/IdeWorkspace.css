@@ -415,14 +415,14 @@
   margin-left: auto;
 }
 
-/* ── Conductor Files box (inside right Conductor panel) ── */
+/* ── Conductor Files box (above chat history in right Conductor panel) ── */
 .ide-conductor-files-box {
-  border: 1px solid rgba(251, 191, 36, 0.5);
-  border-radius: 7px;
-  background: rgba(251, 191, 36, 0.05);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.04);
   overflow: hidden;
   flex-shrink: 0;
-  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
 }
 
 .ide-conductor-files-hdr {
@@ -470,7 +470,8 @@
 
 .ide-conductor-files-list {
   padding: 3px 0;
-  max-height: 120px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -528,6 +529,20 @@
 
 .ide-conductor-file-remove-btn:hover {
   color: var(--color-error, #f87171);
+}
+
+/* ── Conductor Files resize handle (between files box and chat history) ── */
+.ide-conductor-files-resize-handle {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: rgba(251, 191, 36, 0.12);
+  border-top: 1px solid rgba(251, 191, 36, 0.2);
+  transition: background 0.15s;
+}
+
+.ide-conductor-files-resize-handle:hover {
+  background: rgba(251, 191, 36, 0.32);
 }
 
 /* ── Main content row (explorer + editor + prompt) ── */
