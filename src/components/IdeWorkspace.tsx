@@ -2690,11 +2690,19 @@ Rules:
           >
             <option value="">— Select a Conductor —</option>
             {/* Recommended: online API models first */}
-            {allModels.filter(m => m.source_class !== 'local_llm' && m.enabled).map(m => (
-              <option key={m.id} value={m.id}>
-                ⭐ {m.display_name}
-              </option>
-            ))}
+            {allModels.filter(m => m.source_class !== 'local_llm' && m.enabled).map(m => {
+              const tier = m.cost_tier;
+              const cost = m.input_cost_per_mtok;
+              const badge =
+                tier === 'premium' || (cost != null && cost >= 10) ? '★' :
+                tier === 'mid'     || (cost != null && cost >= 1 && cost < 10) ? '⚖' :
+                tier === 'free' || tier === 'cheap' || (cost != null && cost < 1) ? '💰' : '';
+              return (
+                <option key={m.id} value={m.id}>
+                  ⭐{badge ? ' ' + badge : ''} {m.display_name}
+                </option>
+              );
+            })}
             {/* Then local models */}
             {allModels.filter(m => m.source_class === 'local_llm' && m.enabled).map(m => (
               <option key={m.id} value={m.id}>
