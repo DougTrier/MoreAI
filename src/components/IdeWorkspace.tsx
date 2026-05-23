@@ -2680,44 +2680,76 @@ Rules:
       <aside className="ide-prompt-panel" style={{ width: promptWidth, minWidth: promptWidth, maxWidth: promptWidth }}>
 
         {/* ── Conductor selector — always visible, picks the orchestrating model ── */}
-        <div className="ide-conductor-selector">
-          <span className="ide-conductor-selector-label">🎼 Conductor</span>
-          <select
-            className="ide-conductor-selector-select"
-            value={conductorModelId ?? ''}
-            onChange={e => setSelectedConductorId(e.target.value || null)}
-            title="Pick which model acts as Conductor — it sees private files and directs sub-agents"
-          >
-            <option value="">— Select a Conductor —</option>
-            {/* Recommended: online API models first */}
-            {allModels.filter(m => m.source_class !== 'local_llm' && m.enabled).map(m => {
-              const tier = m.cost_tier;
-              const cost = m.input_cost_per_mtok;
-              const badge =
-                tier === 'premium' || (cost != null && cost >= 10) ? '★' :
-                tier === 'mid'     || (cost != null && cost >= 1 && cost < 10) ? '⚖' :
-                tier === 'free' || tier === 'cheap' || (cost != null && cost < 1) ? '💰' : '';
-              return (
-                <option key={m.id} value={m.id}>
-                  ⭐{badge ? ' ' + badge : ''} {m.display_name}
-                </option>
-              );
-            })}
-            {/* Then local models */}
-            {allModels.filter(m => m.source_class === 'local_llm' && m.enabled).map(m => (
-              <option key={m.id} value={m.id}>
-                {m.display_name}
-              </option>
-            ))}
-          </select>
-          {conductorModelId && (
-            <button
-              className="ide-conductor-selector-clear"
-              onClick={() => setSelectedConductorId(null)}
-              title="Clear conductor selection"
-            >✕</button>
-          )}
-        </div>
+        {/*
+          Only models with enough context to hold the full plan + sub-agent replies qualify.
+          Threshold: 32 K tokens minimum. API models with null context are included (catalog
+          always populates this); local models with null context are excluded (unverified).
+        */}
+        {(() => {
+          const CONDUCTOR_MIN_CTX = 400_000;
+          const conductorQualified = allModels.filter(m => {
+            if (!m.enabled) return false;
+            const ctx = m.max_context_tokens;
+            if (m.source_class === 'local_llm') return ctx != null && ctx >= CONDUCTOR_MIN_CTX;
+            // API / online models: include if context unknown (catalog gap) OR meets threshold
+            return ctx == null || ctx >= CONDUCTOR_MIN_CTX;
+          });
+          const apiConductors   = conductorQualified.filter(m => m.source_class !== 'local_llm');
+          const localConductors = conductorQualified.filter(m => m.source_class === 'local_llm');
+          const getBadge = (m: ModelRecord) => {
+            const tier = m.cost_tier;
+            const cost = m.input_cost_per_mtok;
+            if (tier === 'premium' || (cost != null && cost >= 10))             return '★';
+            if (tier === 'mid'     || (cost != null && cost >= 1 && cost < 10)) return '⚖';
+            if (tier === 'free' || tier === 'cheap' || (cost != null && cost < 1)) return '💰';
+            return '';
+          };
+          const ctxLabel = (m: ModelRecord) =>
+            m.max_context_tokens
+              ? ` [${m.max_context_tokens >= 1_000_000 ? (m.max_context_tokens / 1_000_000).toFixed(1) + 'M' : Math.round(m.max_context_tokens / 1_000) + 'K'}]`
+              : '';
+          return (
+            <div className="ide-conductor-selector">
+              <span className="ide-conductor-selector-label">🎼 Conductor</span>
+              <select
+                className="ide-conductor-selector-select"
+                value={conductorModelId ?? ''}
+                onChange={e => setSelectedConductorId(e.target.value || null)}
+                title="Only models with ≥ 400 K token context window are listed — required to hold full roadmap + task list + all sub-agent replies simultaneously"
+              >
+                <option value="">— Select a Conductor —</option>
+                {apiConductors.length > 0 && (
+                  <optgroup label={`── API Models (${apiConductors.length}) ──`}>
+                    {apiConductors.map(m => {
+                      const badge = getBadge(m);
+                      return (
+                        <option key={m.id} value={m.id}>
+                          ⭐{badge ? ' ' + badge : ''} {m.display_name}{ctxLabel(m)}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
+                {localConductors.length > 0 && (
+                  <optgroup label={`── Local Models ≥ 400 K (${localConductors.length}) ──`}>
+                    {localConductors.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.display_name}{ctxLabel(m)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              {conductorModelId && (
+                <button
+                  className="ide-conductor-selector-clear"
+                  onClick={() => setSelectedConductorId(null)}
+                  title="Clear conductor selection"
+                >✕</button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Right panel tab bar */}
         <div className="ide-prompt-header">
