@@ -102,6 +102,11 @@ export interface ModelRecord {
   last_verified_at: string | null;
   effective_context_tokens: number | null;
   context_safety_margin_pct: number | null;
+  /**
+   * Active role badges earned via Colosseum evaluation (score ≥ current threshold).
+   * e.g. ["conductor", "planner"]. Empty array until the model has been evaluated.
+   */
+  role_badges: string[];
 }
 
 /**

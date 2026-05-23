@@ -61,6 +61,9 @@ pub struct ModelRecord {
     pub last_verified_at: Option<String>,
     pub effective_context_tokens: Option<i64>,
     pub context_safety_margin_pct: Option<f64>,
+    /// Active role badges earned in the Colosseum (score ≥ current threshold).
+    /// e.g. ["conductor", "planner"]. Empty until first Colosseum evaluation.
+    pub role_badges: Vec<String>,
 }
 
 /// Result of a test connection attempt.
@@ -96,6 +99,7 @@ pub struct ModelInput {
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 /// List all models in the registry. Keys are never included.
+/// Role badges (earned via Colosseum) are merged in from model_scores.db.
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>, String> {
     let rows = sqlx::query(
@@ -111,11 +115,15 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
     .await
     .map_err(|e| format!("Failed to list models: {e}"))?;
 
+    // Fetch active role badges from model_scores.db (separate DB — single call).
+    let badges_map = crate::score_store::get_all_active_badges().await;
+
     let mut records = Vec::new();
     for row in rows {
         use sqlx::Row;
         let id: String = row.get("id");
         let hint = key_store::get_key_hint(&id).await;
+        let role_badges = badges_map.get(&id).cloned().unwrap_or_default();
 
         records.push(ModelRecord {
             id,
@@ -145,6 +153,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             last_verified_at: row.get("last_verified_at"),
             effective_context_tokens: row.get("effective_context_tokens"),
             context_safety_margin_pct: row.get("context_safety_margin_pct"),
+            role_badges,
         });
     }
     Ok(records)
@@ -236,6 +245,7 @@ pub async fn create_model(
                     last_verified_at: None,
                     effective_context_tokens: None,
                     context_safety_margin_pct: None,
+                    role_badges: vec![],
                 });
             }
         }
@@ -282,6 +292,7 @@ pub async fn create_model(
         last_verified_at: None,
         effective_context_tokens: None,
         context_safety_margin_pct: None,
+        role_badges: vec![],
     };
     let _ = app.emit("models:updated", ());
     Ok(record)
@@ -373,6 +384,7 @@ pub async fn update_model(
         last_verified_at: None,
         effective_context_tokens: None,
         context_safety_margin_pct: None,
+        role_badges: vec![],
     };
     let _ = app.emit("models:updated", ());
     Ok(record)

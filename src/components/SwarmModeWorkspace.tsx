@@ -280,6 +280,7 @@ export default function SwarmModeWorkspace() {
       last_verified_at: null,
       effective_context_tokens: null,
       context_safety_margin_pct: null,
+      role_badges: [],
     } satisfies ModelRecord)),
   ];
 

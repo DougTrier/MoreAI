@@ -1243,6 +1243,7 @@ export default function ChatWorkspace({
                 pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null,
                 created_at: '', updated_at: '', selection_status: 'selectable',
                 last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
+                role_badges: [],
               };
             }
             // For instance > 1 (#2, #3, …) append label so columns are distinguishable.
@@ -2190,6 +2191,7 @@ export default function ChatWorkspace({
               cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false,
               pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: '', updated_at: '', selection_status: 'selectable',
               last_verified_at: null, effective_context_tokens: null, context_safety_margin_pct: null,
+              role_badges: [],
             };
           }
           const instanceNum = id.includes(':') ? parseInt(id.split(':')[1], 10) : 0;

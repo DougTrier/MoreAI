@@ -240,3 +240,4 @@ pub mod skill_specialization;
 pub mod intent_decomposer;
 pub mod adaptive_replanner;
 pub mod speculative_executor;
+pub mod role_badges;

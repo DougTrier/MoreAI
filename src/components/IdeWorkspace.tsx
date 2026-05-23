@@ -31,6 +31,7 @@ import IdeOrchestraPanel from './IdeOrchestraPanel';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
+import { badgePrefix } from '../lib/roleBadges';
 import theBeeImg from '../assets/TheBee.png';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
 
@@ -2681,33 +2682,47 @@ Rules:
 
         {/* ── Conductor selector — always visible, picks the orchestrating model ── */}
         {/*
-          Only models with enough context to hold the full plan + sub-agent replies qualify.
-          Threshold: 32 K tokens minimum. API models with null context are included (catalog
-          always populates this); local models with null context are excluded (unverified).
+          Qualified models: (a) spec-qualified (API model OR local with ≥ 400K context),
+          OR (b) Colosseum-certified (earned the 'conductor' role badge).
+          🏆 = Colosseum-certified   ⭐ = spec-qualified only
         */}
         {(() => {
           const CONDUCTOR_MIN_CTX = 400_000;
-          const conductorQualified = allModels.filter(m => {
+          const isConductorQualified = (m: ModelRecord): boolean => {
             if (!m.enabled) return false;
+            // Always include if Colosseum-certified — badge trumps spec
+            if (m.role_badges.includes('conductor')) return true;
+            // Spec path: API models (null context = catalog gap, include) or large local
             const ctx = m.max_context_tokens;
             if (m.source_class === 'local_llm') return ctx != null && ctx >= CONDUCTOR_MIN_CTX;
-            // API / online models: include if context unknown (catalog gap) OR meets threshold
             return ctx == null || ctx >= CONDUCTOR_MIN_CTX;
-          });
+          };
+          const conductorQualified = allModels.filter(isConductorQualified);
           const apiConductors   = conductorQualified.filter(m => m.source_class !== 'local_llm');
           const localConductors = conductorQualified.filter(m => m.source_class === 'local_llm');
-          const getBadge = (m: ModelRecord) => {
+
+          const getCostBadge = (m: ModelRecord): string => {
             const tier = m.cost_tier;
             const cost = m.input_cost_per_mtok;
-            if (tier === 'premium' || (cost != null && cost >= 10))             return '★';
-            if (tier === 'mid'     || (cost != null && cost >= 1 && cost < 10)) return '⚖';
+            if (tier === 'premium' || (cost != null && cost >= 10))              return '★';
+            if (tier === 'mid'     || (cost != null && cost >= 1 && cost < 10))  return '⚖';
             if (tier === 'free' || tier === 'cheap' || (cost != null && cost < 1)) return '💰';
             return '';
           };
-          const ctxLabel = (m: ModelRecord) =>
-            m.max_context_tokens
-              ? ` [${m.max_context_tokens >= 1_000_000 ? (m.max_context_tokens / 1_000_000).toFixed(1) + 'M' : Math.round(m.max_context_tokens / 1_000) + 'K'}]`
-              : '';
+          const ctxLabel = (m: ModelRecord): string => {
+            const ctx = m.max_context_tokens;
+            if (!ctx) return '';
+            return ctx >= 1_000_000
+              ? ` [${(ctx / 1_000_000).toFixed(1)}M]`
+              : ` [${Math.round(ctx / 1_000)}K]`;
+          };
+          const optionLabel = (m: ModelRecord): string => {
+            const certified = m.role_badges.includes('conductor');
+            const prefix = certified ? '🏆' : '⭐';
+            const rolePfx = badgePrefix(m.role_badges.filter(r => r !== 'conductor'));
+            const costBadge = getCostBadge(m);
+            return `${prefix}${rolePfx}${costBadge ? ' ' + costBadge : ''} ${m.display_name}${ctxLabel(m)}`;
+          };
           return (
             <div className="ide-conductor-selector">
               <span className="ide-conductor-selector-label">🎼 Conductor</span>
@@ -2715,27 +2730,20 @@ Rules:
                 className="ide-conductor-selector-select"
                 value={conductorModelId ?? ''}
                 onChange={e => setSelectedConductorId(e.target.value || null)}
-                title="Only models with ≥ 400 K token context window are listed — required to hold full roadmap + task list + all sub-agent replies simultaneously"
+                title="🏆 = Colosseum-certified  ⭐ = spec-qualified (≥ 400K context). Both can conduct; 🏆 is proven under real load."
               >
                 <option value="">— Select a Conductor —</option>
                 {apiConductors.length > 0 && (
                   <optgroup label={`── API Models (${apiConductors.length}) ──`}>
-                    {apiConductors.map(m => {
-                      const badge = getBadge(m);
-                      return (
-                        <option key={m.id} value={m.id}>
-                          ⭐{badge ? ' ' + badge : ''} {m.display_name}{ctxLabel(m)}
-                        </option>
-                      );
-                    })}
+                    {apiConductors.map(m => (
+                      <option key={m.id} value={m.id}>{optionLabel(m)}</option>
+                    ))}
                   </optgroup>
                 )}
                 {localConductors.length > 0 && (
-                  <optgroup label={`── Local Models ≥ 400 K (${localConductors.length}) ──`}>
+                  <optgroup label={`── Local (${localConductors.length}) ──`}>
                     {localConductors.map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.display_name}{ctxLabel(m)}
-                      </option>
+                      <option key={m.id} value={m.id}>{optionLabel(m)}</option>
                     ))}
                   </optgroup>
                 )}

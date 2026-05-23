@@ -133,6 +133,7 @@ export default function ModelSelect({
           last_verified_at: new Date().toISOString(),
           effective_context_tokens: null,
           context_safety_margin_pct: null,
+          role_badges: [],
         }));
         setPeerModels(pms);
       }).then(fn => { unlisten = fn; });
