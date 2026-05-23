@@ -415,6 +415,68 @@
   margin-left: auto;
 }
 
+/* ── Conductor selector bar (top of right panel) ── */
+.ide-conductor-selector {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  background: rgba(251, 191, 36, 0.06);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.25);
+  flex-shrink: 0;
+}
+
+.ide-conductor-selector-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(251, 191, 36, 0.85);
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ide-conductor-selector-select {
+  flex: 1;
+  min-width: 0;
+  background: rgba(8, 10, 18, 0.75);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 5px;
+  color: var(--color-text-primary, #e8eaf0);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  padding: 3px 7px;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.ide-conductor-selector-select:focus {
+  border-color: rgba(251, 191, 36, 0.7);
+}
+
+.ide-conductor-selector-select option {
+  background: #0f1320;
+  color: var(--color-text-primary, #e8eaf0);
+}
+
+.ide-conductor-selector-clear {
+  background: none;
+  border: none;
+  color: var(--color-text-dim, #4b5066);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  transition: color 0.1s;
+  line-height: 1;
+}
+
+.ide-conductor-selector-clear:hover {
+  color: var(--color-error, #f87171);
+}
+
 /* ── Conductor Files box (above chat history in right Conductor panel) ── */
 .ide-conductor-files-box {
   border-bottom: 1px solid rgba(251, 191, 36, 0.3);
