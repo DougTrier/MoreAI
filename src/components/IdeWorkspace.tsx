@@ -472,6 +472,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
+  /** Explicitly chosen Conductor model ID — null until user selects one. */
+  const [selectedConductorId, setSelectedConductorId] = useState<string | null>(
+    () => localStorage.getItem('ide_conductor_model_id'),
+  );
   // Conductor Files — plan / roadmap files visible only to user + Conductor, NOT sent to sub-agents
   const [conductorFiles, setConductorFiles] = useState<ConductorFile[]>(() => {
     try { return JSON.parse(localStorage.getItem('ide_conductor_files') ?? '[]'); } catch { return []; }
@@ -962,6 +966,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_terminal_height', String(terminalHeight)); }, [terminalHeight]);
   useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
   useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
+  useEffect(() => {
+    if (selectedConductorId) localStorage.setItem('ide_conductor_model_id', selectedConductorId);
+    else localStorage.removeItem('ide_conductor_model_id');
+  }, [selectedConductorId]);
   useEffect(() => { localStorage.setItem('ide_conductor_files', JSON.stringify(conductorFiles)); }, [conductorFiles]);
   useEffect(() => { localStorage.setItem('ide_conductor_files_height', String(conductorFilesHeight)); }, [conductorFilesHeight]);
 
@@ -1131,14 +1139,22 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   ];
 
   // ── Orchestra / Conductor split ──
-  // First model in activeIdeModelIds = Conductor (gets the dedicated right panel).
-  // All remaining models = Orchestra members (shown in the new orchestra panel).
-  const isOrchestra = activeIdeModelIds.length > 1;
-  const conductorModelId = isOrchestra ? activeIdeModelIds[0] : null;
+  // conductorModelId is EXPLICITLY chosen by the user via the conductor selector.
+  // It must be a valid model (in allModels) to activate conductor mode.
+  const conductorModelId: string | null =
+    selectedConductorId && allModels.some(m => m.id === selectedConductorId)
+      ? selectedConductorId
+      : null;
+
+  // isConductorMode: conductor explicitly chosen (drives right-panel UI)
+  // isOrchestra:     conductor chosen AND there are additional models in the bar
+  const isConductorMode = conductorModelId !== null;
+  const orchestraIds = activeIdeModelIds.filter(id => id !== conductorModelId);
+  const isOrchestra = isConductorMode && orchestraIds.length > 0;
 
   // Expand orchestra model IDs to include per-instance variants
   const orchestraModels = isOrchestra
-    ? activeIdeModelIds.slice(1).flatMap(id => {
+    ? orchestraIds.flatMap(id => {
         const base = allModels.find(m => m.id === id);
         const count = ideInstanceCounts[id] ?? 1;
         if (count > 1) {
@@ -1153,7 +1169,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   // Messages shown in the right Conductor panel: user turns + conductor model only.
   // Sub-agent messages are intentionally hidden from this panel (they go in orchestra).
-  const conductorDisplayMessages = isOrchestra && conductorModelId
+  const conductorDisplayMessages = isConductorMode && conductorModelId
     ? ideMessages.filter(m =>
         m.role === 'user' ||
         m.modelId === conductorModelId ||
@@ -1262,8 +1278,16 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         const files = await invoke<ContextFile[]>('collect_workspace_context', {
           workspacePath,
         });
-        setContextFiles(files);
-        setProjectFileCount(files.length);
+        // Strip any conductor files from the project context — they are private to
+        // the user + Conductor only and must never appear in sub-agent context.
+        const conductorPaths = new Set(
+          conductorFiles.map(f => f.path.replace(/\\/g, '/').toLowerCase()),
+        );
+        const filteredFiles = conductorPaths.size > 0
+          ? files.filter(f => !conductorPaths.has(f.path.replace(/\\/g, '/').toLowerCase()))
+          : files;
+        setContextFiles(filteredFiles);
+        setProjectFileCount(filteredFiles.length);
       } catch (err) {
         console.error('Failed to collect project context:', err);
         setContextFiles([]);
@@ -2654,13 +2678,46 @@ Rules:
 
       {/* ── Right Prompt Panel ── */}
       <aside className="ide-prompt-panel" style={{ width: promptWidth, minWidth: promptWidth, maxWidth: promptWidth }}>
+
+        {/* ── Conductor selector — always visible, picks the orchestrating model ── */}
+        <div className="ide-conductor-selector">
+          <span className="ide-conductor-selector-label">🎼 Conductor</span>
+          <select
+            className="ide-conductor-selector-select"
+            value={conductorModelId ?? ''}
+            onChange={e => setSelectedConductorId(e.target.value || null)}
+            title="Pick which model acts as Conductor — it sees private files and directs sub-agents"
+          >
+            <option value="">— Select a Conductor —</option>
+            {/* Recommended: online API models first */}
+            {allModels.filter(m => m.source_class !== 'local_llm' && m.enabled).map(m => (
+              <option key={m.id} value={m.id}>
+                ⭐ {m.display_name}
+              </option>
+            ))}
+            {/* Then local models */}
+            {allModels.filter(m => m.source_class === 'local_llm' && m.enabled).map(m => (
+              <option key={m.id} value={m.id}>
+                {m.display_name}
+              </option>
+            ))}
+          </select>
+          {conductorModelId && (
+            <button
+              className="ide-conductor-selector-clear"
+              onClick={() => setSelectedConductorId(null)}
+              title="Clear conductor selection"
+            >✕</button>
+          )}
+        </div>
+
         {/* Right panel tab bar */}
         <div className="ide-prompt-header">
           <div className="ide-terminal-tabs">
             <button
               className={`ide-terminal-tab${rightTab === 'ai' ? ' active' : ''}`}
               onClick={() => setRightTab('ai')}
-            >{isOrchestra ? '🎼 CONDUCTOR' : '🤖 AI'}</button>
+            >{isConductorMode ? '🎼 CONDUCTOR' : '🤖 AI'}</button>
             {loadedModules.filter(m => m.metadata.panel === 'right_tab').map(m => (
               <button
                 key={m.metadata.id}
@@ -2711,7 +2768,7 @@ Rules:
              Files live outside the workspace dir so sub-agents never see them
              in the file tree or Monaco context injection — only the Conductor
              gets private file content via per_model_system_prompts. */}
-        {rightTab === 'ai' && isOrchestra && (
+        {rightTab === 'ai' && isConductorMode && (
           <>
             <div
               className="ide-conductor-files-box"
@@ -2768,13 +2825,21 @@ Rules:
             <>
               <div className="ide-message ai-message">
                 <div className="ai-model-badge">SYSTEM</div>
-                {isOrchestra ? (
+                {isConductorMode ? (
                   <>
-                    <p>🎼 Conductor ready. Send a prompt to start the orchestra.</p>
+                    <p>🎼 <strong>{allModels.find(m => m.id === conductorModelId)?.display_name ?? 'Conductor'}</strong> is ready. Send a prompt to start.</p>
                     <ul>
-                      <li>First model in the bar is your Conductor — it responds here.</li>
-                      <li>All other models work in the Orchestra panel (center column).</li>
-                      <li>Add plan / roadmap files via the Conductor Files box — they stay private.</li>
+                      {isOrchestra && <li>Orchestra models work in the center panel — slots fill as they respond.</li>}
+                      <li>Add plan / roadmap files via the Conductor Files box — they stay private to you and the Conductor.</li>
+                      <li>Save Conductor Files <em>outside</em> your project folder to keep them hidden from sub-agents.</li>
+                    </ul>
+                  </>
+                ) : !conductorModelId ? (
+                  <>
+                    <p>Select a Conductor using the dropdown above to begin orchestra mode.</p>
+                    <ul>
+                      <li>Choose a capable model (API models recommended).</li>
+                      <li>Add orchestra models in the model bar — they fill slots in the center panel.</li>
                     </ul>
                   </>
                 ) : (

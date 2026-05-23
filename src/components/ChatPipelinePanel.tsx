@@ -376,6 +376,9 @@ function SendToIdePane({ roadmap, taskList }: SendToIdePaneProps) {
           <strong style={{ color: '#fbbf24' }}> Conductor Files</strong> in the IDE.
           Only you and the Conductor can read them — sub-agents cannot.
         </p>
+        <p style={{ fontSize: '0.71rem', color: '#fbbf24', margin: 0, lineHeight: 1.5, background: 'rgba(251,191,36,0.07)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 5, padding: '5px 8px' }}>
+          ⚠️ <strong>Save OUTSIDE your project folder.</strong> If you save into the workspace directory, sub-agents can read these files via the project scan. Pick a separate folder (e.g. <code>Documents/ConductorPlans/</code>).
+        </p>
 
         {/* File status */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
