@@ -306,6 +306,126 @@ function ArtifactPane({
   );
 }
 
+// ─── Send-to-IDE Pane (replaces the redundant Handoff Pack pane) ─────────────
+
+interface SendToIdePaneProps {
+  roadmap: PipelineArtifact | null;
+  taskList: PipelineArtifact | null;
+}
+
+function SendToIdePane({ roadmap, taskList }: SendToIdePaneProps) {
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const roadmapReady = !!(roadmap?.content_md);
+  const taskListReady = !!(taskList?.content_md);
+  const anyReady = roadmapReady || taskListReady;
+
+  async function handleSend() {
+    if (!anyReady) return;
+    setSending(true); setErr('');
+    try {
+      const folder = await openDialog({
+        directory: true,
+        title: 'Choose folder to save Conductor Files',
+      });
+      if (!folder || Array.isArray(folder)) { setSending(false); return; }
+
+      const results: Array<{ name: string; path: string }> = [];
+      const toWrite: Array<{ name: string; content: string }> = [];
+      if (roadmapReady)   toWrite.push({ name: 'ROADMAP.md',    content: roadmap!.content_md });
+      if (taskListReady)  toWrite.push({ name: 'TASK_LIST.md',  content: taskList!.content_md });
+
+      for (const f of toWrite) {
+        const filePath = `${folder}/${f.name}`.replace(/\\/g, '/');
+        await invoke('save_text_file', { path: filePath, content: f.content });
+        results.push({ name: f.name, path: filePath });
+      }
+
+      const existing: Array<{ name: string; path: string }> = JSON.parse(
+        localStorage.getItem('ide_conductor_files') ?? '[]',
+      );
+      for (const r of results) {
+        if (!existing.some(f => f.path === r.path)) existing.push(r);
+      }
+      localStorage.setItem('ide_conductor_files', JSON.stringify(existing));
+
+      setMsg(
+        `✅ ${results.map(r => r.name).join(' + ')} saved and added to IDE Conductor Files.\n` +
+        `Switch to the IDE tab → set up your Conductor in the model bar → start working.`,
+      );
+    } catch (e) { setErr(String(e)); }
+    finally { setSending(false); }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      {/* Pane header */}
+      <div style={{ padding: '8px 12px', background: '#0f172a', borderBottom: '1px solid #1e293b', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span style={{ fontWeight: 700, fontSize: '0.82rem', color: '#fbbf24' }}>📋 Send to IDE</span>
+          <span style={{ fontSize: '0.68rem', color: '#475569' }}>Step 3 — Hand off to Conductor</span>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '16px 14px', background: '#0d1117', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <p style={{ fontSize: '0.75rem', color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
+          Saves your plan files to a folder you choose and registers them as
+          <strong style={{ color: '#fbbf24' }}> Conductor Files</strong> in the IDE.
+          Only you and the Conductor can read them — sub-agents cannot.
+        </p>
+
+        {/* File status */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+          {[
+            { label: 'ROADMAP.md',   ready: roadmapReady },
+            { label: 'TASK_LIST.md', ready: taskListReady },
+          ].map(f => (
+            <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem' }}>
+              <span style={{ color: f.ready ? '#4ade80' : '#475569', fontSize: '0.9rem' }}>
+                {f.ready ? '✅' : '⬜'}
+              </span>
+              <span style={{ color: f.ready ? '#e2e8f0' : '#475569' }}>{f.label}</span>
+              {!f.ready && <span style={{ color: '#475569', fontSize: '0.68rem' }}>— generate first</span>}
+            </div>
+          ))}
+        </div>
+
+        {/* Big send button */}
+        <button
+          onClick={handleSend}
+          disabled={!anyReady || sending}
+          style={{
+            marginTop: 12,
+            padding: '10px 16px',
+            background: anyReady ? 'rgba(251,191,36,0.12)' : 'rgba(255,255,255,0.03)',
+            border: `1px solid ${anyReady ? 'rgba(251,191,36,0.5)' : '#1e293b'}`,
+            borderRadius: 7,
+            color: anyReady ? '#fbbf24' : '#475569',
+            fontSize: '0.82rem',
+            fontWeight: 600,
+            cursor: anyReady ? 'pointer' : 'not-allowed',
+            transition: 'background 0.15s, border-color 0.15s',
+          }}
+          onMouseEnter={e => { if (anyReady) (e.currentTarget.style.background = 'rgba(251,191,36,0.22)'); }}
+          onMouseLeave={e => { if (anyReady) (e.currentTarget.style.background = 'rgba(251,191,36,0.12)'); }}
+        >
+          {sending ? '⏳ Saving…' : '📋 Send to IDE Conductor Files →'}
+        </button>
+
+        {err && <p style={{ color: '#f87171', fontSize: '0.75rem', margin: 0 }}>{err}</p>}
+        {msg && (
+          <p style={{ color: '#4ade80', fontSize: '0.75rem', margin: 0, whiteSpace: 'pre-line', lineHeight: 1.6 }}>
+            {msg}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Draggable Separator ──────────────────────────────────────────────────────
 
 interface SepProps {
@@ -353,7 +473,7 @@ function DragSep({ onDrag }: SepProps) {
 export default function ChatPipelinePanel({ session, selectedModelIds, onSendToChat, onClose }: Props) {
   const [artifacts, setArtifacts] = useState<Record<number, PipelineArtifact>>({});
   const [generatingStep, setGeneratingStep] = useState<number | null>(null);
-  const [streamTexts, setStreamTexts] = useState<Record<number, string>>({ 2: '', 3: '', 4: '' });
+  const [streamTexts, setStreamTexts] = useState<Record<number, string>>({ 2: '', 3: '' });
   const [widths, setWidths] = useState<[number, number, number]>(loadWidths);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [sending, setSending] = useState(false);
@@ -503,7 +623,7 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
   /** Save all generated plan artifacts to a user-chosen folder and register them
    *  in the IDE Conductor Files list so the Conductor can read them privately. */
   async function handleSendAllToConductorFiles() {
-    const generated = [2, 3, 4].filter(s => artifacts[s]?.content_md);
+    const generated = [2, 3].filter(s => artifacts[s]?.content_md);
     if (!generated.length) { setErr('No generated artifacts to send yet.'); return; }
     setErr('');
     try {
@@ -554,7 +674,7 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
     finally { setSending(false); }
   }
 
-  const allGenerated = [2, 3, 4].every(s => artifacts[s]);
+  const allGenerated = [2, 3].every(s => artifacts[s]);
   const title = session.title ?? `Plan — ${new Date(session.created_at).toLocaleString()}`;
 
   return (
@@ -568,7 +688,7 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
         </div>
         <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
           {/* Send all plan files to IDE Conductor Files — available once any artifact is generated */}
-          {[2, 3, 4].some(s => artifacts[s]?.content_md) && (
+          {[2, 3].some(s => artifacts[s]?.content_md) && (
             <button
               className="exec-btn exec-btn--outline exec-btn--sm"
               onClick={handleSendAllToConductorFiles}
@@ -651,18 +771,11 @@ export default function ChatPipelinePanel({ session, selectedModelIds, onSendToC
 
         <DragSep onDrag={dx => handleDrag(1, dx)} />
 
-        {/* Pane 3 — Handoff (Step 4) */}
+        {/* Pane 3 — Send to IDE Conductor Files */}
         <div style={{ width: `${widths[2]}%`, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          <ArtifactPane
-            step={4}
-            sessionId={session.id}
-            artifact={artifacts[4] ?? null}
-            generating={generatingStep === 4}
-            streamText={streamTexts[4]}
-            selectedModelIds={selectedModelIds}
-            onGenerated={handleGenerateTrigger}
-            onSendToChat={onSendToChat}
-            onLocked={reloadArtifacts}
+          <SendToIdePane
+            roadmap={artifacts[2] ?? null}
+            taskList={artifacts[3] ?? null}
           />
         </div>
       </div>

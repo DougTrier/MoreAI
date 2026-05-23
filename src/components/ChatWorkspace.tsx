@@ -3675,6 +3675,14 @@ export default function ChatWorkspace({
                     </div>
                   )}
                 </div>
+                {turns.length > 0 && (
+                  <span
+                    className="chat-round-counter"
+                    title={`${turns.length} round${turns.length !== 1 ? 's' : ''} in this conversation`}
+                  >
+                    Round {turns.length}
+                  </span>
+                )}
                 <button
                   className="btn-chat-action btn-plan"
                   onClick={() => setPlanModalOpen(true)}
