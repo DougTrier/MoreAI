@@ -293,6 +293,27 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
              END AS confidence_level
          FROM calibration_results
          GROUP BY model_id, pack_name, role_category",
+        // ── Role Badge system ──────────────────────────────────────────────────
+        // A model earns a role badge by passing a Colosseum evaluation.
+        // score is a 0.0–1.0 composite; the badge is "active" only when
+        // score >= the current threshold for that role (see role_thresholds).
+        "CREATE TABLE IF NOT EXISTS model_role_badges (
+            model_id    TEXT NOT NULL,
+            role        TEXT NOT NULL,
+            score       REAL NOT NULL,
+            earned_at   TEXT NOT NULL,
+            match_id    TEXT,
+            PRIMARY KEY (model_id, role)
+        )",
+        // User-controlled per-role pass threshold (default 0.75 = 75 %).
+        // Raising the threshold revokes badges that no longer meet the bar
+        // without deleting historical data — the raw score is always retained.
+        "CREATE TABLE IF NOT EXISTS role_thresholds (
+            role        TEXT PRIMARY KEY,
+            min_score   REAL NOT NULL DEFAULT 0.75
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_badges_model ON model_role_badges(model_id)",
+        "CREATE INDEX IF NOT EXISTS idx_badges_role  ON model_role_badges(role)",
     ];
 
     for stmt in ddl_statements {
@@ -883,4 +904,141 @@ pub async fn get_value_ledger_summary(
         gate_failures: total_gate_failures,
         models,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Role Badge system
+// ---------------------------------------------------------------------------
+
+/// An earned role badge returned to callers.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct EarnedBadge {
+    pub model_id: String,
+    pub role: String,
+    pub score: f64,
+    pub earned_at: String,
+    pub match_id: Option<String>,
+    /// True when score meets the current threshold for this role.
+    pub active: bool,
+}
+
+/// Upsert a role badge. If a row for (model_id, role) already exists,
+/// the score and earned_at are updated only if the new score is higher.
+pub async fn award_role_badge(
+    model_id: &str,
+    role: &str,
+    score: f64,
+    match_id: Option<&str>,
+) -> Result<(), String> {
+    let pool = get_score_pool();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO model_role_badges (model_id, role, score, earned_at, match_id)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(model_id, role) DO UPDATE SET
+             score     = CASE WHEN excluded.score > model_role_badges.score THEN excluded.score ELSE model_role_badges.score END,
+             earned_at = CASE WHEN excluded.score > model_role_badges.score THEN excluded.earned_at ELSE model_role_badges.earned_at END,
+             match_id  = CASE WHEN excluded.score > model_role_badges.score THEN excluded.match_id  ELSE model_role_badges.match_id  END",
+    )
+    .bind(model_id)
+    .bind(role)
+    .bind(score)
+    .bind(&now)
+    .bind(match_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("award_role_badge failed: {e}"))?;
+    Ok(())
+}
+
+/// Permanently delete a badge row (hard revoke — use when model is known bad).
+pub async fn revoke_role_badge(model_id: &str, role: &str) -> Result<(), String> {
+    let pool = get_score_pool();
+    sqlx::query("DELETE FROM model_role_badges WHERE model_id = ? AND role = ?")
+        .bind(model_id)
+        .bind(role)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("revoke_role_badge failed: {e}"))?;
+    Ok(())
+}
+
+/// Return all badges for one model, with `active` flag based on current threshold.
+pub async fn get_badges_for_model(model_id: &str) -> Vec<EarnedBadge> {
+    let pool = get_score_pool();
+    let rows = sqlx::query(
+        "SELECT b.model_id, b.role, b.score, b.earned_at, b.match_id,
+                COALESCE(t.min_score, 0.75) AS threshold
+         FROM model_role_badges b
+         LEFT JOIN role_thresholds t ON t.role = b.role
+         WHERE b.model_id = ?
+         ORDER BY b.role",
+    )
+    .bind(model_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.iter().map(|r| {
+        let score: f64 = r.get("score");
+        let threshold: f64 = r.get("threshold");
+        EarnedBadge {
+            model_id: r.get("model_id"),
+            role: r.get("role"),
+            score,
+            earned_at: r.get("earned_at"),
+            match_id: r.get("match_id"),
+            active: score >= threshold,
+        }
+    }).collect()
+}
+
+/// Return a map of model_id → vec of active role names (score ≥ threshold).
+/// Used by list_models to attach badge info to every ModelRecord in one call.
+pub async fn get_all_active_badges() -> std::collections::HashMap<String, Vec<String>> {
+    let pool = get_score_pool();
+    let rows = sqlx::query(
+        "SELECT b.model_id, b.role
+         FROM model_role_badges b
+         LEFT JOIN role_thresholds t ON t.role = b.role
+         WHERE b.score >= COALESCE(t.min_score, 0.75)
+         ORDER BY b.model_id, b.role",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for r in &rows {
+        let mid: String = r.get("model_id");
+        let role: String = r.get("role");
+        map.entry(mid).or_default().push(role);
+    }
+    map
+}
+
+/// Return all current thresholds. Missing roles default to 0.75.
+pub async fn get_role_thresholds() -> std::collections::HashMap<String, f64> {
+    let pool = get_score_pool();
+    let rows = sqlx::query("SELECT role, min_score FROM role_thresholds")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    rows.iter().map(|r| (r.get::<String, _>("role"), r.get::<f64, _>("min_score"))).collect()
+}
+
+/// Upsert the pass threshold for a role. Clamped to [0.50, 1.00].
+pub async fn set_role_threshold(role: &str, min_score: f64) -> Result<(), String> {
+    let pool = get_score_pool();
+    let clamped = min_score.clamp(0.50, 1.00);
+    sqlx::query(
+        "INSERT INTO role_thresholds (role, min_score) VALUES (?, ?)
+         ON CONFLICT(role) DO UPDATE SET min_score = excluded.min_score",
+    )
+    .bind(role)
+    .bind(clamped)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("set_role_threshold failed: {e}"))?;
+    Ok(())
 }

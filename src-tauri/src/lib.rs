@@ -1519,6 +1519,12 @@ pub fn run() {
             commands::role_hash::get_role_manifest,
             commands::role_hash::run_role_hash,
             commands::role_hash::update_role_manifest,
+            // Role Badges (Colosseum certification)
+            commands::role_badges::award_role_badge,
+            commands::role_badges::revoke_role_badge,
+            commands::role_badges::get_model_role_badges,
+            commands::role_badges::get_role_thresholds,
+            commands::role_badges::set_role_threshold,
             // Compile Loop
             commands::compile_loop::run_compile_loop,
             commands::compile_loop::get_compile_loop_status,
