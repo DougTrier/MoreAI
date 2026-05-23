@@ -186,3 +186,58 @@ pub fn get_prewarming_status() -> PrewarmStatus {
 pub fn set_prewarming_enabled(enabled: bool) {
     *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner()) = enabled;
 }
+
+/// I0 wiring — fire-and-forget keepalive for recently-used Ollama models.
+///
+/// Called from engine.rs after each successful completion so local models
+/// stay loaded in VRAM for the next likely request. Uses execution_metrics
+/// history to identify which Ollama models to warm. No-op when prewarming
+/// is disabled or no Ollama models were used recently.
+pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool) {
+    if !(*PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner())) {
+        return;
+    }
+    use sqlx::Row;
+    let recent: Vec<String> = sqlx::query(
+        r#"SELECT DISTINCT model_id FROM execution_metrics
+           WHERE start_ts >= datetime('now', '-2 hours')
+             AND model_id IS NOT NULL
+             AND (model_id LIKE 'ollama:%' OR model_id NOT LIKE '%:%')
+           ORDER BY start_ts DESC LIMIT 5"#
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|r| r.get::<String, _>(0))
+    .collect();
+
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let mut status = PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    *status = Some(PrewarmStatus {
+        models_prewarmed: recent.clone(),
+        kb_chunks_prefetched: 0,
+        workflow_assets_queued: 0,
+        last_prewarm_at: Some(now),
+        enabled: true,
+    });
+    drop(status);
+
+    for model_id in recent {
+        let model_name = model_id.trim_start_matches("ollama:").to_string();
+        tokio::spawn(async move {
+            let client = reqwest::Client::new();
+            let _ = client
+                .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+                .json(&serde_json::json!({
+                    "model": model_name,
+                    "prompt": "",
+                    "stream": false,
+                    "keep_alive": "5m"
+                }))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+        });
+    }
+}

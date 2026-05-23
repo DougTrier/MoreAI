@@ -102,7 +102,10 @@ export default function BitNetModelBrowser() {
   const [showInfo, setShowInfo]                 = useState(false);
   const [ctxSize, setCtxSize]                   = useState<number>(() => {
     const stored = localStorage.getItem('bitnet_ctx_size');
-    return stored ? parseInt(stored, 10) : 8192;
+    const v = stored ? parseInt(stored, 10) : 8192;
+    // Sync to DB on first load so swarm builder always has the current value
+    invoke('set_app_config_value', { key: 'bitnet_ctx_size', value: String(v) }).catch(() => {});
+    return v;
   });
   const detailRef = React.useRef<HTMLDivElement>(null);
 
@@ -181,6 +184,17 @@ export default function BitNetModelBrowser() {
     const unlisten = listen<{ running: boolean; model: string | null }>('bitnet:status', (e) => {
       setEngine(prev => ({ ...prev, running: e.payload.running, model_path: e.payload.model }));
       setEngineStarting(false);
+    });
+    return () => { unlisten.then(un => un()); };
+  }, []);
+
+  // Auto-detected context size — swarm builder computes optimal ctx from hardware RAM
+  // and emits this event so the UI reflects what the server was actually started with.
+  useEffect(() => {
+    const unlisten = listen<number>('bitnet:ctx_size_updated', (e) => {
+      const v = e.payload;
+      setCtxSize(v);
+      localStorage.setItem('bitnet_ctx_size', String(v));
     });
     return () => { unlisten.then(un => un()); };
   }, []);
@@ -545,7 +559,7 @@ export default function BitNetModelBrowser() {
       <div className="bnb-ctx-row">
         <label className="bnb-ctx-label" htmlFor="bnb-ctx-select">
           Context Window
-          <span className="bnb-ctx-hint"> (takes effect on next engine start)</span>
+          <span className="bnb-ctx-hint"> (auto-set from RAM when swarm activates)</span>
         </label>
         <select
           id="bnb-ctx-select"
@@ -555,13 +569,16 @@ export default function BitNetModelBrowser() {
             const v = parseInt(e.target.value, 10);
             setCtxSize(v);
             localStorage.setItem('bitnet_ctx_size', String(v));
+            // Persist to DB so Rust (swarm builder, server auto-start) can read it
+            invoke('set_app_config_value', { key: 'bitnet_ctx_size', value: String(v) }).catch(() => {});
           }}
         >
           <option value={2048}>2K tokens — minimum RAM</option>
           <option value={4096}>4K tokens — basic chat</option>
-          <option value={8192}>8K tokens — default (recommended)</option>
-          <option value={16384}>16K tokens — long conversations</option>
+          <option value={8192}>8K tokens — default</option>
+          <option value={16384}>16K tokens — long conversations (8 GB+ RAM)</option>
           <option value={32768}>32K tokens — IDE / Swarm (16 GB+ RAM)</option>
+          <option value={65536}>64K tokens — maximum (32 GB+ RAM)</option>
         </select>
       </div>
 

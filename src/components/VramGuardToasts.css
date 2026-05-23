@@ -2,7 +2,7 @@
 
 .vram-guard-toasts {
   position: fixed;
-  bottom: 24px;
+  bottom: 76px;   /* clear the ~52px chat toolbar + 24px breathing room */
   left: 50%;
   transform: translateX(-50%);
   display: flex;

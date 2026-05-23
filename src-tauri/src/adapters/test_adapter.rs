@@ -28,6 +28,7 @@ impl ModelAdapter for TestAdapter {
         _endpoint_url: String,
         model_name: String,
         _cert_fingerprint: Option<String>,
+        _max_tokens: Option<u32>,
         cancel_token: tokio_util::sync::CancellationToken,
         tx: Sender<AdapterEvent>,
     ) -> Result<(), String> {

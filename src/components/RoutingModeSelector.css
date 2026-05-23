@@ -13,6 +13,7 @@
 .routing-btn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   padding: 4px 8px;
   border: none;
@@ -45,6 +46,20 @@
 }
 
 .routing-mode-selector.compact .routing-btn {
-  padding: 4px 6px;
+  padding: 4px 5px;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.routing-sublabel {
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  opacity: 0.75;
+}
+
+.routing-btn.active .routing-sublabel {
+  opacity: 1;
 }
 

@@ -16,6 +16,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -93,7 +94,6 @@ const CodeBlock = ({ inline, className, children, ...props }: any) => {
         <span className="code-lang">{lang}</span>
         <div className="code-actions">
           <button className="code-btn-copy" onClick={handleCopy}>Copy</button>
-          <button className="code-btn-diff" disabled title="Diff preview coming soon">Preview Diff (Coming Soon)</button>
         </div>
       </div>
       <SyntaxHighlighter
@@ -121,6 +121,8 @@ interface Props {
   initialStatus?: Status;
   initialError?: string | null;
   onRetry?: () => void;
+  /** Called to stop just this model's stream, leaving other models running. */
+  onStop?: () => void;
 }
 
 type Status = 'streaming' | 'complete' | 'error' | 'cancelled';
@@ -132,7 +134,8 @@ export default function ResponsePanel({
   initialContent = '',
   initialStatus = 'streaming',
   initialError = null,
-  onRetry
+  onRetry,
+  onStop,
 }: Props) {
   const { t } = useTranslation();
   const [content, setContent] = useState(initialContent);
@@ -177,19 +180,69 @@ export default function ResponsePanel({
     const doneEvent = `stream:done:${sessionId}:${model.id}`;
     const errorEvent = `stream:error:${sessionId}:${model.id}`;
 
+    // Track accumulated content + terminal flags via plain object refs so
+    // closures always read the live value (no stale closure issues).
+    const accRef    = { current: '' };
+    const hasDone   = { current: false };
+    const hasError  = { current: false };
+
+    // Helper: fetch stored response from DB (used when stream events are missed).
+    type DbRow = { model_id: string; content: string; status: string; error_message: string | null };
+    const recoverFromDb = async (): Promise<DbRow | null> => {
+      try {
+        const rows = await invoke<DbRow[]>('get_session_responses', { sessionId });
+        return rows.find(r => r.model_id === model.id) ?? null;
+      } catch {
+        return null;
+      }
+    };
+
     const unlistenChunk = listen<StreamChunkPayload>(chunkEvent, (e) => {
+      accRef.current += e.payload.chunk;
       setContent(prev => prev + e.payload.chunk);
       setTokenCount(prev => prev + 1);
     });
 
-    const unlistenDone = listen<StreamDonePayload>(doneEvent, () => {
-      setStatus('complete');
+    const unlistenDone = listen<StreamDonePayload>(doneEvent, async () => {
+      hasDone.current = true;
       setElapsedMs(Date.now() - startTimeRef.current);
+      if (!accRef.current) {
+        // Missed the chunks (fast model) — pull from DB.
+        const row = await recoverFromDb();
+        if (row?.content) setContent(row.content);
+      }
+      setStatus('complete');
     });
 
-    const unlistenError = listen<StreamErrorPayload>(errorEvent, (e) => {
+    const unlistenError = listen<StreamErrorPayload>(errorEvent, async (e) => {
+      hasError.current = true;
+      if (!accRef.current) {
+        const row = await recoverFromDb();
+        if (row?.content) setContent(row.content);
+      }
       setStatus('error');
       setErrorMessage(e.payload.error);
+    });
+
+    // ── Catch-up fetch ───────────────────────────────────────────────────────
+    // Very fast models (DeepSeek, Gemini) complete before listen() Promises
+    // even resolve — the done/error events fire and are gone before any handler
+    // is registered.  After ALL three listeners are registered, check the DB
+    // immediately.  If the response is already terminal, render it now.
+    Promise.all([unlistenChunk, unlistenDone, unlistenError]).then(async () => {
+      if (accRef.current || hasDone.current || hasError.current) return; // already handled
+      const row = await recoverFromDb();
+      if (!row) return;
+      if (row.status === 'complete') {
+        if (row.content) setContent(row.content);
+        setElapsedMs(Date.now() - startTimeRef.current);
+        setStatus('complete');
+      } else if (row.status === 'error') {
+        if (row.content) setContent(row.content);
+        setStatus('error');
+        setErrorMessage(row.error_message ?? '');
+      }
+      // status === 'streaming': model still running, wait for live events
     });
 
     return () => {
@@ -221,6 +274,15 @@ export default function ResponsePanel({
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {status === 'streaming' && onStop && (
+            <button
+              className="response-stop-btn"
+              onClick={onStop}
+              title="Stop this agent"
+            >
+              ■ Stop
+            </button>
+          )}
           {content && status !== 'streaming' && (
             <button className="response-copy-btn" onClick={handleCopy} title={t('response.copy', 'Copy response')}>
               {copyLabel}

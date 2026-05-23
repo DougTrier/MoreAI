@@ -52,6 +52,10 @@ pub struct SwarmConfiguration {
     pub ram_budget_mb: u64,
     pub disk_check_failed: bool,
     pub context_metadata: Vec<LaneContextMetadata>,
+    /// Context window (tokens) to pass to llama-server, derived from total RAM at swarm
+    /// build time.  Stored here so activate_easy_swarm uses the same value that was
+    /// computed when the profile was fresh — no second app_config lookup needed.
+    pub computed_llama_ctx_size: u32,
 }
 
 /// Returns a stable provider family string for diversity bucketing.
@@ -81,6 +85,53 @@ fn provider_family(model_name: &str, provider_type: &str) -> &'static str {
     if lower.starts_with("cohere/")                  { return "cohere"; }
     if lower.starts_with("x-ai/")                    { return "xai"; }
     "other"
+}
+
+/// Compute an optimal llama.cpp context window size (tokens) from total system RAM.
+/// llama.cpp's KV cache scales roughly with ctx_size; more RAM means we can safely
+/// give the model a larger window without evictions.  The server binary clamps to
+/// a hard ceiling of 65536 tokens, so values above that are clamped here as well.
+///
+/// Tier table (generous — assumes the KV cache + model weights stay in RAM):
+///   >= 64 GB  →  65536 (64k — max the server supports)
+///   >= 32 GB  →  65536 (64k — 32 GB is plenty for 32k weights + 64k KV)
+///   >= 16 GB  →  32768 (32k)
+///   >= 8  GB  →  16384 (16k)
+///   <  8  GB  →   8192 (8k  — safe minimum)
+fn ctx_size_for_ram(ram_total_mb: u32) -> u32 {
+    let ram_gb = ram_total_mb / 1024;
+    let raw: u32 = if ram_gb >= 64 {
+        131_072  // will be clamped — communicates "as large as possible"
+    } else if ram_gb >= 32 {
+        65_536
+    } else if ram_gb >= 16 {
+        32_768
+    } else if ram_gb >= 8 {
+        16_384
+    } else {
+        8_192
+    };
+    raw.clamp(512, 65_536)  // hard ceiling matches bitnet_server.rs
+}
+
+/// Returns true if this model is an image-generation-only model and must never
+/// be placed in a text-chat swarm lane.  These models accept different request
+/// formats (or respond with images, not text) and produce 503/422 errors when
+/// called via the standard chat completions path.
+fn is_image_gen_model(model_name: &str) -> bool {
+    let bare = model_name.trim_start_matches("models/").to_lowercase();
+    // Google image models: imagen-*, imagegeneration@*, gemini-*-image-preview
+    bare.starts_with("imagen")
+        || bare.contains("imagegeneration")
+        || bare.contains("image-preview")
+        || bare.contains("-image-generation")
+        // OpenAI image models: dall-e-*, gpt-image-*
+        || bare.starts_with("dall-e")
+        || bare.starts_with("gpt-image")
+        // Stability AI / generic
+        || bare.starts_with("stable-diffusion")
+        || bare.starts_with("sd-")
+        || bare.contains("text-to-image")
 }
 
 /// Match a registry candidate tag against locally installed Ollama models using
@@ -422,16 +473,17 @@ pub async fn build_swarm_config(
             all_rows.push(row);
         }
 
-        // Apply exclusion list (backfill loop: skip IDs already health-checked).
+        // Apply exclusion list (backfill loop: skip IDs already health-checked) and
+        // strip image-generation-only models — they don't support the chat completions
+        // format and will 503/422 when called as chat lanes.
         let exclude_set: std::collections::HashSet<String> = exclude_model_ids
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let rows: Vec<(String, String, String)> = if exclude_set.is_empty() {
-            all_rows
-        } else {
-            all_rows.into_iter().filter(|(id, _, _)| !exclude_set.contains(id)).collect()
-        };
+        let rows: Vec<(String, String, String)> = all_rows
+            .into_iter()
+            .filter(|(id, name, _)| !exclude_set.contains(id) && !is_image_gen_model(name))
+            .collect();
         let target = agent_limit as usize;
         eprintln!("[SWARM DEBUG] merged rows={} target={target}", rows.len());
         for (id, name, pt) in &rows {
@@ -671,6 +723,12 @@ pub async fn build_swarm_config(
         });
     }
 
+    // llama.cpp now participates in all swarm sizes.
+    // Context is managed by two layers:
+    //   1. ctx_size_for_ram() sets a hardware-appropriate window (up to 65536 tokens).
+    //   2. execute_prompt's overflow guard rolls a summary when history exceeds the budget.
+    // If context still overflows in a manually-built swarm, the frontend shows a
+    // persistent "Remove Agent" warning (llama_cpp:context_warning / llama_cpp:context_exceeded).
     Ok(SwarmConfiguration {
         mode,
         intent,
@@ -684,6 +742,7 @@ pub async fn build_swarm_config(
         ram_budget_mb: headroom.usable_ram_mb as u64,
         disk_check_failed,
         context_metadata,
+        computed_llama_ctx_size: ctx_size_for_ram(profile.ram_total_mb),
     })
 }
 
@@ -747,6 +806,25 @@ pub async fn activate_easy_swarm(
     // frontend routes its first request.
     if !config.llama_cpp_lane_model_ids.is_empty() {
         let first_id = &config.llama_cpp_lane_model_ids[0];
+
+        // Use the hardware-computed context size embedded in the SwarmConfiguration.
+        // build_swarm_config calculates this from total system RAM so users with 96 GB
+        // RAM automatically get the maximum 64k context — no manual setting needed.
+        let computed_ctx = config.computed_llama_ctx_size;
+
+        // Persist the auto-detected value to app_config so the BitNetModelBrowser UI
+        // reflects the actual context size that was used.  Also emit an event so the
+        // frontend can update its state without a full page reload.
+        let ctx_str = computed_ctx.to_string();
+        let _ = sqlx::query!(
+            "INSERT INTO app_config (key, value) VALUES ('bitnet_ctx_size', ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            ctx_str
+        )
+        .execute(&*state.pool)
+        .await;
+        let _ = app.emit("bitnet:ctx_size_updated", computed_ctx);
+
         if let Ok(Some(row)) = sqlx::query!(
             "SELECT model_name FROM models WHERE id = ? AND provider_type = 'llama_cpp'",
             first_id
@@ -754,9 +832,31 @@ pub async fn activate_easy_swarm(
         .fetch_optional(&*state.pool)
         .await
         {
+            // Update max_context_tokens in the DB so the per-model context-overflow
+            // guard in execute_prompt uses the correct budget, not the DB default.
+            let ctx_i64 = computed_ctx as i64;
+            let _ = sqlx::query!(
+                "UPDATE models SET max_context_tokens = ? WHERE id = ? AND provider_type = 'llama_cpp'",
+                ctx_i64, first_id
+            )
+            .execute(&*state.pool)
+            .await;
+
             let _ = crate::commands::bitnet_server::start_bitnet_server(
-                app.clone(), Some(row.model_name), None
+                app.clone(), Some(row.model_name), Some(computed_ctx)
             ).await;
+        }
+    }
+
+    // Auto-start Ollama if the swarm contains any GPU or RAM lane (Ollama) models.
+    // This is a no-op when Ollama is already running (health check returns immediately).
+    if !config.gpu_lanes.is_empty() || !config.ram_lanes.is_empty() {
+        if let Err(e) = crate::commands::ollama_server::ensure_ollama_running(&app).await {
+            // Non-fatal: log and continue — Ollama may have been manually started or
+            // the user may be on a machine without it.
+            let _ = app.emit("ollama:log", serde_json::json!({
+                "line": format!("[More AI] Ollama auto-start warning: {e}")
+            }));
         }
     }
 
@@ -878,6 +978,18 @@ pub async fn get_last_swarm_config(
         .unwrap_or_default();
         let llama_cpp_lane_model_ids: Vec<String> = llama_cpp_rows.into_iter().map(|(id,)| id).collect();
 
+        // Recover the persisted ctx_size (written by activate_easy_swarm when the
+        // swarm was originally started).  Falls back to 8192 if never set.
+        let saved_ctx: u32 = sqlx::query!(
+            "SELECT value FROM app_config WHERE key = 'bitnet_ctx_size'"
+        )
+        .fetch_optional(&*state.pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| row.value.parse::<u32>().ok())
+        .unwrap_or(8192);
+
         Ok(Some(SwarmConfiguration {
             mode: r.mode,
             intent: r.intent,
@@ -891,6 +1003,7 @@ pub async fn get_last_swarm_config(
             ram_budget_mb: r.ram_budget_mb as u64,
             disk_check_failed: false,
             context_metadata: Vec::new(),
+            computed_llama_ctx_size: saved_ctx,
         }))
     } else {
         Ok(None)

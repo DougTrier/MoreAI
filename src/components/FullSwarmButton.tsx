@@ -40,11 +40,15 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
   const [hasPriorConfig, setHasPriorConfig] = useState(false);
   const [resumeConfig, setResumeConfig] = useState<any>(null);
   const [costPreference, setCostPreference] = useState<'budget' | 'balanced' | 'performance'>('balanced');
+  const [activeTier, setActiveTier] = useState<'budget' | 'balanced' | 'performance' | null>(null);
   const [apiAgentCount, setApiAgentCount] = useState<number>(2);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const isMyActivation = useRef(false);
+  // Ref keeps the listener closure in sync with the latest costPreference value
+  const costPreferenceRef = useRef(costPreference);
+  useEffect(() => { costPreferenceRef.current = costPreference; }, [costPreference]);
 
 
   useEffect(() => {
@@ -63,9 +67,10 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
         + (conf.llama_cpp_lane_model_ids?.length ?? 0) + conf.api_lane_model_ids.length;
       setDownloadStatus(
         total > 0
-          ? t('easyswarm.activated.summary', '{{count}} models active').replace('{{count}}', String(total))
+          ? t('easyswarm.activated.summary', '{{count}} assistants active').replace('{{count}}', String(total))
           : t('easyswarm.activated.ready', 'Swarm ready')
       );
+      setActiveTier(costPreferenceRef.current);
       if (pending.length > 0) {
         setPendingBetterModels(pending);
       }
@@ -83,6 +88,7 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       setIsActivating(false);
       setActiveConfig(null);
       setDownloadStatus('');
+      setActiveTier(null);
       setPendingBetterModels([]);
     }).then((u: any) => unlisteners.push(u));
 
@@ -175,28 +181,21 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       return;
     }
 
+    // Show popover immediately — no blocking calls before this line
     capturePos();
+    setHasPriorConfig(false);
+    setShowPopover(true);
 
+    // Resolve prior-config in the background (fast DB call only, no Ollama HTTP)
     try {
       const lastConfig: any = await invoke('get_last_swarm_config');
       if (lastConfig && lastConfig.mode === 'full') {
-        const localModels: any[] = await invoke('list_local_ollama_models');
-        const localTags = new Set(localModels.map(m => m.name));
-        const allGpuLocal = lastConfig.gpu_lanes.every((tag: string) => localTags.has(tag));
-        const allRamLocal = lastConfig.ram_lanes.every((tag: string) => localTags.has(tag));
-        if (allGpuLocal && allRamLocal) {
-          setHasPriorConfig(true);
-          setResumeConfig(lastConfig);
-          setShowPopover(true);
-          return;
-        }
+        setHasPriorConfig(true);
+        setResumeConfig(lastConfig);
       }
     } catch (e) {
       console.error('Failed to get last config', e);
     }
-
-    setHasPriorConfig(false);
-    setShowPopover(true);
   };
 
   // Health-check a batch of candidates and backfill from the pool if too many fail.
@@ -294,6 +293,7 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
     isMyActivation.current = false;
     setIsActive(false);
     setActiveConfig(null);
+    setActiveTier(null);
     setShowPopover(false);
     setPendingBetterModels([]);
     invoke('stop_easy_swarm').catch(console.error);
@@ -374,6 +374,11 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       {(isActive || downloadStatus) && !isActivating && (
         <div className="esb-status-bar">
           <span className={isActive ? 'esb-status-active' : ''}>{downloadStatus}</span>
+          {isActive && activeTier && (
+            <span className={`esb-tier-badge esb-tier-badge--${activeTier}`}>
+              {activeTier === 'budget' ? '💚 Cheap' : activeTier === 'performance' ? '🔥 High' : '💙 Mid'}
+            </span>
+          )}
           {isActive && (
             <button className="esb-stop-btn" onClick={handleStop} title={t('easyswarm.status.stop', 'Stop swarm')}>
               × {t('easyswarm.status.stop', 'Stop')}

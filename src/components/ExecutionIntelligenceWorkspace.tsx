@@ -3,7 +3,6 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Activity } from 'lucide-react';
-import { PrewarmStatusBadge } from './PrewarmStatusBadge';
 import { OptimizerProposalPanel } from './OptimizerProposalPanel';
 import KnowledgeGraphExplorer from './KnowledgeGraphExplorer';
 import WorkflowLessonsViewer from './WorkflowLessonsViewer';
@@ -12,6 +11,30 @@ import AgentContractsPanel from './AgentContractsPanel';
 import WorkLedgerPanel from './WorkLedgerPanel';
 import ExecutionDebtPanel from './ExecutionDebtPanel';
 import IntentClarityPanel from './IntentClarityPanel';
+import ExecutionDNAPanel from './ExecutionDNAPanel';
+import ShadowSwarmPanel from './ShadowSwarmPanel';
+import TopologyMapPanel from './TopologyMapPanel';
+import AlignmentMirrorPanel from './AlignmentMirrorPanel';
+import TemporalContextPanel from './TemporalContextPanel';
+import SignedContractsPanel from './SignedContractsPanel';
+import CognitiveLoadPanel from './CognitiveLoadPanel';
+import PatchCapsulePanel from './PatchCapsulePanel';
+import ConvergencePanel from './ConvergencePanel';
+import PromptCachePanel from './PromptCachePanel';
+import SubQueryCachePanel from './SubQueryCachePanel';
+import MicroCachePanel from './MicroCachePanel';
+import TokenEfficiencyPanel from './TokenEfficiencyPanel';
+import FailurePatternPanel from './FailurePatternPanel';
+import PromptTemplateLearningPanel from './PromptTemplateLearningPanel';
+import SwarmMergePanel from './SwarmMergePanel';
+import ContextBudgetPanel from './ContextBudgetPanel';
+import ContextDistillationPanel from './ContextDistillationPanel';
+import LocalModelHotCachePanel from './LocalModelHotCachePanel';
+import QuantAdvisorPanel from './QuantAdvisorPanel';
+import SkillSpecializationPanel from './SkillSpecializationPanel';
+import IntentDecomposerPanel from './IntentDecomposerPanel';
+import AdaptiveReplannerPanel from './AdaptiveReplannerPanel';
+import SpeculativeExecutionPanel from './SpeculativeExecutionPanel';
 import './ExecutionIntelligenceWorkspace.css';
 import { useTranslation } from '../i18n';
 
@@ -86,7 +109,7 @@ interface ConfidenceScore {
   created_at: string;
 }
 
-type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts' | 'ledger' | 'debt' | 'clarity';
+type Tab = 'diff' | 'simulate' | 'provenance' | 'confidence' | 'optimizer' | 'prewarm' | 'graph' | 'lessons' | 'contextbus' | 'contracts' | 'ledger' | 'debt' | 'clarity' | 'dna' | 'shadow' | 'topology' | 'mirror' | 'temporal' | 'signed' | 'cogload' | 'capsule' | 'convergence' | 'promptcache' | 'subquerycache' | 'microcache' | 'tokenefficiency' | 'failurepatterns' | 'prompttemplates' | 'swarmmerge' | 'contextbudget' | 'distillation' | 'quantadvisor' | 'skillspec' | 'decomposer' | 'replanner' | 'speculative';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -594,7 +617,30 @@ export default function ExecutionIntelligenceWorkspace() {
     { id: 'contracts',  label: t('exint.tab_contracts', 'Agent Contracts') },
     { id: 'ledger',     label: t('exint.tab_ledger', '💰 Work Ledger') },
     { id: 'debt',       label: t('exint.tab_debt', '⚠ Exec Debt') },
-    { id: 'clarity',    label: t('exint.tab_clarity', '🔍 Clarity') },
+    { id: 'clarity',     label: t('exint.tab_clarity', '🔍 Clarity') },
+    { id: 'dna',         label: '🧬 Exec DNA' },
+    { id: 'shadow',      label: '👁 Shadow Swarm' },
+    { id: 'topology',    label: '🗺 Topology' },
+    { id: 'mirror',      label: '🪞 Align Mirror' },
+    { id: 'temporal',    label: '⏱ Temporal' },
+    { id: 'signed',      label: '📜 Contracts' },
+    { id: 'cogload',     label: '🧠 Cog Load' },
+    { id: 'capsule',     label: '🩹 Patch Capsule' },
+    { id: 'convergence', label: '🔬 Convergence' },
+    { id: 'promptcache', label: '⚡ Cache' },
+    { id: 'subquerycache', label: '🔁 Dedup' },
+    { id: 'microcache', label: '💾 Micro-Cache' },
+    { id: 'tokenefficiency', label: '📊 Efficiency' },
+    { id: 'failurepatterns', label: '🧠 Failure Memory' },
+    { id: 'prompttemplates', label: '📝 Prompt Templates' },
+    { id: 'swarmmerge',     label: '⚡ Swarm Merge' },
+    { id: 'contextbudget',  label: '📐 Context Budget' },
+    { id: 'distillation',   label: '🗜️ Distillation' },
+    { id: 'quantadvisor',   label: '⚖️ Quant Advisor' },
+    { id: 'skillspec',      label: '🎯 Skill Spec' },
+    { id: 'decomposer',     label: '⚡ Decomposer' },
+    { id: 'replanner',      label: '🔄 Replanner' },
+    { id: 'speculative',    label: '⚡ Speculative' },
   ];
 
   return (
@@ -623,14 +669,37 @@ export default function ExecutionIntelligenceWorkspace() {
         {tab === 'provenance' && <ProvenancePanel />}
         {tab === 'confidence' && <ConfidencePanel />}
         {tab === 'optimizer'  && <OptimizerProposalPanel />}
-        {tab === 'prewarm'    && <PrewarmStatusBadge />}
+        {tab === 'prewarm'    && <LocalModelHotCachePanel />}
         {tab === 'graph'      && <KnowledgeGraphExplorer />}
         {tab === 'lessons'    && <WorkflowLessonsViewer />}
         {tab === 'contextbus' && <ContextBusViewer />}
         {tab === 'contracts'  && <AgentContractsPanel />}
         {tab === 'ledger'     && <WorkLedgerPanel />}
         {tab === 'debt'       && <ExecutionDebtPanel />}
-        {tab === 'clarity'    && <IntentClarityPanel />}
+        {tab === 'clarity'     && <IntentClarityPanel />}
+        {tab === 'dna'         && <ExecutionDNAPanel />}
+        {tab === 'shadow'      && <ShadowSwarmPanel />}
+        {tab === 'topology'    && <TopologyMapPanel />}
+        {tab === 'mirror'      && <AlignmentMirrorPanel />}
+        {tab === 'temporal'    && <TemporalContextPanel />}
+        {tab === 'signed'      && <SignedContractsPanel />}
+        {tab === 'cogload'     && <CognitiveLoadPanel />}
+        {tab === 'capsule'     && <PatchCapsulePanel />}
+        {tab === 'convergence' && <ConvergencePanel />}
+        {tab === 'promptcache' && <PromptCachePanel />}
+        {tab === 'subquerycache' && <SubQueryCachePanel />}
+        {tab === 'microcache' && <MicroCachePanel />}
+        {tab === 'tokenefficiency' && <TokenEfficiencyPanel />}
+        {tab === 'failurepatterns' && <FailurePatternPanel />}
+        {tab === 'prompttemplates' && <PromptTemplateLearningPanel />}
+        {tab === 'swarmmerge'     && <SwarmMergePanel />}
+        {tab === 'contextbudget'  && <ContextBudgetPanel />}
+        {tab === 'distillation'   && <ContextDistillationPanel />}
+        {tab === 'quantadvisor'   && <QuantAdvisorPanel />}
+        {tab === 'skillspec'      && <SkillSpecializationPanel />}
+        {tab === 'decomposer'     && <IntentDecomposerPanel />}
+        {tab === 'replanner'      && <AdaptiveReplannerPanel />}
+        {tab === 'speculative'    && <SpeculativeExecutionPanel />}
       </div>
     </div>
   );

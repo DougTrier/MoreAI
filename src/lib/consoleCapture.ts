@@ -38,13 +38,25 @@ function isNoise(message: string): boolean {
   return NOISE_PATTERNS.some(p => p.test(message));
 }
 
+// Strip ANSI/VT100 escape sequences so terminal color codes from Vite, Cargo,
+// and other CLI tools don't appear as replacement-character boxes in the UI.
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /[\x1b\x9b](?:[@-Z\\-_]|\[[0-9;]*[A-Za-z]|\][^\x07]*\x07)/g;
+function stripAnsi(s: string): string {
+  // Also strip bare non-printable control characters (NUL, BEL, BS, etc.)
+  // eslint-disable-next-line no-control-regex
+  return s.replace(ANSI_RE, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+}
+
 function push(level: LogEntry['level'], args: any[]) {
-  const message = args
-    .map(a => {
-      if (typeof a === 'string') return a;
-      try { return JSON.stringify(a); } catch { return String(a); }
-    })
-    .join(' ');
+  const message = stripAnsi(
+    args
+      .map(a => {
+        if (typeof a === 'string') return a;
+        try { return JSON.stringify(a); } catch { return String(a); }
+      })
+      .join(' ')
+  );
   if (isNoise(message)) return;
   buffer.push({ level, message, ts: ts() });
   if (buffer.length > MAX_ENTRIES) buffer.shift();

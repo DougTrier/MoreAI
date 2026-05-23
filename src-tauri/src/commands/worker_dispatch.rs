@@ -12,10 +12,16 @@
 //! Worker routing is based on `step.worker` which maps to entries in the
 //! Worker Registry. Each worker type has a dedicated handler function.
 //!
+//! O10 — Sub-Query Deduplication:
+//!   read_file, generate_text, and local-server workers check the per-run
+//!   in-memory cache (sub_query_cache) before executing. Cache is keyed by
+//!   SHA-256 of the operation inputs and scoped to the run_id. write_file
+//!   is never cached (it has side effects).
+//!
 //! Phase 11C scope — implemented workers:
 //!   generate_text    → non-streaming LLM call via model API
 //!   read_file        → direct filesystem read (idempotent)
-//!   write_file       → direct filesystem write
+//!   write_file       → direct filesystem write (never cached)
 //!   generate_image   → local diffusion server (port from worker registry)
 //!   generate_voice   → local TTS server (port 7864)
 //!   generate_music   → local music server (port 7861)
@@ -28,6 +34,8 @@ use sqlx::SqlitePool;
 use std::path::PathBuf;
 
 use crate::commands::executor::{StepNode, WorkerResult};
+use crate::commands::micro_cache;
+use crate::commands::sub_query_cache::{cache_get, cache_put, make_op_key};
 use crate::key_store::retrieve_key;
 
 // ─────────────────────────────────────────────
@@ -36,22 +44,24 @@ use crate::key_store::retrieve_key;
 
 /// Route a step to the correct worker and return a WorkerResult.
 /// Called by the Executor's dispatch_step() after intent log is written.
+/// `run_id` is the O10 cache scope — all identical I/O within the same run
+/// is served from the in-memory sub-query cache.
 pub async fn dispatch(
     pool: &SqlitePool,
-    _run_id: &str,
+    run_id: &str,
     step: &StepNode,
     idempotency_key: &str,
     app_data_dir: PathBuf,
 ) -> Result<WorkerResult, String> {
     match step.worker.as_str() {
-        "generate_text"  => dispatch_generate_text(pool, step, idempotency_key).await,
-        "read_file"      => dispatch_read_file(step, &app_data_dir).await,
+        "generate_text"  => dispatch_generate_text(pool, run_id, step, idempotency_key).await,
+        "read_file"      => dispatch_read_file(run_id, step, &app_data_dir).await,
         "write_file"     => dispatch_write_file(step, &app_data_dir).await,
-        "generate_image" => dispatch_local_server(step, idempotency_key, 7863, "generate").await,
-        "generate_voice" => dispatch_local_server(step, idempotency_key, 7864, "generate").await,
-        "generate_music" => dispatch_local_server(step, idempotency_key, 7861, "generate").await,
-        "generate_video" => dispatch_local_server(step, idempotency_key, 7862, "generate").await,
-        "generate_3d"    => dispatch_local_server(step, idempotency_key, 7865, "generate").await,
+        "generate_image" => dispatch_local_server(run_id, step, idempotency_key, 7863, "generate").await,
+        "generate_voice" => dispatch_local_server(run_id, step, idempotency_key, 7864, "generate").await,
+        "generate_music" => dispatch_local_server(run_id, step, idempotency_key, 7861, "generate").await,
+        "generate_video" => dispatch_local_server(run_id, step, idempotency_key, 7862, "generate").await,
+        "generate_3d"    => dispatch_local_server(run_id, step, idempotency_key, 7865, "generate").await,
         other => Err(format!(
             "EXC-E-004: unknown worker '{}' — not registered in worker_dispatch; check compiled skill",
             other
@@ -70,6 +80,7 @@ pub async fn dispatch(
 ///   max_tokens:    u32     (optional, default 2048)
 async fn dispatch_generate_text(
     pool: &SqlitePool,
+    run_id: &str,
     step: &StepNode,
     idempotency_key: &str,
 ) -> Result<WorkerResult, String> {
@@ -84,9 +95,51 @@ async fn dispatch_generate_text(
     let system_prompt = inputs["system_prompt"].as_str().map(|s| s.to_string());
     let max_tokens = inputs["max_tokens"].as_u64().unwrap_or(2048) as u32;
 
-    // Load model config from DB
+    // O10: cache key = SHA-256(model_id | prompt | system_prompt | max_tokens)
+    let cache_inputs = format!("{}|{}|{}|{}", model_id, prompt,
+        system_prompt.as_deref().unwrap_or(""), max_tokens);
+    let op_key = make_op_key("generate_text", &cache_inputs);
+    if let Some(cached_text) = cache_get(run_id, &op_key) {
+        let output_bytes = cached_text.as_bytes().to_vec();
+        let output_hash = sha256_hex(&output_bytes);
+        return Ok(WorkerResult {
+            artifact_key:  format!("{}_text", step.step_id),
+            file_path:     None,
+            size_bytes:    Some(output_bytes.len() as i64),
+            output_hash,
+            quality_score: None,
+            artifact_data: Some(cached_text),
+        });
+    }
+
+    // O15: persistent cross-session micro-cache lookup
+    let input_hash = micro_cache::make_input_hash(
+        &model_id,
+        "generate_text",
+        &prompt,
+        system_prompt.as_deref().unwrap_or(""),
+        max_tokens,
+    );
+    if let Some(cached_text) = micro_cache::lookup(pool, &input_hash).await {
+        // Warm O10 in-memory cache with the persistent hit so subsequent calls
+        // in this same run are served from memory rather than SQLite
+        cache_put(run_id, &op_key, cached_text.clone());
+        let output_bytes = cached_text.as_bytes().to_vec();
+        let output_hash = sha256_hex(&output_bytes);
+        return Ok(WorkerResult {
+            artifact_key:  format!("{}_text", step.step_id),
+            file_path:     None,
+            size_bytes:    Some(output_bytes.len() as i64),
+            output_hash,
+            quality_score: None,
+            artifact_data: Some(cached_text),
+        });
+    }
+
+    // Load model config from DB — include api_key_ref so we look up the key correctly.
+    // Keys are stored under named refs like "direct_key_anthropic", NOT under model UUIDs.
     let row = sqlx::query!(
-        "SELECT endpoint_url, model_name, provider_type FROM models WHERE id = ?",
+        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?",
         model_id
     )
     .fetch_optional(pool)
@@ -94,7 +147,8 @@ async fn dispatch_generate_text(
     .map_err(|e| format!("generate_text: DB error loading model: {e}"))?
     .ok_or_else(|| format!("generate_text: model '{}' not found", model_id))?;
 
-    let api_key = retrieve_key(&model_id).await.unwrap_or_default();
+    let key_ref = if row.api_key_ref.is_empty() { model_id.to_string() } else { row.api_key_ref.clone() };
+    let api_key = retrieve_key(&key_ref).await.unwrap_or_default();
     let endpoint = row.endpoint_url;
     let model_name = row.model_name;
     let provider = row.provider_type;
@@ -104,6 +158,12 @@ async fn dispatch_generate_text(
     } else {
         call_openai_text(&prompt, system_prompt.as_deref(), &endpoint, &model_name, &api_key, max_tokens, idempotency_key).await?
     };
+
+    // O15: persist result in cross-session micro-cache (fire-and-forget)
+    micro_cache::store(pool, &input_hash, &model_id, "generate_text", &text, "").await;
+
+    // O10: store result in run-scoped in-memory cache
+    cache_put(run_id, &op_key, text.clone());
 
     let output_bytes = text.as_bytes().to_vec();
     let output_hash = sha256_hex(&output_bytes);
@@ -250,12 +310,35 @@ async fn call_anthropic_text(
 // ─────────────────────────────────────────────
 
 /// Inputs: { file_path: String }
-async fn dispatch_read_file(step: &StepNode, app_data_dir: &PathBuf) -> Result<WorkerResult, String> {
+async fn dispatch_read_file(run_id: &str, step: &StepNode, app_data_dir: &PathBuf) -> Result<WorkerResult, String> {
     let raw_path = step.inputs["file_path"].as_str()
         .ok_or("read_file: missing 'file_path' in step inputs")?;
 
     // Confine to app_data_dir unless the path is absolute and within an allowed root
     let resolved = resolve_safe_path(raw_path, app_data_dir)?;
+    let resolved_str = resolved.to_string_lossy().into_owned();
+
+    // O10: cache key = SHA-256(resolved_path). Deduplicate across steps that read the same file.
+    let op_key = make_op_key("read_file", &resolved_str);
+    if let Some(cached_json) = cache_get(run_id, &op_key) {
+        // Cached: deserialize the minimal WorkerResult fields
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&cached_json) {
+            let file_path = v["file_path"].as_str().map(|s| s.to_string());
+            let size_bytes = v["size_bytes"].as_i64();
+            let output_hash = v["output_hash"].as_str().unwrap_or("").to_string();
+            // Only serve from cache if the file still exists at the path
+            if file_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) {
+                return Ok(WorkerResult {
+                    artifact_key:  format!("{}_file_content", step.step_id),
+                    file_path,
+                    size_bytes,
+                    output_hash,
+                    quality_score: None,
+                    artifact_data: None,
+                });
+            }
+        }
+    }
 
     let content = std::fs::read(&resolved)
         .map_err(|e| format!("read_file: could not read '{}': {e}", resolved.display()))?;
@@ -263,9 +346,17 @@ async fn dispatch_read_file(step: &StepNode, app_data_dir: &PathBuf) -> Result<W
     let output_hash = sha256_hex(&content);
     let size = content.len() as i64;
 
+    // O10: cache the result metadata for subsequent identical reads in this run
+    let cache_val = serde_json::json!({
+        "file_path": resolved_str,
+        "size_bytes": size,
+        "output_hash": output_hash,
+    }).to_string();
+    cache_put(run_id, &op_key, cache_val);
+
     Ok(WorkerResult {
         artifact_key:  format!("{}_file_content", step.step_id),
-        file_path:     Some(resolved.to_string_lossy().into_owned()),
+        file_path:     Some(resolved_str),
         size_bytes:    Some(size),
         output_hash,
         quality_score: None,
@@ -314,7 +405,9 @@ async fn dispatch_write_file(step: &StepNode, app_data_dir: &PathBuf) -> Result<
 /// Generic local server dispatch — posts step inputs as JSON to the local server.
 /// The local server is responsible for generation and returning an output file path.
 /// Inputs must include any server-specific fields; the worker adds `output_dir` automatically.
+/// O10: caches result by SHA-256(port | inputs_json) for within-run deduplication.
 async fn dispatch_local_server(
+    run_id: &str,
     step: &StepNode,
     idempotency_key: &str,
     port: u16,
@@ -325,6 +418,28 @@ async fn dispatch_local_server(
         output_path: Option<String>,
         output_file: Option<String>, // some servers use this key
         error:       Option<String>,
+    }
+
+    // O10: cache key = SHA-256(port | inputs_json) — deduplicate identical server calls
+    let inputs_for_key = serde_json::to_string(&step.inputs).unwrap_or_default();
+    let op_key = make_op_key("local_server", &format!("{}|{}", port, inputs_for_key));
+    if let Some(cached_json) = cache_get(run_id, &op_key) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&cached_json) {
+            let output_path = v["output_path"].as_str().map(|s| s.to_string());
+            let size_bytes = v["size_bytes"].as_i64();
+            let output_hash = v["output_hash"].as_str().unwrap_or("").to_string();
+            // Only serve from cache if the output file still exists
+            if output_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) {
+                return Ok(WorkerResult {
+                    artifact_key:  format!("{}_output", step.step_id),
+                    file_path:     output_path,
+                    size_bytes,
+                    output_hash,
+                    quality_score: None,
+                    artifact_data: None,
+                });
+            }
+        }
     }
 
     // Merge step inputs with executor metadata
@@ -366,6 +481,14 @@ async fn dispatch_local_server(
         .map_err(|e| format!("local server: could not read output file '{}': {e}", output_path))?;
     let output_hash = sha256_hex(&file_bytes);
     let size = file_bytes.len() as i64;
+
+    // O10: cache the output metadata for subsequent identical local-server calls in this run
+    let cache_val = serde_json::json!({
+        "output_path": output_path,
+        "size_bytes": size,
+        "output_hash": output_hash,
+    }).to_string();
+    cache_put(run_id, &op_key, cache_val);
 
     Ok(WorkerResult {
         artifact_key:  format!("{}_output", step.step_id),

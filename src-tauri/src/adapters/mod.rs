@@ -161,6 +161,9 @@ pub trait ModelAdapter: Send + Sync {
         endpoint_url: String,
         model_name: String,
         cert_fingerprint: Option<String>,
+        // Maximum tokens in the completion response.  None = provider default.
+        // Swarm runs pass Some(1500) to prevent any single agent from monopolising context.
+        max_tokens: Option<u32>,
         cancel_token: tokio_util::sync::CancellationToken,
         tx: tokio::sync::mpsc::Sender<AdapterEvent>,
     ) -> Result<(), String>;

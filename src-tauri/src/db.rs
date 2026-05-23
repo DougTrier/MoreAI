@@ -47,18 +47,24 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
     let db_path = app_data_dir.join("more_ai.db");
 
     // Build connection options: create file if missing, enable WAL mode
-    // for better concurrent read performance during streaming sessions
+    // for better concurrent read performance during streaming sessions.
+    // busy_timeout=5000ms: prevents SQLITE_BUSY from silently failing writes
+    // when swarm tasks (multiple models + receiver loops) concurrently write
+    // session_responses / swarm_messages during multi-turn conversations.
     let connect_options = SqliteConnectOptions::from_str(
         &format!("sqlite://{}", db_path.display())
     )
     .map_err(|e| format!("Invalid SQLite path: {e}"))?
     .create_if_missing(true)
     .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+    .busy_timeout(std::time::Duration::from_millis(5000))
     .foreign_keys(true);
 
-    // Build pool — limit max connections for a desktop single-user app
+    // Build pool — 20 connections for a swarm-heavy desktop app.
+    // With 8 models × (adapter + receiver) = 16 concurrent tasks per turn,
+    // the old limit of 5 caused pool exhaustion that silently dropped writes.
     let pool = SqlitePoolOptions::new()
-        .max_connections(5)
+        .max_connections(20)
         .connect_with(connect_options)
         .await
         .map_err(|e| format!("Failed to open database: {e}"))?;

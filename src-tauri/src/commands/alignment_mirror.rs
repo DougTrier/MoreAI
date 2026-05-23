@@ -38,10 +38,49 @@ fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn sha256_hex(text: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
     let mut h = Sha256::new();
     h.update(text.as_bytes());
     hex::encode(h.finalize())
+}
+
+/// I0 wiring — callable from cli_bus and engine without Tauri State.
+///
+/// Records a preference signal directly into the alignment_mirror table.
+/// Use this from internal Rust call sites (approve/deny handlers, engine
+/// completion) where `State<>` is not available.
+///
+/// `signal_type` must be one of: accepted | edited | rejected | model_changed | approval_denied
+pub(crate) async fn record_signal_inner(
+    pool:             &sqlx::SqlitePool,
+    signal_type:      &str,
+    intent_hash:      &str,  // empty → derived from key+value
+    preference_key:   &str,
+    preference_value: &str,
+) {
+    let id      = uuid::Uuid::new_v4().to_string();
+    let now     = now_utc();
+    let ih = if intent_hash.is_empty() {
+        sha256_hex(&format!("{preference_key}{preference_value}"))
+    } else {
+        intent_hash.to_string()
+    };
+    let ctx_hash = sha256_hex(preference_key);
+    let _ = sqlx::query(
+        "INSERT INTO alignment_mirror
+             (id, signal_type, intent_hash, context_hash,
+              preference_key, preference_value, confidence, observed_at, dismissed)
+         VALUES (?, ?, ?, ?, ?, ?, 0.7, ?, 0)"
+    )
+    .bind(&id)
+    .bind(signal_type)
+    .bind(&ih)
+    .bind(&ctx_hash)
+    .bind(preference_key)
+    .bind(preference_value)
+    .bind(&now)
+    .execute(pool)
+    .await;
 }
 
 // ─── Return types ─────────────────────────────────────────────────────────────

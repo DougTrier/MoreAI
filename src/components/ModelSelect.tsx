@@ -96,9 +96,15 @@ export default function ModelSelect({
       });
     }
 
-    // Listen for peer models from P2P network
+  }, [models.length]);
+
+  // Subscribe once on mount to peer model advertisements from the P2P network.
+  // This must be a separate useEffect so the listener isn't torn down and
+  // re-created every time the models list changes length.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
     import('@tauri-apps/api/event').then(({ listen }) => {
-      const unlisten = listen<any[]>('p2p:peer_models_updated', event => {
+      listen<any[]>('p2p:peer_models_updated', event => {
         const pms: ModelRecord[] = event.payload.map(pm => ({
           id: `peer-${pm.model_id}`,
           display_name: `[Peer] ${pm.display_name}`,
@@ -129,10 +135,11 @@ export default function ModelSelect({
           context_safety_margin_pct: null,
         }));
         setPeerModels(pms);
-      });
-      return () => { unlisten.then(f => f()); };
+      }).then(fn => { unlisten = fn; });
     }).catch(() => {});
-  }, [models.length]);
+    // Cleanup: React calls this before unmount — unlisten cancels the Tauri subscription.
+    return () => { unlisten?.(); };
+  }, []);
 
   // Close on outside click or Escape
   useEffect(() => {

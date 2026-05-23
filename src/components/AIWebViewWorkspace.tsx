@@ -295,7 +295,14 @@ export default function AIWebViewWorkspace() {
           >
             <span>{tab.title || 'Home'}</span>
             {tabs.length > 1 && (
-              <button className="ai-webview-tab-close" onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }} aria-label="Close tab">×</button>
+              <span
+                className="ai-webview-tab-close"
+                role="button"
+                tabIndex={0}
+                aria-label="Close tab"
+                onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); closeTab(tab.id); } }}
+              >×</span>
             )}
           </button>
         ))}

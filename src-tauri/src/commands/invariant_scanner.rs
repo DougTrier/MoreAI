@@ -118,6 +118,87 @@ fn detect_file_type(file_path: &str) -> FileType {
     }
 }
 
+/// Walk `workspace_root`, scan every .ts/.tsx/.rs file with the invariant rules,
+/// persist all findings to `verification_results` (run_type='background_scan'),
+/// and return the total number of error-severity violations found.
+/// Called by the background job in lib.rs every 30 minutes.
+pub(crate) async fn scan_workspace_for_violations(
+    workspace_root: &std::path::Path,
+    pool: &sqlx::SqlitePool,
+) -> usize {
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let mut total_errors: usize = 0;
+
+    // Collect files (limit depth to 6 to avoid scanning node_modules or target/)
+    let mut stack: Vec<(std::path::PathBuf, u8)> = vec![(workspace_root.to_path_buf(), 0)];
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 { continue; }
+        let rd = match std::fs::read_dir(&dir) { Ok(r) => r, Err(_) => continue };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            // Skip common heavy directories
+            if matches!(name.as_str(), "node_modules" | "target" | ".git" | "dist" | ".next") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push((path, depth + 1));
+            } else if path.is_file() {
+                let ext = path.extension().unwrap_or_default().to_string_lossy().to_string();
+                if matches!(ext.as_str(), "ts" | "tsx" | "rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+
+    for file_path in &files {
+        let content = match std::fs::read_to_string(file_path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let path_str = file_path.to_string_lossy().to_string();
+        let file_type = detect_file_type(&path_str);
+
+        for rule in RULES {
+            if rule.applies_to != FileType::Any && rule.applies_to != file_type { continue; }
+            let re = match regex::Regex::new(rule.pattern) { Ok(r) => r, Err(_) => continue };
+
+            for (line_idx, line) in content.lines().enumerate() {
+                if let Some(m) = re.find(line) {
+                    let result_id = uuid::Uuid::new_v4().to_string();
+                    let detail = format!(
+                        "[{}:{}] {}: {:?}",
+                        path_str, line_idx + 1, rule.message,
+                        m.as_str().chars().take(60).collect::<String>()
+                    );
+                    let _ = sqlx::query(
+                        r#"INSERT INTO verification_results
+                           (id, run_id, run_type, rule_id, rule_name, passed, severity, violation_detail, checked_at)
+                           VALUES (?, 'background_scan', 'background_scan', ?, ?, 0, ?, ?, ?)"#,
+                    )
+                    .bind(&result_id)
+                    .bind(rule.id)
+                    .bind(rule.message)
+                    .bind(&rule.severity)
+                    .bind(&detail)
+                    .bind(&now)
+                    .execute(pool)
+                    .await;
+
+                    if rule.severity == "error" {
+                        total_errors += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    total_errors
+}
+
 #[tauri::command]
 pub async fn scan_file_invariants(
     file_path: String,

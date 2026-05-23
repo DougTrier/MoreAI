@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * DebugContextButton — Attach Debug Context to a prompt
@@ -8,6 +8,10 @@
  * it to the prompt text however it likes.
  *
  * Never auto-injects — always requires an explicit user click.
+ *
+ * The popover uses position:absolute (bottom: 100% + 6px, left:0) so it opens
+ * upward above the button bar. The parent .chat-prompt-bar has z-index:10 which
+ * ensures the popover paints above the .chat-thread area.
  */
 
 import { useState } from 'react';
@@ -59,38 +63,41 @@ export default function DebugContextButton({ onAttach, attached, onDetach }: Pro
       </button>
 
       {open && (
-        <div className="dbg-popover">
-          <div className="dbg-popover-title">{t('debugctx.popover_title', 'Debug Context')}</div>
-          <div className="dbg-popover-stats">
-            <span className={`dbg-stat${hasErrors ? ' dbg-stat--error' : ''}`}>{summary.errorCount} {summary.errorCount !== 1 ? t('debugctx.errors', 'errors') : t('debugctx.error', 'error')}</span>
-            <span className={`dbg-stat${hasWarnings ? ' dbg-stat--warn' : ''}`}>{summary.warnCount} {summary.warnCount !== 1 ? t('debugctx.warnings', 'warnings') : t('debugctx.warning', 'warning')}</span>
-            <span className="dbg-stat">{summary.logCount} {summary.logCount !== 1 ? t('debugctx.logs', 'logs') : t('debugctx.log', 'log')}</span>
+        <>
+          {/* Click-away backdrop */}
+          <div className="dbg-backdrop" onClick={() => setOpen(false)} />
+          <div className="dbg-popover">
+            <div className="dbg-popover-title">{t('debugctx.popover_title', 'Debug Context')}</div>
+            <div className="dbg-popover-stats">
+              <span className={`dbg-stat${hasErrors ? ' dbg-stat--error' : ''}`}>{summary.errorCount} {summary.errorCount !== 1 ? t('debugctx.errors', 'errors') : t('debugctx.error', 'error')}</span>
+              <span className={`dbg-stat${hasWarnings ? ' dbg-stat--warn' : ''}`}>{summary.warnCount} {summary.warnCount !== 1 ? t('debugctx.warnings', 'warnings') : t('debugctx.warning', 'warning')}</span>
+              <span className="dbg-stat">{summary.logCount} {summary.logCount !== 1 ? t('debugctx.logs', 'logs') : t('debugctx.log', 'log')}</span>
+            </div>
+            <p className="dbg-popover-desc">
+              {t('debugctx.desc', 'Injects recent console output as structured JSON context so the AI can help diagnose issues.')}
+            </p>
+            <div className="dbg-popover-actions">
+              <button className="dbg-action dbg-action--primary" onClick={handleAttach}>
+                📋 {t('debugctx.attach', 'Attach to Prompt')}
+              </button>
+              <button
+                className="dbg-action dbg-action--ghost"
+                title={t('debugctx.copy_title', 'Copy errors to clipboard — paste into Claude chat')}
+                onClick={() => {
+                  navigator.clipboard.writeText(buildDebugContext());
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+              >
+                {copied ? t('debugctx.copied', '✓ Copied') : t('debugctx.copy', '⎘ Copy')}
+              </button>
+              <button className="dbg-action dbg-action--ghost" onClick={() => { clearLogs(); setOpen(false); }}>
+                {t('debugctx.clear', 'Clear')}
+              </button>
+            </div>
           </div>
-          <p className="dbg-popover-desc">
-            {t('debugctx.desc', 'Injects recent console output as structured JSON context so the AI can help diagnose issues.')}
-          </p>
-          <div className="dbg-popover-actions">
-            <button className="dbg-action dbg-action--primary" onClick={handleAttach}>
-              📋 {t('debugctx.attach', 'Attach to Prompt')}
-            </button>
-            <button
-              className="dbg-action dbg-action--ghost"
-              title={t('debugctx.copy_title', 'Copy errors to clipboard — paste into Claude chat')}
-              onClick={() => {
-                navigator.clipboard.writeText(buildDebugContext());
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2000);
-              }}
-            >
-              {copied ? t('debugctx.copied', '✓ Copied') : t('debugctx.copy', '⎘ Copy')}
-            </button>
-            <button className="dbg-action dbg-action--ghost" onClick={() => { clearLogs(); setOpen(false); }}>
-              {t('debugctx.clear', 'Clear')}
-            </button>
-          </div>
-        </div>
+        </>
       )}
     </div>
   );
 }
-

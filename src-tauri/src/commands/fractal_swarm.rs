@@ -250,7 +250,7 @@ async fn envelope_is_fresh(pool: &SqlitePool, federation_id: &str) -> bool {
 /// Mark all active federations involving `peer_id` as 'degraded'.
 /// Called by `conductor_p2p_peer_disconnected` when the WebRTC DataChannel
 /// on_close event fires (routed from the frontend via the Tauri command).
-async fn degrade_federations_for_peer(
+pub(crate) async fn degrade_federations_for_peer(
     pool: &SqlitePool,
     peer_id: &str,
 ) -> Result<u64, sqlx::Error> {
