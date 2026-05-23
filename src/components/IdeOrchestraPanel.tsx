@@ -62,11 +62,22 @@ export default function IdeOrchestraPanel({
     setBreadcrumbs(prev => prev.slice(0, index + 1));
   };
 
-  // Build slot array: exactly slotCount entries, filled from the front.
-  // Models beyond slotCount aren't shown until the user raises the count with +.
+  // A model is "assigned" only once it has produced at least one message.
+  // Slots remain empty placeholders until the Conductor actually routes to that agent.
+  const assignedModels = models.filter(m =>
+    ideMessages.some(
+      msg =>
+        msg.role === 'assistant' &&
+        (msg.modelId === m.id || msg.modelId?.startsWith(m.id + ':')),
+    ),
+  );
+
+  // Show at least slotCount slots. If the Conductor assigns more agents than
+  // the current slot count, auto-add slots so every active agent has a card.
+  const displayCount = Math.max(slotCount, assignedModels.length);
   const slots: (AgentModel | null)[] = Array.from(
-    { length: slotCount },
-    (_, i) => models[i] ?? null,
+    { length: displayCount },
+    (_, i) => assignedModels[i] ?? null,
   );
 
   return (
