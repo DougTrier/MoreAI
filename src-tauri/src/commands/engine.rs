@@ -278,6 +278,10 @@ pub struct ExecutePromptInput {
     pub history: Option<Vec<HistoryMessage>>,
     pub conversation_id: Option<String>,
     pub system_prompt_override: Option<String>,
+    /// Per-model system prompt overrides. Keyed by base model_id.
+    /// When present for a given model, this REPLACES system_prompt_override for that model only.
+    /// Used to give the Conductor private context (plan files, roadmaps) that sub-agents never see.
+    pub per_model_system_prompts: Option<HashMap<String, String>>,
     pub project_id: Option<String>,
     pub agent_contract_id: Option<String>,
     pub model_instances: Option<Vec<ModelInstance>>,
@@ -1149,7 +1153,18 @@ pub async fn execute_prompt(
                 with_conciseness
             };
 
-            Some(match input.system_prompt_override.clone().or(system_prompt_opt.clone()) {
+            // Per-model system prompt: check model-specific override first, then
+            // session-wide override, then the model's own DB system_prompt.
+            // This lets the Conductor receive private files while sub-agents get only
+            // the shared workspace context — without the sub-agents ever seeing the
+            // Conductor's planning documents.
+            let base_sys = input.per_model_system_prompts
+                .as_ref()
+                .and_then(|m| m.get(&run.model_id).cloned())
+                .or_else(|| input.system_prompt_override.clone())
+                .or(system_prompt_opt.clone());
+
+            Some(match base_sys {
                 Some(existing) => format!("{}\n\n{}", with_peers, existing),
                 None => with_peers,
             })

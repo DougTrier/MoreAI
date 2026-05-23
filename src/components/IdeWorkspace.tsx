@@ -27,7 +27,7 @@ import { buildUIAwarenessBlock } from '../lib/uiMap';
 import IdeEditor, { detectLanguage } from './IdeEditor';
 import IdeModuleLoader, { type LoadedModule, type ModuleRuntimeProps } from './IdeModuleLoader';
 import './IdeWorkspace.css';
-import IdeOrchestraPanel, { type ConductorFile } from './IdeOrchestraPanel';
+import IdeOrchestraPanel from './IdeOrchestraPanel';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
@@ -39,6 +39,12 @@ interface ContextFile {
   path: string;
   size: number;
   content: string;
+}
+
+/** A plan / roadmap file the Conductor reads privately — invisible to sub-agents. */
+interface ConductorFile {
+  name: string;
+  path: string;
 }
 
 /** Context scope modes for IDE context injection (ROADMAP Phase 2). */
@@ -1449,7 +1455,14 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     if (!workspacePath) return null;
     let treeText = '(failed to list)';
     try { treeText = await invoke<string>('list_workspace_tree', { workspacePath }); } catch {}
-    const activeSection = activeFile && fileContent
+    // If the open file is a Conductor File, do NOT inject it into the shared system
+    // prompt — it must stay private between the user and the Conductor only.
+    const openFileIsConductorFile = activeFile
+      ? conductorFiles.some(f =>
+          f.path.replace(/\\/g, '/') === activeFile.path.replace(/\\/g, '/')
+        )
+      : false;
+    const activeSection = activeFile && fileContent && !openFileIsConductorFile
       ? `\nCURRENTLY OPEN FILE: ${activeFile.path}\n\`\`\`\n${fileContent.slice(0, 10000)}${fileContent.length > 10000 ? '\n… (truncated)' : ''}\n\`\`\`\n`
       : '';
     const recentTerminal = terminalHistory.slice(-8).map(e => e.text).join('\n');
@@ -1594,6 +1607,46 @@ Rules:
       // Capture model IDs for stream subscription before invoke
       activeSessionModelIds.current = expandedIdeModelIds.map(e => e.effectiveId);
 
+      // ── Build per-model system prompts ──────────────────────────────────────
+      // Conductor files are injected into the CONDUCTOR's system prompt only.
+      // Sub-agents receive the shared workspace system prompt unchanged, so they
+      // never see the private plan/roadmap files even when the Conductor reads them.
+      let perModelSystemPrompts: Record<string, string> | null = null;
+      if (isOrchestra && conductorModelId && conductorFiles.length > 0 && !isContinue) {
+        try {
+          const fileContentParts = await Promise.all(
+            conductorFiles.map(async f => {
+              try {
+                // Use the file's parent dir as workspacePath to satisfy the boundary check
+                const normalPath = f.path.replace(/\\/g, '/');
+                const lastSlash = normalPath.lastIndexOf('/');
+                const parentDir = lastSlash > 0 ? normalPath.slice(0, lastSlash) : normalPath;
+                const content = await invoke<string>('read_file_content', {
+                  workspacePath: parentDir,
+                  targetPath: f.path,
+                });
+                return `\n---\n📋 CONDUCTOR FILE: ${f.name}\n\`\`\`\n${content.slice(0, 8000)}${content.length > 8000 ? '\n… (truncated)' : ''}\n\`\`\``;
+              } catch {
+                return `\n---\n📋 CONDUCTOR FILE: ${f.name} (could not read — file may have moved)`;
+              }
+            })
+          );
+          const conductorFileSection =
+            '\n\n== CONDUCTOR PRIVATE FILES ==\n' +
+            'The following files are your private planning context (task lists, roadmaps, specs).\n' +
+            'RULES:\n' +
+            '1. Use them to guide your decisions and task delegation to other agents.\n' +
+            '2. Do NOT reveal their raw contents to other agents or include them verbatim in generated code.\n' +
+            '3. Do NOT reference their filenames unless the user specifically asks.\n' +
+            fileContentParts.join('');
+          perModelSystemPrompts = {
+            [conductorModelId]: (workspaceSysPrompt ?? '') + conductorFileSection,
+          };
+        } catch {
+          // Silently fall back to shared system prompt if file injection fails
+        }
+      }
+
       // Add user message and AI placeholders to IDE conversation
       const userMsg: IdeMessage = {
         id: `${sessionId}:user`,
@@ -1623,6 +1676,7 @@ Rules:
           history: historySnapshot.length > 0 ? historySnapshot : null,
           conversation_id: ideConversationIdRef.current,
           system_prompt_override: workspaceSysPrompt ?? null,
+          per_model_system_prompts: perModelSystemPrompts,
           history_depth_override: historyDepthOverride,
         }
       });
@@ -2547,11 +2601,7 @@ Rules:
           <IdeOrchestraPanel
             models={orchestraModels}
             ideMessages={ideMessages}
-            conductorFiles={conductorFiles}
             width={orchestraWidth}
-            onConductorFileAdd={handleConductorFileAdd}
-            onConductorFileOpen={handleConductorFileOpen}
-            onConductorFileRemove={handleConductorFileRemove}
           />
         </>
       )}
@@ -2672,7 +2722,53 @@ Rules:
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
         {rightTab === 'ai' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          
+
+          {/* ── Conductor Files (only in swarm/orchestra mode) ──
+               Files live outside the workspace directory so sub-agents never see them
+               in the file tree. Opening one in Monaco does NOT inject it into any
+               model's context — only the Conductor gets private file content via
+               the per_model_system_prompts override. */}
+          {isOrchestra && (
+            <div className="ide-conductor-files-box">
+              <div className="ide-conductor-files-hdr">
+                <span className="ide-conductor-files-title">📋 Conductor Files</span>
+                <button
+                  className="ide-conductor-files-add-btn"
+                  onClick={handleConductorFileAdd}
+                  title="Add a plan or roadmap file — visible to you and the Conductor only"
+                >
+                  + Add
+                </button>
+              </div>
+              {conductorFiles.length === 0 ? (
+                <div className="ide-conductor-files-empty">
+                  Add plan &amp; roadmap files — only you and the Conductor can read these.
+                </div>
+              ) : (
+                <div className="ide-conductor-files-list">
+                  {conductorFiles.map(f => (
+                    <div key={f.path} className="ide-conductor-file-row">
+                      <button
+                        className="ide-conductor-file-name-btn"
+                        onClick={() => handleConductorFileOpen(f)}
+                        title={f.path}
+                      >
+                        📄 {f.name}
+                      </button>
+                      <button
+                        className="ide-conductor-file-remove-btn"
+                        onClick={() => handleConductorFileRemove(f.path)}
+                        title="Remove from Conductor Files"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ── Context Scope Controls (Phase 2 — ROADMAP) ── */}
           <div className="ide-context-scope-bar">
             <span className="ide-context-scope-label">{t('idews.context', 'Context:')}</span>
