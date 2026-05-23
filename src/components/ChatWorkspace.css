@@ -1421,6 +1421,25 @@
   padding-top: 4px;
 }
 
+/* ── Chat round counter badge ── */
+.chat-round-counter {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border, #252936);
+  color: var(--color-text-dim, #4b5066);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-family: var(--font-sans);
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+
 /* Debate / Continue / Auto color overrides (sizing from .btn-chat-action) */
 .btn-debate {
   background: rgba(var(--color-accent-rgb), 0.08);
