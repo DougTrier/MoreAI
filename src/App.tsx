@@ -596,7 +596,7 @@ function AppInner() {
         </div>
 
         <div style={{ display: activeTab === 'ide' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <IdeWorkspace onNavigateToSettings={() => goToSettings('models')} />
+          <IdeWorkspace onNavigateToSettings={() => goToSettings('models')} isActiveTab={activeTab === 'ide'} />
         </div>
 
         <div style={{ display: activeTab === 'ai' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }} className="app-ai-tab-container">

@@ -181,9 +181,11 @@ function FileTreeNode({
 
 interface IdeWorkspaceProps {
   onNavigateToSettings?: () => void;
+  /** True only when the IDE tab is the visible/active tab in App.tsx. */
+  isActiveTab?: boolean;
 }
 
-export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps) {
+export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false }: IdeWorkspaceProps) {
   const { t } = useTranslation();
   const { reportTabContext } = useBrain();
   const [workspacePath, setWorkspacePath] = useState<string | null>(() => localStorage.getItem('ide_workspace_path'));
@@ -974,7 +976,14 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     if (selectedIdePeerId && !validIds.has(selectedIdePeerId)) setSelectedIdePeerId(null);
   }, [allModels]);
 
+  // Keep a ref so the swarm:activated listener (which closes over nothing) can
+  // check whether the IDE tab is currently visible without needing a re-subscription.
+  const isActiveTabRef = useRef(isActiveTab);
+  useEffect(() => { isActiveTabRef.current = isActiveTab; }, [isActiveTab]);
+
   // ── Easy Swarm activation — resolve Ollama tags → registry IDs, update model bar ──
+  // IMPORTANT: only process when IDE tab is the active tab.
+  // Chat also fires swarm:activated; without this guard it would pollute the IDE model bar.
   useEffect(() => {
     const resolveOllaGpuTags = (tags: Set<string>, current: ModelRecord[]) => {
       const localIds = new Set<string>();
@@ -990,6 +999,9 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     const pendingGpuTagsRef = { current: new Set<string>() };
 
     const activatedP = listen<{ gpu_lanes: string[]; ram_lanes: string[]; llama_cpp_lane_model_ids?: string[]; api_lane_model_ids: string[] }>('swarm:activated', async (e) => {
+      // Only apply swarm to IDE model bar when the IDE tab is currently active.
+      // This prevents Chat swarm activations from bleeding into the IDE selection.
+      if (!isActiveTabRef.current) return;
       const conf = e.payload;
       try {
         const fresh = await invoke<ModelRecord[]>('list_models');
@@ -1010,6 +1022,7 @@ export default function IdeWorkspace({ onNavigateToSettings }: IdeWorkspaceProps
     });
 
     const downloadsCompleteP = listen('swarm:downloads_complete', async () => {
+      if (!isActiveTabRef.current) return;
       if (pendingGpuTagsRef.current.size === 0) return;
       try {
         const fresh = await invoke<ModelRecord[]>('list_models');
