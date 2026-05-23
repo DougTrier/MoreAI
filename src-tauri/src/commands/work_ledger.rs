@@ -420,6 +420,12 @@ pub struct SavingsVectorBreakdown {
     pub baseline_label: String,   // e.g. "vs Claude Sonnet API ($3/$15 per 1M tokens)"
     pub total_api_spent_usd: f64,
     pub roi_ratio: f64,           // total_saved / total_spent  (0 if spent = 0)
+    /// Hours of work routed through the app (informational — NOT counted in savings).
+    /// Time is only money if you're billing a client; the developer owns their own time.
+    pub productivity_hours: f64,
+    /// Dollar equivalent of productivity_hours at $150/hr — shown as "if billing" estimate,
+    /// never included in total_saved_usd.
+    pub productivity_usd_if_billing: f64,
 }
 
 /// Baseline "traditional premium API" rate used for all comparisons.
@@ -549,19 +555,10 @@ pub async fn get_savings_vector_breakdown(
     .map(|r| r.n.unwrap_or(0))
     .unwrap_or(0);
 
-    let time_saved_hrs = all_success as f64 * (15.0 / 60.0);
-    let time_saved_usd = time_saved_hrs * 150.0;
-    let vec_time = SavingsVector {
-        id:          "time".to_string(),
-        label:       "Time Value".to_string(),
-        description: "Developer/contractor time saved at $150/hr baseline.".to_string(),
-        saved_usd:   time_saved_usd,
-        detail:      format!(
-            "{} accepted runs × 15 min avg × $150/hr = {} estimated time saved",
-            all_success,
-            format!("{:.1} hrs", time_saved_hrs)
-        ),
-    };
+    // Time is informational-only — NOT counted in savings.
+    // The developer owns their own time; it's only a dollar saving if billing a client.
+    let productivity_hours          = all_success as f64 * (15.0 / 60.0);
+    let productivity_usd_if_billing = productivity_hours * 150.0;
 
     // ── Total API spend (denominator for ROI ratio) ───────────────────────────
     let total_api_spent: f64 = sqlx::query!(
@@ -581,10 +578,11 @@ pub async fn get_savings_vector_breakdown(
     .map(|r| r.spent)
     .unwrap_or(0.0);
 
-    let total_saved = cache_saved_usd + local_saved_usd + selection_saved + time_saved_usd;
+    // Only real infrastructure savings count — time is NOT included.
+    let total_saved = cache_saved_usd + local_saved_usd + selection_saved;
     let roi_ratio   = if total_api_spent > 0.0 { total_saved / total_api_spent } else { 0.0 };
 
-    let mut vectors = vec![vec_cache, vec_local, vec_selection, vec_time];
+    let mut vectors = vec![vec_cache, vec_local, vec_selection];
     // Sort descending by saved_usd so biggest saver is first
     vectors.sort_by(|a, b| b.saved_usd.partial_cmp(&a.saved_usd).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -594,6 +592,8 @@ pub async fn get_savings_vector_breakdown(
         baseline_label:  BASELINE_LABEL.to_string(),
         total_api_spent_usd: total_api_spent,
         roi_ratio,
+        productivity_hours,
+        productivity_usd_if_billing,
     })
 }
 
