@@ -62,10 +62,10 @@ export default function IdeOrchestraPanel({
     setBreadcrumbs(prev => prev.slice(0, index + 1));
   };
 
-  // Build slot array: at least slotCount entries; auto-expand if more models are active.
-  const displayCount = Math.max(slotCount, models.length);
+  // Build slot array: exactly slotCount entries, filled from the front.
+  // Models beyond slotCount aren't shown until the user raises the count with +.
   const slots: (AgentModel | null)[] = Array.from(
-    { length: displayCount },
+    { length: slotCount },
     (_, i) => models[i] ?? null,
   );
 
