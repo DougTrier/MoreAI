@@ -88,6 +88,10 @@ interface SavingsVectorBreakdown {
   baseline_label: string;
   total_api_spent_usd: number;
   roi_ratio: number;
+  /** Hours of work routed through the app — informational, NOT counted in savings. */
+  productivity_hours: number;
+  /** Dollar equivalent at $150/hr — shown as "if billing" estimate only. */
+  productivity_usd_if_billing: number;
 }
 
 interface LedgerRunRow {
@@ -136,7 +140,6 @@ function ProofModal({
     cache:           '⚡',
     local:           '🖥',
     model_selection: '🎯',
-    time:            '⏱',
   };
 
   return (
@@ -205,10 +208,25 @@ function ProofModal({
           </div>
         </div>
 
+        {/* Productivity estimate — informational only, not counted in savings */}
+        {breakdown.productivity_hours > 0 && (
+          <div className="wl-modal__productivity">
+            <span className="wl-modal__productivity-icon">⏱</span>
+            <span className="wl-modal__productivity-text">
+              <strong>{fmtHours(breakdown.productivity_hours)}</strong> of work routed through More AI
+              {breakdown.productivity_usd_if_billing > 0 && (
+                <span className="wl-modal__productivity-billing">
+                  {' '}— worth <strong>{fmtUsd(breakdown.productivity_usd_if_billing, 0)}</strong> if billing at $150/hr
+                </span>
+              )}
+            </span>
+            <span className="wl-modal__productivity-badge">not counted in savings</span>
+          </div>
+        )}
+
         <div className="wl-modal__footnote">
-          Time savings use a $150/hr contractor baseline at 15 min per conversation.
-          One conversation = one session, regardless of how many models responded.
-          Cache and local savings use the Claude Sonnet API rate as the counterfactual.
+          Savings are real infrastructure dollars: routing cheaper models, running locally, and cache hits — all vs the Claude Sonnet API baseline.
+          Time is shown separately as productivity info — it's only money if you're billing a client.
           All source data is in your local more_ai.db — never sent anywhere.
         </div>
       </div>

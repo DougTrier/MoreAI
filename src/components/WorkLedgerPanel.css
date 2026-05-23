@@ -437,6 +437,44 @@
   background: #334155;
 }
 
+/* Productivity informational row — hours saved, shown below savings, NOT counted in total */
+.wl-modal__productivity {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: #0f172a;
+  border: 1px dashed #334155;
+  border-radius: 0.4rem;
+  padding: 0.55rem 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.wl-modal__productivity-icon {
+  font-size: 0.95rem;
+  opacity: 0.6;
+}
+
+.wl-modal__productivity-text {
+  flex: 1;
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.wl-modal__productivity-billing {
+  color: #64748b;
+}
+
+.wl-modal__productivity-badge {
+  font-size: 0.58rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #475569;
+  background: #1e293b;
+  border-radius: 0.25rem;
+  padding: 0.15rem 0.4rem;
+  white-space: nowrap;
+}
+
 .wl-modal__footnote {
   font-size: 0.62rem;
   color: #334155;
