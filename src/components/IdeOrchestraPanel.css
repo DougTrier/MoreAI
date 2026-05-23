@@ -1,0 +1,416 @@
+/* Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved. */
+
+/*
+ * IdeOrchestraPanel.css — Agent Orchestra Panel Styles
+ * ======================================================
+ * Uses design tokens from App.css — no raw color values except
+ * the amber palette used for the Conductor Files highlight box.
+ */
+
+/* ── Outer container ── */
+.ide-orchestra-panel {
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 10, 18, 0.55);
+  border-left: 1px solid var(--color-border, #252936);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* ── Breadcrumb header ── */
+.ide-orchestra-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--color-border, #252936);
+  background: rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+  min-height: 34px;
+}
+
+.ide-orchestra-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  overflow: hidden;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+.ide-orchestra-crumb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ide-orchestra-crumb-sep {
+  color: var(--color-text-dim, #4b5066);
+  font-size: 11px;
+  padding: 0 1px;
+}
+
+.ide-orchestra-crumb-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-secondary, #8b90a8);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  transition: color 0.1s, background 0.1s;
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ide-orchestra-crumb-btn:hover:not(:disabled) {
+  color: var(--color-text-primary, #e8eaf0);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ide-orchestra-crumb-btn.active {
+  color: var(--color-accent, #5b6ef5);
+  font-weight: 700;
+  cursor: default;
+}
+
+.ide-orchestra-crumb-btn:disabled {
+  cursor: default;
+}
+
+.ide-orchestra-back-btn {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 5px;
+  color: var(--color-text-secondary, #8b90a8);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: all 0.1s;
+  flex-shrink: 0;
+}
+
+.ide-orchestra-back-btn:hover {
+  color: var(--color-text-primary, #e8eaf0);
+  border-color: var(--color-accent, #5b6ef5);
+  background: rgba(91, 110, 245, 0.08);
+}
+
+/* ── Conductor Files box ── */
+.ide-conductor-files-box {
+  margin: 7px 7px 0 7px;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 7px;
+  background: rgba(251, 191, 36, 0.05);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.ide-conductor-files-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.ide-conductor-files-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(251, 191, 36, 0.9);
+  text-transform: uppercase;
+}
+
+.ide-conductor-files-add-btn {
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 5px;
+  color: rgba(251, 191, 36, 0.9);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.ide-conductor-files-add-btn:hover {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.ide-conductor-files-empty {
+  padding: 7px 10px;
+  font-size: 11px;
+  color: var(--color-text-dim, #4b5066);
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.ide-conductor-files-list {
+  padding: 3px 0;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ide-conductor-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px 1px 6px;
+  transition: background 0.1s;
+}
+
+.ide-conductor-file-row:hover {
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.ide-conductor-file-name-btn {
+  flex: 1;
+  background: none;
+  border: none;
+  color: var(--color-text-primary, #e8eaf0);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  padding: 3px 4px;
+  border-radius: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.1s;
+}
+
+.ide-conductor-file-name-btn:hover {
+  color: var(--color-accent, #5b6ef5);
+  text-decoration: underline;
+}
+
+.ide-conductor-file-remove-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-dim, #4b5066);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.1s, color 0.1s;
+  line-height: 1;
+}
+
+.ide-conductor-file-row:hover .ide-conductor-file-remove-btn {
+  opacity: 1;
+}
+
+.ide-conductor-file-remove-btn:hover {
+  color: var(--color-error, #f87171);
+}
+
+/* ── Agent grid (root orchestra view) ── */
+.ide-orchestra-grid {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 7px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.ide-orchestra-empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--color-text-dim, #4b5066);
+  font-size: 12px;
+}
+
+/* ── Individual agent card ── */
+.ide-agent-card {
+  background: rgba(14, 16, 24, 0.65);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 7px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+  min-height: 130px;
+  max-height: 230px;
+  transition: border-color 0.2s;
+}
+
+.ide-agent-card--streaming {
+  border-color: rgba(96, 165, 250, 0.45);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.1);
+}
+
+.ide-agent-card-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--color-border, #252936);
+  background: rgba(0, 0, 0, 0.3);
+  flex-shrink: 0;
+}
+
+.ide-agent-card-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #8b90a8);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  transition: color 0.15s;
+}
+
+.ide-agent-card--streaming .ide-agent-card-name {
+  color: var(--color-streaming, #60a5fa);
+}
+
+/* Streaming pulse dot */
+.ide-agent-stream-pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-streaming, #60a5fa);
+  flex-shrink: 0;
+  animation: ide-stream-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ide-stream-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: 0.3; transform: scale(0.75); }
+}
+
+.ide-agent-card-expand-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-dim, #4b5066);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  transition: color 0.1s, background 0.1s;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.ide-agent-card-expand-btn:hover {
+  color: var(--color-accent, #5b6ef5);
+  background: rgba(91, 110, 245, 0.1);
+}
+
+.ide-agent-card-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 5px 8px 6px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary, #8b90a8);
+  line-height: 1.5;
+  min-height: 0;
+  word-break: break-word;
+}
+
+.ide-agent-card-msg-line {
+  margin-bottom: 3px;
+  white-space: pre-wrap;
+}
+
+.ide-agent-card-waiting {
+  color: var(--color-text-dim, #4b5066);
+  padding: 2px 0;
+}
+
+.ide-agent-card-error {
+  color: var(--color-error, #f87171);
+  font-size: 10.5px;
+}
+
+/* ── Shared typing cursor ── */
+.ide-typing-cursor {
+  display: inline-block;
+  animation: ide-blink 0.9s step-end infinite;
+  color: var(--color-streaming, #60a5fa);
+}
+
+@keyframes ide-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+
+/* ── Full expanded single-agent view ── */
+.ide-agent-full {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-agent-full-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary, #8b90a8);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--color-border, #252936);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  transition: color 0.15s;
+}
+
+.ide-agent-full-name--streaming {
+  color: var(--color-streaming, #60a5fa);
+}
+
+.ide-agent-full-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.ide-agent-full-msg {
+  background: rgba(14, 16, 24, 0.55);
+  border: 1px solid var(--color-border, #252936);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
+.ide-agent-full-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--color-text-dim, #4b5066);
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+
+.ide-agent-full-text {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-text-primary, #e8eaf0);
+  line-height: 1.58;
+}
