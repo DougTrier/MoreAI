@@ -4935,8 +4935,8 @@ const GAME_SESSION_CONFIG: Record<string, {
     label: 'Rounds',
     humanDefault: 1,
     agentDefault: 50,
-    options: [1, 50, 100, 250, 500, 1000],
-    optionLabels: { 1: '1 (quick)', 50: '50', 100: '100', 250: '250', 500: '500', 1000: '1000' },
+    options: [1, 10, 25, 50, 100, 250, 500, 1000],
+    optionLabels: { 1: '1 (quick)', 10: '10', 25: '25', 50: '50', 100: '100', 250: '250', 500: '500', 1000: '1000' },
     guidance: n =>
       n < 50  ? '⚠ Under 50 rounds — recorded but no badge.'
       : n < 100 ? '🥉 50+ → Bronze (need ≥ 38% win rate)'
