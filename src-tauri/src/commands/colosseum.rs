@@ -132,7 +132,10 @@ pub async fn list_agent_capability_cards() -> Result<Vec<AgentCapabilityCardReco
     sqlx::query_as::<_, AgentCapabilityCardRecord>(
         "SELECT model_id, planning_score, rule_retention, long_context_stable,
                 hidden_info_score, arithmetic_score, correction_recovery, negotiation_score,
-                illegal_rate, drift_turn_avg, drift_token_avg, true_stable_context,
+                illegal_rate,
+                CAST(drift_turn_avg    AS REAL) AS drift_turn_avg,
+                CAST(drift_token_avg   AS REAL) AS drift_token_avg,
+                CAST(true_stable_context AS REAL) AS true_stable_context,
                 matches_played, last_gauntlet_at, routing_notes,
                 best_lanes_json, avoid_lanes_json, updated_at
          FROM agent_capability_cards ORDER BY matches_played DESC",
@@ -150,7 +153,10 @@ pub async fn get_agent_capability_card(
     sqlx::query_as::<_, AgentCapabilityCardRecord>(
         "SELECT model_id, planning_score, rule_retention, long_context_stable,
                 hidden_info_score, arithmetic_score, correction_recovery, negotiation_score,
-                illegal_rate, drift_turn_avg, drift_token_avg, true_stable_context,
+                illegal_rate,
+                CAST(drift_turn_avg    AS REAL) AS drift_turn_avg,
+                CAST(drift_token_avg   AS REAL) AS drift_token_avg,
+                CAST(true_stable_context AS REAL) AS true_stable_context,
                 matches_played, last_gauntlet_at, routing_notes,
                 best_lanes_json, avoid_lanes_json, updated_at
          FROM agent_capability_cards WHERE model_id = ?1",
