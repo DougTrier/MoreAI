@@ -2409,6 +2409,9 @@ pub fn run() {
             commands::speculative_executor::claim_speculative_result,
             commands::speculative_executor::get_speculative_stats,
             commands::speculative_executor::list_speculative_executions,
+            // IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
+            commands::agent_tools::grep_workspace,
+            commands::agent_tools::execute_agent_loop,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

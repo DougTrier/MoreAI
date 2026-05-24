@@ -473,6 +473,160 @@
   font-size: 14px;
 }
 
+/* ── Agent sub-mode bar (Chat / Agent toggle + permissions) ── */
+.ide-agent-submode-bar {
+  padding: 6px 10px 4px;
+  background: rgba(34, 211, 238, 0.04);
+  border-bottom: 1px solid rgba(34, 211, 238, 0.15);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ide-agent-perms {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+  flex-wrap: wrap;
+}
+
+.ide-agent-perm-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--color-text-dim, #9ca3af);
+  cursor: pointer;
+  user-select: none;
+}
+.ide-agent-perm-label input[type="checkbox"] {
+  width: 12px;
+  height: 12px;
+  cursor: pointer;
+  accent-color: rgb(34, 211, 238);
+}
+.ide-agent-perm-label span {
+  line-height: 1;
+}
+
+.ide-agent-clear-btn {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 4px;
+  color: rgba(239, 68, 68, 0.7);
+  font-size: 10px;
+  padding: 2px 7px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.ide-agent-clear-btn:hover {
+  background: rgba(239, 68, 68, 0.08);
+  color: #ef4444;
+}
+
+/* ── Agent tool call blocks ── */
+.agent-tool-call {
+  margin: 6px 0 2px;
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 11.5px;
+}
+
+.agent-tool-call-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: rgba(34, 211, 238, 0.07);
+  border: none;
+  padding: 5px 8px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--color-text-primary, #e5e7eb);
+  transition: background 0.15s;
+}
+.agent-tool-call-header:hover {
+  background: rgba(34, 211, 238, 0.13);
+}
+.agent-tool-call-header--error {
+  background: rgba(239, 68, 68, 0.08);
+}
+.agent-tool-call-header--error:hover {
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.agent-tool-call-icon {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.agent-tool-call-name {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(34, 211, 238, 0.9);
+  flex: 1;
+}
+
+.agent-tool-call-status {
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.agent-tool-call-status--ok      { color: #4ade80; }
+.agent-tool-call-status--error   { color: #f87171; }
+.agent-tool-call-status--running { color: rgba(251, 191, 36, 0.8); animation: agent-blink 1s step-start infinite; }
+
+@keyframes agent-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+.agent-tool-call-chevron {
+  font-size: 9px;
+  color: var(--color-text-dim, #6b7280);
+  flex-shrink: 0;
+}
+
+.agent-tool-call-body {
+  padding: 6px 10px 8px;
+  background: rgba(0, 0, 0, 0.25);
+  border-top: 1px solid rgba(34, 211, 238, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-tool-call-label {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-dim, #6b7280);
+  font-weight: 600;
+  display: block;
+  margin-bottom: 3px;
+}
+
+.agent-tool-call-pre {
+  margin: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  color: var(--color-text-primary, #e5e7eb);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+
+.agent-tool-call-input  { }
+.agent-tool-call-result { }
+.agent-tool-call-result--error .agent-tool-call-pre { color: #f87171; }
+
 /* ── Conductor selector bar (top of right panel) ── */
 .ide-conductor-selector {
   display: flex;

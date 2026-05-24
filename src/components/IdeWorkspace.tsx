@@ -86,6 +86,24 @@ export interface IdeMessage {
   fileWrites?: ParsedFileWrite[];
 }
 
+// ── Agent Loop types ──────────────────────────────────────────────────────────
+interface AgentToolCall {
+  call_id: string;
+  tool_name: string;
+  input: string;
+  result?: string;
+  is_error?: boolean;
+  truncated?: boolean;
+  expanded: boolean;
+}
+
+interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  toolCalls?: AgentToolCall[];
+}
+
 function parseFileWrites(text: string): Omit<ParsedFileWrite, 'applied'>[] {
   const results: Omit<ParsedFileWrite, 'applied'>[] = [];
   const regex = /\[FILE:\s*([^\]\n]+)\]\s*\n```\w*\n([\s\S]*?)```/g;
@@ -481,6 +499,25 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [ideMode, setIdeMode] = useState<'conductor' | 'manual'>(
     () => (localStorage.getItem('ide_mode') as 'conductor' | 'manual' | null) ?? 'conductor',
   );
+
+  // ── Agent sub-mode (only when ideMode === 'manual') ──
+  const [agentSubMode, setAgentSubMode] = useState<'chat' | 'agent'>(
+    () => (localStorage.getItem('ide_agent_submode') as 'chat' | 'agent' | null) ?? 'chat',
+  );
+  const [agentAllowWrite, setAgentAllowWrite] = useState(() => localStorage.getItem('agent_allow_write') === 'true');
+  const [agentAllowTerminal, setAgentAllowTerminal] = useState(() => localStorage.getItem('agent_allow_terminal') === 'true');
+  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const agentCleanupRef = useRef<(() => void) | null>(null);
+
+  const toggleToolCallExpanded = (msgId: string, callId: string) => {
+    setAgentMessages(prev => prev.map(m =>
+      m.id === msgId
+        ? { ...m, toolCalls: (m.toolCalls ?? []).map(tc => tc.call_id === callId ? { ...tc, expanded: !tc.expanded } : tc) }
+        : m
+    ));
+  };
+
   /** Explicitly chosen Conductor model ID — null until user selects one. */
   const [selectedConductorId, setSelectedConductorId] = useState<string | null>(
     () => localStorage.getItem('ide_conductor_model_id'),
@@ -976,6 +1013,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
   useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
   useEffect(() => { localStorage.setItem('ide_mode', ideMode); }, [ideMode]);
+  useEffect(() => { localStorage.setItem('ide_agent_submode', agentSubMode); }, [agentSubMode]);
+  useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
+  useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
+  // Clean up agent event listeners on unmount
+  useEffect(() => () => { agentCleanupRef.current?.(); }, []);
   useEffect(() => {
     if (selectedConductorId) localStorage.setItem('ide_conductor_model_id', selectedConductorId);
     else localStorage.removeItem('ide_conductor_model_id');
@@ -1837,6 +1879,101 @@ Rules:
       const entries = await invoke<FileEntry[]>('read_dir', { workspacePath, targetPath: workspacePath });
       setRootEntries(entries);
     } catch {}
+  };
+
+  // ── Agent Loop send handler ────────────────────────────────────────────────
+  const handleSendAgentLoop = async () => {
+    if (!promptText.trim() || agentRunning) return;
+    if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
+    if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
+
+    const sessionId = 'agent_' + crypto.randomUUID();
+    const userText = promptText.trim();
+    setAgentRunning(true);
+    setPromptText('');
+    setSendError(null);
+
+    const asstMsgId = crypto.randomUUID();
+    setAgentMessages(prev => [
+      ...prev,
+      { id: crypto.randomUUID(), role: 'user' as const, text: userText, toolCalls: [] },
+      { id: asstMsgId, role: 'assistant' as const, text: '', toolCalls: [] },
+    ]);
+
+    // Build history from existing agent messages (last 10 turns)
+    const history = agentMessages.slice(-10).map(m => ({ role: m.role as 'user' | 'assistant', content: m.text }));
+    const modelId = activeIdeModelIds[0];
+
+    // Subscribe to events BEFORE invoke so no events are missed
+    let cleanup: () => void = () => {};
+    const [onText, onCall, onResult, onDone, onError] = await Promise.all([
+      listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setAgentMessages(prev => prev.map(m =>
+          m.id === asstMsgId ? { ...m, text: m.text + ev.payload.text } : m
+        ));
+      }),
+      listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string }>('agent:tool_call', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setAgentMessages(prev => prev.map(m =>
+          m.id === asstMsgId ? {
+            ...m,
+            toolCalls: [...(m.toolCalls ?? []), {
+              call_id: ev.payload.call_id,
+              tool_name: ev.payload.tool_name,
+              input: ev.payload.tool_input_json,
+              expanded: false,
+            }],
+          } : m
+        ));
+      }),
+      listen<{ session_id: string; call_id: string; result_preview: string; truncated: boolean; is_error: boolean }>('agent:tool_result', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setAgentMessages(prev => prev.map(m =>
+          m.id === asstMsgId ? {
+            ...m,
+            toolCalls: (m.toolCalls ?? []).map(tc =>
+              tc.call_id === ev.payload.call_id
+                ? { ...tc, result: ev.payload.result_preview, is_error: ev.payload.is_error, truncated: ev.payload.truncated }
+                : tc
+            ),
+          } : m
+        ));
+      }),
+      listen<{ session_id: string; tool_calls_made: number }>('agent:done', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setAgentRunning(false);
+        cleanup();
+      }),
+      listen<{ session_id: string; message: string }>('agent:error', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setSendError(ev.payload.message);
+        setAgentRunning(false);
+        cleanup();
+      }),
+    ]);
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); };
+    agentCleanupRef.current = cleanup;
+
+    try {
+      await invoke('execute_agent_loop', {
+        input: {
+          workspace_path: workspacePath,
+          prompt: userText,
+          model_id: modelId,
+          session_id: sessionId,
+          system_prompt: null,
+          history,
+          allow_write: agentAllowWrite,
+          allow_terminal: agentAllowTerminal,
+          max_tool_calls: 20,
+        },
+      });
+    } catch (e: any) {
+      setSendError(String(e));
+      setAgentRunning(false);
+      cleanup();
+    }
   };
 
   const handleBootIso = async () => {
@@ -2797,6 +2934,43 @@ Rules:
           </div>
         )}
 
+        {/* ── Agent sub-mode toggle (Chat / Agent) — only in Manual mode ── */}
+        {ideMode === 'manual' && (
+          <div className="ide-agent-submode-bar">
+            <div className="ide-mode-toggle" style={{ marginBottom: 0 }}>
+              <button
+                className={`ide-mode-btn${agentSubMode === 'chat' ? ' ide-mode-btn--active' : ''}`}
+                onClick={() => setAgentSubMode('chat')}
+                title="Chat — all models respond in parallel"
+              >💬 Chat</button>
+              <button
+                className={`ide-mode-btn${agentSubMode === 'agent' ? ' ide-mode-btn--active' : ''}`}
+                onClick={() => setAgentSubMode('agent')}
+                title="Agent — model uses tools to read/write files and search code"
+              >🔧 Agent</button>
+            </div>
+            {agentSubMode === 'agent' && (
+              <div className="ide-agent-perms">
+                <label className="ide-agent-perm-label" title="Allow the agent to write and create files in the workspace">
+                  <input type="checkbox" checked={agentAllowWrite} onChange={e => setAgentAllowWrite(e.target.checked)} />
+                  <span>Write files</span>
+                </label>
+                <label className="ide-agent-perm-label" title="Allow the agent to run terminal commands">
+                  <input type="checkbox" checked={agentAllowTerminal} onChange={e => setAgentAllowTerminal(e.target.checked)} />
+                  <span>Run commands</span>
+                </label>
+                {agentMessages.length > 0 && (
+                  <button
+                    className="ide-agent-clear-btn"
+                    onClick={() => setAgentMessages([])}
+                    title="Clear agent conversation"
+                  >Clear</button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Right panel tab bar */}
         <div className="ide-prompt-header">
           <div className="ide-terminal-tabs">
@@ -2907,7 +3081,89 @@ Rules:
 
         {/* AI assistant / Conductor panel */}
         {rightTab === 'ai' && <div className="ide-prompt-history" ref={ideScrollRef}>
-          {conductorDisplayMessages.length === 0 ? (
+
+          {/* ── Agent mode history ── */}
+          {ideMode === 'manual' && agentSubMode === 'agent' ? (
+            agentMessages.length === 0 ? (
+              <div className="ide-message ai-message">
+                <div className="ai-model-badge">SYSTEM</div>
+                <p>🔧 <strong>Agent mode</strong> — the model can read files, search code, and (optionally) write files and run commands.</p>
+                <ul>
+                  <li>Open a workspace folder, then describe a task in plain English.</li>
+                  <li>The agent calls tools autonomously and shows each step inline.</li>
+                  <li>Enable <strong>Write files</strong> and <strong>Run commands</strong> above to unlock those capabilities.</li>
+                  <li>Only the first model in the bar is used — pick the most capable one.</li>
+                </ul>
+              </div>
+            ) : (
+              agentMessages.map(msg => (
+                <div key={msg.id} className={`ide-message ${msg.role === 'user' ? 'user-message' : 'ai-message'}`}>
+                  {msg.role === 'user' ? (
+                    <div className="ai-model-badge ide-user-badge">YOU</div>
+                  ) : (
+                    <div className="ai-model-badge">🔧 {allModels.find(m => m.id === activeIdeModelIds[0])?.display_name ?? 'Agent'}</div>
+                  )}
+                  {msg.text && (
+                    <p style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
+                      {msg.text}
+                      {agentRunning && msg.role === 'assistant' && msg.text === '' && msg.toolCalls?.length === 0 && (
+                        <span className="ide-typing-cursor">▌</span>
+                      )}
+                    </p>
+                  )}
+                  {/* Tool calls */}
+                  {(msg.toolCalls ?? []).map(tc => (
+                    <div key={tc.call_id} className="agent-tool-call">
+                      <button
+                        className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
+                        onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
+                      >
+                        <span className="agent-tool-call-icon">
+                          {tc.tool_name === 'read_file'   ? '📄' :
+                           tc.tool_name === 'write_file'  ? '✏️' :
+                           tc.tool_name === 'list_dir'    ? '📁' :
+                           tc.tool_name === 'grep'        ? '🔍' :
+                           tc.tool_name === 'run_command' ? '⚡' : '🔧'}
+                        </span>
+                        <span className="agent-tool-call-name">{tc.tool_name}</span>
+                        {tc.result !== undefined ? (
+                          <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
+                            {tc.is_error ? '✗' : '✓'}
+                          </span>
+                        ) : (
+                          <span className="agent-tool-call-status agent-tool-call-status--running">…</span>
+                        )}
+                        <span className="agent-tool-call-chevron">{tc.expanded ? '▼' : '▶'}</span>
+                      </button>
+                      {tc.expanded && (
+                        <div className="agent-tool-call-body">
+                          <div className="agent-tool-call-input">
+                            <span className="agent-tool-call-label">Input</span>
+                            <pre className="agent-tool-call-pre">{
+                              (() => { try { return JSON.stringify(JSON.parse(tc.input), null, 2); } catch { return tc.input; } })()
+                            }</pre>
+                          </div>
+                          {tc.result !== undefined && (
+                            <div className={`agent-tool-call-result${tc.is_error ? ' agent-tool-call-result--error' : ''}`}>
+                              <span className="agent-tool-call-label">{tc.is_error ? 'Error' : 'Result'}{tc.truncated ? ' (truncated)' : ''}</span>
+                              <pre className="agent-tool-call-pre">{tc.result}</pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {/* Running indicator — when last assistant message has no text yet */}
+                  {agentRunning && msg.role === 'assistant' && !msg.text && (msg.toolCalls ?? []).length === 0 && (
+                    <span className="ide-typing-cursor" style={{ marginTop: '0.5rem', display: 'inline-block' }}>▌</span>
+                  )}
+                </div>
+              ))
+            )
+          ) : (
+
+          /* ── Chat / Conductor history ── */
+          conductorDisplayMessages.length === 0 ? (
             <>
               <div className="ide-message ai-message">
                 <div className="ai-model-badge">SYSTEM</div>
@@ -2966,7 +3222,8 @@ Rules:
                 )}
               </div>
             ))
-          )}
+          )
+          )} {/* end agent/chat branch */}
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
         {rightTab === 'ai' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -3117,44 +3374,65 @@ Rules:
           })()}
 
           <div className="ide-prompt-actions" style={{ marginTop: '0.5rem' }}>
-            {contextScope === 'custom' && (
-              <button
-                className="ide-btn-secondary"
-                onClick={handleAddContext}
-                disabled={!activeFile || !!fileError || !fileContent}
-                style={{ opacity: (!activeFile || !!fileError || !fileContent) ? 0.5 : 1 }}
-                title={t('idews.addFileTitle', "Add the currently open file to the AI's context window so it can read and modify it")}
-              >
-                {t('idews.addFile', '+ Add File')}
-              </button>
-            )}
-            <button className={`ide-btn-auto${autoApply ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoApply} title={autoApply ? t('idews.autoApplyOnTitle', 'Auto Apply ON — files are saved automatically') : t('idews.autoApplyTitle', 'Auto Apply: save files to disk automatically without clicking Apply')}>
-              <span className={`ide-auto-dot${autoApply ? ' ide-auto-dot--on' : ''}`} />
-              {autoApply ? `💾 ${t('idews.autoApplyOn', 'Auto Apply ON')}` : `💾 ${t('idews.autoApply', 'Auto Apply')}`}
-            </button>
-            {isExecuting ? (
-              <button className="ide-btn-cancel" onClick={handleCancelIde} title={t('idews.stopTitle', 'Stop generation (Esc)')}>■ {t('idews.stop', 'Stop')}</button>
+            {/* Agent mode send / stop */}
+            {ideMode === 'manual' && agentSubMode === 'agent' ? (
+              agentRunning ? (
+                <button className="ide-btn-cancel" onClick={() => { agentCleanupRef.current?.(); setAgentRunning(false); }} title="Stop the agent">
+                  ■ Stop Agent
+                </button>
+              ) : (
+                <button
+                  className="ide-btn-primary"
+                  onClick={handleSendAgentLoop}
+                  disabled={!promptText.trim() || !workspacePath}
+                  style={{ opacity: (!promptText.trim() || !workspacePath) ? 0.5 : 1 }}
+                  title="Send to agent (uses tools to read/write files and search code)"
+                >
+                  🔧 Run Agent
+                </button>
+              )
             ) : (
               <>
-                {ideMessages.length > 0 && activeIdeModelIds.length >= 2 && (
+                {contextScope === 'custom' && (
+                  <button
+                    className="ide-btn-secondary"
+                    onClick={handleAddContext}
+                    disabled={!activeFile || !!fileError || !fileContent}
+                    style={{ opacity: (!activeFile || !!fileError || !fileContent) ? 0.5 : 1 }}
+                    title={t('idews.addFileTitle', "Add the currently open file to the AI's context window so it can read and modify it")}
+                  >
+                    {t('idews.addFile', '+ Add File')}
+                  </button>
+                )}
+                <button className={`ide-btn-auto${autoApply ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoApply} title={autoApply ? t('idews.autoApplyOnTitle', 'Auto Apply ON — files are saved automatically') : t('idews.autoApplyTitle', 'Auto Apply: save files to disk automatically without clicking Apply')}>
+                  <span className={`ide-auto-dot${autoApply ? ' ide-auto-dot--on' : ''}`} />
+                  {autoApply ? `💾 ${t('idews.autoApplyOn', 'Auto Apply ON')}` : `💾 ${t('idews.autoApply', 'Auto Apply')}`}
+                </button>
+                {isExecuting ? (
+                  <button className="ide-btn-cancel" onClick={handleCancelIde} title={t('idews.stopTitle', 'Stop generation (Esc)')}>■ {t('idews.stop', 'Stop')}</button>
+                ) : (
                   <>
-                    <button className="ide-btn-continue" onClick={handleContinueIde} title={t('idews.continueTitle', 'Have the models continue building together')}>{t('idews.continue', 'Continue →')}</button>
-                    <button className={`ide-btn-auto${autoContinue ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoContinue} title={autoContinue ? t('idews.autoContinueOn', 'Auto-continue ON — click to stop') : t('idews.autoContinueOff', 'Auto: keep building automatically')}>
-                      <span className={`ide-auto-dot${autoContinue ? ' ide-auto-dot--on' : ''}`} />
-                      {t('idews.auto', 'Auto')} {autoContinue ? t('idews.on', 'ON') : t('idews.off', 'OFF')}
+                    {ideMessages.length > 0 && activeIdeModelIds.length >= 2 && (
+                      <>
+                        <button className="ide-btn-continue" onClick={handleContinueIde} title={t('idews.continueTitle', 'Have the models continue building together')}>{t('idews.continue', 'Continue →')}</button>
+                        <button className={`ide-btn-auto${autoContinue ? ' ide-btn-auto--on' : ''}`} onClick={toggleAutoContinue} title={autoContinue ? t('idews.autoContinueOn', 'Auto-continue ON — click to stop') : t('idews.autoContinueOff', 'Auto: keep building automatically')}>
+                          <span className={`ide-auto-dot${autoContinue ? ' ide-auto-dot--on' : ''}`} />
+                          {t('idews.auto', 'Auto')} {autoContinue ? t('idews.on', 'ON') : t('idews.off', 'OFF')}
+                        </button>
+                      </>
+                    )}
+                    <DebugContextButton attached={debugContextAttached} onAttach={() => setDebugContextAttached(true)} onDetach={() => setDebugContextAttached(false)} />
+                    <button
+                      className="ide-btn-primary"
+                      onClick={handleSendPrompt}
+                      disabled={isSending || !promptText.trim() || (boundaryEval?.is_valid === false)}
+                      style={{ opacity: (isSending || !promptText.trim() || boundaryEval?.is_valid === false) ? 0.5 : 1 }}
+                      title={t('idews.sendPromptTitle', 'Send your prompt to the selected AI models (Enter)')}
+                    >
+                      {isSending ? t('idews.sending', 'Sending...') : t('idews.sendBtn', 'Send')}
                     </button>
                   </>
                 )}
-                <DebugContextButton attached={debugContextAttached} onAttach={() => setDebugContextAttached(true)} onDetach={() => setDebugContextAttached(false)} />
-                <button
-                  className="ide-btn-primary"
-                  onClick={handleSendPrompt}
-                  disabled={isSending || !promptText.trim() || (boundaryEval?.is_valid === false)}
-                  style={{ opacity: (isSending || !promptText.trim() || boundaryEval?.is_valid === false) ? 0.5 : 1 }}
-                  title={t('idews.sendPromptTitle', 'Send your prompt to the selected AI models (Enter)')}
-                >
-                  {isSending ? t('idews.sending', 'Sending...') : t('idews.sendBtn', 'Send')}
-                </button>
               </>
             )}
           </div>
