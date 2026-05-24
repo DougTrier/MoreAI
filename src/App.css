@@ -674,6 +674,33 @@ body {
   justify-content: center;
 }
 
+/* ── Ollama restart button ── */
+.btn-ollama-restart {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: rgb(253, 224, 71);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  flex-shrink: 0;
+}
+.btn-ollama-restart:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.55);
+}
+.btn-ollama-restart:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ── Grouped Navigation ── */
 
 /* Nav container: two-row block inside the nav-row */

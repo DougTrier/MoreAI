@@ -701,6 +701,66 @@ async fn call_anthropic(api_key: &str, model_name: &str, prompt: &str) -> Result
     Ok(content)
 }
 
+/// Ensure Ollama is reachable before making a Colosseum inference call.
+/// Mirrors `ensure_ollama_running` in ollama_server.rs but requires no AppHandle
+/// (no UI events emitted — this is a silent background operation).
+async fn ensure_ollama_for_colosseum() {
+    const BASE: &str = "http://127.0.0.1:11434";
+
+    let probe = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    // Already healthy — nothing to do.
+    if probe
+        .get(format!("{BASE}/api/tags"))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+    {
+        return;
+    }
+
+    // Not healthy — spawn `ollama serve` (or let an existing stale process restart).
+    let parallel = *crate::commands::ollama_server::NUM_PARALLEL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let _ = tokio::process::Command::new("ollama")
+        .arg("serve")
+        .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+
+    // Poll up to 15 s for Ollama to become healthy.
+    let health = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    for _ in 0..15 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if health
+            .get(format!("{BASE}/api/tags"))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+        {
+            break;
+        }
+    }
+}
+
 /// Look up model metadata from `more_ai.db` and call it non-streaming.
 /// Returns the raw text response (already trimmed).
 async fn call_model_once(
@@ -728,7 +788,10 @@ async fn call_model_once(
     let t0 = std::time::Instant::now();
 
     let response = match row.provider_type.as_str() {
-        "ollama" | "llama_cpp" => call_ollama(&row.endpoint_url, &row.model_name, prompt).await?,
+        "ollama" | "llama_cpp" => {
+            ensure_ollama_for_colosseum().await;
+            call_ollama(&row.endpoint_url, &row.model_name, prompt).await?
+        }
         "anthropic" => call_anthropic(&api_key, &row.model_name, prompt).await?,
         _ => {
             call_openai_compat(&row.endpoint_url, &api_key, &row.model_name, prompt).await?
@@ -1322,11 +1385,38 @@ pub async fn start_colosseum_match(
     // Validate that the model exists BEFORE inserting the match row.
     // This prevents orphaned outcome='pending' rows when a bad model ID is supplied.
     if a_type == "agent" {
-        sqlx::query!("SELECT id FROM models WHERE id = ?", player_a_id)
-            .fetch_optional(&*state.pool)
+        let model_row = sqlx::query!(
+            "SELECT id, provider_type FROM models WHERE id = ?",
+            player_a_id
+        )
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Model not found: {player_a_id}"))?;
+
+        // For local models (Ollama / llama_cpp) only one active match at a time.
+        // Two concurrent Ollama calls to the same model cause queuing / OOM.
+        if matches!(model_row.provider_type.as_str(), "ollama" | "llama_cpp") {
+            let score_pool = get_score_pool();
+            let active_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM colosseum_matches
+                 WHERE (player_a_id = ? OR player_b_id = ?)
+                   AND outcome = 'pending'",
+            )
+            .bind(&player_a_id)
+            .bind(&player_a_id)
+            .fetch_one(score_pool)
             .await
-            .map_err(|e| format!("DB error: {e}"))?
-            .ok_or_else(|| format!("Model not found: {player_a_id}"))?;
+            .unwrap_or(None)
+            .unwrap_or(0);
+
+            if active_count > 0 {
+                return Err(format!(
+                    "Local model '{player_a_id}' is already in an active match. \
+                     Abort or complete the existing match before starting a new one."
+                ));
+            }
+        }
     }
 
     // Insert match row (only after successful validation).
@@ -1772,8 +1862,37 @@ pub async fn deal_next_round(
     .map_err(|e| format!("Match not found: {e}"))?;
 
     // Verify the current game is complete (outcome != "pending").
+    // Primary check: DB outcome set by run_next_turn / submit_human_move.
+    // Fallback for blackjack: a page-refresh can interrupt execution after
+    // save_blackjack_state but before update_match_progress, leaving DB as
+    // "pending" even though the game state is complete.  In that case we sync
+    // the DB from the game state and proceed rather than returning an error.
     if meta.outcome == "pending" {
-        return Err("Cannot advance to next round: current game is not complete.".to_string());
+        if meta.game_type == "blackjack" {
+            match load_blackjack_state(&match_id).await {
+                Ok(bj) if bj.phase == "complete" => {
+                    // Game state says complete — sync the DB outcome.
+                    let _ = update_match_progress(
+                        &match_id,
+                        bj.turn_number,
+                        meta.illegal_moves_a,
+                        &bj.outcome,
+                        0,
+                    )
+                    .await;
+                }
+                _ => {
+                    return Err(
+                        "Cannot advance to next round: current game is not complete."
+                            .to_string(),
+                    );
+                }
+            }
+        } else {
+            return Err(
+                "Cannot advance to next round: current game is not complete.".to_string(),
+            );
+        }
     }
 
     // Tally the round result.
@@ -1887,6 +2006,11 @@ pub async fn deal_next_round(
             };
             let fresh = deal_initial(fresh);
             save_blackjack_state(&match_id, &fresh).await?;
+            // Natural blackjack on the new deal → write outcome to DB immediately
+            // so deal_next_round's guard sees a non-pending outcome on the next call.
+            if fresh.phase == "complete" {
+                let _ = update_match_progress(&match_id, 0, 0, &fresh.outcome, 0).await;
+            }
         }
         "wordle" => {
             let ws = wordle::new_wordle_state();
