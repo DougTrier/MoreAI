@@ -629,18 +629,12 @@ function BlackjackMatchViewer({
   }, [btnFracs]);
 
   // ── Card positions: each card floats freely over the table ──────────────────
+  // Card positions persist across hands — keys d0/d1/p0/p1 carry over so the
+  // layout the user arranged stays put for every subsequent deal.
   const [cardPositions, setCardPositions] = useState<Record<string, { xF: number; yF: number }>>({});
 
-  // Detect new hand (dealer hand dropping to 0) → clear all card positions
-  const prevDealerLenRef = useRef(0);
-  useEffect(() => {
-    if (prevDealerLenRef.current > 0 && matchState.dealer_hand.length === 0) {
-      setCardPositions({});
-    }
-    prevDealerLenRef.current = matchState.dealer_hand.length;
-  }, [matchState.dealer_hand.length]);
-
-  // Assign default positions whenever new cards appear in either hand
+  // Assign default positions only for cards that don't already have a saved spot.
+  // Never clears existing positions — user layout survives hand-to-hand.
   useEffect(() => {
     setCardPositions(prev => {
       const next = { ...prev };
