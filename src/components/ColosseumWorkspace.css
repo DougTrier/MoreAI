@@ -3438,13 +3438,12 @@
 
 /* ── MORE AI Wordle Premium v2 ──────────────────────────────────────────────── */
 
-/* Root wrapper */
+/* Root wrapper — augments col-viewer (position:fixed inset:0 z-index:900) */
 .wrd2-root {
-  background: #090909;
+  background: #090909 !important;  /* override col-viewer's #0b0f19 */
   color: #fff;
   display: flex;
   flex-direction: column;
-  height: 100%;
   overflow: hidden;
   font-family: 'Segoe UI', system-ui, sans-serif;
 }
