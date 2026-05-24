@@ -79,8 +79,23 @@ struct EvTextChunk {
 
 #[derive(Serialize, Clone)]
 struct EvDone {
-    session_id: String,
-    tool_calls_made: u32,
+    session_id:          String,
+    tool_calls_made:     u32,
+    turns_made:          u32,
+    total_input_tokens:  u64,
+    total_output_tokens: u64,
+}
+
+/// Emitted after each model API round-trip so the frontend can update a live token counter.
+#[derive(Serialize, Clone)]
+struct EvTurnStats {
+    session_id:    String,
+    turn:          u32,
+    input_tokens:  u64,
+    output_tokens: u64,
+    /// Total cumulative tokens across all turns so far
+    total_input:   u64,
+    total_output:  u64,
 }
 
 #[derive(Serialize, Clone)]
@@ -270,6 +285,9 @@ pub async fn execute_agent_loop(
 
     // ── Agent loop ─────────────────────────────────────────────────────────
     let mut tool_calls_made: u32 = 0;
+    let mut turns_made:      u32 = 0;
+    let mut total_input:     u64 = 0;
+    let mut total_output:    u64 = 0;
 
     loop {
         if tool_calls_made >= budget {
@@ -295,6 +313,20 @@ pub async fn execute_agent_loop(
             }
         };
 
+        // ── Token accounting ─────────────────────────────────────────────
+        turns_made += 1;
+        let (turn_in, turn_out) = extract_usage(&resp_json, is_anthropic);
+        total_input  += turn_in;
+        total_output += turn_out;
+        let _ = app.emit("agent:turn_stats", EvTurnStats {
+            session_id:   sid.clone(),
+            turn:         turns_made,
+            input_tokens: turn_in,
+            output_tokens:turn_out,
+            total_input,
+            total_output,
+        });
+
         // ── Parse response ────────────────────────────────────────────────
         let (text_parts, tool_uses) = if is_anthropic {
             parse_anthropic_response(&resp_json)
@@ -314,8 +346,11 @@ pub async fn execute_agent_loop(
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
             let _ = app.emit("agent:done", EvDone {
-                session_id: sid.clone(),
+                session_id:          sid.clone(),
                 tool_calls_made,
+                turns_made,
+                total_input_tokens:  total_input,
+                total_output_tokens: total_output,
             });
             return Ok(());
         }
@@ -868,6 +903,22 @@ async fn call_openai_compat(
 }
 
 // ── Response parsing ──────────────────────────────────────────────────────────
+
+/// Extract (input_tokens, output_tokens) from either provider's response JSON.
+/// Returns (0, 0) gracefully if the field is absent.
+fn extract_usage(resp: &serde_json::Value, is_anthropic: bool) -> (u64, u64) {
+    if is_anthropic {
+        // {"usage": {"input_tokens": N, "output_tokens": N}}
+        let i = resp["usage"]["input_tokens"].as_u64().unwrap_or(0);
+        let o = resp["usage"]["output_tokens"].as_u64().unwrap_or(0);
+        (i, o)
+    } else {
+        // {"usage": {"prompt_tokens": N, "completion_tokens": N}}
+        let i = resp["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+        let o = resp["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+        (i, o)
+    }
+}
 
 /// Returns (text_parts, tool_uses) from an Anthropic /v1/messages response.
 /// tool_uses: Vec<(call_id, tool_name, tool_input)>

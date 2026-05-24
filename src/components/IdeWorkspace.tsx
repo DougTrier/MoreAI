@@ -514,6 +514,14 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
   const [agentRunning, setAgentRunning] = useState(false);
   const agentCleanupRef = useRef<(() => void) | null>(null);
+  // Per-turn stats & live timer
+  const agentLoopStartRef  = useRef<number>(0);   // wall time when loop started
+  const agentTurnStartRef  = useRef<number>(0);   // wall time when current turn started
+  const [agentElapsedSecs, setAgentElapsedSecs]  = useState(0);
+  const [agentTurnSecs,    setAgentTurnSecs]      = useState(0);
+  const [agentTurnCount,   setAgentTurnCount]     = useState(0);
+  const [agentTotalIn,     setAgentTotalIn]        = useState(0);
+  const [agentTotalOut,    setAgentTotalOut]       = useState(0);
 
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
@@ -1024,6 +1032,16 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
   // Clean up agent event listeners on unmount
   useEffect(() => () => { agentCleanupRef.current?.(); }, []);
+  // Live elapsed timer — ticks every second while agent is running
+  useEffect(() => {
+    if (!agentRunning) return;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setAgentElapsedSecs(Math.floor((now - agentLoopStartRef.current) / 1000));
+      setAgentTurnSecs(Math.floor((now - agentTurnStartRef.current) / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [agentRunning]);
   useEffect(() => {
     if (selectedConductorId) localStorage.setItem('ide_conductor_model_id', selectedConductorId);
     else localStorage.removeItem('ide_conductor_model_id');
@@ -1895,6 +1913,14 @@ Rules:
 
     const sessionId = 'agent_' + crypto.randomUUID();
     const userText = promptText.trim();
+    const now = Date.now();
+    agentLoopStartRef.current = now;
+    agentTurnStartRef.current = now;
+    setAgentElapsedSecs(0);
+    setAgentTurnSecs(0);
+    setAgentTurnCount(0);
+    setAgentTotalIn(0);
+    setAgentTotalOut(0);
     setAgentRunning(true);
     setPromptText('');
     setSendError(null);
@@ -1912,7 +1938,7 @@ Rules:
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
         setAgentMessages(prev => prev.map(m =>
@@ -1957,8 +1983,16 @@ Rules:
         setAgentRunning(false);
         cleanup();
       }),
+      listen<{ session_id: string; turn: number; input_tokens: number; output_tokens: number; total_input: number; total_output: number }>('agent:turn_stats', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        agentTurnStartRef.current = Date.now();   // reset per-turn timer
+        setAgentTurnSecs(0);
+        setAgentTurnCount(ev.payload.turn);
+        setAgentTotalIn(ev.payload.total_input);
+        setAgentTotalOut(ev.payload.total_output);
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -2988,6 +3022,48 @@ Rules:
                   >Clear</button>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Agent live stats bar ── */}
+        {ideMode === 'manual' && agentSubMode === 'agent' && (agentRunning || agentTurnCount > 0) && (
+          <div className="ide-agent-stats-bar">
+            {agentRunning ? (
+              <>
+                <span className="ide-agent-stats-dot" />
+                <span className="ide-agent-stats-item" title="Total elapsed time">
+                  ⏱ {agentElapsedSecs < 60
+                    ? `${agentElapsedSecs}s`
+                    : `${Math.floor(agentElapsedSecs / 60)}m ${agentElapsedSecs % 60}s`}
+                </span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title="Time waiting for current model response">
+                  Turn {agentTurnCount + 1} — {agentTurnSecs}s
+                </span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title="Tokens sent to model (cumulative)">
+                  ↑ {agentTotalIn.toLocaleString()}
+                </span>
+                <span className="ide-agent-stats-item ide-agent-stats-out" title="Tokens received from model (cumulative)">
+                  ↓ {agentTotalOut.toLocaleString()}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="ide-agent-stats-item ide-agent-stats-done" title="Run complete">✓ Done</span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title="Total elapsed time">
+                  ⏱ {agentElapsedSecs < 60
+                    ? `${agentElapsedSecs}s`
+                    : `${Math.floor(agentElapsedSecs / 60)}m ${agentElapsedSecs % 60}s`}
+                </span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item">{agentTurnCount} turns</span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title="Total tokens in">↑ {agentTotalIn.toLocaleString()}</span>
+                <span className="ide-agent-stats-item ide-agent-stats-out" title="Total tokens out">↓ {agentTotalOut.toLocaleString()}</span>
+              </>
             )}
           </div>
         )}

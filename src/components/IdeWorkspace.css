@@ -646,6 +646,59 @@
 .agent-tool-call-result { }
 .agent-tool-call-result--error .agent-tool-call-pre { color: #f87171; }
 
+/* ── Agent live stats bar ── */
+.ide-agent-stats-bar {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 4px 10px;
+  background: rgba(34, 211, 238, 0.05);
+  border-bottom: 1px solid rgba(34, 211, 238, 0.12);
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--color-text-dim, #9ca3af);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  min-height: 24px;
+}
+
+.ide-agent-stats-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(34, 211, 238, 0.75);
+  flex-shrink: 0;
+  margin-right: 7px;
+  animation: agent-stats-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes agent-stats-pulse {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
+.ide-agent-stats-item {
+  color: rgba(34, 211, 238, 0.85);
+  white-space: nowrap;
+  padding: 0 3px;
+}
+
+.ide-agent-stats-sep {
+  color: var(--color-text-dim, #4b5066);
+  padding: 0 2px;
+  user-select: none;
+}
+
+.ide-agent-stats-out {
+  color: rgba(167, 139, 250, 0.85);   /* violet for outbound tokens */
+}
+
+.ide-agent-stats-done {
+  color: #4ade80;   /* green check when run completes */
+  font-weight: 700;
+}
+
 /* ── Conductor selector bar (top of right panel) ── */
 .ide-conductor-selector {
   display: flex;
