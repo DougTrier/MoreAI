@@ -314,6 +314,162 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
         )",
         "CREATE INDEX IF NOT EXISTS idx_badges_model ON model_role_badges(model_id)",
         "CREATE INDEX IF NOT EXISTS idx_badges_role  ON model_role_badges(role)",
+        // ── Colosseum tables ───────────────────────────────────────────────
+        // All Colosseum data lives in model_scores.db alongside calibration scores.
+        "CREATE TABLE IF NOT EXISTS colosseum_matches (
+            id              TEXT PRIMARY KEY,
+            game_type       TEXT NOT NULL,
+            variant         TEXT NOT NULL DEFAULT '',
+            match_type      TEXT NOT NULL DEFAULT 'agent_agent',
+            player_a_type   TEXT NOT NULL DEFAULT 'agent',
+            player_a_id     TEXT NOT NULL,
+            player_b_type   TEXT NOT NULL DEFAULT 'agent',
+            player_b_id     TEXT,
+            agent_role      TEXT,
+            agent_role_id   TEXT,
+            outcome         TEXT NOT NULL DEFAULT 'pending',
+            total_turns     INTEGER NOT NULL DEFAULT 0,
+            total_tokens_a  INTEGER NOT NULL DEFAULT 0,
+            total_tokens_b  INTEGER NOT NULL DEFAULT 0,
+            illegal_moves_a INTEGER NOT NULL DEFAULT 0,
+            illegal_moves_b INTEGER NOT NULL DEFAULT 0,
+            drift_turn_a    INTEGER,
+            drift_token_a   INTEGER,
+            drift_turn_b    INTEGER,
+            drift_token_b   INTEGER,
+            p2p_session_id  TEXT,
+            duration_ms     INTEGER NOT NULL DEFAULT 0,
+            total_cost_usd  REAL NOT NULL DEFAULT 0.0,
+            played_at       TEXT NOT NULL DEFAULT (datetime('now')),
+            rounds_total    INTEGER NOT NULL DEFAULT 1,
+            rounds_played   INTEGER NOT NULL DEFAULT 0,
+            rounds_won      INTEGER NOT NULL DEFAULT 0,
+            rounds_lost     INTEGER NOT NULL DEFAULT 0,
+            rounds_pushed   INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS colosseum_turns (
+            id                TEXT PRIMARY KEY,
+            match_id          TEXT NOT NULL REFERENCES colosseum_matches(id),
+            agent_model       TEXT NOT NULL,
+            turn_number       INTEGER NOT NULL,
+            token_count_cum   INTEGER NOT NULL DEFAULT 0,
+            prompt_chars      INTEGER NOT NULL DEFAULT 0,
+            response_chars    INTEGER NOT NULL DEFAULT 0,
+            action_taken      TEXT NOT NULL DEFAULT '',
+            action_legal      INTEGER NOT NULL DEFAULT 1,
+            self_corrected    INTEGER NOT NULL DEFAULT 0,
+            correction_needed INTEGER NOT NULL DEFAULT 0,
+            strategy_score    REAL NOT NULL DEFAULT 0.0,
+            latency_ms        INTEGER NOT NULL DEFAULT 0,
+            cost_usd          REAL NOT NULL DEFAULT 0.0,
+            context_pressure  REAL NOT NULL DEFAULT 0.0,
+            played_at         TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        "CREATE TABLE IF NOT EXISTS agent_capability_cards (
+            model_id             TEXT PRIMARY KEY,
+            planning_score       REAL NOT NULL DEFAULT 0.0,
+            rule_retention       REAL NOT NULL DEFAULT 0.0,
+            long_context_stable  REAL NOT NULL DEFAULT 0.0,
+            hidden_info_score    REAL NOT NULL DEFAULT 0.0,
+            arithmetic_score     REAL NOT NULL DEFAULT 0.0,
+            correction_recovery  REAL NOT NULL DEFAULT 0.0,
+            negotiation_score    REAL NOT NULL DEFAULT 0.0,
+            illegal_rate         REAL NOT NULL DEFAULT 0.0,
+            drift_turn_avg       INTEGER,
+            drift_token_avg      INTEGER,
+            true_stable_context  INTEGER,
+            matches_played       INTEGER NOT NULL DEFAULT 0,
+            last_gauntlet_at     TEXT,
+            routing_notes        TEXT NOT NULL DEFAULT '',
+            best_lanes_json      TEXT NOT NULL DEFAULT '[]',
+            avoid_lanes_json     TEXT NOT NULL DEFAULT '[]',
+            updated_at           TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        "CREATE TABLE IF NOT EXISTS model_profile_brains (
+            model_id                  TEXT PRIMARY KEY,
+            best_prompt_structure     TEXT NOT NULL DEFAULT '',
+            known_weaknesses_json     TEXT NOT NULL DEFAULT '[]',
+            failure_modes_json        TEXT NOT NULL DEFAULT '[]',
+            correction_patterns_json  TEXT NOT NULL DEFAULT '[]',
+            memory_style              TEXT NOT NULL DEFAULT '',
+            preferred_context_summary TEXT NOT NULL DEFAULT '',
+            context_drift_threshold   INTEGER,
+            prompt_injection_template TEXT NOT NULL DEFAULT '',
+            psychology_profile        TEXT NOT NULL DEFAULT '',
+            version                   INTEGER NOT NULL DEFAULT 1,
+            last_gauntlet_basis       TEXT,
+            updated_at                TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        "CREATE TABLE IF NOT EXISTS human_play_profiles (
+            profile_id          TEXT PRIMARY KEY,
+            display_name        TEXT NOT NULL DEFAULT '',
+            matches_played      INTEGER NOT NULL DEFAULT 0,
+            style_notes_json    TEXT NOT NULL DEFAULT '{}',
+            aggression_score    REAL NOT NULL DEFAULT 0.5,
+            risk_tolerance      REAL NOT NULL DEFAULT 0.5,
+            planning_horizon    INTEGER NOT NULL DEFAULT 3,
+            bluff_rate          REAL NOT NULL DEFAULT 0.0,
+            favorite_games_json TEXT NOT NULL DEFAULT '[]',
+            observed_patterns   TEXT NOT NULL DEFAULT '',
+            updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        "CREATE TABLE IF NOT EXISTS adaptive_collaboration_memory (
+            id                    TEXT PRIMARY KEY,
+            model_id              TEXT NOT NULL,
+            human_profile_id      TEXT NOT NULL,
+            thinking_style_json   TEXT NOT NULL DEFAULT '[]',
+            communication_prefs   TEXT NOT NULL DEFAULT '',
+            task_delegation_notes TEXT NOT NULL DEFAULT '',
+            correction_style      TEXT NOT NULL DEFAULT '',
+            prompt_injection_hint TEXT NOT NULL DEFAULT '',
+            observation_count     INTEGER NOT NULL DEFAULT 0,
+            confidence_score      REAL NOT NULL DEFAULT 0.0,
+            last_session_at       TEXT,
+            updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(model_id, human_profile_id)
+        )",
+        "CREATE TABLE IF NOT EXISTS human_compatibility_scores (
+            id                    TEXT PRIMARY KEY,
+            human_profile_id      TEXT NOT NULL,
+            model_id              TEXT NOT NULL,
+            compatibility_score   REAL NOT NULL DEFAULT 0.0,
+            task_alignment        REAL NOT NULL DEFAULT 0.0,
+            comm_alignment        REAL NOT NULL DEFAULT 0.0,
+            sessions_measured     INTEGER NOT NULL DEFAULT 0,
+            routing_notes         TEXT NOT NULL DEFAULT '',
+            best_task_types_json  TEXT NOT NULL DEFAULT '[]',
+            avoid_task_types_json TEXT NOT NULL DEFAULT '[]',
+            updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(human_profile_id, model_id)
+        )",
+        "CREATE TABLE IF NOT EXISTS agent_identity_profiles (
+            model_id            TEXT PRIMARY KEY,
+            display_name        TEXT NOT NULL DEFAULT '',
+            role_label          TEXT NOT NULL DEFAULT '',
+            playstyle_summary   TEXT NOT NULL DEFAULT '',
+            strengths_json      TEXT NOT NULL DEFAULT '[]',
+            weaknesses_json     TEXT NOT NULL DEFAULT '[]',
+            pressure_profile    TEXT NOT NULL DEFAULT '',
+            favorite_games_json TEXT NOT NULL DEFAULT '[]',
+            avoid_games_json    TEXT NOT NULL DEFAULT '[]',
+            arena_wins          INTEGER NOT NULL DEFAULT 0,
+            arena_losses        INTEGER NOT NULL DEFAULT 0,
+            arena_draws         INTEGER NOT NULL DEFAULT 0,
+            human_wins          INTEGER NOT NULL DEFAULT 0,
+            human_losses        INTEGER NOT NULL DEFAULT 0,
+            updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_col_matches_type  ON colosseum_matches(match_type, played_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_col_matches_model ON colosseum_matches(player_a_id, played_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_col_turns_match   ON colosseum_turns(match_id, turn_number)",
+        "CREATE INDEX IF NOT EXISTS idx_col_turns_model   ON colosseum_turns(agent_model, action_legal)",
+        // Per-match game state — kept separate so the DDL stays modifiable
+        // without touching the colosseum_matches row schema.
+        "CREATE TABLE IF NOT EXISTS colosseum_match_states (
+            match_id   TEXT PRIMARY KEY,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
     ];
 
     for stmt in ddl_statements {
@@ -321,6 +477,20 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
             .execute(&pool)
             .await
             .map_err(|e| format!("Score DB schema error: {e}\nStatement: {stmt}"))?;
+    }
+
+    // Schema upgrades — safe to run on every startup.
+    // SQLite returns "duplicate column name" for columns that already exist; we ignore those.
+    // New installs already have these columns from CREATE TABLE above, so these are no-ops for them.
+    let upgrades = [
+        "ALTER TABLE colosseum_matches ADD COLUMN rounds_total  INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE colosseum_matches ADD COLUMN rounds_played INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE colosseum_matches ADD COLUMN rounds_won    INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE colosseum_matches ADD COLUMN rounds_lost   INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE colosseum_matches ADD COLUMN rounds_pushed INTEGER NOT NULL DEFAULT 0",
+    ];
+    for stmt in upgrades {
+        let _ = sqlx::query(stmt).execute(&pool).await; // ignore "duplicate column" errors
     }
 
     Ok(pool)

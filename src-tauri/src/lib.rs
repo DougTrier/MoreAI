@@ -1525,6 +1525,23 @@ pub fn run() {
             commands::role_badges::get_model_role_badges,
             commands::role_badges::get_role_thresholds,
             commands::role_badges::set_role_threshold,
+            // Colosseum Arena — read side
+            commands::colosseum::list_colosseum_matches,
+            commands::colosseum::list_agent_capability_cards,
+            commands::colosseum::get_agent_capability_card,
+            commands::colosseum::get_arena_stats,
+            commands::colosseum::list_colosseum_games,
+            commands::colosseum::open_games_folder,
+            commands::colosseum::get_drift_curve_data,
+            commands::colosseum::record_human_play_session,
+            commands::colosseum::get_human_play_profile,
+            // Colosseum Arena — game engine (Phase A–C: all 5 games)
+            commands::colosseum_engine::start_colosseum_match,
+            commands::colosseum_engine::get_match_display_state,
+            commands::colosseum_engine::run_next_turn,
+            commands::colosseum_engine::submit_human_move,
+            commands::colosseum_engine::deal_next_round,
+            commands::colosseum_engine::abort_match,
             // Compile Loop
             commands::compile_loop::run_compile_loop,
             commands::compile_loop::get_compile_loop_status,
@@ -2136,6 +2153,8 @@ pub fn run() {
             commands::ai_webview::webview_go_back,
             commands::ai_webview::webview_go_forward,
             commands::ai_webview::webview_reload,
+            commands::ai_webview::webview_hide_browser,
+            commands::ai_webview::webview_show_browser,
             commands::ai_webview::webview_js_result,
             // W2 — Permission tier enforcer + DOM inspection + page state
             commands::ai_webview::webview_check_tier,

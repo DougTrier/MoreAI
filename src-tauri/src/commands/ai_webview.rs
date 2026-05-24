@@ -156,23 +156,47 @@ fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
     });
 }
 
+/// Ensures the AI WebView browser window exists.
+///
+/// **Pop-out window contract:**
+/// - This is a proper detached OS window — not a tab overlay.
+/// - New windows are created with `.visible(false)` and positioned BESIDE the main
+///   window (to the right), so they never open on top of the main app.
+/// - Existing windows are returned as-is, with NO visibility change.
+/// - `webview_navigate` (called when the user triggers a navigation from AI Web) is
+///   responsible for calling `.show()` so the window appears when actually needed.
+/// - The window is user-managed like any OS window — the user can move, resize, or
+///   close it independently from the main app.
 fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri::WebviewWindow, String> {
+    // Return existing window without touching visibility.
     if let Some(existing) = app.get_webview_window(WEBVIEW_LABEL) {
-        existing.show().map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
-        existing.set_focus().map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
         return Ok(existing);
     }
+
+    // Position the pop-out beside the main window (to the right with a small gap).
+    // Convert physical → logical so the builder's coordinate system matches.
+    let (pop_x, pop_y) = app.get_webview_window("main")
+        .and_then(|main| {
+            let scale = main.scale_factor().ok()?;
+            let pos   = main.outer_position().ok()?;
+            let size  = main.outer_size().ok()?;
+            let lx = (pos.x as f64 + size.width as f64 + 12.0) / scale;
+            let ly = pos.y as f64 / scale;
+            Some((lx, ly))
+        })
+        .unwrap_or((120.0, 60.0));
 
     let app_for_nav = app.clone();
     let app_for_title = app.clone();
     let app_for_load = app.clone();
 
     WebviewWindowBuilder::new(app, WEBVIEW_LABEL, WebviewUrl::External(initial_url.clone()))
-        .title("AI WebView — More AI")
+        .title("AI Web — More AI")
         .inner_size(1120.0, 760.0)
         .min_inner_size(900.0, 620.0)
         .resizable(true)
-        .center()
+        .position(pop_x, pop_y)    // beside the main window, not centered on top of it
+        .visible(false)             // shown explicitly by webview_navigate
         .on_navigation(move |url| {
             if validate_url_policy(url).is_ok() {
                 emit_navigation(&app_for_nav, url, "Loading…");
@@ -220,6 +244,10 @@ pub async fn webview_navigate(
     let parsed = normalize_url(&url)?;
     let browser = ensure_browser_window(&app, parsed.clone())?;
     browser.navigate(parsed.clone()).map_err(|e| format!("Navigation failed: {e}"))?;
+    // Show and focus the window here — webview_navigate is only called when the user
+    // is actively on the AI Web tab, so showing is always correct at this point.
+    let _ = browser.show();
+    let _ = browser.set_focus();
 
     let mut guard = state.lock().await;
     guard.current_url = parsed.to_string();
@@ -255,6 +283,30 @@ pub async fn webview_reload(app: AppHandle, state: tauri::State<'_, SharedAiWebV
     let mut guard = state.lock().await;
     guard.is_loading = true;
     Ok(guard.snapshot())
+}
+
+/// Programmatically hide the AI WebView pop-out window.
+/// The window is preserved in memory (URL / history intact) and can be
+/// re-shown via `webview_show_browser`.  No-op if the window was never opened.
+///
+/// Always returns Ok — callers must not rely on errors to detect visibility state.
+#[tauri::command]
+pub async fn webview_hide_browser(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(WEBVIEW_LABEL) {
+        let _ = w.hide(); // ignore error — window may already be hidden
+    }
+    Ok(())
+}
+
+/// Programmatically show and focus the AI WebView pop-out window.
+/// No-op if the window was never opened.
+#[tauri::command]
+pub async fn webview_show_browser(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(WEBVIEW_LABEL) {
+        w.show().map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
+        w.set_focus().map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
+    }
+    Ok(())
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

@@ -329,7 +329,7 @@ export default function AIWebViewWorkspace() {
             aria-label="AI WebView address bar"
           />
         </form>
-        <button className="ai-webview-open-btn" onClick={() => void navigate(addressDraft || activeTab.url || 'https://www.bing.com')}>Open WebView2</button>
+        <button className="ai-webview-open-btn" onClick={() => void navigate(addressDraft || activeTab.url || 'https://www.bing.com')} title="Open in a separate window alongside the main app">Open in Pop-out ↗</button>
       </div>
 
       {loading && <div className="ai-webview-progress"><span /></div>}
@@ -341,7 +341,7 @@ export default function AIWebViewWorkspace() {
               <span className="ai-webview-page-icon">🌐</span>
               <div>
                 <h3>{title || activeTab.title}</h3>
-                <p>{currentUrl || t('webview.homeSubtitle', 'Local home page — enter a URL above to open the real WebView2 browser surface.')}</p>
+                <p>{currentUrl || t('webview.homeSubtitle', 'Enter a URL above or pick a shortcut, then click "Open in Pop-out ↗" — the browser opens as a separate window beside the main app.')}</p>
               </div>
             </div>
             {!currentUrl && (
