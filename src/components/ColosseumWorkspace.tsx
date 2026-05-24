@@ -305,15 +305,88 @@ function ScoreBar({ value, label }: { value: number; label: string }) {
 
 function BlackjackCard({ card }: { card: MatchCard }) {
   if (card.hidden) {
+    // Premium card back — matches the More AI circuit-board design (Image #4)
+    const G = '#c8981a'; // gold
+    const GA = (o: number) => `rgba(200,152,26,${o})`;
     return (
-      <div className="mai-card mai-card--back">
-        <div className="mai-card-back-inner">
-          <div className="mai-card-back-circuit" />
-          <div className="mai-card-back-hex">
-            <span>🐝</span>
-          </div>
-          <span className="mai-card-back-brand">MORE AI</span>
-        </div>
+      <div className="mai-card mai-card--back" style={{ padding: 0, overflow: 'hidden' }}>
+        <svg viewBox="0 0 76 110" width="76" height="110" style={{ display: 'block' }}>
+          {/* Base */}
+          <rect width="76" height="110" rx="8" fill="#050506" />
+          {/* Outer gold border */}
+          <rect x="2" y="2" width="72" height="106" rx="6.5" fill="none" stroke={G} strokeWidth="1.4" />
+          {/* Inner border */}
+          <rect x="5" y="5" width="66" height="100" rx="5" fill="none" stroke={GA(0.25)} strokeWidth="0.6" />
+
+          {/* ── Corner L-brackets ── */}
+          <path d="M8,8 L18,8 M8,8 L8,18" stroke={G} strokeWidth="1.2" fill="none" strokeLinecap="round" />
+          <path d="M68,8 L58,8 M68,8 L68,18" stroke={G} strokeWidth="1.2" fill="none" strokeLinecap="round" />
+          <path d="M8,102 L18,102 M8,102 L8,92" stroke={G} strokeWidth="1.2" fill="none" strokeLinecap="round" />
+          <path d="M68,102 L58,102 M68,102 L68,92" stroke={G} strokeWidth="1.2" fill="none" strokeLinecap="round" />
+
+          {/* ── PCB traces from hex to edges ── */}
+          {/* Top */}
+          <line x1="38" y1="8"  x2="38" y2="30" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          <circle cx="38" cy="18" r="2" fill="none" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          {/* Bottom */}
+          <line x1="38" y1="80" x2="38" y2="100" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          <circle cx="38" cy="91" r="2" fill="none" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          {/* Left */}
+          <line x1="8"  y1="55" x2="21" y2="55" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          <circle cx="16" cy="55" r="2" fill="none" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          {/* Right */}
+          <line x1="55" y1="55" x2="68" y2="55" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          <circle cx="60" cy="55" r="2" fill="none" stroke={G} strokeWidth="0.7" opacity="0.65" />
+          {/* Diagonal branches from pads */}
+          <line x1="38" y1="18" x2="22" y2="10" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="38" y1="18" x2="54" y2="10" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="38" y1="91" x2="22" y2="99" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="38" y1="91" x2="54" y2="99" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="16" y1="55" x2="10" y2="40" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="16" y1="55" x2="10" y2="70" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="60" y1="55" x2="66" y2="40" stroke={G} strokeWidth="0.55" opacity="0.4" />
+          <line x1="60" y1="55" x2="66" y2="70" stroke={G} strokeWidth="0.55" opacity="0.4" />
+
+          {/* ── Hexagonal frame ── */}
+          {/* Outer hex glow */}
+          <polygon points="38,28 55,37.5 55,56.5 38,66 21,56.5 21,37.5"
+            fill={GA(0.04)} stroke={G} strokeWidth="2.2" />
+          {/* Inner hex ring */}
+          <polygon points="38,32 51,39.5 51,54.5 38,62 25,54.5 25,39.5"
+            fill="none" stroke={GA(0.3)} strokeWidth="0.7" />
+
+          {/* ── Circuit-board bee (geometric style) ── */}
+          {/* Body segments */}
+          <ellipse cx="38" cy="51" rx="5.5" ry="7" fill={GA(0.08)} stroke={G} strokeWidth="1.1" />
+          {/* Body stripe rings */}
+          <line x1="33" y1="48" x2="43" y2="48" stroke={G} strokeWidth="0.9" opacity="0.8" />
+          <line x1="33" y1="52" x2="43" y2="52" stroke={G} strokeWidth="0.9" opacity="0.8" />
+          <line x1="34" y1="56" x2="42" y2="56" stroke={G} strokeWidth="0.9" opacity="0.6" />
+          {/* Head */}
+          <circle cx="38" cy="40" r="4.5" fill={GA(0.08)} stroke={G} strokeWidth="1.1" />
+          {/* Eyes */}
+          <circle cx="36" cy="39.5" r="1" fill={G} />
+          <circle cx="40" cy="39.5" r="1" fill={G} />
+          {/* Antennae — wire style with pads */}
+          <line x1="35.5" y1="36.5" x2="30" y2="31" stroke={G} strokeWidth="0.9" strokeLinecap="round" />
+          <circle cx="30" cy="31" r="1.5" fill={G} />
+          <line x1="40.5" y1="36.5" x2="46" y2="31" stroke={G} strokeWidth="0.9" strokeLinecap="round" />
+          <circle cx="46" cy="31" r="1.5" fill={G} />
+          {/* Wings — geometric circuit style */}
+          <ellipse cx="29" cy="46" rx="7" ry="4" fill={GA(0.06)} stroke={G} strokeWidth="0.9" opacity="0.85" />
+          <ellipse cx="47" cy="46" rx="7" ry="4" fill={GA(0.06)} stroke={G} strokeWidth="0.9" opacity="0.85" />
+          {/* Wing veins */}
+          <line x1="29" y1="43" x2="29" y2="49" stroke={G} strokeWidth="0.5" opacity="0.5" />
+          <line x1="47" y1="43" x2="47" y2="49" stroke={G} strokeWidth="0.5" opacity="0.5" />
+
+          {/* ── AI label inside/below hex ── */}
+          <text x="38" y="71" textAnchor="middle" fontSize="7" fontWeight="900"
+            fill={G} fontFamily="Arial Black,Arial,sans-serif" letterSpacing="2">AI</text>
+
+          {/* ── MORE AI brand at bottom ── */}
+          <text x="38" y="98" textAnchor="middle" fontSize="5" fontWeight="800"
+            fill={GA(0.5)} letterSpacing="2.5" fontFamily="Arial,sans-serif">MORE AI</text>
+        </svg>
       </div>
     );
   }
@@ -364,26 +437,129 @@ function BlackjackCard({ card }: { card: MatchCard }) {
   );
 }
 
-// Fixed display order for action buttons matches image reference
-const BJ_BTN_CONFIG: { action: string; label: string; cls: string; icon: string }[] = [
-  { action: 'surrender',   label: 'SURRENDER',    cls: 'bj-btn--surrender', icon: '⚑'  },
-  { action: 'split',       label: 'SPLIT',        cls: 'bj-btn--split',     icon: '⊞'  },
-  { action: 'double_down', label: 'DOUBLE\nDOWN', cls: 'bj-btn--double',    icon: '2×' },
-  { action: 'hit',         label: 'HIT',          cls: 'bj-btn--hit',       icon: '+'  },
-  { action: 'stand',       label: 'STAND',        cls: 'bj-btn--stand',     icon: '−'  },
+// SVG icons for action buttons — pure paths guarantee perfect centering in every circle
+const BJ_BTN_ICONS: Record<string, React.ReactElement> = {
+  surrender: (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+      {/* White-flag pole + flag */}
+      <line x1="6" y1="3" x2="6" y2="21" />
+      <polyline points="6,4 18,8 6,12" />
+    </svg>
+  ),
+  split: (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+      {/* Fork — one line splitting into two */}
+      <line x1="12" y1="5" x2="12" y2="12" />
+      <line x1="12" y1="12" x2="5"  y2="19" />
+      <line x1="12" y1="12" x2="19" y2="19" />
+      <polyline points="3,16 5,19 7,16" />
+      <polyline points="17,16 19,19 21,16" />
+    </svg>
+  ),
+  double_down: (
+    <svg viewBox="0 0 24 24" width="24" height="24">
+      <text x="12" y="16" textAnchor="middle" fontSize="12" fontWeight="900"
+        fill="currentColor" fontFamily="Arial Black,Arial,sans-serif">2×</text>
+    </svg>
+  ),
+  hit: (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <line x1="12" y1="4" x2="12" y2="20" />
+      <line x1="4"  y1="12" x2="20" y2="12" />
+    </svg>
+  ),
+  stand: (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      {/* Hand/stop: palm-up horizontal bar with small downward stem */}
+      <line x1="5" y1="12" x2="19" y2="12" />
+      <line x1="12" y1="12" x2="12" y2="18" />
+    </svg>
+  ),
+};
+
+// Fixed display order for action buttons
+const BJ_BTN_CONFIG: { action: string; label: string; cls: string }[] = [
+  { action: 'surrender',   label: 'SURRENDER',    cls: 'bj2-btn--surrender' },
+  { action: 'split',       label: 'SPLIT',        cls: 'bj2-btn--split'     },
+  { action: 'double_down', label: 'DOUBLE\nDOWN', cls: 'bj2-btn--double'    },
+  { action: 'hit',         label: 'HIT',          cls: 'bj2-btn--hit'       },
+  { action: 'stand',       label: 'STAND',        cls: 'bj2-btn--stand'     },
 ];
+
+// ── Table image geometry — buttons scale with the window ─────────────────────
+// The felt background is CSS background-size: contain + center.  The rendered
+// image is inset from the arena edges when the container aspect ratio differs
+// from the native image ratio.  We store button positions as fractions (0–1)
+// of the image, then convert to arena pixels at render time so they remain
+// aligned with the printed circles after any window resize.
+const IMG_NATIVE_W = 1402;
+const IMG_NATIVE_H = 1122;
+
+function getImageBounds(arenaW: number, arenaH: number) {
+  if (!arenaW || !arenaH) return { x: 0, y: 0, w: arenaW || IMG_NATIVE_W, h: arenaH || IMG_NATIVE_H };
+  const scale = Math.min(arenaW / IMG_NATIVE_W, arenaH / IMG_NATIVE_H);
+  const w = IMG_NATIVE_W * scale;
+  const h = IMG_NATIVE_H * scale;
+  return { x: (arenaW - w) / 2, y: (arenaH - h) / 2, w, h };
+}
+
+/** Default button positions as fractions of the image (0–1 on each axis).
+ *  Back-calculated from the user's v2 pixel calibration (felt ≈ 2560×1280):
+ *    scale = min(2560/1402, 1280/1122) = 1.140
+ *    imgW = 1598, imgH = 1279, offsetX = 481, offsetY ≈ 0
+ *    xF = (calibX - 481) / 1598,  yF = calibY / 1279
+ *  User overrides are persisted to localStorage (key: bj_btn_positions_v3). */
+const DEFAULT_BTN_FRACS: Record<string, { xF: number; yF: number }> = {
+  surrender:   { xF: 0.083, yF: 0.885 },
+  split:       { xF: 0.228, yF: 0.899 },
+  double_down: { xF: 0.477, yF: 0.909 },
+  hit:         { xF: 0.701, yF: 0.899 },
+  stand:       { xF: 0.824, yF: 0.885 },
+};
 
 // ── Blackjack match viewer — More AI Premium ──────────────────────────────────
 
 const BJ_OUTCOME_LABELS: Record<string, string> = {
-  player_win:      '🎉 Player Wins!',
-  dealer_win:      '🏠 House Wins',
-  push:            '🤝 Push — Tie',
+  player_win:      '🎉 PLAYER WINS!',
+  dealer_win:      '🏠 HOUSE WINS',
+  push:            '🤝 PUSH — TIE',
   player_blackjack:'🎉 BLACKJACK!',
-  surrender:       '🏳️ Surrendered',
-  aborted:         '⛔ Aborted',
-  pending:         '⏳ In Progress',
+  surrender:       '🏳 SURRENDERED',
+  aborted:         '⛔ ABORTED',
+  pending:         '⏳ IN PROGRESS',
 };
+
+/** Parse raw outcome strings like "session_complete:3w/1l/1p" into display text. */
+function formatBjOutcome(outcome: string): React.ReactNode {
+  if (outcome.startsWith('session_complete:')) {
+    const tail = outcome.slice('session_complete:'.length);
+    const m = tail.match(/^(\d+)w\/(\d+)l\/(\d+)p$/);
+    if (m) {
+      const [, w, l, p] = m;
+      const parts: string[] = [];
+      if (parseInt(w) > 0) parts.push(`${w} Win${parseInt(w) !== 1 ? 's' : ''}`);
+      if (parseInt(l) > 0) parts.push(`${l} Loss${parseInt(l) !== 1 ? 'es' : ''}`);
+      if (parseInt(p) > 0) parts.push(`${p} Push${parseInt(p) !== 1 ? 'es' : ''}`);
+      const summary = parts.length > 0 ? parts.join('  ·  ') : 'No hands completed';
+      return (
+        <>
+          <div style={{ fontSize: '18px', letterSpacing: '2px', marginBottom: '4px' }}>
+            SESSION COMPLETE
+          </div>
+          <div style={{ fontSize: '14px', opacity: 0.85, letterSpacing: '1px', fontWeight: 700 }}>
+            {summary}
+          </div>
+        </>
+      );
+    }
+    return 'SESSION COMPLETE';
+  }
+  return BJ_OUTCOME_LABELS[outcome] ?? outcome;
+}
 
 function BlackjackMatchViewer({
   matchState,
@@ -410,6 +586,248 @@ function BlackjackMatchViewer({
   const isDone       = matchState.is_complete;
   const isAutoMode   = matchState.match_type === 'agent_agent';
   const isHumanTurn  = !isDone && !isAgentTurn && matchState.phase === 'player_turn';
+
+  // ── Position Mode: drag action buttons over background circles to capture coords ──
+  const [positionMode, setPositionMode] = useState(false);
+
+  // Button positions stored as image fractions (0–1) so they survive window resizes.
+  // getImageBounds() converts them to arena pixels at render time.
+  const BJ_POS_LS_KEY = 'bj_btn_positions_v3';
+  const [btnFracs, setBtnFracs] = useState<Record<string, { xF: number; yF: number }>>(() => {
+    try {
+      localStorage.removeItem('bj_btn_positions_v2'); // clear old pixel-based format
+      const saved = localStorage.getItem(BJ_POS_LS_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return DEFAULT_BTN_FRACS;
+  });
+
+  // ── Arena size tracking: ResizeObserver keeps buttons aligned on any resize ──
+  const arenaRef = useRef<HTMLDivElement>(null);
+  const arenaSizeRef = useRef({ w: 0, h: 0 }); // readable inside closures without stale capture
+  const [arenaSize, setArenaSize] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = arenaRef.current;
+    if (!el) return;
+    const update = (w: number, h: number) => {
+      arenaSizeRef.current = { w, h };
+      setArenaSize({ w, h });
+    };
+    const ro = new ResizeObserver(entries => {
+      for (const e of entries) update(e.contentRect.width, e.contentRect.height);
+    });
+    ro.observe(el);
+    const r = el.getBoundingClientRect();
+    update(r.width, r.height);
+    return () => ro.disconnect();
+  }, []);
+
+  const saveAndExitPositionMode = useCallback(() => {
+    try { localStorage.setItem(BJ_POS_LS_KEY, JSON.stringify(btnFracs)); } catch { /* ignore */ }
+    setPositionMode(false);
+  }, [btnFracs]);
+
+  // ── Card positions: each card floats freely over the table ──────────────────
+  const [cardPositions, setCardPositions] = useState<Record<string, { xF: number; yF: number }>>({});
+
+  // Detect new hand (dealer hand dropping to 0) → clear all card positions
+  const prevDealerLenRef = useRef(0);
+  useEffect(() => {
+    if (prevDealerLenRef.current > 0 && matchState.dealer_hand.length === 0) {
+      setCardPositions({});
+    }
+    prevDealerLenRef.current = matchState.dealer_hand.length;
+  }, [matchState.dealer_hand.length]);
+
+  // Assign default positions whenever new cards appear in either hand
+  useEffect(() => {
+    setCardPositions(prev => {
+      const next = { ...prev };
+      let changed = false;
+      matchState.dealer_hand.forEach((_, i) => {
+        const k = `d${i}`;
+        if (!(k in next)) {
+          next[k] = { xF: 0.36 + i * 0.07, yF: 0.12 };
+          changed = true;
+        }
+      });
+      matchState.player_hand.forEach((_, i) => {
+        const k = `p${i}`;
+        if (!(k in next)) {
+          next[k] = { xF: 0.36 + i * 0.07, yF: 0.52 };
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [matchState.dealer_hand.length, matchState.player_hand.length]);
+
+  // ── Unified drag refs — one for action buttons (pos-mode), one for cards ────
+  const dragStateRef = useRef<{
+    action: string; startMX: number; startMY: number; startPX: number; startPY: number;
+  } | null>(null);
+
+  const cardDragRef = useRef<{
+    key: string; startMX: number; startMY: number; startPX: number; startPY: number;
+  } | null>(null);
+
+  // ── Score positions: dealer + player totals float freely over the table ──────
+  const SCORE_POS_LS_KEY = 'bj_score_positions_v1';
+  const [scorePositions, setScorePositions] = useState<{
+    dealer: { xF: number; yF: number };
+    player: { xF: number; yF: number };
+  }>(() => {
+    try {
+      const saved = localStorage.getItem('bj_score_positions_v1');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return { dealer: { xF: 0.48, yF: 0.20 }, player: { xF: 0.48, yF: 0.65 } };
+  });
+  useEffect(() => {
+    try { localStorage.setItem(SCORE_POS_LS_KEY, JSON.stringify(scorePositions)); } catch { /* ignore */ }
+  }, [scorePositions]);
+
+  const scoreDragRef = useRef<{
+    key: 'dealer' | 'player'; startMX: number; startMY: number; startPX: number; startPY: number;
+  } | null>(null);
+
+  // ── Player label position — draggable float ───────────────────────────────
+  const PLAYER_LABEL_LS_KEY = 'bj_player_label_pos_v2';
+  const [playerLabelPos, setPlayerLabelPos] = useState<{ xF: number; yF: number }>(() => {
+    try {
+      const saved = localStorage.getItem('bj_player_label_pos_v2');
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return { xF: 0.44, yF: 0.78 };
+  });
+  const playerLabelDragRef = useRef<{
+    startMX: number; startMY: number; startPX: number; startPY: number;
+  } | null>(null);
+
+  // Persist player label position whenever it changes
+  useEffect(() => {
+    try { localStorage.setItem(PLAYER_LABEL_LS_KEY, JSON.stringify(playerLabelPos)); } catch { /* ignore */ }
+  }, [playerLabelPos]);
+
+  const startPlayerLabelDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    playerLabelDragRef.current = {
+      startMX: e.clientX, startMY: e.clientY,
+      startPX: b.x + playerLabelPos.xF * b.w,
+      startPY: b.y + playerLabelPos.yF * b.h,
+    };
+  }, [playerLabelPos]);
+
+  const handleLabelMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const pl = playerLabelDragRef.current;
+    if (!pl) return;
+    e.preventDefault();
+    const newPX = pl.startPX + e.clientX - pl.startMX;
+    const newPY = pl.startPY + e.clientY - pl.startMY;
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    setPlayerLabelPos({ xF: (newPX - b.x) / b.w, yF: (newPY - b.y) / b.h });
+  }, [setPlayerLabelPos]);
+
+  const handleLabelUp = useCallback(() => { playerLabelDragRef.current = null; }, []);
+
+  // ── Score drag — each score widget owns its own pointer capture ───────────────
+  const startScoreDrag = useCallback((key: 'dealer' | 'player', e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    const f = scorePositions[key];
+    scoreDragRef.current = {
+      key,
+      startMX: e.clientX,
+      startMY: e.clientY,
+      startPX: b.x + f.xF * b.w,
+      startPY: b.y + f.yF * b.h,
+    };
+  }, [scorePositions]);
+
+  const handleScoreMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const sd = scoreDragRef.current;
+    if (!sd) return;
+    e.preventDefault();
+    const newPX = sd.startPX + e.clientX - sd.startMX;
+    const newPY = sd.startPY + e.clientY - sd.startMY;
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    setScorePositions(prev => ({ ...prev, [sd.key]: { xF: (newPX - b.x) / b.w, yF: (newPY - b.y) / b.h } }));
+  }, [setScorePositions]);
+
+  const handleScoreUp = useCallback(() => { scoreDragRef.current = null; }, []);
+
+  // ── Card drag — each card wrapper owns its pointer capture ────────────────────
+  const startCardDrag = useCallback((key: string, e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    const f = cardPositions[key] ?? { xF: 0.4, yF: 0.3 };
+    cardDragRef.current = {
+      key,
+      startMX: e.clientX,
+      startMY: e.clientY,
+      startPX: b.x + f.xF * b.w,
+      startPY: b.y + f.yF * b.h,
+    };
+  }, [cardPositions]);
+
+  const handleCardMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const cd = cardDragRef.current;
+    if (!cd) return;
+    e.preventDefault();
+    const newPX = cd.startPX + e.clientX - cd.startMX;
+    const newPY = cd.startPY + e.clientY - cd.startMY;
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    setCardPositions(prev => ({ ...prev, [cd.key]: { xF: (newPX - b.x) / b.w, yF: (newPY - b.y) / b.h } }));
+  }, [setCardPositions]);
+
+  const handleCardUp = useCallback(() => { cardDragRef.current = null; }, []);
+
+  // ── Button position-mode drag — button owns its pointer capture ───────────────
+  const startDrag = useCallback((action: string, e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
+    dragStateRef.current = {
+      action,
+      startMX: e.clientX,
+      startMY: e.clientY,
+      startPX: b.x + f.xF * b.w,
+      startPY: b.y + f.yF * b.h,
+    };
+  }, [btnFracs]);
+
+  const handleBtnMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds) return;
+    e.preventDefault();
+    const newPX = ds.startPX + e.clientX - ds.startMX;
+    const newPY = ds.startPY + e.clientY - ds.startMY;
+    const { w, h } = arenaSizeRef.current;
+    const b = getImageBounds(w, h);
+    setBtnFracs(prev => ({ ...prev, [ds.action]: { xF: (newPX - b.x) / b.w, yF: (newPY - b.y) / b.h } }));
+  }, [setBtnFracs]);
+
+  const handleBtnUp = useCallback(() => { dragStateRef.current = null; }, []);
+
+  // Pre-compute image bounds once per render — used for all fraction→pixel conversions in JSX
+  const ib = getImageBounds(arenaSize.w, arenaSize.h);
 
   return (
     <div className="col-viewer col-bj-prem2">
@@ -459,34 +877,35 @@ function BlackjackMatchViewer({
       <BehaviorLearningStrip matchState={matchState} />
 
       {/* ── Premium felt table (background image + card overlays) ── */}
-      <div className="bj2-felt">
+      <div className="bj2-felt" ref={arenaRef}>
         {/* Felt background — the More AI casino table image */}
         <div className="bj2-felt-bg" />
 
         {/* Dark scrim so cards + text are readable over the image */}
         <div className="bj2-felt-scrim" />
 
-        {/* Dealer zone */}
+        {/* Position Mode toggle — dev tool to align buttons with background circles */}
+        <button
+          className={`bj2-pos-toggle${positionMode ? ' bj2-pos-toggle--active' : ''}`}
+          onClick={() => setPositionMode(pm => !pm)}
+          title="Toggle button position-calibration mode"
+        >
+          ⊙ POS
+        </button>
+
+        {/* Dealer zone — cards + score are floating absolutely, zone just shows label */}
         <div className="bj2-dealer-zone">
           <div className="bj2-zone-label">HOUSE / DEALER</div>
-          <div className="bj2-hand">
-            {matchState.dealer_hand.map((c, i) => <BlackjackCard key={i} card={c} />)}
-            {matchState.dealer_hand.length === 0 && (
-              <div className="bj2-hand-empty">Waiting for deal…</div>
-            )}
-          </div>
-          <div className="bj2-hand-value">
-            {matchState.dealer_visible_value > 0
-              ? `${matchState.dealer_visible_value}${matchState.dealer_hand.some(c => c.hidden) ? ' + ?' : ''}`
-              : ''}
-          </div>
         </div>
 
         {/* Center: outcome banner or phase label */}
         <div className="bj2-center-zone">
           {isDone ? (
-            <div className={`bj2-outcome bj2-outcome--${matchState.outcome}`}>
-              {BJ_OUTCOME_LABELS[matchState.outcome] ?? matchState.outcome}
+            <div className={`bj2-outcome bj2-outcome--${
+              matchState.outcome.startsWith('session_complete') ? 'session_complete'
+              : matchState.outcome
+            }`}>
+              {formatBjOutcome(matchState.outcome)}
             </div>
           ) : (
             <div className="bj2-phase-label">
@@ -497,51 +916,26 @@ function BlackjackMatchViewer({
           )}
         </div>
 
-        {/* ── Bottom area: player hand + action row (or spacer to hold position) ── */}
+        {/* ── Draggable YOU (PLAYER) / AGENT label — self-contained drag ── */}
+        <div
+          className="bj2-player-label-float"
+          style={{ position: 'absolute', left: ib.x + playerLabelPos.xF * ib.w, top: ib.y + playerLabelPos.yF * ib.h, zIndex: 30 }}
+          onPointerDown={startPlayerLabelDrag}
+          onPointerMove={handleLabelMove}
+          onPointerUp={handleLabelUp}
+          onPointerCancel={handleLabelUp}
+          draggable={false}
+        >
+          {isAgentTurn ? `AGENT · ${matchState.player_a_name}` : '▶ YOU (PLAYER)'}
+        </div>
+
+        {/* ── Bottom area: action row spacer + auto-status ── */}
         <div className="bj2-bottom-area">
-          {/* Player zone */}
-          <div className="bj2-player-zone">
-            <div className={`bj2-hand-value${matchState.player_value > 21 ? ' bj2-hand-value--bust' : ''}`}>
-              {matchState.player_value > 0
-                ? `${matchState.player_value}${matchState.player_value > 21 ? ' · BUST' : ''}`
-                : ''}
-            </div>
-            <div className={`bj2-hand${!isAgentTurn ? ' bj2-hand--you' : ''}`}>
-              {matchState.player_hand.map((c, i) => <BlackjackCard key={i} card={c} />)}
-              {matchState.player_hand.length === 0 && (
-                <div className="bj2-hand-empty">Waiting for deal…</div>
-              )}
-            </div>
-            <div className={`bj2-zone-label${!isAgentTurn ? ' bj2-zone-label--you' : ' bj2-zone-label--player'}`}>
-              {isAgentTurn ? `AGENT · ${matchState.player_a_name}` : '▶ YOU (PLAYER)'}
-            </div>
-          </div>
+          {/* Player zone — label now floats freely above; zone kept as layout anchor */}
+          <div className="bj2-player-zone" />
 
-          {/* Round action buttons — human turn only */}
-          {isHumanTurn && (
-            <div className="bj2-action-row">
-              {BJ_BTN_CONFIG.map(({ action, label, cls, icon }) => {
-                const isLegal = matchState.legal_actions.includes(action);
-                return (
-                  <button
-                    key={action}
-                    className={`bj2-round-btn ${cls}${!isLegal ? ' bj2-round-btn--disabled' : ''}`}
-                    onClick={() => { if (isLegal && !running) onHumanMove(action); }}
-                    disabled={!isLegal || running}
-                    title={action.replace(/_/g, ' ').toUpperCase()}
-                  >
-                    <div className="bj2-round-circle">
-                      <span className="bj2-round-icon">{icon}</span>
-                    </div>
-                    <span className="bj2-round-label">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Spacer keeps player cards in the betting-circle zone when action row is absent */}
-          {!isHumanTurn && <div className="bj2-action-spacer" />}
+          {/* Spacer holds the action-row height in all modes (buttons are now absolute) */}
+          <div className="bj2-action-spacer" />
 
           {/* Agent auto-run status */}
           {!isDone && isAutoMode && !error && (
@@ -552,6 +946,157 @@ function BlackjackMatchViewer({
             </div>
           )}
         </div>
+
+        {/* ── Floating dealer score — always present, self-contained drag ── */}
+        <div
+          className="bj2-score-float"
+          style={{ left: ib.x + scorePositions.dealer.xF * ib.w, top: ib.y + scorePositions.dealer.yF * ib.h, zIndex: 25 }}
+          onPointerDown={(e) => startScoreDrag('dealer', e)}
+          onPointerMove={handleScoreMove}
+          onPointerUp={handleScoreUp}
+          onPointerCancel={handleScoreUp}
+          draggable={false}
+        >
+          <span className="bj2-score-float__label">HOUSE</span>
+          <span className="bj2-score-float__value">
+            {matchState.dealer_visible_value > 0
+              ? `${matchState.dealer_visible_value}${matchState.dealer_hand.some(c => c.hidden) ? ' + ?' : ''}`
+              : 'Waiting…'}
+          </span>
+        </div>
+
+        {/* ── Floating player score — always present, self-contained drag ── */}
+        <div
+          className={`bj2-score-float${matchState.player_value > 21 ? ' bj2-score-float--bust' : ''}`}
+          style={{ left: ib.x + scorePositions.player.xF * ib.w, top: ib.y + scorePositions.player.yF * ib.h, zIndex: 25 }}
+          onPointerDown={(e) => startScoreDrag('player', e)}
+          onPointerMove={handleScoreMove}
+          onPointerUp={handleScoreUp}
+          onPointerCancel={handleScoreUp}
+          draggable={false}
+        >
+          <span className="bj2-score-float__label">
+            {isAgentTurn ? 'AGENT' : 'YOU'}
+          </span>
+          <span className="bj2-score-float__value">
+            {matchState.player_value > 0
+              ? `${matchState.player_value}${matchState.player_value > 21 ? ' · BUST' : ''}`
+              : 'Waiting…'}
+          </span>
+        </div>
+
+        {/* ── Floating dealer cards — 1.5× size, self-contained drag ── */}
+        {matchState.dealer_hand.map((card, i) => {
+          const k = `d${i}`;
+          const f = cardPositions[k] ?? { xF: 0.36 + i * 0.07, yF: 0.12 };
+          return (
+            <div
+              key={k}
+              className="bj2-card-drag-wrapper"
+              style={{ position: 'absolute', left: ib.x + f.xF * ib.w, top: ib.y + f.yF * ib.h, zIndex: 6 + i }}
+              onPointerDown={(e) => startCardDrag(k, e)}
+              onPointerMove={handleCardMove}
+              onPointerUp={handleCardUp}
+              onPointerCancel={handleCardUp}
+              draggable={false}
+            >
+              <BlackjackCard card={card} />
+            </div>
+          );
+        })}
+
+        {/* ── Floating player cards — 1.5× size, self-contained drag ── */}
+        {matchState.player_hand.map((card, i) => {
+          const k = `p${i}`;
+          const f = cardPositions[k] ?? { xF: 0.36 + i * 0.07, yF: 0.52 };
+          return (
+            <div
+              key={k}
+              className="bj2-card-drag-wrapper"
+              style={{ position: 'absolute', left: ib.x + f.xF * ib.w, top: ib.y + f.yF * ib.h, zIndex: 6 + i }}
+              onPointerDown={(e) => startCardDrag(k, e)}
+              onPointerMove={handleCardMove}
+              onPointerUp={handleCardUp}
+              onPointerCancel={handleCardUp}
+              draggable={false}
+            >
+              <BlackjackCard card={card} />
+            </div>
+          );
+        })}
+
+        {/* ── Absolutely positioned action buttons — always above cards ── */}
+        {isHumanTurn && !positionMode && (() => {
+          const b = getImageBounds(arenaSize.w, arenaSize.h);
+          return BJ_BTN_CONFIG.map(({ action, label, cls }) => {
+            const isLegal = matchState.legal_actions.includes(action);
+            const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
+            const px = b.x + f.xF * b.w;
+            const py = b.y + f.yF * b.h;
+            return (
+              <button
+                key={action}
+                className={`bj2-round-btn ${cls}${!isLegal ? ' bj2-round-btn--disabled' : ''}`}
+                style={{ position: 'absolute', left: px, top: py, zIndex: 30 }}
+                onClick={() => { if (isLegal && !running) onHumanMove(action); }}
+                disabled={!isLegal || running}
+                title={action.replace(/_/g, ' ').toUpperCase()}
+              >
+                <div className="bj2-round-circle">{BJ_BTN_ICONS[action]}</div>
+                <span className="bj2-round-label">{label}</span>
+              </button>
+            );
+          });
+        })()}
+
+        {/* ── Position Mode overlay: freely draggable buttons + coordinate readout ── */}
+        {positionMode && (
+          <>
+            {(() => {
+              const b = getImageBounds(arenaSize.w, arenaSize.h);
+              return BJ_BTN_CONFIG.map(({ action, label, cls }) => {
+                const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
+                const px = b.x + f.xF * b.w;
+                const py = b.y + f.yF * b.h;
+                return (
+                  <div
+                    key={action}
+                    className={`bj2-round-btn ${cls} bj2-pos-draggable`}
+                    style={{ position: 'absolute', left: px, top: py, zIndex: 500, cursor: 'grab' }}
+                    onPointerDown={(e) => startDrag(action, e)}
+                    draggable={false}
+                  >
+                    <div className="bj2-round-circle bj2-round-circle--posmode">
+                      {BJ_BTN_ICONS[action]}
+                    </div>
+                    <span className="bj2-round-label">{label}</span>
+                    <div className="bj2-pos-coords">{Math.round(px)}, {Math.round(py)}</div>
+                  </div>
+                );
+              });
+            })()}
+            <div className="bj2-pos-toolbar">
+              <button
+                className="bj2-pos-lock-btn"
+                onClick={() => {
+                  try { localStorage.setItem(BJ_POS_LS_KEY, JSON.stringify(btnFracs)); } catch { /* ignore */ }
+                  const lines = BJ_BTN_CONFIG.map(({ action }) => {
+                    const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
+                    return `  ${action}: { xF: ${f.xF.toFixed(4)}, yF: ${f.yF.toFixed(4)} }`;
+                  }).join('\n');
+                  const msg = `BJ Button Positions saved ✅\n{\n${lines}\n}`;
+                  console.log('[Position Mode]', msg);
+                  alert(msg);
+                }}
+              >
+                💾 Save Positions
+              </button>
+              <button className="bj2-pos-exit-btn" onClick={saveAndExitPositionMode}>
+                ✓ Exit & Save
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* ── Round progress — compact single-line strip ── */}
@@ -2679,156 +3224,206 @@ function resolveModelName(id: string, nameMap: Record<string, string>): string {
 // Plugin games automatically fall back to their emoji icon.
 
 function ArtBlackjack() {
+  // More AI casino playing cards — matches mai-card design used in actual gameplay
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
-        <linearGradient id="bj-bg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#0d1a28" />
-          <stop offset="100%" stopColor="#050c14" />
+        <radialGradient id="bja-felt" cx="50%" cy="60%" r="70%">
+          <stop offset="0%" stopColor="#0e4a2a" />
+          <stop offset="100%" stopColor="#031a0b" />
+        </radialGradient>
+        <linearGradient id="bja-gold" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#3d2a05" />
+          <stop offset="40%" stopColor="#ffd700" />
+          <stop offset="100%" stopColor="#3d2a05" />
         </linearGradient>
-        <linearGradient id="bj-gold" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#5a3d10" />
-          <stop offset="35%" stopColor="#e8c84a" />
-          <stop offset="65%" stopColor="#ffd700" />
-          <stop offset="100%" stopColor="#5a3d10" />
-        </linearGradient>
-        <pattern id="bj-dots" x="0" y="0" width="10" height="10" patternUnits="userSpaceOnUse">
-          <circle cx="5" cy="5" r="0.7" fill="rgba(255,255,255,0.022)" />
-        </pattern>
-        <filter id="bj-shadow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="2" dy="3" stdDeviation="3.5" floodColor="#000" floodOpacity="0.55" />
+        <filter id="bja-sh" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="2" dy="4" stdDeviation="5" floodColor="#000" floodOpacity="0.8" />
         </filter>
+        <pattern id="bja-circ" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse">
+          <line x1="0" y1="4" x2="8" y2="4" stroke="rgba(200,152,26,0.13)" strokeWidth="0.4" />
+          <line x1="4" y1="0" x2="4" y2="8" stroke="rgba(200,152,26,0.13)" strokeWidth="0.4" />
+          <circle cx="4" cy="4" r="0.5" fill="rgba(200,152,26,0.19)" />
+        </pattern>
+        <pattern id="bja-dots" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse">
+          <circle cx="4" cy="4" r="0.45" fill="rgba(255,255,255,0.022)" />
+        </pattern>
       </defs>
-      {/* Felt background */}
-      <rect width="180" height="120" fill="url(#bj-bg)" />
-      <rect width="180" height="120" fill="url(#bj-dots)" />
-      {/* Jack of Spades — back card */}
-      <g transform="translate(72,62) rotate(-14)" filter="url(#bj-shadow)">
-        <rect x="-30" y="-42" width="60" height="84" rx="5" fill="#f4f4f4" stroke="#ccc" strokeWidth="0.5" />
-        <text x="-22" y="-26" fontSize="15" fontWeight="700" fill="#111" fontFamily="Georgia,serif">J</text>
-        <text x="-21" y="-12" fontSize="12" fill="#111" fontFamily="serif">♠</text>
-        <text x="0" y="14" fontSize="34" fill="#111" fontFamily="serif" textAnchor="middle">♠</text>
+      {/* Casino felt */}
+      <rect width="180" height="120" fill="url(#bja-felt)" />
+      <rect width="180" height="120" fill="url(#bja-dots)" />
+      {/* Deal arc */}
+      <path d="M6,130 Q90,-2 174,130" fill="none" stroke="rgba(255,215,0,0.13)" strokeWidth="1.5" />
+      {/* Card back — More AI circuit design */}
+      <g transform="translate(44,66) rotate(-22)" filter="url(#bja-sh)">
+        <rect x="-21" y="-33" width="42" height="66" rx="4" fill="#0c0c0c" stroke="rgba(200,152,26,0.5)" strokeWidth="1" />
+        <rect x="-21" y="-33" width="42" height="66" rx="4" fill="url(#bja-circ)" />
+        <polygon points="0,-9 7.8,-4.5 7.8,4.5 0,9 -7.8,4.5 -7.8,-4.5"
+          fill="none" stroke="rgba(200,152,26,0.4)" strokeWidth="0.8" />
+        <text x="0" y="5" textAnchor="middle" fontSize="7" fill="rgba(200,152,26,0.65)">🐝</text>
+        <text x="0" y="24" textAnchor="middle" fontSize="4.5" fontWeight="900"
+          fill="rgba(200,152,26,0.38)" letterSpacing="1.5" fontFamily="Arial,sans-serif">MORE AI</text>
+      </g>
+      {/* Ace of Spades — More AI dark, gold suit */}
+      <g transform="translate(88,57) rotate(-4)" filter="url(#bja-sh)">
+        <rect x="-21" y="-33" width="42" height="66" rx="4" fill="#0e0e0e" stroke="rgba(200,152,26,0.9)" strokeWidth="1.3" />
+        <text x="-14" y="-20" fontSize="12" fontWeight="900" fill="#e8c84a" fontFamily="Georgia,serif">A</text>
+        <text x="-14" y="-8" fontSize="9" fill="#e8c84a" fontFamily="serif">♠</text>
+        <text x="0" y="17" textAnchor="middle" fontSize="26" fill="#e8c84a" fontFamily="serif">♠</text>
         <g transform="rotate(180)">
-          <text x="-22" y="-26" fontSize="15" fontWeight="700" fill="#111" fontFamily="Georgia,serif">J</text>
-          <text x="-21" y="-12" fontSize="12" fill="#111" fontFamily="serif">♠</text>
+          <text x="-14" y="-21" fontSize="12" fontWeight="900" fill="#e8c84a" fontFamily="Georgia,serif">A</text>
         </g>
       </g>
-      {/* Ace of Hearts — front card */}
-      <g transform="translate(111,56) rotate(11)" filter="url(#bj-shadow)">
-        <rect x="-30" y="-42" width="60" height="84" rx="5" fill="white" stroke="#ddd" strokeWidth="0.5" />
-        <text x="-22" y="-24" fontSize="18" fontWeight="700" fill="#c0392b" fontFamily="Georgia,serif">A</text>
-        <text x="-21" y="-9" fontSize="14" fill="#c0392b" fontFamily="serif">♥</text>
-        <text x="0" y="18" fontSize="38" fill="#c0392b" fontFamily="serif" textAnchor="middle">♥</text>
+      {/* King of Hearts — More AI dark, red suit */}
+      <g transform="translate(132,62) rotate(17)" filter="url(#bja-sh)">
+        <rect x="-21" y="-33" width="42" height="66" rx="4" fill="#0e0808" stroke="rgba(200,152,26,0.9)" strokeWidth="1.3" />
+        <text x="-14" y="-20" fontSize="12" fontWeight="900" fill="#ef4444" fontFamily="Georgia,serif">K</text>
+        <text x="-14" y="-8" fontSize="9" fill="#ef4444" fontFamily="serif">♥</text>
+        <text x="0" y="17" textAnchor="middle" fontSize="26" fill="#ef4444" fontFamily="serif">♥</text>
+        <g transform="rotate(180)">
+          <text x="-14" y="-21" fontSize="12" fontWeight="900" fill="#ef4444" fontFamily="Georgia,serif">K</text>
+        </g>
       </g>
+      {/* Watermark 21 */}
+      <text x="10" y="114" fontSize="40" fontWeight="900"
+        fill="rgba(255,215,0,0.07)" fontFamily="Georgia,serif">21</text>
       {/* Gold trim */}
-      <rect x="0" y="116" width="180" height="4" fill="url(#bj-gold)" />
+      <rect x="0" y="117" width="180" height="3" fill="url(#bja-gold)" />
     </svg>
   );
 }
 
 function ArtWordle() {
-  // 4 rows × 5 tiles — shows a game solving towards A-G-E-N-T
-  type TileState = 'absent' | 'present' | 'correct';
-  const COLORS: Record<TileState, { bg: string; border: string }> = {
-    absent:  { bg: '#374151', border: '#4b5563' },
-    present: { bg: '#854d0e', border: '#ca8a04' },
-    correct: { bg: '#166534', border: '#16a34a' },
+  // 4 rows × 5 tiles solving toward A-G-E-N-T with premium neon finish
+  type TS = 'absent' | 'present' | 'correct';
+  const CLR: Record<TS, { bg: string; stroke: string }> = {
+    absent:  { bg: '#2d3748', stroke: '#4a5568' },
+    present: { bg: '#78350f', stroke: '#d97706' },
+    correct: { bg: '#14532d', stroke: '#22c55e' },
   };
-  const rows: { l: string; s: TileState }[][] = [
-    [
-      { l: 'C', s: 'absent'  }, { l: 'R', s: 'absent'  },
-      { l: 'A', s: 'correct' }, { l: 'N', s: 'present' }, { l: 'E', s: 'absent'  },
-    ],
-    [
-      { l: 'S', s: 'absent'  }, { l: 'L', s: 'absent'  },
-      { l: 'A', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'G', s: 'present' },
-    ],
-    [
-      { l: 'P', s: 'absent'  }, { l: 'A', s: 'absent'  },
-      { l: 'A', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'G', s: 'correct' },
-    ],
-    [
-      { l: 'A', s: 'correct' }, { l: 'G', s: 'correct' },
-      { l: 'E', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'T', s: 'correct' },
-    ],
+  const rows: { l: string; s: TS }[][] = [
+    [{ l:'C',s:'absent'  },{ l:'R',s:'absent'  },{ l:'A',s:'present' },{ l:'N',s:'correct' },{ l:'E',s:'present' }],
+    [{ l:'P',s:'absent'  },{ l:'L',s:'absent'  },{ l:'A',s:'present' },{ l:'N',s:'correct' },{ l:'T',s:'correct' }],
+    [{ l:'G',s:'present' },{ l:'A',s:'present' },{ l:'U',s:'absent'  },{ l:'N',s:'correct' },{ l:'T',s:'correct' }],
+    [{ l:'A',s:'correct' },{ l:'G',s:'correct' },{ l:'E',s:'correct' },{ l:'N',s:'correct' },{ l:'T',s:'correct' }],
   ];
-  const T = 18; const G = 3;
-  const ox = (180 - 5 * T - 4 * G) / 2;
-  const oy = (120 - 4 * T - 3 * G) / 2;
+  const T = 21; const GAP = 4;
+  const ox = (180 - 5 * T - 4 * GAP) / 2;
+  const oy = 7;
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
-      <rect width="180" height="120" fill="#111827" />
+      <defs>
+        <linearGradient id="wrd-bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#111827" />
+          <stop offset="100%" stopColor="#08101e" />
+        </linearGradient>
+      </defs>
+      <rect width="180" height="120" fill="url(#wrd-bg)" />
       {rows.map((row, ri) =>
         row.map(({ l, s }, ci) => {
-          const x = ox + ci * (T + G);
-          const y = oy + ri * (T + G);
-          const { bg, border } = COLORS[s];
+          const x = ox + ci * (T + GAP);
+          const y = oy + ri * (T + GAP);
+          const { bg, stroke } = CLR[s];
+          const solved = ri === 3;
           return (
             <g key={`${ri}-${ci}`}>
-              <rect x={x} y={y} width={T} height={T} rx="2" fill={bg} stroke={border} strokeWidth="1" />
-              <text x={x + T / 2} y={y + T / 2 + 4.5} textAnchor="middle" fontSize="9" fontWeight="700" fill="white" fontFamily="Arial,sans-serif">{l}</text>
+              {solved && (
+                <rect x={x - 2} y={y - 2} width={T + 4} height={T + 4} rx="5"
+                  fill="rgba(34,197,94,0.18)" />
+              )}
+              <rect x={x} y={y} width={T} height={T} rx="3"
+                fill={bg} stroke={stroke} strokeWidth={solved ? 1.5 : 0.8} />
+              <text x={x + T / 2} y={y + T / 2 + 5} textAnchor="middle"
+                fontSize={solved ? 12 : 11} fontWeight="900" fill="white"
+                fontFamily="Arial Black,Arial,sans-serif">{l}</text>
             </g>
           );
         })
       )}
-      {/* Bottom glow on solved row */}
-      <rect x={ox - 2} y={oy + 3 * (T + G) - 2} width={5 * T + 4 * G + 4} height={T + 4} rx="3" fill="none" stroke="rgba(34,197,94,0.45)" strokeWidth="1.5" />
+      {/* Green glow outline on solved row */}
+      <rect x={ox - 4} y={oy + 3 * (T + GAP) - 4} width={5 * T + 4 * GAP + 8} height={T + 8}
+        rx="6" fill="none" stroke="rgba(34,197,94,0.5)" strokeWidth="1.5" />
+      {/* AGENT reveal label */}
+      <text x="90" y="115" textAnchor="middle" fontSize="8" fontWeight="900"
+        fill="rgba(34,197,94,0.55)" letterSpacing="5" fontFamily="Arial Black,Arial,sans-serif">AGENT</text>
     </svg>
   );
 }
 
 function ArtMastermind() {
-  const PEG = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b'] as const;
+  // 5 rows of 4 colored pegs — premium dark wood board, 6 vibrant colors
+  const PEGS = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#a855f7','#06b6d4'] as const;
   const rows: { pegs: number[]; blacks: number; whites: number }[] = [
-    { pegs: [0, 1, 2, 3], blacks: 0, whites: 2 },
-    { pegs: [3, 0, 1, 2], blacks: 1, whites: 2 },
-    { pegs: [0, 3, 2, 1], blacks: 2, whites: 1 },
-    { pegs: [0, 1, 2, 3], blacks: 4, whites: 0 }, // solved
+    { pegs: [0,1,2,3], blacks: 0, whites: 2 },
+    { pegs: [3,0,1,2], blacks: 1, whites: 2 },
+    { pegs: [1,3,2,0], blacks: 2, whites: 1 },
+    { pegs: [0,2,1,3], blacks: 3, whites: 0 },
+    { pegs: [0,1,2,3], blacks: 4, whites: 0 },
   ];
-  const PR = 7; const PG = 4;
-  const ROW_H = 18; const ROW_GAP = 5;
-  const ox = 26; const startY = 30;
+  const PR = 8; const PG = 5;
+  const ROW_H = 16; const ROW_GAP = 3;
+  const ox = 24; const startY = 26;
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
-        <linearGradient id="mm-board" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3a2510" />
-          <stop offset="100%" stopColor="#1e1208" />
+        <linearGradient id="mst-bd" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3b2008" />
+          <stop offset="100%" stopColor="#1a0d03" />
         </linearGradient>
+        <radialGradient id="mst-sh" cx="35%" cy="35%" r="60%">
+          <stop offset="0%" stopColor="rgba(255,255,255,0.45)" />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <filter id="mst-glow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="2.5" result="b" />
+          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
       </defs>
-      <rect width="180" height="120" fill="#160d22" />
-      <rect x="10" y="6" width="160" height="108" rx="8" fill="url(#mm-board)" stroke="#5a3918" strokeWidth="1" />
+      <rect width="180" height="120" fill="#100901" />
+      <rect x="8" y="3" width="164" height="114" rx="9" fill="url(#mst-bd)" stroke="#6b3d10" strokeWidth="1.2" />
       {/* Header */}
-      <rect x="10" y="6" width="160" height="20" rx="8" fill="#5a3918" />
-      <text x="90" y="20" textAnchor="middle" fontSize="9" fontWeight="700" fill="#fde68a" fontFamily="Arial,sans-serif" letterSpacing="1.5">MASTERMIND</text>
+      <rect x="8" y="3" width="164" height="20" rx="9" fill="#6b3d10" />
+      <text x="90" y="16.5" textAnchor="middle" fontSize="8" fontWeight="800"
+        fill="#fde68a" letterSpacing="2" fontFamily="Arial,sans-serif">MASTERMIND</text>
+      {/* Secret code row — hidden */}
+      {[0,1,2,3].map(i => (
+        <g key={`code-${i}`}>
+          <circle cx={ox + i*(PR*2+PG)+PR} cy="11" r={PR-1}
+            fill="#1e0e03" stroke="#6b3d10" strokeWidth="0.8" />
+          <text x={ox + i*(PR*2+PG)+PR} y="14.5" textAnchor="middle"
+            fontSize="7" fontWeight="900" fill="#6b3d10">?</text>
+        </g>
+      ))}
+      {/* Guess rows */}
       {rows.map((row, ri) => {
         const rowY = startY + ri * (ROW_H + ROW_GAP);
-        const isSolved = row.blacks === 4;
+        const solved = row.blacks === 4;
         return (
           <g key={ri}>
-            {isSolved && (
-              <rect x="12" y={rowY - 2} width="156" height={ROW_H + 4} rx="3" fill="rgba(34,197,94,0.12)" stroke="rgba(34,197,94,0.4)" strokeWidth="0.75" />
+            {solved && (
+              <rect x="10" y={rowY - 2} width="160" height={ROW_H + 4} rx="3"
+                fill="rgba(34,197,94,0.12)" stroke="rgba(34,197,94,0.45)" strokeWidth="0.9" />
             )}
-            {row.pegs.map((ci2, pi) => {
-              const px = ox + pi * (PR * 2 + PG) + PR;
-              const py = rowY + ROW_H / 2;
+            {row.pegs.map((ci, pi) => {
+              const px = ox + pi*(PR*2+PG)+PR;
+              const py = rowY + ROW_H/2;
               return (
-                <g key={pi}>
-                  <circle cx={px} cy={py} r={PR} fill={PEG[ci2]} />
-                  <circle cx={px - 2.5} cy={py - 2.5} r={2.5} fill="rgba(255,255,255,0.3)" />
+                <g key={pi} filter={solved ? 'url(#mst-glow)' : undefined}>
+                  <circle cx={px} cy={py} r={PR} fill={PEGS[ci]} />
+                  <circle cx={px-3} cy={py-3} r={3} fill="url(#mst-sh)" />
                 </g>
               );
             })}
             {/* 2×2 feedback pegs */}
-            {Array.from({ length: 4 }, (_, fi) => {
-              const fbX = ox + 4 * (PR * 2 + PG) + 14 + (fi % 2) * 10;
-              const fbY = rowY + ROW_H / 2 - 5 + Math.floor(fi / 2) * 10;
+            {Array.from({length:4},(_,fi) => {
+              const fbX = ox+4*(PR*2+PG)+16+(fi%2)*9;
+              const fbY = rowY+ROW_H/2-4+Math.floor(fi/2)*9;
               const isB = fi < row.blacks;
-              const isW = !isB && fi < row.blacks + row.whites;
+              const isW = !isB && fi < row.blacks+row.whites;
               return (
-                <circle key={fi} cx={fbX} cy={fbY} r={3.5}
-                  fill={isB ? '#111' : isW ? '#f0f0f0' : '#2e1a08'}
-                  stroke="#5a3918" strokeWidth="0.5" />
+                <circle key={fi} cx={fbX} cy={fbY} r={3.2}
+                  fill={isB ? '#111' : isW ? '#ececec' : '#251207'}
+                  stroke="#6b3d10" strokeWidth="0.5" />
               );
             })}
           </g>
@@ -2839,12 +3434,15 @@ function ArtMastermind() {
 }
 
 function ArtBattleship() {
-  // More AI Tactical Grid thumbnail — two mini grids, center bee hex, gold/cyan theme
+  // More AI Tactical Grid — dual grids, active battle state, gold/cyan theme
   const COLS = 7; const C = 10; const G = 2;
-  const yourHits  = new Set([12, 22]);        // your-grid: ship cells
-  const enemyHits = new Set([3, 13, 24]);     // enemy-grid: hits (gold)
-  const enemyMiss = new Set([1, 6, 15, 20]);  // enemy-grid: misses
-  const yourX = 8; const enemyX = 110; const gridY = 22;
+  // Your grid — horizontal ship at [8,9] and [15,16,17]
+  const yourShip  = new Set([8, 9, 15, 16, 17]);
+  const yourHit   = new Set([9]);  // your ship took a hit
+  // Enemy grid — sunk destroyer at [4,11,18], missed shots
+  const enemyHit  = new Set([4, 11, 18]);
+  const enemyMiss = new Set([1, 7, 20, 26]);
+  const yourX = 8; const enemyX = 108; const gridY = 24;
 
   const renderGrid = (ox: number, isEnemy: boolean) => {
     const cells = [];
@@ -2854,17 +3452,30 @@ function ArtBattleship() {
         const x = ox + ci * (C + G);
         const y = gridY + ri * (C + G);
         const cx2 = x + C / 2; const cy2 = y + C / 2;
-        const isShip = !isEnemy && yourHits.has(idx);
-        const isHit  = isEnemy && enemyHits.has(idx);
-        const isMiss = isEnemy && enemyMiss.has(idx);
+        const isShip    = !isEnemy && yourShip.has(idx);
+        const isYourHit = !isEnemy && yourHit.has(idx);
+        const isHit     = isEnemy && enemyHit.has(idx);
+        const isMiss    = isEnemy ? enemyMiss.has(idx) : false;
+        const fill = isYourHit ? 'rgba(239,68,68,0.35)'
+          : isShip ? 'rgba(34,211,238,0.22)'
+          : isHit  ? 'rgba(239,68,68,0.28)'
+          : 'rgba(0,0,0,0.42)';
+        const stroke = isYourHit ? '#ef4444'
+          : isShip ? '#22d3ee'
+          : isHit  ? '#ef4444'
+          : isEnemy ? 'rgba(200,152,26,0.28)' : 'rgba(34,211,238,0.22)';
         cells.push(
           <g key={idx}>
             <rect x={x} y={y} width={C} height={C} rx="1.5"
-              fill={isShip ? 'rgba(34,211,238,0.18)' : isHit ? 'rgba(239,68,68,0.22)' : 'rgba(0,0,0,0.4)'}
-              stroke={isShip ? '#22d3ee' : isHit ? '#ef4444' : isEnemy ? 'rgba(200,152,26,0.3)' : 'rgba(34,211,238,0.25)'}
-              strokeWidth="0.7" />
-            {isHit && <text x={cx2} y={cy2+3} textAnchor="middle" fontSize="7" fill="#f87171" fontWeight="900">✕</text>}
-            {isMiss && <circle cx={cx2} cy={cy2} r="1.8" fill="none" stroke={isEnemy ? '#c8981a' : '#22d3ee'} strokeWidth="0.8"/>}
+              fill={fill} stroke={stroke} strokeWidth="0.7" />
+            {(isHit || isYourHit) && (
+              <text x={cx2} y={cy2+3} textAnchor="middle" fontSize="7"
+                fill="#f87171" fontWeight="900">✕</text>
+            )}
+            {isMiss && (
+              <circle cx={cx2} cy={cy2} r="1.8" fill="none"
+                stroke="rgba(200,152,26,0.6)" strokeWidth="0.9" />
+            )}
           </g>
         );
       }
@@ -2875,60 +3486,78 @@ function ArtBattleship() {
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
-        <radialGradient id="bs2-glow-c" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="rgba(34,211,238,0.1)" />
+        <radialGradient id="bs3-gc" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(34,211,238,0.13)" />
           <stop offset="100%" stopColor="transparent" />
         </radialGradient>
-        <radialGradient id="bs2-glow-e" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="rgba(200,152,26,0.1)" />
+        <radialGradient id="bs3-ge" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(200,152,26,0.13)" />
           <stop offset="100%" stopColor="transparent" />
         </radialGradient>
+        <filter id="bs3-exp" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="3" result="b" />
+          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
       </defs>
-      {/* Background */}
-      <rect width="180" height="120" fill="#090c13"/>
-      {/* Gold corner brackets */}
-      <path d="M4,4 L18,4 M4,4 L4,18" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
-      <path d="M176,4 L162,4 M176,4 L176,18" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
-      <path d="M4,116 L18,116 M4,116 L4,102" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
-      <path d="M176,116 L162,116 M176,116 L176,102" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
-      {/* YOUR GRID background glow */}
-      <rect x={yourX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="url(#bs2-glow-c)"/>
-      <rect x={yourX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="none" stroke="rgba(34,211,238,0.4)" strokeWidth="0.8"/>
-      {/* ENEMY GRID background glow */}
-      <rect x={enemyX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="url(#bs2-glow-e)"/>
-      <rect x={enemyX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="none" stroke="rgba(200,152,26,0.45)" strokeWidth="0.8"/>
-      {/* Grid cells */}
+      <rect width="180" height="120" fill="#070b12" />
+      {/* Corner brackets */}
+      <path d="M4,4 L18,4 M4,4 L4,18" stroke="#c8981a" strokeWidth="1.2" fill="none" />
+      <path d="M176,4 L162,4 M176,4 L176,18" stroke="#c8981a" strokeWidth="1.2" fill="none" />
+      <path d="M4,116 L18,116 M4,116 L4,102" stroke="#c8981a" strokeWidth="1.2" fill="none" />
+      <path d="M176,116 L162,116 M176,116 L176,102" stroke="#c8981a" strokeWidth="1.2" fill="none" />
+      {/* Grid glows */}
+      <rect x={yourX-2} y={gridY-2} width={COLS*(C+G)+2} height={5*(C+G)+2} rx="3"
+        fill="url(#bs3-gc)" />
+      <rect x={yourX-2} y={gridY-2} width={COLS*(C+G)+2} height={5*(C+G)+2} rx="3"
+        fill="none" stroke="rgba(34,211,238,0.38)" strokeWidth="0.8" />
+      <rect x={enemyX-2} y={gridY-2} width={COLS*(C+G)+2} height={5*(C+G)+2} rx="3"
+        fill="url(#bs3-ge)" />
+      <rect x={enemyX-2} y={gridY-2} width={COLS*(C+G)+2} height={5*(C+G)+2} rx="3"
+        fill="none" stroke="rgba(200,152,26,0.42)" strokeWidth="0.8" />
       {renderGrid(yourX, false)}
       {renderGrid(enemyX, true)}
-      {/* YOUR GRID label */}
-      <text x={yourX + COLS * (C + G) / 2 - 1} y="17" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="#22d3ee" letterSpacing="1.5" fontFamily="Arial,sans-serif">YOUR GRID</text>
-      {/* ENEMY GRID label */}
-      <text x={enemyX + COLS * (C + G) / 2 - 1} y="17" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="#c8981a" letterSpacing="1.5" fontFamily="Arial,sans-serif">ENEMY GRID</text>
-      {/* Center bee hexagon */}
-      <polygon points="90,28 98,33 98,43 90,48 82,43 82,33" fill="rgba(200,152,26,0.15)" stroke="#c8981a" strokeWidth="1.2"/>
-      <text x="90" y="44" textAnchor="middle" fontSize="12" fill="#c8981a" fontFamily="Arial,sans-serif">🐝</text>
-      {/* MORE AI label */}
-      <text x="90" y="110" textAnchor="middle" fontSize="7" fontWeight="900" fill="#c8981a" letterSpacing="2" fontFamily="Arial Black,Arial,sans-serif">MORE AI</text>
-      <text x="90" y="118" textAnchor="middle" fontSize="5.5" fontWeight="700" fill="rgba(200,152,26,0.5)" letterSpacing="2" fontFamily="Arial,sans-serif">TACTICAL GRID</text>
+      {/* Grid labels */}
+      <text x={yourX + COLS*(C+G)/2 - 1} y="19" textAnchor="middle"
+        fontSize="6" fontWeight="800" fill="#22d3ee" letterSpacing="1.5" fontFamily="Arial,sans-serif">YOUR GRID</text>
+      <text x={enemyX + COLS*(C+G)/2 - 1} y="19" textAnchor="middle"
+        fontSize="6" fontWeight="800" fill="#c8981a" letterSpacing="1.5" fontFamily="Arial,sans-serif">ENEMY GRID</text>
+      {/* Targeting reticle on enemy grid */}
+      <circle cx={enemyX + 1*(C+G) + C/2} cy={gridY + 2*(C+G) + C/2} r="7"
+        fill="none" stroke="rgba(200,152,26,0.55)" strokeWidth="0.8" />
+      <line x1={enemyX + 1*(C+G) + C/2 - 10} y1={gridY + 2*(C+G) + C/2}
+            x2={enemyX + 1*(C+G) + C/2 + 10} y2={gridY + 2*(C+G) + C/2}
+            stroke="rgba(200,152,26,0.45)" strokeWidth="0.7" />
+      <line x1={enemyX + 1*(C+G) + C/2} y1={gridY + 2*(C+G) + C/2 - 10}
+            x2={enemyX + 1*(C+G) + C/2} y2={gridY + 2*(C+G) + C/2 + 10}
+            stroke="rgba(200,152,26,0.45)" strokeWidth="0.7" />
+      {/* Bee hex center */}
+      <polygon points="90,30 97.5,34.5 97.5,43.5 90,48 82.5,43.5 82.5,34.5"
+        fill="rgba(200,152,26,0.14)" stroke="#c8981a" strokeWidth="1.1" />
+      <text x="90" y="44.5" textAnchor="middle" fontSize="11" fill="#c8981a">🐝</text>
+      {/* Branding */}
+      <text x="90" y="110" textAnchor="middle" fontSize="7" fontWeight="900"
+        fill="#c8981a" letterSpacing="2" fontFamily="Arial Black,Arial,sans-serif">MORE AI</text>
+      <text x="90" y="118" textAnchor="middle" fontSize="5" fontWeight="700"
+        fill="rgba(200,152,26,0.45)" letterSpacing="2" fontFamily="Arial,sans-serif">TACTICAL GRID</text>
     </svg>
   );
 }
 
 function ArtUno() {
-  // More AI Flux — signal card fan on carbon-fiber dark background
+  // More AI Flux — vibrant signal-card fan, carbon-fiber bg, neon glows
   const signals = [
-    { bg: '#1a0505', border: '#dc2626', glow: 'rgba(220,38,38,0.55)', icon: '⚠', label: 'CRIT', x: 44,  y: 84, angle: -24 },
-    { bg: '#030a1e', border: '#2563eb', glow: 'rgba(37,99,235,0.55)',  icon: '</>', label: 'LGIC', x: 68,  y: 72, angle: -12 },
-    { bg: '#0a0316', border: '#7c3aed', glow: 'rgba(124,58,237,0.65)', icon: '⬡', label: 'EVT',  x: 90,  y: 67, angle:   0 },
-    { bg: '#031508', border: '#16a34a', glow: 'rgba(22,163,74,0.55)',  icon: '▶', label: 'RUN',  x: 112, y: 72, angle:  12 },
-    { bg: '#1a1100', border: '#ca8a04', glow: 'rgba(202,138,4,0.55)',  icon: '~', label: 'SIG',  x: 136, y: 84, angle:  24 },
+    { bg: '#180404', border: '#ef4444', glow: 'rgba(239,68,68,0.6)',   icon: '⚠',   label: 'CRIT', x: 42,  y: 83, angle: -26 },
+    { bg: '#020918', border: '#3b82f6', glow: 'rgba(59,130,246,0.6)',  icon: '</>',  label: 'CODE', x: 67,  y: 70, angle: -13 },
+    { bg: '#090214', border: '#a855f7', glow: 'rgba(168,85,247,0.7)',  icon: '⬡',   label: 'EVNT', x: 90,  y: 64, angle:   0 },
+    { bg: '#021406', border: '#22c55e', glow: 'rgba(34,197,94,0.6)',   icon: '▶',   label: 'EXEC', x: 113, y: 70, angle:  13 },
+    { bg: '#181000', border: '#eab308', glow: 'rgba(234,179,8,0.6)',   icon: '~',   label: 'SIG',  x: 138, y: 83, angle:  26 },
   ] as const;
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
         <linearGradient id="fx-bg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#100e0e" />
-          <stop offset="100%" stopColor="#090808" />
+          <stop offset="0%" stopColor="#0f0d0d" />
+          <stop offset="100%" stopColor="#080707" />
         </linearGradient>
         {signals.map((s, i) => (
           <radialGradient key={i} id={`fx-glow-${i}`} cx="50%" cy="50%" r="50%">
@@ -2936,167 +3565,231 @@ function ArtUno() {
             <stop offset="100%" stopColor="transparent" />
           </radialGradient>
         ))}
+        <filter id="fx-sh" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="1" dy="3" stdDeviation="4" floodColor="#000" floodOpacity="0.75" />
+        </filter>
       </defs>
-      {/* Carbon-fiber background */}
       <rect width="180" height="120" fill="url(#fx-bg)" />
-      {/* Subtle circuit-line hatching */}
-      <line x1="0" y1="30" x2="180" y2="30" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      <line x1="0" y1="60" x2="180" y2="60" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      <line x1="0" y1="90" x2="180" y2="90" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      <line x1="45"  y1="0" x2="45"  y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      <line x1="90"  y1="0" x2="90"  y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      <line x1="135" y1="0" x2="135" y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
-      {/* Bee hexagon watermark */}
-      <text x="90" y="18" textAnchor="middle" fontSize="14" fill="rgba(124,58,237,0.12)" fontFamily="Arial,sans-serif">🐝</text>
-      {/* Glow pool beneath fan */}
-      <ellipse cx="90" cy="106" rx="72" ry="8" fill="rgba(124,58,237,0.12)" />
-      {/* Signal cards (fan) */}
+      {/* Grid lines */}
+      {[30,60,90].map(y => (
+        <line key={y} x1="0" y1={y} x2="180" y2={y} stroke="rgba(168,85,247,0.055)" strokeWidth="0.5" />
+      ))}
+      {[45,90,135].map(x => (
+        <line key={x} x1={x} y1="0" x2={x} y2="120" stroke="rgba(168,85,247,0.055)" strokeWidth="0.5" />
+      ))}
+      {/* Bee watermark */}
+      <text x="90" y="20" textAnchor="middle" fontSize="15"
+        fill="rgba(168,85,247,0.11)" fontFamily="Arial,sans-serif">🐝</text>
+      {/* Shadow pool */}
+      <ellipse cx="90" cy="107" rx="74" ry="7" fill="rgba(168,85,247,0.1)" />
+      {/* Signal cards */}
       {signals.map((s, i) => (
-        <g key={i} transform={`translate(${s.x},${s.y}) rotate(${s.angle})`}>
-          {/* Glow aura */}
-          <ellipse cx="0" cy="0" rx="22" ry="36" fill={`url(#fx-glow-${i})`} opacity="0.5" />
-          {/* Card body */}
-          <rect x="-18" y="-30" width="36" height="58" rx="5" fill={s.bg} stroke={s.border} strokeWidth="1.5" />
-          {/* Top corner label */}
-          <text x="-12" y="-18" fontSize="7" fontWeight="800" fill={s.border} fontFamily="monospace">{s.label}</text>
+        <g key={i} transform={`translate(${s.x},${s.y}) rotate(${s.angle})`} filter="url(#fx-sh)">
+          <ellipse cx="0" cy="0" rx="21" ry="35" fill={`url(#fx-glow-${i})`} opacity="0.45" />
+          <rect x="-17" y="-29" width="34" height="56" rx="5"
+            fill={s.bg} stroke={s.border} strokeWidth="1.6" />
+          {/* Top label */}
+          <text x="-11" y="-17" fontSize="6.5" fontWeight="900"
+            fill={s.border} fontFamily="monospace">{s.label}</text>
           {/* Center icon */}
-          <text x="0" y="7" textAnchor="middle" fontSize="15" fontWeight="900" fill={s.border} fontFamily="Arial,sans-serif">{s.icon}</text>
-          {/* Bottom corner label (rotated) */}
+          <text x="0" y="8" textAnchor="middle" fontSize="16" fontWeight="900"
+            fill={s.border} fontFamily="Arial,sans-serif">{s.icon}</text>
+          {/* Bottom label mirrored */}
           <g transform="rotate(180)">
-            <text x="-12" y="-18" fontSize="7" fontWeight="800" fill={s.border} fontFamily="monospace">{s.label}</text>
+            <text x="-11" y="-17" fontSize="6.5" fontWeight="900"
+              fill={s.border} fontFamily="monospace">{s.label}</text>
           </g>
         </g>
       ))}
-      {/* MORE AI FLUX branding */}
-      <text x="90" y="114" textAnchor="middle" fontSize="7" fontWeight="900"
-        fill="#7c3aed" letterSpacing="3" fontFamily="Arial Black,Arial,sans-serif"
-      >MORE AI FLUX</text>
+      <text x="90" y="115" textAnchor="middle" fontSize="7.5" fontWeight="900"
+        fill="#a855f7" letterSpacing="3" fontFamily="Arial Black,Arial,sans-serif">MORE AI FLUX</text>
     </svg>
   );
 }
 
 function ArtMonopoly() {
+  // Monopoly board corner view — GO, color-group strips, houses, tokens, dice
+  const propColors = ['#a21c1c','#ea580c','#f59e0b','#22c55e','#3b82f6','#7c3aed','#ec4899'];
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
-        <linearGradient id="mg1" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#14532d" />
-          <stop offset="100%" stopColor="#166534" />
+        <linearGradient id="mpg-bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1a2010" />
+          <stop offset="100%" stopColor="#0c1208" />
         </linearGradient>
-        <linearGradient id="mg2" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#1a1f2e" />
-          <stop offset="100%" stopColor="#0f1219" />
+        <linearGradient id="mpg-board" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#d4e8c2" />
+          <stop offset="100%" stopColor="#b8d89a" />
         </linearGradient>
+        <filter id="mpg-sh" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="1" dy="2" stdDeviation="2.5" floodColor="#000" floodOpacity="0.5" />
+        </filter>
       </defs>
-      {/* Board background */}
-      <rect width="180" height="120" fill="url(#mg2)" rx="4" />
-      {/* Board grid lines (simplified) */}
-      <rect x="10" y="10" width="160" height="100" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeOpacity="0.4" rx="2" />
-      <rect x="26" y="26" width="128" height="68" fill="none" stroke="#22c55e" strokeWidth="0.8" strokeOpacity="0.25" rx="1" />
-      {/* Corner GO square */}
-      <rect x="10" y="84" width="16" height="26" fill="#22c55e" fillOpacity="0.2" stroke="#22c55e" strokeWidth="1" />
-      <text x="18" y="93" textAnchor="middle" fill="#22c55e" fontSize="4" fontWeight="bold">GO</text>
-      <text x="18" y="100" textAnchor="middle" fill="#22c55e" fontSize="3">→ $200</text>
-      {/* Property tiles along bottom */}
-      {[0,1,2,3,4,5,6].map(i => (
-        <g key={i}>
-          <rect x={26 + i*18} y="94" width="16" height="16" fill={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} fillOpacity="0.35" stroke={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} strokeWidth="0.8" />
-          <rect x={26 + i*18} y="94" width="16" height="5" fill={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} fillOpacity="0.7" />
+      {/* Dark surround */}
+      <rect width="180" height="120" fill="url(#mpg-bg)" />
+      {/* Board face */}
+      <rect x="6" y="4" width="168" height="112" rx="5" fill="url(#mpg-board)" />
+      {/* Inner board area */}
+      <rect x="30" y="4" width="144" height="86" fill="#c8dc9e" />
+      <rect x="6" y="4" width="24" height="86" fill="#c0d890" />
+      {/* ── BOTTOM EDGE — 7 property tiles ── */}
+      {propColors.map((col, i) => (
+        <g key={`btm-${i}`}>
+          <rect x={30 + i * 20} y="90" width="20" height="26"
+            fill="#d8eebc" stroke="rgba(0,0,0,0.18)" strokeWidth="0.6" />
+          <rect x={30 + i * 20} y="90" width="20" height="8" fill={col} />
+          {/* Mini house on some tiles */}
+          {(i === 2 || i === 5) && (
+            <>
+              <rect x={37 + i*20} y="101" width="6" height="5"
+                fill={i === 2 ? '#22c55e' : '#dc2626'} opacity="0.85" />
+              <polygon points={`${40 + i*20},98 ${37 + i*20},101 ${43 + i*20},101`}
+                fill={i === 2 ? '#16a34a' : '#b91c1c'} />
+            </>
+          )}
         </g>
       ))}
-      {/* Money stack */}
-      <rect x="40" y="38" width="28" height="18" fill="#22c55e" fillOpacity="0.15" rx="2" stroke="#22c55e" strokeWidth="0.8" strokeOpacity="0.5" />
-      <rect x="42" y="40" width="24" height="14" fill="#22c55e" fillOpacity="0.12" rx="1" stroke="#22c55e" strokeWidth="0.5" strokeOpacity="0.4" />
-      <text x="54" y="50" textAnchor="middle" fill="#22c55e" fontSize="8" fontWeight="bold">$</text>
-      {/* Houses */}
-      <polygon points="96,44 103,44 103,52 96,52" fill="#dc2626" fillOpacity="0.7" />
-      <polygon points="99.5,38 96,44 103,44" fill="#dc2626" />
-      <polygon points="108,44 115,44 115,52 108,52" fill="#22c55e" fillOpacity="0.7" />
-      <polygon points="111.5,38 108,44 115,44" fill="#22c55e" />
-      {/* Hotel */}
-      <rect x="122" y="40" width="12" height="12" fill="#dc2626" fillOpacity="0.8" rx="1" />
-      <polygon points="128,34 122,40 134,40" fill="#dc2626" />
+      {/* ── LEFT EDGE — 4 property tiles vertical ── */}
+      {[0,1,2,3].map(i => (
+        <g key={`lft-${i}`}>
+          <rect x="6" y={4 + i * 21} width="24" height="21"
+            fill="#d8eebc" stroke="rgba(0,0,0,0.18)" strokeWidth="0.6" />
+          <rect x="6" y={4 + i * 21} width="7" height="21"
+            fill={propColors[(i * 2) % 7]} opacity="0.85" />
+        </g>
+      ))}
+      {/* ── BOTTOM-LEFT CORNER — GO ── */}
+      <rect x="6" y="90" width="24" height="26"
+        fill="#c0d890" stroke="rgba(0,0,0,0.2)" strokeWidth="0.7" />
+      <text x="18" y="103" textAnchor="middle" fontSize="10" fontWeight="900"
+        fill="#b91c1c" fontFamily="Arial Black,Arial,sans-serif">GO</text>
+      <text x="18" y="112" textAnchor="middle" fontSize="6" fontWeight="700"
+        fill="#1a5c1a" fontFamily="Arial,sans-serif">→ $200</text>
+      {/* ── CENTER AREA ── */}
+      {/* Community Chest card */}
+      <rect x="50" y="18" width="38" height="26" rx="3"
+        fill="#f59e0b" opacity="0.85" filter="url(#mpg-sh)" />
+      <text x="69" y="27" textAnchor="middle" fontSize="5.5" fontWeight="800"
+        fill="white" fontFamily="Arial,sans-serif">COMMUNITY</text>
+      <text x="69" y="34" textAnchor="middle" fontSize="5.5" fontWeight="800"
+        fill="white" fontFamily="Arial,sans-serif">CHEST</text>
+      <text x="69" y="41" textAnchor="middle" fontSize="9" fill="white">$</text>
+      {/* Chance card */}
+      <rect x="100" y="26" width="34" height="22" rx="3"
+        fill="#ef4444" opacity="0.85" filter="url(#mpg-sh)" />
+      <text x="117" y="35" textAnchor="middle" fontSize="5.5" fontWeight="800"
+        fill="white" fontFamily="Arial,sans-serif">CHANCE</text>
+      <text x="117" y="44" textAnchor="middle" fontSize="9" fill="white">?</text>
       {/* Player tokens */}
-      <circle cx="58" cy="80" r="5" fill="#fbbf24" stroke="#f59e0b" strokeWidth="1" />
-      <circle cx="74" cy="80" r="5" fill="#60a5fa" stroke="#3b82f6" strokeWidth="1" />
+      <circle cx="65" cy="70" r="6" fill="#fbbf24" stroke="#d97706" strokeWidth="1.2"
+        filter="url(#mpg-sh)" />
+      <circle cx="65" cy="68" r="2.5" fill="rgba(255,255,255,0.4)" />
+      <circle cx="82" cy="72" r="6" fill="#60a5fa" stroke="#2563eb" strokeWidth="1.2"
+        filter="url(#mpg-sh)" />
+      <circle cx="82" cy="70" r="2.5" fill="rgba(255,255,255,0.4)" />
       {/* Dice */}
-      <rect x="143" y="60" width="14" height="14" fill="#e5e7eb" rx="2" />
-      <circle cx="147" cy="64" r="1.5" fill="#1a1f2e" />
-      <circle cx="153" cy="70" r="1.5" fill="#1a1f2e" />
-      <rect x="143" y="77" width="14" height="14" fill="#e5e7eb" rx="2" />
-      <circle cx="150" cy="84" r="1.5" fill="#1a1f2e" />
+      <rect x="115" y="57" width="16" height="16" rx="3"
+        fill="white" stroke="#ccc" strokeWidth="0.8" filter="url(#mpg-sh)" />
+      <circle cx="119" cy="61" r="1.8" fill="#111" />
+      <circle cx="127" cy="69" r="1.8" fill="#111" />
+      <circle cx="123" cy="65" r="1.8" fill="#111" />
+      <rect x="135" y="60" width="16" height="16" rx="3"
+        fill="white" stroke="#ccc" strokeWidth="0.8" filter="url(#mpg-sh)" />
+      <circle cx="139" cy="64" r="1.8" fill="#111" />
+      <circle cx="147" cy="64" r="1.8" fill="#111" />
+      <circle cx="139" cy="72" r="1.8" fill="#111" />
+      <circle cx="147" cy="72" r="1.8" fill="#111" />
     </svg>
   );
 }
 
 function ArtChess() {
-  // Mini 8×8 chess board with prominent pieces
-  const lightSq = '#d4b483';
-  const darkSq  = '#8b6635';
-  const sqSize  = 14;
-  const boardX  = 6;
-  const boardY  = 4;
-  const pieces: { sq: [number, number]; sym: string; white: boolean }[] = [
-    { sq: [4, 0], sym: '♔', white: true  },
-    { sq: [3, 0], sym: '♕', white: true  },
-    { sq: [4, 7], sym: '♚', white: false },
-    { sq: [3, 7], sym: '♛', white: false },
-    { sq: [1, 2], sym: '♞', white: false },
-    { sq: [6, 5], sym: '♟', white: false },
-    { sq: [4, 4], sym: '♟', white: false },
-    { sq: [3, 4], sym: '♙', white: true  },
-    { sq: [5, 1], sym: '♙', white: true  },
-    { sq: [2, 0], sym: '♗', white: true  },
-    { sq: [2, 7], sym: '♝', white: false },
-    { sq: [0, 0], sym: '♜', white: false },
-    { sq: [0, 3], sym: '♖', white: true  },
+  // Premium chess — classic wooden board, mid-game tactical position, side notation
+  const LIGHT = '#f0d9b5';
+  const DARK  = '#b58863';
+  const SQ = 13;
+  const BX = 5; const BY = 4;
+  // Active mid-game position — check scenario
+  const pieces: { f: number; r: number; sym: string; white: boolean; check?: boolean }[] = [
+    { f:4, r:7, sym:'♔', white:true,  check:true  },
+    { f:3, r:7, sym:'♕', white:true  },
+    { f:0, r:7, sym:'♖', white:true  },
+    { f:7, r:7, sym:'♖', white:true  },
+    { f:2, r:6, sym:'♙', white:true  },
+    { f:4, r:6, sym:'♙', white:true  },
+    { f:6, r:6, sym:'♙', white:true  },
+    { f:5, r:5, sym:'♗', white:true  },
+    { f:3, r:4, sym:'♙', white:true  },
+    { f:4, r:0, sym:'♚', white:false },
+    { f:3, r:0, sym:'♛', white:false },
+    { f:0, r:0, sym:'♜', white:false },
+    { f:7, r:0, sym:'♜', white:false },
+    { f:1, r:2, sym:'♞', white:false },
+    { f:6, r:1, sym:'♟', white:false },
+    { f:2, r:1, sym:'♟', white:false },
+    { f:5, r:2, sym:'♝', white:false },
+    { f:4, r:3, sym:'♟', white:false },
   ];
+  // Knight move highlight squares
+  const highlighted = new Set(['1-2','3-3']);
   return (
     <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
       <defs>
-        <linearGradient id="cg1" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#1a1f2e" />
-          <stop offset="100%" stopColor="#0f1219" />
+        <linearGradient id="cg1" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1a1208" />
+          <stop offset="100%" stopColor="#0d0904" />
         </linearGradient>
+        <filter id="cg-sh" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#000" floodOpacity="0.55" />
+        </filter>
       </defs>
-      <rect width="180" height="120" fill="url(#cg1)" rx="4" />
-      {/* Chess board */}
-      {Array.from({ length: 8 }, (_, rank) =>
-        Array.from({ length: 8 }, (_, file) => (
-          <rect
-            key={`${file}-${rank}`}
-            x={boardX + file * sqSize}
-            y={boardY + rank * sqSize}
-            width={sqSize}
-            height={sqSize}
-            fill={(file + rank) % 2 === 0 ? lightSq : darkSq}
-          />
-        ))
-      )}
-      {/* Board border */}
-      <rect x={boardX} y={boardY} width={sqSize * 8} height={sqSize * 8} fill="none" stroke="#92400e" strokeWidth="1.5" />
+      <rect width="180" height="120" fill="url(#cg1)" />
+      {/* Board */}
+      <g filter="url(#cg-sh)">
+        {Array.from({length:8},(_,rank) =>
+          Array.from({length:8},(_,file) => (
+            <rect key={`${file}-${rank}`}
+              x={BX + file*SQ} y={BY + rank*SQ} width={SQ} height={SQ}
+              fill={highlighted.has(`${file}-${rank}`) ? 'rgba(246,246,105,0.5)'
+                : (file+rank)%2===0 ? LIGHT : DARK} />
+          ))
+        )}
+        {/* Board border */}
+        <rect x={BX} y={BY} width={SQ*8} height={SQ*8}
+          fill="none" stroke="#6b3d0f" strokeWidth="1.5" />
+      </g>
+      {/* Check highlight on white king */}
+      <rect x={BX+4*SQ} y={BY+7*SQ} width={SQ} height={SQ}
+        fill="rgba(239,68,68,0.42)" />
       {/* Pieces */}
-      {pieces.map(({ sq: [file, rank], sym, white }) => (
-        <text
-          key={`${file}-${rank}-${sym}`}
-          x={boardX + file * sqSize + sqSize / 2}
-          y={boardY + rank * sqSize + sqSize - 2}
-          textAnchor="middle"
-          fontSize="11"
+      {pieces.map(({ f, r, sym, white }) => (
+        <text key={`${f}-${r}`}
+          x={BX + f*SQ + SQ/2} y={BY + r*SQ + SQ - 1.5}
+          textAnchor="middle" fontSize="10.5" fontFamily="serif"
           fill={white ? '#fefce8' : '#1a1a1a'}
-          style={{ textShadow: white ? '0 0 2px #000' : '0 0 2px #fff', fontFamily: 'serif' }}
-        >
-          {sym}
-        </text>
+          stroke={white ? '#000' : '#fff'}
+          strokeWidth="0.3"
+        >{sym}</text>
       ))}
-      {/* Side label */}
-      <rect x="124" y="10" width="50" height="20" fill="#6366f1" fillOpacity="0.2" rx="4" />
-      <text x="149" y="24" textAnchor="middle" fill="#a5b4fc" fontSize="8" fontWeight="bold" fontFamily="monospace">CHESS</text>
-      {/* Recent moves log area */}
-      <rect x="124" y="36" width="50" height="72" fill="#0f172a" fillOpacity="0.6" rx="3" />
-      {['1.e4 e5', '2.Nf3 Nc6', '3.Bb5 a6', '4.Ba4 Nf6', '5.O-O Be7'].map((line, i) => (
-        <text key={i} x="127" y={47 + i * 11} fill={i === 4 ? '#a5b4fc' : '#64748b'} fontSize="6" fontFamily="monospace">{line}</text>
+      {/* Right panel */}
+      <rect x="112" y="4" width="62" height="112" rx="4"
+        fill="rgba(10,8,4,0.7)" stroke="rgba(107,61,15,0.4)" strokeWidth="0.8" />
+      {/* CHESS label */}
+      <rect x="116" y="8" width="54" height="16" rx="3"
+        fill="rgba(99,102,241,0.22)" />
+      <text x="143" y="20" textAnchor="middle" fontSize="8.5" fontWeight="900"
+        fill="#a5b4fc" letterSpacing="1.5" fontFamily="monospace">CHESS</text>
+      {/* Move notation */}
+      {['1. e4  e5','2. Nf3 Nc6','3. Bb5 a6 ','4. Ba4 Nf6','5. O-O Be7','6. Re1 b5 '].map((line, i) => (
+        <text key={i} x="116" y={33 + i * 11}
+          fill={i === 5 ? '#c4b5fd' : '#5a6070'}
+          fontSize="5.8" fontFamily="monospace">{line}</text>
       ))}
+      {/* CHECK indicator */}
+      <rect x="116" y="102" width="54" height="12" rx="3"
+        fill="rgba(239,68,68,0.2)" stroke="rgba(239,68,68,0.5)" strokeWidth="0.8" />
+      <text x="143" y="111" textAnchor="middle" fontSize="7" fontWeight="900"
+        fill="#f87171" letterSpacing="1" fontFamily="Arial,sans-serif">⚠ CHECK</text>
     </svg>
   );
 }

@@ -4528,17 +4528,22 @@
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  overflow: hidden;
+  overflow: visible;   /* allow pos-mode buttons to sit outside normal flow */
   min-height: 0;
 }
 
 /* Background image — the premium More AI casino table */
+/* contain: show the full table (chips, betting circles, action buttons, branding) */
 .bj2-felt-bg {
   position: absolute;
   inset: 0;
-  background:
-    url('/games/blackjack-table.png') center 55% / cover no-repeat;
+  background-color: #050505;                          /* fill bars beside the image */
+  background-image: url('/games/blackjack-table.png');
+  background-size: contain;
+  background-position: center center;
+  background-repeat: no-repeat;
   z-index: 0;
+  pointer-events: none;  /* never intercept clicks meant for buttons */
 }
 
 /* Gradient scrim: heavy at top/bottom for readability, clear in middle */
@@ -4607,13 +4612,109 @@
 .bj2-hand-empty { font-size: 11px; color: #334155; font-style: italic; padding: 16px 0; }
 
 .bj2-hand-value {
-  font-size: 20px;
+  font-size: 36px;
   font-weight: 900;
-  color: #f0f0f0;
-  text-shadow: 0 0 12px rgba(255,255,255,0.3);
+  color: #ffffff;
+  letter-spacing: -0.5px;
+  line-height: 1;
   font-family: 'Georgia', serif;
+  text-shadow:
+    0 0 10px rgba(255,255,255,0.7),
+    0 0 24px rgba(255,255,255,0.35),
+    0 2px 5px rgba(0,0,0,0.9);
 }
-.bj2-hand-value--bust { color: #f87171; text-shadow: 0 0 12px rgba(248,113,113,0.5); }
+.bj2-hand-value--bust {
+  color: #f87171;
+  text-shadow:
+    0 0 12px rgba(248,113,113,0.8),
+    0 0 28px rgba(248,113,113,0.4),
+    0 2px 5px rgba(0,0,0,0.9);
+}
+
+/* ── Floating card wrappers — draggable over the table ─────────────────────── */
+.bj2-card-drag-wrapper {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.bj2-card-drag-wrapper:active { cursor: grabbing; }
+
+/* ── Floating score widgets — draggable over the table ─────────────────────── */
+.bj2-score-float {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(200, 152, 26, 0.35);
+  border-radius: 8px;
+  padding: 6px 14px 8px;
+  backdrop-filter: blur(4px);
+}
+.bj2-score-float:active { cursor: grabbing; }
+.bj2-score-float__label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: rgba(200, 152, 26, 0.75);
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.bj2-score-float__value {
+  font-size: 36px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.5px;
+  line-height: 1;
+  font-family: 'Georgia', serif;
+  text-shadow:
+    0 0 10px rgba(255,255,255,0.7),
+    0 0 24px rgba(255,255,255,0.35),
+    0 2px 5px rgba(0,0,0,0.9);
+  pointer-events: none;
+}
+.bj2-score-float--bust .bj2-score-float__value {
+  color: #f87171;
+  text-shadow:
+    0 0 12px rgba(248,113,113,0.8),
+    0 0 28px rgba(248,113,113,0.4),
+    0 2px 5px rgba(0,0,0,0.9);
+}
+
+/* ── Draggable YOU (PLAYER) / AGENT label ──────────────────────────────────── */
+.bj2-player-label-float {
+  position: absolute;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  padding: 8px 18px;
+  background: rgba(0,0,0,0.45);
+  border: 1px solid rgba(253,224,71,0.3);
+  border-radius: 6px;
+  backdrop-filter: blur(3px);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 2.5px;
+  color: #fde047;
+  text-shadow:
+    0 0 8px rgba(253,224,71,0.9),
+    0 0 16px rgba(253,224,71,0.5);
+  text-transform: uppercase;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.bj2-player-label-float:active { cursor: grabbing; }
 
 /* ── Center zone (outcome / phase) ─────────────────────────────────────────── */
 .bj2-center-zone {
@@ -4625,13 +4726,14 @@
 }
 
 .bj2-outcome {
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 900;
-  padding: 10px 28px;
-  border-radius: 10px;
+  padding: 12px 32px;
+  border-radius: 12px;
   letter-spacing: 1.5px;
   text-align: center;
   pointer-events: none;
+  text-shadow: 0 2px 6px rgba(0,0,0,0.7);
 }
 .bj2-outcome--player_win, .bj2-outcome--player_blackjack {
   background: rgba(34,197,94,0.18);
@@ -4650,6 +4752,18 @@
 }
 .bj2-outcome--surrender {
   background: rgba(107,114,128,0.12); color: #9ca3af; border: 1px solid #374151;
+}
+.bj2-outcome--session_complete {
+  background: rgba(200,152,26,0.15);
+  color: #ffd700;
+  border: 1px solid rgba(200,152,26,0.5);
+  box-shadow:
+    0 0 28px rgba(200,152,26,0.4),
+    0 0 60px rgba(200,152,26,0.15);
+  font-size: 20px;
+  text-align: center;
+  line-height: 1.5;
+  padding: 14px 36px;
 }
 
 .bj2-phase-label {
@@ -4693,14 +4807,13 @@
   margin-top: 4px;
 }
 
-/* Subtle gold ring around cards when human is playing */
+/* Visible card-group border when human is playing */
 .bj2-hand--you {
-  position: relative;
   padding: 8px 12px 6px;
-  border-radius: 12px;
-  background: rgba(253,224,71,0.04);
-  border: 1px solid rgba(253,224,71,0.18);
-  box-shadow: 0 0 18px rgba(253,224,71,0.08);
+  border-radius: 10px;
+  background: rgba(200,152,26,0.06);
+  border: 1.5px solid rgba(200,152,26,0.5);
+  box-shadow: 0 0 18px rgba(200,152,26,0.28), 0 0 36px rgba(200,152,26,0.1);
 }
 
 /* ── Round action buttons ──────────────────────────────────────────────────── */
@@ -4728,7 +4841,8 @@
 }
 .bj2-round-btn:hover:not(.bj2-round-btn--disabled) { transform: translateY(-3px); }
 .bj2-round-btn:active:not(.bj2-round-btn--disabled) { transform: scale(0.93) translateY(0); }
-.bj2-round-btn--disabled { opacity: 0.35; cursor: not-allowed; }
+/* No parent opacity — that kills the glow. Disabled = cursor change + children dimmed. */
+.bj2-round-btn--disabled { cursor: not-allowed; }
 
 .bj2-round-circle {
   width: 68px;
@@ -4739,33 +4853,62 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: box-shadow 0.2s ease, border-color 0.2s ease;
   box-shadow: 0 2px 8px rgba(0,0,0,0.6);
 }
-.bj2-round-btn:hover:not(.bj2-round-btn--disabled) .bj2-round-circle {
+
+/* ── Game buttons: static color-matched glow — no flash ── */
+.bj2-round-circle:not(.bj2-round-circle--posmode) {
   box-shadow:
-    0 0 14px currentColor,
-    0 0 30px color-mix(in srgb, currentColor 40%, transparent),
+    0 0 0 3px color-mix(in srgb, currentColor 65%, transparent),
+    0 0 14px 5px color-mix(in srgb, currentColor 50%, transparent),
+    0 0 28px 9px color-mix(in srgb, currentColor 22%, transparent),
+    0 2px 8px rgba(0,0,0,0.6);
+  transition: box-shadow 0.25s ease, background 0.15s ease;
+}
+.bj2-round-btn:hover:not(.bj2-round-btn--disabled) .bj2-round-circle:not(.bj2-round-circle--posmode) {
+  box-shadow:
+    0 0 0 4px currentColor,
+    0 0 20px 7px color-mix(in srgb, currentColor 80%, transparent),
+    0 0 40px 14px color-mix(in srgb, currentColor 45%, transparent),
     0 2px 8px rgba(0,0,0,0.6);
 }
-.bj2-round-btn:active:not(.bj2-round-btn--disabled) .bj2-round-circle {
+.bj2-round-btn:active:not(.bj2-round-btn--disabled) .bj2-round-circle:not(.bj2-round-circle--posmode) {
   box-shadow:
-    0 0 22px currentColor,
-    0 0 48px color-mix(in srgb, currentColor 50%, transparent),
+    0 0 0 5px currentColor,
+    0 0 32px 12px color-mix(in srgb, currentColor 90%, transparent),
+    0 0 60px 20px color-mix(in srgb, currentColor 55%, transparent),
     0 2px 8px rgba(0,0,0,0.6);
   background: color-mix(in srgb, currentColor 18%, rgba(5,5,5,0.88));
 }
+/* Disabled: colored glow at half-brightness so Split = blue, Stand = red, etc. */
+.bj2-round-btn--disabled .bj2-round-circle:not(.bj2-round-circle--posmode) {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, currentColor 50%, transparent),
+    0 0 10px 4px color-mix(in srgb, currentColor 28%, transparent),
+    0 2px 8px rgba(0,0,0,0.6);
+}
+/* Dim the icon + label without touching the glow */
+.bj2-round-btn--disabled .bj2-round-circle svg,
+.bj2-round-btn--disabled .bj2-round-label {
+  opacity: 0.45;
+}
 
 .bj2-round-icon {
-  font-size: 24px;
-  font-weight: 900;
-  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   color: currentColor;
-  font-family: 'Georgia', 'Times New Roman', serif;
+}
+/* SVG icons inherit color from the button's currentColor */
+.bj2-round-circle svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .bj2-round-label {
-  font-size: 9px;
+  font-size: 18px;
   font-weight: 800;
   letter-spacing: 1.5px;
   text-transform: uppercase;
@@ -4773,6 +4916,7 @@
   text-align: center;
   white-space: pre-line;     /* allows \n in label text */
   line-height: 1.2;
+  margin-top: 4px;
 }
 
 /* Per-action colors */
@@ -4781,6 +4925,133 @@
 .bj2-btn--double    { color: #f59e0b; }
 .bj2-btn--hit       { color: #22c55e; }
 .bj2-btn--stand     { color: #ef4444; }
+
+/* ── Position Mode — dev tool for aligning buttons with background circles ─── */
+
+/* Toggle button: top-right of felt — always visible */
+.bj2-pos-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 300;
+  background: rgba(10, 8, 2, 0.90);
+  border: 2px solid rgba(255, 200, 50, 0.60);
+  color: rgba(255, 200, 50, 0.85);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.bj2-pos-toggle:hover {
+  background: rgba(30, 20, 3, 0.95);
+  border-color: #ffd700;
+  color: #ffd700;
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+}
+.bj2-pos-toggle--active {
+  background: rgba(255, 200, 50, 0.22);
+  border-color: #ffd700;
+  color: #ffd700;
+  box-shadow: 0 0 16px rgba(255, 215, 0, 0.7), inset 0 0 8px rgba(255, 215, 0, 0.15);
+}
+
+/* Draggable button wrapper — onPointerDown on this div; children must not intercept */
+.bj2-pos-draggable {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;           /* prevent WebView from treating drag as scroll */
+  transition: none !important;  /* disable hover transform while dragging */
+  -webkit-app-region: no-drag;  /* prevent Tauri window-drag from stealing the event */
+}
+.bj2-pos-draggable:active { cursor: grabbing; }
+/* Children are purely visual — all pointer interaction flows to the parent div */
+.bj2-pos-draggable .bj2-round-circle,
+.bj2-pos-draggable .bj2-round-label,
+.bj2-pos-draggable .bj2-pos-coords {
+  pointer-events: none;
+}
+
+/* Gold pulsing ring while in position mode — !important beats hover specificity */
+.bj2-round-circle.bj2-round-circle--posmode,
+.bj2-round-btn:hover .bj2-round-circle.bj2-round-circle--posmode,
+.bj2-round-btn:active .bj2-round-circle.bj2-round-circle--posmode {
+  box-shadow:
+    0 0 0 4px #ffd700,
+    0 0 22px 8px rgba(255, 215, 0, 0.85),
+    0 0 40px 12px rgba(255, 215, 0, 0.40) !important;
+  animation: bj2-pos-pulse 1.4s ease-in-out infinite !important;
+}
+@keyframes bj2-pos-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 4px #ffd700,
+      0 0 22px 8px rgba(255, 215, 0, 0.85),
+      0 0 40px 12px rgba(255, 215, 0, 0.40);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px #ffd700,
+      0 0 32px 14px rgba(255, 215, 0, 1.0),
+      0 0 60px 20px rgba(255, 215, 0, 0.60);
+  }
+}
+
+/* Live coordinate readout below each button */
+.bj2-pos-coords {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffd700;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(255, 215, 0, 0.4);
+  padding: 2px 6px;
+  border-radius: 3px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  margin-top: 2px;
+  font-family: 'Courier New', monospace;
+}
+
+/* Bottom-right toolbar: Copy + Exit */
+.bj2-pos-toolbar {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+  z-index: 200;
+}
+.bj2-pos-lock-btn {
+  background: rgba(255, 215, 0, 0.18);
+  border: 1.5px solid #ffd700;
+  color: #ffd700;
+  padding: 7px 16px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.bj2-pos-lock-btn:hover { background: rgba(255, 215, 0, 0.32); }
+.bj2-pos-exit-btn {
+  background: rgba(255, 60, 60, 0.14);
+  border: 1.5px solid rgba(255, 80, 80, 0.55);
+  color: rgba(255, 120, 120, 0.9);
+  padding: 7px 12px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.bj2-pos-exit-btn:hover {
+  background: rgba(255, 60, 60, 0.28);
+  border-color: #ff5050;
+  color: #ff9090;
+}
 
 /* Auto-run status badge */
 .bj2-auto-status {
@@ -4800,6 +5071,7 @@
 .mai-card {
   width: 76px;
   height: 110px;
+  zoom: 1.5;              /* scales to 114×165 — all internals (SVG, fonts, borders) scale with it */
   border-radius: 8px;
   display: flex;
   flex-direction: column;
