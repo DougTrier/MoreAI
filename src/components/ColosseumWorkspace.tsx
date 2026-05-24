@@ -638,18 +638,22 @@ function BlackjackMatchViewer({
   // New cards (hit, dealer draw) land to the RIGHT of the current rightmost card
   // in their hand so they never overlap, even when the user has moved earlier cards.
   useEffect(() => {
+    // Read arena size NOW at effect-fire time (after paint, ResizeObserver has run)
+    // NOT inside the state-setter callback where React may defer execution.
+    const { w, h } = arenaSizeRef.current;
+    const ib = getImageBounds(w, h);
+    // Card step = rendered width (76px × zoom:1.5 = 114px) + 10px gap = 124px
+    // as a fraction of the actual image width.  Fall back to native (1402px) if
+    // the arena hasn't been measured yet — the effect will re-fire when the next
+    // card arrives and by then the ref will be current.
+    const cardStepF = ib.w > 0 ? 124 / ib.w : 124 / 1402;
+
     setCardPositions(prev => {
       const next = { ...prev };
       let changed = false;
 
-      // Card step = rendered width (76px × zoom:1.5 = 114px) + 10px gap = 124px,
-      // expressed as a fraction of the image width at the current arena size.
-      const { w, h } = arenaSizeRef.current;
-      const ib = getImageBounds(w, h);
-      const cardStepF = ib.w > 0 ? 124 / ib.w : 0.089; // fallback at native width
-
       // Helper: find rightmost card among prefix of a hand, return its {xF, yF} or null
-      const rightmost = (prefix: string[]): { xF: number; yF: number } | null => {
+      const findRightmost = (prefix: string[]): { xF: number; yF: number } | null => {
         let best: { xF: number; yF: number } | null = null;
         for (const key of prefix) {
           const c = next[key];
@@ -661,9 +665,9 @@ function BlackjackMatchViewer({
       matchState.dealer_hand.forEach((_, i) => {
         const k = `d${i}`;
         if (!(k in next)) {
-          const prev = rightmost(Array.from({ length: i }, (_, j) => `d${j}`));
-          next[k] = prev
-            ? { xF: prev.xF + cardStepF, yF: prev.yF }
+          const anchor = findRightmost(Array.from({ length: i }, (_, j) => `d${j}`));
+          next[k] = anchor
+            ? { xF: anchor.xF + cardStepF, yF: anchor.yF }
             : { xF: 0.36, yF: 0.12 };
           changed = true;
         }
@@ -672,9 +676,9 @@ function BlackjackMatchViewer({
       matchState.player_hand.forEach((_, i) => {
         const k = `p${i}`;
         if (!(k in next)) {
-          const prev = rightmost(Array.from({ length: i }, (_, j) => `p${j}`));
-          next[k] = prev
-            ? { xF: prev.xF + cardStepF, yF: prev.yF }
+          const anchor = findRightmost(Array.from({ length: i }, (_, j) => `p${j}`));
+          next[k] = anchor
+            ? { xF: anchor.xF + cardStepF, yF: anchor.yF }
             : { xF: 0.36, yF: 0.52 };
           changed = true;
         }
@@ -849,6 +853,8 @@ function BlackjackMatchViewer({
 
   // Pre-compute image bounds once per render — used for all fraction→pixel conversions in JSX
   const ib = getImageBounds(arenaSize.w, arenaSize.h);
+  // Card step for the one-frame fallback before the positions effect fires
+  const fallbackCardStepF = ib.w > 0 ? 124 / ib.w : 124 / 1402;
 
   return (
     <div className="col-viewer col-bj-prem2">
@@ -1009,7 +1015,7 @@ function BlackjackMatchViewer({
         {/* ── Floating dealer cards — 1.5× size, self-contained drag ── */}
         {matchState.dealer_hand.map((card, i) => {
           const k = `d${i}`;
-          const f = cardPositions[k] ?? { xF: 0.36 + i * 0.07, yF: 0.12 };
+          const f = cardPositions[k] ?? { xF: 0.36 + i * fallbackCardStepF, yF: 0.12 };
           return (
             <div
               key={k}
@@ -1029,7 +1035,7 @@ function BlackjackMatchViewer({
         {/* ── Floating player cards — 1.5× size, self-contained drag ── */}
         {matchState.player_hand.map((card, i) => {
           const k = `p${i}`;
-          const f = cardPositions[k] ?? { xF: 0.36 + i * 0.07, yF: 0.52 };
+          const f = cardPositions[k] ?? { xF: 0.36 + i * fallbackCardStepF, yF: 0.52 };
           return (
             <div
               key={k}
