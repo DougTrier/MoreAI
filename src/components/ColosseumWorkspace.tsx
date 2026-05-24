@@ -1405,7 +1405,7 @@ function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMo
     return () => clearInterval(id);
   }, []);
 
-  if (!gs) return <div className="wrd2-root"><div className="col-viewer-error">Loading…</div></div>;
+  if (!gs) return <div className="col-viewer wrd2-root"><div className="col-viewer-error">Loading…</div></div>;
 
   const submitHuman = () => {
     const w = humanInput.trim().toUpperCase();
@@ -1429,7 +1429,7 @@ function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMo
   };
 
   return (
-    <div className="wrd2-root">
+    <div className="col-viewer wrd2-root">
 
       {/* ── Header ───────────────────────────────────────────────────────── */}
       <div className="wrd2-header">
