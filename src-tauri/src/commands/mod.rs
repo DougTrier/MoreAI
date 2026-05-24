@@ -249,3 +249,5 @@ pub mod colosseum_battleship;
 pub mod colosseum_uno;
 pub mod colosseum_monopoly;
 pub mod colosseum_chess;
+// IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
+pub mod agent_tools;

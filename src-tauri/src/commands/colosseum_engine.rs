@@ -1432,7 +1432,7 @@ pub async fn start_colosseum_match(
     // Validate that the model exists BEFORE inserting the match row.
     // This prevents orphaned outcome='pending' rows when a bad model ID is supplied.
     if a_type == "agent" {
-        let model_row = sqlx::query!(
+        let _model_row = sqlx::query!(
             "SELECT id, provider_type FROM models WHERE id = ?",
             player_a_id
         )
