@@ -26,7 +26,7 @@ export const ROLES: Role[] = [
     icon: '📣',
     label: 'Marketing',
     sub: 'Content · Growth · Brand',
-    tabs: ['chat', 'webview', 'growth', 'voice', 'music', 'knowledge', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'growth', 'voice', 'music', 'knowledge', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'chat',
   },
   {
@@ -34,7 +34,7 @@ export const ROLES: Role[] = [
     icon: '⚙️',
     label: 'Engineering',
     sub: 'Pipelines · Agents · Ops',
-    tabs: ['chat', 'webview', 'orchestra', 'swarm', 'execution', 'scheduler', 'agent', 'apps', 'multiapp', 'adversary', 'bridge', 'mcp', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'orchestra', 'swarm', 'execution', 'scheduler', 'agent', 'apps', 'multiapp', 'adversary', 'bridge', 'mcp', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'orchestra',
   },
   {
@@ -42,7 +42,7 @@ export const ROLES: Role[] = [
     icon: '💻',
     label: 'Programming',
     sub: 'IDE · Skills · Code',
-    tabs: ['chat', 'webview', 'ide', 'skills', 'execution', 'agent', 'apps', 'multiapp', 'adversary', 'mcp', 'emailrep', 'openrouter', 'ai', 'metrics', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'ide', 'skills', 'execution', 'agent', 'apps', 'multiapp', 'adversary', 'mcp', 'emailrep', 'openrouter', 'ai', 'metrics', 'settings', 'manual'],
     defaultTab: 'ide',
   },
   {
@@ -50,7 +50,7 @@ export const ROLES: Role[] = [
     icon: '🎨',
     label: 'Creator',
     sub: 'Music · Voice · Video',
-    tabs: ['chat', 'webview', 'music', 'voice', 'knowledge', 'apps', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'music', 'voice', 'knowledge', 'apps', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'music',
   },
   {
@@ -58,7 +58,7 @@ export const ROLES: Role[] = [
     icon: '🔬',
     label: 'Research',
     sub: 'RAG · Analysis · Translate',
-    tabs: ['chat', 'webview', 'knowledge', 'translation', 'bridge', 'mcp', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'knowledge', 'translation', 'bridge', 'mcp', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'chat',
   },
   {
@@ -66,7 +66,7 @@ export const ROLES: Role[] = [
     icon: '📊',
     label: 'Business',
     sub: 'Growth · Analytics · Strategy',
-    tabs: ['chat', 'webview', 'growth', 'knowledge', 'translation', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'growth', 'knowledge', 'translation', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'chat',
   },
   {
@@ -74,7 +74,7 @@ export const ROLES: Role[] = [
     icon: '🗂️',
     label: 'Product',
     sub: 'Strategy · Roadmap · Write',
-    tabs: ['chat', 'webview', 'knowledge', 'growth', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'knowledge', 'growth', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'chat',
   },
   {

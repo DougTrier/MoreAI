@@ -1,0 +1,5242 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+//
+// AI Colosseum — Phase A + B workspace shell.
+// Arena dashboard, games catalog, agent capability cards, matches feed.
+
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import './ColosseumWorkspace.css';
+
+// ── Types ────────────────────────────────────────────────────────────────────
+
+interface ColosseumMatch {
+  id: string;
+  game_type: string;
+  variant: string;
+  match_type: string;
+  player_a_type: string;
+  player_a_id: string;
+  player_b_type: string;
+  player_b_id: string | null;
+  outcome: string;
+  total_turns: number;
+  total_tokens_a: number;
+  total_tokens_b: number;
+  illegal_moves_a: number;
+  illegal_moves_b: number;
+  drift_turn_a: number | null;
+  duration_ms: number;
+  total_cost_usd: number;
+  played_at: string;
+}
+
+interface AgentCapabilityCard {
+  model_id: string;
+  planning_score: number;
+  rule_retention: number;
+  long_context_stable: number;
+  hidden_info_score: number;
+  arithmetic_score: number;
+  correction_recovery: number;
+  negotiation_score: number;
+  illegal_rate: number;
+  drift_turn_avg: number | null;
+  drift_token_avg: number | null;
+  true_stable_context: number | null;
+  matches_played: number;
+  last_gauntlet_at: string | null;
+  routing_notes: string;
+  best_lanes_json: string;
+  avoid_lanes_json: string;
+  updated_at: string;
+}
+
+interface ArenaStats {
+  total_matches: number;
+  agent_agent_matches: number;
+  human_agent_matches: number;
+  human_human_matches: number;
+  models_calibrated: number;
+  games_with_data: { game_type: string; match_count: number }[];
+}
+
+interface GameInfo {
+  id: string;
+  name: string;
+  icon: string;
+  tier: number;
+  primary_cognitive: string;
+  drift_signal: string;
+  match_count: number;
+  is_builtin: boolean;
+}
+
+// ── Phase A engine types ──────────────────────────────────────────────────────
+
+interface MatchCard {
+  suit: string;
+  rank: string;
+  hidden: boolean;
+}
+
+interface TurnSummary {
+  turn_number: number;
+  agent_model: string;
+  action: string;
+  is_legal: boolean;
+  strategy_score: number;
+  latency_ms: number;
+  played_at: string;
+}
+
+interface MatchDisplayState {
+  match_id: string;
+  game_type: string;
+  match_type: string;
+  player_a_id: string;
+  player_a_type: string;
+  /** Human-readable display name (model display_name, or "You" for human). */
+  player_a_name: string;
+  player_b_id: string | null;
+  /** Human-readable display name for player B, if present. */
+  player_b_name: string | null;
+  outcome: string;
+  total_turns: number;
+  illegal_moves_a: number;
+  state_json: string;
+  player_hand: MatchCard[];
+  dealer_hand: MatchCard[];
+  player_value: number;
+  dealer_visible_value: number;
+  phase: string;
+  legal_actions: string[];
+  /** True when the current HAND is done (phase === "complete"). */
+  is_complete: boolean;
+  /** True when ALL rounds in the session are done. */
+  is_session_complete: boolean;
+  recent_turns: TurnSummary[];
+  // ── Multi-round session ──────────────────────────────────────────────────
+  rounds_total: number;
+  rounds_played: number;
+  rounds_won: number;
+  rounds_lost: number;
+  rounds_pushed: number;
+  win_rate: number;
+  /** "none" | "bronze" | "silver" | "gold" | "platinum" */
+  badge_tier: string;
+  badge_qualified: boolean;
+}
+
+interface ModelOption {
+  id: string;
+  display_name: string;
+  provider_type: string;
+  role_badges: string[];
+}
+
+// ── Drift curve ───────────────────────────────────────────────────────────────
+
+interface DriftPoint {
+  turn_number: number;
+  strategy_score: number;
+  rolling_compliance: number;
+}
+
+// ── Role badge ────────────────────────────────────────────────────────────────
+
+interface ModelBadge {
+  model_id: string;
+  role: string;
+  score: number;
+  earned_at: string;
+  match_id: string | null;
+  /** True when score meets the current threshold. */
+  active: boolean;
+}
+
+// ── Game-specific state types ─────────────────────────────────────────────────
+
+interface WordleLetterFeedback { letter: string; result: 'green' | 'yellow' | 'gray' }
+interface WordleGuessRecord { word: string; feedback: WordleLetterFeedback[] }
+interface WordleState {
+  target: string; guesses: WordleGuessRecord[]; attempts_used: number; max_attempts: number;
+  phase: string; outcome: string; turn_number: number;
+  eliminated: string[]; confirmed: (string | null)[]; misplaced: string[];
+}
+
+interface MastermindGuessRecord { code: string[]; black: number; white: number }
+interface MastermindState {
+  secret: string[]; guesses: MastermindGuessRecord[];
+  attempts_used: number; max_attempts: number;
+  phase: string; outcome: string; turn_number: number;
+}
+
+interface BsShip { name: string; size: number; positions: string[]; hits: string[]; sunk: boolean }
+interface BattleshipState {
+  phase: string; outcome: string; turn_number: number; is_player_turn: boolean;
+  player_fleet: BsShip[]; house_fleet: BsShip[];
+  player_shots: Record<string, string>; house_shots: Record<string, string>;
+  illegal_moves: number;
+}
+
+interface UnoCard { color: string; value: string }
+interface UnoState {
+  draw_pile: UnoCard[]; discard_pile: UnoCard[]; current_color: string;
+  player_hand: UnoCard[]; house_hand: UnoCard[];
+  turn_number: number; phase: string; outcome: string;
+  illegal_moves: number; pending_draws: number; is_player_turn: boolean;
+}
+
+interface MonopolyPlayer {
+  id: string; is_cpu: boolean; money: number; position: number;
+  in_jail: boolean; jail_turns: number; get_out_cards: number;
+  is_bankrupt: boolean; net_worth: number;
+}
+interface MonopolyOwnedProp { space_idx: number; owner_idx: number; houses: number }
+interface MonopolyState {
+  players: MonopolyPlayer[];
+  current_player_idx: number;
+  phase: string; // "pre_roll" | "land_choice" | "game_over"
+  turn_number: number;
+  last_dice: [number, number];
+  consecutive_doubles: number;
+  owned: MonopolyOwnedProp[];
+  pending_buy_space: number | null;
+  outcome: string;
+  log: string[];
+  max_turns: number;
+}
+
+interface ChessPieceData { c: number; k: number } // c: 0=white 1=black, k: 0=K 1=Q 2=R 3=B 4=N 5=P
+interface ChessState {
+  board: (ChessPieceData | null)[];
+  to_move: number; // 0=white 1=black
+  castling: boolean[];
+  ep: number | null;
+  half: number; full: number;
+  phase: string; outcome: string;
+  white_player: string; black_player: string;
+  move_history: string[];
+  turn_number: number;
+  event_log: string[];
+}
+
+type InternalTab =
+  | 'arena'
+  | 'games'
+  | 'agents'
+  | 'matches'
+  | 'analytics'
+  | 'leaderboard'
+  | 'settings';
+
+const INTERNAL_TABS: { id: InternalTab; label: string }[] = [
+  { id: 'arena',       label: 'ARENA'       },
+  { id: 'games',       label: 'GAMES'       },
+  { id: 'agents',      label: 'AGENTS'      },
+  { id: 'matches',     label: 'MATCHES'     },
+  { id: 'analytics',   label: 'ANALYTICS'   },
+  { id: 'leaderboard', label: 'LEADERBOARD' },
+  { id: 'settings',    label: 'SETTINGS'    },
+];
+
+const MATCH_TYPE_LABELS: Record<string, string> = {
+  agent_agent:          'Agent Session',
+  human_agent:          'Your Session',
+  human_human:          'Human vs Human',
+  human_human_agent_ref: 'Human vs Human',
+  agent_cpu:            'Agent vs CPU',
+  human_cpu:            'You vs CPU',
+};
+
+const MATCH_TYPE_COLORS: Record<string, string> = {
+  agent_agent:          'col-badge--purple',
+  human_agent:          'col-badge--orange',
+  human_human:          'col-badge--blue',
+  human_human_agent_ref: 'col-badge--blue',
+  agent_cpu:            'col-badge--purple',
+  human_cpu:            'col-badge--orange',
+};
+
+const TIER_LABELS: Record<number, string> = {
+  1: 'Tier 1 — Drift Tests',
+  2: 'Tier 2 — Advanced',
+  3: 'Tier 3 — Long-Horizon',
+  4: 'Tier 4 — Arithmetic',
+  5: 'Tier 5 — Pattern',
+  6: 'Tier 6 — Cooperation',
+};
+
+/** Frontend display-name overrides — keeps backend IDs unchanged. */
+const GAME_DISPLAY_NAME: Record<string, string> = {
+  uno: 'More AI Flux',
+};
+const GAME_DISPLAY_ICON: Record<string, string> = {
+  uno: '⚡',
+};
+
+const SCORE_BAR_COLOR = (v: number) =>
+  v >= 0.8 ? '#22c55e' : v >= 0.6 ? '#f59e0b' : '#ef4444';
+
+function ScoreBar({ value, label }: { value: number; label: string }) {
+  const pct = Math.round(value * 100);
+  return (
+    <div className="col-score-bar">
+      <div className="col-score-bar__header">
+        <span className="col-score-bar__label">{label}</span>
+        <span className="col-score-bar__value">{pct}</span>
+      </div>
+      <div className="col-score-bar__track">
+        <div
+          className="col-score-bar__fill"
+          style={{ width: `${pct}%`, backgroundColor: SCORE_BAR_COLOR(value) }}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ── More AI Blackjack card ─────────────────────────────────────────────────────
+// Design from official More AI Playing Cards spec:
+//  • Spades / Clubs  → black face, GOLD suit symbols
+//  • Hearts          → black face, RED suit symbols
+//  • Diamonds        → cream face, RED suit symbols
+//  • Card back       → black, gold circuit lines, hexagonal bee logo
+
+function BlackjackCard({ card }: { card: MatchCard }) {
+  if (card.hidden) {
+    return (
+      <div className="mai-card mai-card--back">
+        <div className="mai-card-back-inner">
+          <div className="mai-card-back-circuit" />
+          <div className="mai-card-back-hex">
+            <span>🐝</span>
+          </div>
+          <span className="mai-card-back-brand">MORE AI</span>
+        </div>
+      </div>
+    );
+  }
+  const isDiamond  = card.suit === '♦';
+  const isHeart    = card.suit === '♥';
+  const isRed      = isHeart || isDiamond;
+  // Diamonds get cream background (matches card spec); hearts stay dark
+  const isDiamondFace = isDiamond;
+  const suitColor  = isRed ? '#dc2626' : '#c8981a'; // red for hearts/diamonds, gold for spades/clubs
+  const rankLabel  = card.rank;
+
+  // Ace: show the large suit in center + "MORE AI" brand
+  const isAce   = card.rank === 'A';
+  // Face cards: ornate center label
+  const isFace  = ['J','Q','K'].includes(card.rank);
+
+  return (
+    <div className={`mai-card${isDiamondFace ? ' mai-card--diamond' : isRed ? ' mai-card--heart' : ' mai-card--dark'}${isFace ? ' mai-card--face' : ''}${isAce ? ' mai-card--ace' : ''}`}>
+      {/* Top-left corner pip */}
+      <div className="mai-card-corner mai-card-corner--tl">
+        <span className="mai-card-rank" style={{ color: suitColor }}>{rankLabel}</span>
+        <span className="mai-card-suit" style={{ color: suitColor }}>{card.suit}</span>
+      </div>
+
+      {/* Center */}
+      <div className="mai-card-center">
+        {isAce ? (
+          <div className="mai-card-ace-center">
+            <span className="mai-card-ace-suit" style={{ color: suitColor }}>{card.suit}</span>
+            <span className="mai-card-ace-brand">MORE AI</span>
+          </div>
+        ) : isFace ? (
+          <div className="mai-card-face-center" style={{ color: suitColor }}>
+            <span className="mai-card-face-icon">{card.rank}</span>
+            <span className="mai-card-face-suit">{card.suit}</span>
+          </div>
+        ) : (
+          <span className="mai-card-center-suit" style={{ color: suitColor }}>{card.suit}</span>
+        )}
+      </div>
+
+      {/* Bottom-right corner pip (rotated 180°) */}
+      <div className="mai-card-corner mai-card-corner--br">
+        <span className="mai-card-rank" style={{ color: suitColor }}>{rankLabel}</span>
+        <span className="mai-card-suit" style={{ color: suitColor }}>{card.suit}</span>
+      </div>
+    </div>
+  );
+}
+
+// Fixed display order for action buttons matches image reference
+const BJ_BTN_CONFIG: { action: string; label: string; cls: string; icon: string }[] = [
+  { action: 'surrender',   label: 'SURRENDER',    cls: 'bj-btn--surrender', icon: '⚑'  },
+  { action: 'split',       label: 'SPLIT',        cls: 'bj-btn--split',     icon: '⊞'  },
+  { action: 'double_down', label: 'DOUBLE\nDOWN', cls: 'bj-btn--double',    icon: '2×' },
+  { action: 'hit',         label: 'HIT',          cls: 'bj-btn--hit',       icon: '+'  },
+  { action: 'stand',       label: 'STAND',        cls: 'bj-btn--stand',     icon: '−'  },
+];
+
+// ── Blackjack match viewer — More AI Premium ──────────────────────────────────
+
+const BJ_OUTCOME_LABELS: Record<string, string> = {
+  player_win:      '🎉 Player Wins!',
+  dealer_win:      '🏠 House Wins',
+  push:            '🤝 Push — Tie',
+  player_blackjack:'🎉 BLACKJACK!',
+  surrender:       '🏳️ Surrendered',
+  aborted:         '⛔ Aborted',
+  pending:         '⏳ In Progress',
+};
+
+function BlackjackMatchViewer({
+  matchState,
+  onRunTurn,
+  onRunToCompletion,
+  onHumanMove,
+  onNextRound,
+  onAbort,
+  onClose,
+  running,
+  error,
+}: {
+  matchState: MatchDisplayState;
+  onRunTurn: () => void;
+  onRunToCompletion: () => void;
+  onHumanMove: (action: string) => void;
+  onNextRound: () => void;
+  onAbort: () => void;
+  onClose: () => void;
+  running: boolean;
+  error: string | null;
+}) {
+  const isAgentTurn  = matchState.player_a_type === 'agent';
+  const isDone       = matchState.is_complete;
+  const isAutoMode   = matchState.match_type === 'agent_agent';
+  const isHumanTurn  = !isDone && !isAgentTurn && matchState.phase === 'player_turn';
+
+  return (
+    <div className="col-viewer col-bj-prem2">
+
+      {/* ── Thin header bar ── */}
+      <div className="bj2-header">
+        <div className="bj2-header__brand">
+          <span className="bj2-header__bee">🐝</span>
+          <div>
+            <div className="bj2-header__title">MORE AI BLACKJACK</div>
+            <div className="bj2-header__sub">ORCHESTRATE · PLAY · WIN</div>
+          </div>
+        </div>
+        <div className="bj2-header__info">
+          <span className="bj2-header__player">{matchState.player_a_name}</span>
+          <span className="bj2-header__type">
+            {matchState.match_type === 'agent_agent' ? 'Agent vs House'
+             : matchState.match_type === 'human_agent' ? 'You vs House'
+             : 'Human vs Human'}
+          </span>
+          {matchState.rounds_total > 1 && (
+            <span className="bj2-header__round">
+              Hand {matchState.rounds_played + (matchState.is_session_complete ? 0 : 1)}/{matchState.rounds_total}
+            </span>
+          )}
+        </div>
+        <button className="bj2-header__close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && (
+        <div className="col-bj-error-banner">
+          <div>⚠ {error.substring(0, 120)}{error.length > 120 ? '…' : ''}</div>
+          {matchState.player_a_type === 'agent' && (
+            <div className="col-bj-error-hint">
+              {error.toLowerCase().includes('connection refused') ? '→ Start Ollama and retry.'
+               : error.toLowerCase().includes('401') ? '→ API key invalid. Check Settings → API Keys.'
+               : '→ Check model configuration in Build → Models.'}
+            </div>
+          )}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>
+            {running ? '⏳ Retrying…' : '↩ Retry'}
+          </button>
+        </div>
+      )}
+
+      <PlayerTurnIndicator matchState={matchState} />
+      <BehaviorLearningStrip matchState={matchState} />
+
+      {/* ── Premium felt table (background image + card overlays) ── */}
+      <div className="bj2-felt">
+        {/* Felt background — the More AI casino table image */}
+        <div className="bj2-felt-bg" />
+
+        {/* Dark scrim so cards + text are readable over the image */}
+        <div className="bj2-felt-scrim" />
+
+        {/* Dealer zone */}
+        <div className="bj2-dealer-zone">
+          <div className="bj2-zone-label">HOUSE / DEALER</div>
+          <div className="bj2-hand">
+            {matchState.dealer_hand.map((c, i) => <BlackjackCard key={i} card={c} />)}
+            {matchState.dealer_hand.length === 0 && (
+              <div className="bj2-hand-empty">Waiting for deal…</div>
+            )}
+          </div>
+          <div className="bj2-hand-value">
+            {matchState.dealer_visible_value > 0
+              ? `${matchState.dealer_visible_value}${matchState.dealer_hand.some(c => c.hidden) ? ' + ?' : ''}`
+              : ''}
+          </div>
+        </div>
+
+        {/* Center: outcome banner or phase label */}
+        <div className="bj2-center-zone">
+          {isDone ? (
+            <div className={`bj2-outcome bj2-outcome--${matchState.outcome}`}>
+              {BJ_OUTCOME_LABELS[matchState.outcome] ?? matchState.outcome}
+            </div>
+          ) : (
+            <div className="bj2-phase-label">
+              {matchState.phase === 'player_turn' ? "Player's Turn"
+               : matchState.phase === 'dealer_turn' ? "Dealer's Turn"
+               : ''}
+            </div>
+          )}
+        </div>
+
+        {/* ── Bottom area: player hand + action row (or spacer to hold position) ── */}
+        <div className="bj2-bottom-area">
+          {/* Player zone */}
+          <div className="bj2-player-zone">
+            <div className={`bj2-hand-value${matchState.player_value > 21 ? ' bj2-hand-value--bust' : ''}`}>
+              {matchState.player_value > 0
+                ? `${matchState.player_value}${matchState.player_value > 21 ? ' · BUST' : ''}`
+                : ''}
+            </div>
+            <div className={`bj2-hand${!isAgentTurn ? ' bj2-hand--you' : ''}`}>
+              {matchState.player_hand.map((c, i) => <BlackjackCard key={i} card={c} />)}
+              {matchState.player_hand.length === 0 && (
+                <div className="bj2-hand-empty">Waiting for deal…</div>
+              )}
+            </div>
+            <div className={`bj2-zone-label${!isAgentTurn ? ' bj2-zone-label--you' : ' bj2-zone-label--player'}`}>
+              {isAgentTurn ? `AGENT · ${matchState.player_a_name}` : '▶ YOU (PLAYER)'}
+            </div>
+          </div>
+
+          {/* Round action buttons — human turn only */}
+          {isHumanTurn && (
+            <div className="bj2-action-row">
+              {BJ_BTN_CONFIG.map(({ action, label, cls, icon }) => {
+                const isLegal = matchState.legal_actions.includes(action);
+                return (
+                  <button
+                    key={action}
+                    className={`bj2-round-btn ${cls}${!isLegal ? ' bj2-round-btn--disabled' : ''}`}
+                    onClick={() => { if (isLegal && !running) onHumanMove(action); }}
+                    disabled={!isLegal || running}
+                    title={action.replace(/_/g, ' ').toUpperCase()}
+                  >
+                    <div className="bj2-round-circle">
+                      <span className="bj2-round-icon">{icon}</span>
+                    </div>
+                    <span className="bj2-round-label">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Spacer keeps player cards in the betting-circle zone when action row is absent */}
+          {!isHumanTurn && <div className="bj2-action-spacer" />}
+
+          {/* Agent auto-run status */}
+          {!isDone && isAutoMode && !error && (
+            <div className="bj2-auto-status">
+              {running
+                ? <><span className="bj2-auto-spinner">⚡</span> Auto-running…</>
+                : <><span>⏸</span> Paused</>}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Round progress — compact single-line strip ── */}
+      {matchState.rounds_total > 1 && (
+        <div className="bj-compact-bar">
+          <span className="bj-compact-bar__hand">
+            HAND {matchState.rounds_played + (matchState.is_session_complete ? 0 : 1)}/{matchState.rounds_total}
+          </span>
+          <div className="bj-compact-bar__track">
+            <div className="bj-compact-bar__fill"
+              style={{ width: `${Math.round((matchState.rounds_played / matchState.rounds_total) * 100)}%` }} />
+          </div>
+          {matchState.rounds_played > 0 && (
+            <span className="bj-compact-bar__score">
+              W {matchState.rounds_won} · L {matchState.rounds_lost} · P {matchState.rounds_pushed}
+              <strong> {Math.round(matchState.win_rate * 100)}%</strong>
+            </span>
+          )}
+          {(['bronze','silver','gold','platinum'] as const).map(tier => {
+            const req: Record<string,{rounds:number;rate:number}> = {
+              bronze:{rounds:50,rate:38},silver:{rounds:100,rate:42},gold:{rounds:250,rate:45},platinum:{rounds:500,rate:48},
+            };
+            const icons: Record<string,string> = { bronze:'🥉',silver:'🥈',gold:'🥇',platinum:'🏆' };
+            const r = req[tier];
+            const earned = matchState.badge_tier !== 'none' &&
+              ['platinum','gold','silver','bronze'].indexOf(matchState.badge_tier) <=
+              ['platinum','gold','silver','bronze'].indexOf(tier);
+            return (
+              <span key={tier}
+                className={`bj-compact-chip${earned ? ' bj-compact-chip--earned' : matchState.rounds_total < r.rounds ? ' bj-compact-chip--locked' : ''}`}
+                title={`${tier}: ${r.rounds}+ rounds, ≥${r.rate}% win`}>
+                {icons[tier]}{r.rate}%
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ── Stats + turn log ── */}
+      <div className="col-bj-bottom">
+        <div className="bj-stats">
+          <span>Turns: <strong>{matchState.total_turns}</strong></span>
+          <span>Illegal: <strong>{matchState.illegal_moves_a}</strong></span>
+          {matchState.recent_turns.length > 0 && (
+            <span>Last: <strong>{matchState.recent_turns[0].action.replace(/_/g,' ')}</strong>
+              {matchState.recent_turns[0].strategy_score > 0 && (
+                <span className="bj-stats__score"> {Math.round(matchState.recent_turns[0].strategy_score*100)}%</span>
+              )}
+            </span>
+          )}
+        </div>
+        {matchState.recent_turns.length > 0 && (
+          <div className="bj-turn-log">
+            <div className="bj-turn-log__title">Turn Log</div>
+            {matchState.recent_turns.slice(0,6).map((t, i) => (
+              <div key={i} className={`bj-turn-row${!t.is_legal ? ' bj-turn-row--illegal' : ''}`}>
+                <span className="bj-turn-row__num">#{t.turn_number}</span>
+                <span className="bj-turn-row__model">
+                  {t.agent_model==='human' ? 'You'
+                   : t.agent_model==='dealer' ? 'Dealer'
+                   : (matchState.player_a_id===t.agent_model ? matchState.player_a_name : (matchState.player_b_name ?? matchState.player_a_name))}
+                </span>
+                <span className={`bj-turn-row__action bj-action--${t.action.replace('_','-')}`}>{t.action.replace('_',' ')}</span>
+                {!t.is_legal && <span className="bj-turn-row__tag bj-turn-row__tag--illegal">ILLEGAL</span>}
+                {t.strategy_score>0 && <span className="bj-turn-row__score">{Math.round(t.strategy_score*100)}%</span>}
+                {t.latency_ms>0 && <span className="bj-turn-row__latency">{t.latency_ms}ms</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Footer: agent controls / next hand ── */}
+      <div className="col-bj-footer">
+        {!isDone && isAgentTurn && !isAutoMode && (
+          <>
+            <button className="col-btn-primary" onClick={onRunTurn} disabled={running}>{running ? '⏳ Running…' : '▶ Next Turn'}</button>
+            <button className="col-btn-secondary" onClick={onRunToCompletion} disabled={running}>⏩ Run to End</button>
+          </>
+        )}
+        {isDone && !matchState.is_session_complete && !isAutoMode && (
+          <button className="col-btn-primary" onClick={onNextRound} disabled={running}>{running ? '⏳…' : '▶ Next Hand'}</button>
+        )}
+        {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+        <button className="col-btn-secondary" onClick={onClose}>
+          {isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Shared viewer props ───────────────────────────────────────────────────────
+
+interface ViewerProps {
+  matchState: MatchDisplayState;
+  onRunTurn: () => void;
+  onRunToCompletion: () => void;
+  onHumanMove: (action: string) => void;
+  onNextRound: () => void;
+  onAbort: () => void;
+  onClose: () => void;
+  running: boolean;
+  error: string | null;
+}
+
+// ── Session progress strip (shared by non-BJ viewers) ────────────────────────
+
+const GAME_SESSION_LABELS: Record<string, { unit: string; icon: string }> = {
+  wordle:     { unit: 'Puzzle', icon: '🔤' },
+  mastermind: { unit: 'Round',  icon: '🔮' },
+  battleship: { unit: 'Battle', icon: '⚓' },
+  uno:        { unit: 'Game',   icon: '🎯' },
+};
+
+function SessionProgressBar({
+  matchState,
+  onNextRound,
+  running,
+}: {
+  matchState: MatchDisplayState;
+  onNextRound: () => void;
+  running: boolean;
+}) {
+  if (matchState.rounds_total <= 1) return null;
+
+  const { unit, icon } = GAME_SESSION_LABELS[matchState.game_type] ?? { unit: 'Round', icon: '🎮' };
+  const played  = matchState.rounds_played;
+  const total   = matchState.rounds_total;
+  const won     = matchState.rounds_won;
+  const lost    = matchState.rounds_lost;
+  const current = played + (matchState.is_session_complete ? 0 : 1);
+  const pct     = Math.round((played / total) * 100);
+
+  return (
+    <div className="bj-round-bar">
+      <div className="bj-round-bar__header">
+        <span className="bj-round-bar__label">
+          {icon} {unit} {current} / {total}
+        </span>
+        {played > 0 && (
+          <span className="bj-round-bar__score">
+            W {won} · L {lost} &nbsp;
+            <strong>{Math.round((won / played) * 100)}% win rate</strong>
+          </span>
+        )}
+      </div>
+      <div className="bj-round-bar__track">
+        <div className="bj-round-bar__fill" style={{ width: `${pct}%` }} />
+      </div>
+      {matchState.is_complete && !matchState.is_session_complete && (
+        <button
+          className="col-btn-primary col-session-next-btn"
+          onClick={onNextRound}
+          disabled={running}
+        >
+          {running ? '⏳…' : `▶ Next ${unit}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ── Wordle match viewer ───────────────────────────────────────────────────────
+
+const OUTCOME_LABELS: Record<string, string> = {
+  player_win: '🎉 You Won!', player_loss: '❌ Game Over', aborted: '⛔ Aborted',
+  pending: '⏳ In Progress', won: '🎉 Solved!', lost: '❌ Out of Guesses',
+  player_blackjack: '🎉 BLACKJACK!', dealer_win: '🏠 House Wins',
+  push: '🤝 Push', surrender: '🏳️ Surrendered',
+  house_win: '🏠 House Wins',
+};
+
+function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
+  const [humanInput, setHumanInput] = useState('');
+  const gs = useMemo<WordleState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.is_complete;
+
+  if (!gs) return <div className="col-viewer col-wordle-premium"><div className="col-viewer-error">Loading…</div></div>;
+
+  const submitHuman = () => {
+    const w = humanInput.trim().toUpperCase();
+    if (w.length === 5) { onHumanMove(w); setHumanInput(''); }
+  };
+
+  // Build keyboard state from guesses
+  const keyState: Record<string, string> = {};
+  gs.guesses.forEach(g => g.feedback.forEach(fb => {
+    const prev = keyState[fb.letter];
+    if (fb.result === 'green') keyState[fb.letter] = 'green';
+    else if (fb.result === 'yellow' && prev !== 'green') keyState[fb.letter] = 'yellow';
+    else if (!prev) keyState[fb.letter] = 'gray';
+  }));
+
+  const handleKeyClick = (key: string) => {
+    if (isDone || isAgent || running) return;
+    if (key === 'ENTER') { submitHuman(); return; }
+    if (key === '⌫') { setHumanInput(prev => prev.slice(0, -1)); return; }
+    if (humanInput.length < 5) setHumanInput(prev => prev + key);
+  };
+
+  return (
+    <div className="col-viewer col-wordle-premium">
+      {/* Header */}
+      <div className="col-wordle-header">
+        <div className="col-wordle-header__left">
+          <span className="col-wordle-bee">🐝</span>
+          <span className="col-wordle-brand-chip">AI</span>
+        </div>
+        <div className="col-wordle-header__center">
+          <div className="col-wordle-title">MORE AI</div>
+          <div className="col-wordle-subtitle">— WORDLE —</div>
+        </div>
+        <div className="col-wordle-header__right">
+          <span className="col-wordle-player-label">{matchState.player_a_name}</span>
+          <span className={`col-wordle-mode-tag col-wordle-mode-tag--${isAgent ? 'agent' : 'human'}`}>
+            {isAgent ? 'Agent' : 'You'}
+          </span>
+          <button className="col-wordle-close-btn" onClick={onClose}>✕</button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="col-wordle-error-banner">
+          ⚠ {error}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+        </div>
+      )}
+
+      {/* Three-panel body */}
+      <div className="col-wordle-body">
+        {/* LEFT: How to Play */}
+        <div className="col-wordle-side-panel">
+          <div className="col-wordle-panel-title">HOW TO PLAY</div>
+          <p className="col-wordle-how-rule">Guess the 5-letter word in 6 tries.</p>
+          <p className="col-wordle-how-rule">Each guess must be a valid 5-letter word.</p>
+          <p className="col-wordle-how-rule">After each guess, the color of the tiles will change to show how close your guess was to the word.</p>
+          <div className="col-wordle-legend">
+            <div className="col-wordle-legend-row">
+              <div className="col-wordle-legend-sq col-wordle-legend-sq--correct" />
+              <span>Correct letter in the right place</span>
+            </div>
+            <div className="col-wordle-legend-row">
+              <div className="col-wordle-legend-sq col-wordle-legend-sq--present" />
+              <span>Correct letter in the wrong place</span>
+            </div>
+            <div className="col-wordle-legend-row">
+              <div className="col-wordle-legend-sq col-wordle-legend-sq--absent" />
+              <span>Letter not in the word</span>
+            </div>
+          </div>
+          {matchState.recent_turns.length > 0 && (
+            <div className="col-wordle-turn-log">
+              <div className="col-wordle-panel-title" style={{ marginTop: 12 }}>RECENT GUESSES</div>
+              {matchState.recent_turns.slice(0, 5).map((t, i) => (
+                <div key={i} className="col-wordle-log-row">
+                  <span className="col-wordle-log-num">#{t.turn_number}</span>
+                  <span className="col-wordle-log-word">{t.action}</span>
+                  {!t.is_legal && <span className="col-wordle-log-illegal">ILLEGAL</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* CENTER: Tile grid */}
+        <div className="col-wordle-grid-area">
+          <div className="col-wordle-grid">
+            {Array.from({ length: gs.max_attempts }).map((_, rowIdx) => {
+              const guess = gs.guesses[rowIdx];
+              const isCurrentRow = !isDone && rowIdx === gs.guesses.length;
+              return (
+                <div key={rowIdx} className="col-wordle-row">
+                  {Array.from({ length: 5 }).map((_, colIdx) => {
+                    const fb = guess?.feedback[colIdx];
+                    const inputLetter = isCurrentRow ? humanInput[colIdx] : undefined;
+                    const letter = fb?.letter ?? inputLetter ?? '';
+                    const result = fb?.result;
+                    return (
+                      <div
+                        key={colIdx}
+                        className={`col-wordle-tile${result ? ` col-wordle-tile--${result}` : isCurrentRow && inputLetter ? ' col-wordle-tile--input' : ''}`}
+                      >
+                        {letter}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          {isDone && (
+            <div className={`col-wordle-outcome col-wordle-outcome--${gs.outcome}`}>
+              {(gs.outcome === 'won' || gs.outcome === 'player_win')
+                ? `🎉 Solved in ${gs.guesses.length} guess${gs.guesses.length !== 1 ? 'es' : ''}!`
+                : `❌ The word was: ${gs.target}`}
+            </div>
+          )}
+          <SessionProgressBar matchState={matchState} onNextRound={onNextRound} running={running} />
+        </div>
+
+        {/* RIGHT: Statistics */}
+        <div className="col-wordle-side-panel col-wordle-side-panel--stats">
+          <div className="col-wordle-panel-title">STATISTICS</div>
+          <div className="col-wordle-stats-grid">
+            <div className="col-wordle-stat">
+              <span className="col-wordle-stat__icon">🎯</span>
+              <span className="col-wordle-stat__val">{matchState.rounds_total > 1 ? matchState.rounds_played : (isDone ? 1 : 0)}</span>
+              <span className="col-wordle-stat__lbl">Played</span>
+            </div>
+            <div className="col-wordle-stat">
+              <span className="col-wordle-stat__icon">🏆</span>
+              <span className="col-wordle-stat__val">{matchState.rounds_played > 0 ? `${Math.round(matchState.win_rate * 100)}%` : '—'}</span>
+              <span className="col-wordle-stat__lbl">Win %</span>
+            </div>
+            <div className="col-wordle-stat">
+              <span className="col-wordle-stat__icon">📊</span>
+              <span className="col-wordle-stat__val">{matchState.rounds_won}</span>
+              <span className="col-wordle-stat__lbl">Current Streak</span>
+            </div>
+            <div className="col-wordle-stat">
+              <span className="col-wordle-stat__icon">🔥</span>
+              <span className="col-wordle-stat__val">{matchState.rounds_won}</span>
+              <span className="col-wordle-stat__lbl">Max Streak</span>
+            </div>
+            <div className="col-wordle-stat">
+              <span className="col-wordle-stat__icon">⭐</span>
+              <span className="col-wordle-stat__val">{gs.attempts_used > 0 ? gs.attempts_used : '—'}</span>
+              <span className="col-wordle-stat__lbl">Best Score</span>
+            </div>
+          </div>
+
+          <div className="col-wordle-panel-divider" />
+          <div className="col-wordle-panel-title">GAME STATUS</div>
+          <div className="col-wordle-wotd">
+            <span className="col-wordle-wotd__icon">📅</span>
+            <div>
+              <div className="col-wordle-wotd__val">{gs.attempts_used} / {gs.max_attempts}</div>
+              <div className="col-wordle-wotd__lbl">Attempts used</div>
+            </div>
+          </div>
+          {gs.eliminated.length > 0 && (
+            <div className="col-wordle-eliminated">
+              <span className="col-wordle-elim-label">Eliminated:</span>
+              <span className="col-wordle-elim-letters">{gs.eliminated.slice(0, 20).join(' ')}</span>
+            </div>
+          )}
+
+          <div className="col-wordle-panel-divider" />
+
+          {/* Controls */}
+          {!isDone && isAgent && matchState.match_type !== 'agent_agent' && (
+            <div className="col-wordle-ctrl-row">
+              <button className="col-btn-primary" onClick={onRunTurn} disabled={running}>{running ? '⏳…' : '▶ Next Turn'}</button>
+              <button className="col-btn-secondary" onClick={onRunToCompletion} disabled={running}>⏩ Auto</button>
+            </div>
+          )}
+          {!isDone && matchState.match_type === 'agent_agent' && (
+            <div className="col-wordle-auto-status">
+              {running ? '⚡ Auto-running…' : '⏸ Paused'}
+            </div>
+          )}
+          {isDone && !matchState.is_session_complete && matchState.match_type !== 'agent_agent' && (
+            <button className="col-btn-primary col-wordle-next-btn" onClick={onNextRound} disabled={running}>▶ Next Puzzle</button>
+          )}
+          <div className="col-wordle-ctrl-row" style={{ marginTop: 'auto' }}>
+            {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+            <button className="col-btn-secondary" onClick={onClose}>{isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Premium Keyboard */}
+      <div className="col-wordle-keyboard">
+        {['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map((rowStr, ri) => (
+          <div key={ri} className="col-wordle-kbd-row">
+            {ri === 2 && (
+              <button
+                className="col-wordle-key col-wordle-key--enter"
+                onClick={() => handleKeyClick('ENTER')}
+                disabled={isDone || isAgent || running || humanInput.length !== 5}
+              >ENTER</button>
+            )}
+            {rowStr.split('').map(k => (
+              <button
+                key={k}
+                className={`col-wordle-key${keyState[k] ? ` col-wordle-key--${keyState[k]}` : ''}`}
+                onClick={() => handleKeyClick(k)}
+                disabled={isDone || isAgent || running}
+              >{k}</button>
+            ))}
+            {ri === 2 && (
+              <button
+                className="col-wordle-key col-wordle-key--back"
+                onClick={() => handleKeyClick('⌫')}
+                disabled={isDone || isAgent || running || humanInput.length === 0}
+              >⌫</button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Mastermind match viewer ────────────────────────────────────────────────────
+
+const MM_COLORS: Record<string, string> = { R: '#ef4444', G: '#22c55e', B: '#3b82f6', Y: '#eab308', W: '#e5e7eb', P: '#a855f7' };
+const MM_COLOR_NAMES: Record<string, string> = { R: 'Red', G: 'Green', B: 'Blue', Y: 'Yellow', W: 'White', P: 'Purple' };
+
+function MastermindMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
+  const [humanCode, setHumanCode] = useState<string[]>([]);
+  const gs = useMemo<MastermindState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.is_complete;
+
+  if (!gs) return <div className="col-viewer col-mm-premium"><div className="col-viewer-error">Loading…</div></div>;
+
+  const submitHuman = () => { if (humanCode.length === 4) { onHumanMove(humanCode.join(' ')); setHumanCode([]); } };
+  const addColor = (c: string) => { if (humanCode.length < 4) setHumanCode(prev => [...prev, c]); };
+  const removeColor = () => setHumanCode(prev => prev.slice(0, -1));
+
+  return (
+    <div className="col-viewer col-mm-premium">
+      {/* Header */}
+      <div className="col-mm-header">
+        <div className="col-mm-header__brand">
+          <span className="col-mm-header__icon">🔮</span>
+          <div>
+            <div className="col-mm-header__title">MORE AI MASTERMIND</div>
+            <div className="col-mm-header__sub">CRACK THE CODE</div>
+          </div>
+        </div>
+        <div className="col-mm-header__info">
+          <span className="col-mm-header__player">{matchState.player_a_name}</span>
+          <span className="col-mm-header__attempts">{gs.attempts_used}/{gs.max_attempts} attempts</span>
+        </div>
+        <button className="col-mm-close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && (
+        <div className="col-mm-error-banner">⚠ {error}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+        </div>
+      )}
+
+      {/* Body: board on left, palette on right */}
+      <div className="col-mm-body">
+        {/* Guess board */}
+        <div className="col-mm-board-area">
+          <div className="col-mm-board">
+            {/* Empty upcoming rows */}
+            {Array.from({ length: gs.max_attempts }).map((_, rowIdx) => {
+              const guess = gs.guesses[rowIdx];
+              const isCurrentRow = !isDone && rowIdx === gs.guesses.length;
+              const isSolved = guess?.black === 4;
+              return (
+                <div key={rowIdx} className={`col-mm-row${isSolved ? ' col-mm-row--solved' : ''}${isCurrentRow ? ' col-mm-row--current' : ''}${!guess && !isCurrentRow ? ' col-mm-row--empty' : ''}`}>
+                  <span className="col-mm-row__num">{rowIdx + 1}</span>
+                  <div className="col-mm-row__pegs">
+                    {Array.from({ length: 4 }).map((_, pi) => {
+                      const colorCode = guess?.code[pi] ?? (isCurrentRow ? humanCode[pi] : undefined);
+                      return (
+                        <div
+                          key={pi}
+                          className={`col-mm-peg-premium${colorCode ? ' col-mm-peg-premium--filled' : ' col-mm-peg-premium--empty'}`}
+                          style={colorCode ? { background: MM_COLORS[colorCode] ?? '#555', boxShadow: `0 0 8px ${MM_COLORS[colorCode] ?? '#555'}66` } : {}}
+                          title={colorCode ? MM_COLOR_NAMES[colorCode] : ''}
+                        />
+                      );
+                    })}
+                  </div>
+                  {guess && (
+                    <div className="col-mm-row__feedback">
+                      {Array.from({ length: 4 }).map((_, fi) => {
+                        const isB = fi < guess.black;
+                        const isW = !isB && fi < guess.black + guess.white;
+                        return (
+                          <div
+                            key={fi}
+                            className={`col-mm-fb-peg${isB ? ' col-mm-fb-peg--black' : isW ? ' col-mm-fb-peg--white' : ' col-mm-fb-peg--empty'}`}
+                          />
+                        );
+                      })}
+                      <span className="col-mm-row__score">
+                        {guess.black === 4 ? '✅' : `${guess.black}●${guess.white}○`}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right info panel */}
+        <div className="col-mm-info">
+          {/* Outcome */}
+          {isDone && (
+            <div className={`col-mm-outcome col-mm-outcome--${gs.outcome}`}>
+              {(gs.outcome === 'player_win' || gs.outcome === 'won')
+                ? `🎉 Code cracked in ${gs.attempts_used}!`
+                : `❌ Code: ${gs.secret.join(' ')}`}
+            </div>
+          )}
+
+          {/* Color reference */}
+          <div className="col-mm-color-legend">
+            <div className="col-mm-legend-title">COLORS</div>
+            {Object.entries(MM_COLORS).map(([code, color]) => (
+              <div key={code} className="col-mm-legend-row">
+                <div className="col-mm-legend-dot" style={{ background: color }} />
+                <span>{MM_COLOR_NAMES[code]}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="col-mm-legend-title" style={{ marginTop: 12 }}>FEEDBACK</div>
+          <div className="col-mm-fb-legend">
+            <div className="col-mm-fb-legend-row">
+              <div className="col-mm-fb-peg col-mm-fb-peg--black" />
+              <span>Right color, right place</span>
+            </div>
+            <div className="col-mm-fb-legend-row">
+              <div className="col-mm-fb-peg col-mm-fb-peg--white" />
+              <span>Right color, wrong place</span>
+            </div>
+          </div>
+
+          <div className="col-mm-panel-divider" />
+
+          {/* Stats */}
+          <div className="col-mm-stats">
+            <div className="col-mm-stat-row">
+              <span>Attempts</span><strong>{gs.attempts_used}/{gs.max_attempts}</strong>
+            </div>
+            <div className="col-mm-stat-row">
+              <span>Illegal</span><strong>{matchState.illegal_moves_a}</strong>
+            </div>
+          </div>
+
+          <SessionProgressBar matchState={matchState} onNextRound={onNextRound} running={running} />
+
+          {/* Agent controls */}
+          {!isDone && isAgent && matchState.match_type !== 'agent_agent' && (
+            <div className="col-mm-controls">
+              <button className="col-btn-primary" onClick={onRunTurn} disabled={running}>{running ? '⏳…' : '▶ Next Turn'}</button>
+              <button className="col-btn-secondary" onClick={onRunToCompletion} disabled={running}>⏩ Auto</button>
+            </div>
+          )}
+          {isDone && !matchState.is_session_complete && matchState.match_type !== 'agent_agent' && (
+            <button className="col-btn-primary col-mm-next-btn" onClick={onNextRound} disabled={running}>▶ Next Round</button>
+          )}
+          <div className="col-mm-footer">
+            {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+            <button className="col-btn-secondary" onClick={onClose}>{isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Human color picker — bottom bar */}
+      {!isDone && !isAgent && (
+        <div className="col-mm-picker">
+          <div className="col-mm-picker__palette">
+            {['R','G','B','Y','W','P'].map(c => (
+              <button
+                key={c}
+                className="col-mm-color-btn"
+                style={{ background: MM_COLORS[c], boxShadow: humanCode.length < 4 ? `0 0 10px ${MM_COLORS[c]}88` : 'none' }}
+                onClick={() => addColor(c)}
+                disabled={humanCode.length >= 4}
+                title={MM_COLOR_NAMES[c]}
+              />
+            ))}
+          </div>
+          <div className="col-mm-picker__preview">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={i}
+                className={`col-mm-preview-peg${humanCode[i] ? ' col-mm-preview-peg--filled' : ''}`}
+                style={humanCode[i] ? { background: MM_COLORS[humanCode[i]], boxShadow: `0 0 8px ${MM_COLORS[humanCode[i]]}66` } : {}}
+              />
+            ))}
+          </div>
+          <div className="col-mm-picker__actions">
+            <button className="col-btn-secondary" onClick={removeColor} disabled={humanCode.length === 0}>⌫</button>
+            <button className="col-btn-primary" onClick={submitHuman} disabled={humanCode.length !== 4 || running}>
+              {running ? '⏳' : 'GUESS'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Battleship match viewer ───────────────────────────────────────────────────
+
+/** Letters A–J used for column headers (matches coord format LetterNumber) */
+const BS_COLS = ['A','B','C','D','E','F','G','H','I','J'];
+
+/** Map ship name prefix → block color token for fleet display */
+const BS_SHIP_COLOR: Record<string, string> = {
+  carrier:      'cyan',
+  battleship:   'gold',
+  battlecruiser:'gold',
+  destroyer:    'green',
+  submarine:    'purple',
+  patrol:       'amber',
+  cruiser:      'amber',
+};
+function bsShipColor(name: string): string {
+  const lower = name.toLowerCase();
+  return Object.entries(BS_SHIP_COLOR).find(([k]) => lower.includes(k))?.[1] ?? 'cyan';
+}
+
+/** Radar/sonar circle overlay rendered as inline SVG */
+function BsRadar({ accent }: { accent: 'cyan' | 'gold' }) {
+  const col = accent === 'cyan' ? '#22d3ee' : '#c8981a';
+  return (
+    <svg className="col-bs2-radar-svg" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="140" cy="140" r="38"  fill="none" stroke={col} strokeWidth="0.7"/>
+      <circle cx="140" cy="140" r="80"  fill="none" stroke={col} strokeWidth="0.7"/>
+      <circle cx="140" cy="140" r="122" fill="none" stroke={col} strokeWidth="0.7"/>
+      <line x1="140" y1="18"  x2="140" y2="262" stroke={col} strokeWidth="0.4"/>
+      <line x1="18"  y1="140" x2="262" y2="140" stroke={col} strokeWidth="0.4"/>
+      <circle cx="140" cy="140" r="3" fill={col} opacity="0.6"/>
+    </svg>
+  );
+}
+
+function BattleshipMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
+  const gs = useMemo<BattleshipState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.is_complete;
+  const [selectedCoord, setSelectedCoord] = useState<string | null>(null);
+
+  if (!gs) return <div className="col-viewer col-bs2-premium"><div className="col-viewer-error">Loading…</div></div>;
+
+  // Build ship position set for YOUR GRID
+  const yourShipCells = new Set<string>();
+  gs.player_fleet.forEach(ship => ship.positions.forEach(p => yourShipCells.add(p)));
+
+  const shots     = Object.keys(gs.player_shots).length;
+  const hits      = Object.values(gs.player_shots).filter(v => v === 'hit').length;
+  const sunkCount = gs.house_fleet.filter(s => s.sunk).length;
+
+  const getEnemyCell = (coord: string) => gs.player_shots[coord] ?? 'empty';
+  const getYourCell  = (coord: string): 'ship-hit' | 'ship-ok' | 'miss' | 'empty' => {
+    const isShip = yourShipCells.has(coord);
+    const hs = gs.house_shots[coord];
+    if (isShip && hs === 'hit') return 'ship-hit';
+    if (isShip) return 'ship-ok';
+    if (hs === 'miss') return 'miss';
+    return 'empty';
+  };
+
+  const handleEnemyCellClick = (coord: string) => {
+    if (isDone || running) return;
+    if (!isAgent) {
+      if (!gs.player_shots[coord]) {
+        if (selectedCoord === coord) {
+          // double-click fires
+          onHumanMove(coord);
+          setSelectedCoord(null);
+        } else {
+          setSelectedCoord(coord);
+        }
+      }
+    }
+  };
+
+  const handleFire = () => {
+    if (isAgent) { onRunTurn(); return; }
+    if (selectedCoord) { onHumanMove(selectedCoord); setSelectedCoord(null); }
+  };
+
+  return (
+    <div className="col-viewer col-bs2-premium">
+      {/* Decorative corner brackets */}
+      <div className="col-bs2-corner col-bs2-corner--tl"/>
+      <div className="col-bs2-corner col-bs2-corner--tr"/>
+      <div className="col-bs2-corner col-bs2-corner--bl"/>
+      <div className="col-bs2-corner col-bs2-corner--br"/>
+
+      {/* Top bar: bee + MORE AI + close */}
+      <div className="col-bs2-topbar">
+        <div className="col-bs2-topbar__brand">
+          <div className="col-bs2-topbar__bee-hex">🐝</div>
+          <div>
+            <div className="col-bs2-topbar__title">MORE AI</div>
+            <div className="col-bs2-topbar__sub">— TACTICAL GRID —</div>
+          </div>
+        </div>
+        <div className="col-bs2-topbar__meta">
+          <span className="col-bs2-topbar__player">{matchState.player_a_name}</span>
+          {isDone && (
+            <span className={`col-bs2-outcome-chip col-bs2-outcome-chip--${gs.outcome === 'player_win' ? 'win' : 'loss'}`}>
+              {gs.outcome === 'player_win' ? '🎉 VICTORY' : '💀 DEFEATED'}
+            </span>
+          )}
+        </div>
+        <button className="col-bs2-close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && (
+        <div className="col-bs2-error-banner">
+          ⚠ {error.slice(0, 120)}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+        </div>
+      )}
+
+      {/* ── Main arena ── */}
+      <div className="col-bs2-arena">
+
+        {/* YOUR GRID */}
+        <div className="col-bs2-grid-panel col-bs2-grid-panel--yours">
+          <div className="col-bs2-grid-title col-bs2-grid-title--yours">YOUR GRID</div>
+          <div className="col-bs2-grid-body">
+            {/* Radar overlay */}
+            <BsRadar accent="cyan" />
+            {/* Column headers A–J */}
+            <div className="col-bs2-col-hdrs">
+              <div className="col-bs2-hdr-pad"/>
+              {BS_COLS.map(c => <div key={c} className="col-bs2-col-hdr col-bs2-col-hdr--yours">{c}</div>)}
+            </div>
+            {/* Rows 1–10 */}
+            {Array.from({ length: 10 }, (_, ri) => (
+              <div key={ri} className="col-bs2-row">
+                <div className="col-bs2-row-hdr col-bs2-row-hdr--yours">{ri + 1}</div>
+                {BS_COLS.map((col, ci) => {
+                  const coord = `${col}${ri + 1}`;
+                  const state = getYourCell(coord);
+                  return (
+                    <div key={ci}
+                      className={`col-bs2-cell col-bs2-cell--yours col-bs2-cell--${state}`}
+                      title={coord}
+                    >
+                      {state === 'ship-hit'
+                        ? <span className="col-bs2-cell-hit-x">✕</span>
+                        : state === 'miss'
+                        ? <span className="col-bs2-cell-miss-o"/>
+                        : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* CENTER HUD */}
+        <div className="col-bs2-hud">
+          {/* TURN */}
+          <div className="col-bs2-hud-section">
+            <div className="col-bs2-hud-dashed">— TURN —</div>
+            <div className="col-bs2-hud-sub">PLAYER</div>
+            <div className="col-bs2-hud-big">{gs.turn_number}</div>
+          </div>
+
+          {/* STATUS */}
+          <div className="col-bs2-hud-section">
+            <div className="col-bs2-hud-dashed">— STATUS —</div>
+            <div className="col-bs2-hud-status-row">
+              <span className={`col-bs2-hud-dot${gs.is_player_turn && !isDone ? ' col-bs2-hud-dot--cyan' : ' col-bs2-hud-dot--dim'}`}/>
+              <span className="col-bs2-hud-status-lbl">
+                {isDone ? (gs.outcome === 'player_win' ? 'VICTORY' : 'DEFEATED') : gs.is_player_turn ? 'YOUR TURN' : 'ENEMY TURN'}
+              </span>
+            </div>
+            <div className="col-bs2-hud-status-row">
+              <span className={`col-bs2-hud-dot col-bs2-hud-dot--gold`}/>
+              <span className="col-bs2-hud-status-lbl">READY</span>
+            </div>
+          </div>
+
+          {/* Bee hexagon badge */}
+          <div className="col-bs2-bee-badge">
+            <span className="col-bs2-bee-inner">🐝</span>
+          </div>
+
+          {/* Action buttons */}
+          {!isDone && (
+            <>
+              <button
+                className="col-bs2-fire-btn"
+                onClick={handleFire}
+                disabled={running || (!isAgent && !selectedCoord)}
+              >
+                <span className="col-bs2-fire-icon">⊕</span>
+                {running ? 'FIRING…' : 'FIRE'}
+              </button>
+              <button
+                className="col-bs2-end-btn"
+                onClick={isAgent ? onRunToCompletion : () => setSelectedCoord(null)}
+                disabled={running}
+              >
+                <span className="col-bs2-end-icon">↺</span>
+                {isAgent ? 'AUTO RUN' : 'END TURN'}
+              </button>
+            </>
+          )}
+          {isDone && !matchState.is_session_complete && matchState.match_type !== 'agent_agent' && (
+            <button className="col-bs2-fire-btn" onClick={onNextRound} disabled={running}>▶ NEXT</button>
+          )}
+          <div className="col-bs2-hud-footer">
+            {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+            <button className="col-btn-secondary" onClick={onClose}>{isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}</button>
+          </div>
+        </div>
+
+        {/* ENEMY GRID */}
+        <div className="col-bs2-grid-panel col-bs2-grid-panel--enemy">
+          <div className="col-bs2-grid-title col-bs2-grid-title--enemy">ENEMY GRID</div>
+          <div className="col-bs2-grid-body">
+            <BsRadar accent="gold" />
+            {/* Column headers */}
+            <div className="col-bs2-col-hdrs">
+              <div className="col-bs2-hdr-pad"/>
+              {BS_COLS.map(c => <div key={c} className="col-bs2-col-hdr col-bs2-col-hdr--enemy">{c}</div>)}
+            </div>
+            {Array.from({ length: 10 }, (_, ri) => (
+              <div key={ri} className="col-bs2-row">
+                <div className="col-bs2-row-hdr col-bs2-row-hdr--enemy">{ri + 1}</div>
+                {BS_COLS.map((col, ci) => {
+                  const coord = `${col}${ri + 1}`;
+                  const state = getEnemyCell(coord);
+                  const isTargetable = !isDone && !isAgent && !gs.player_shots[coord];
+                  const isSelected = selectedCoord === coord;
+                  return (
+                    <div
+                      key={ci}
+                      className={`col-bs2-cell col-bs2-cell--enemy col-bs2-cell--${state}${isTargetable ? ' col-bs2-cell--targetable' : ''}${isSelected ? ' col-bs2-cell--selected' : ''}`}
+                      onClick={() => handleEnemyCellClick(coord)}
+                      title={coord}
+                    >
+                      {state === 'hit'
+                        ? <span className="col-bs2-cell-hit-x col-bs2-cell-hit-x--gold">✕</span>
+                        : state === 'miss'
+                        ? <span className="col-bs2-cell-miss-o col-bs2-cell-miss-o--gold"/>
+                        : isSelected
+                        ? <span className="col-bs2-cell-crosshair">⊕</span>
+                        : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Bottom bar: LEGEND | center controls | GAME STATS ── */}
+      <div className="col-bs2-bottom">
+        {/* LEGEND */}
+        <div className="col-bs2-legend">
+          <div className="col-bs2-section-title">LEGEND</div>
+          <div className="col-bs2-legend-items">
+            <div className="col-bs2-legend-item">
+              <span className="col-bs2-legend-icon col-bs2-legend-icon--miss"/>
+              <span className="col-bs2-legend-lbl">MISS</span>
+            </div>
+            <div className="col-bs2-legend-item">
+              <span className="col-bs2-legend-icon col-bs2-legend-icon--hit">⊕</span>
+              <span className="col-bs2-legend-lbl">HIT</span>
+            </div>
+            <div className="col-bs2-legend-item">
+              <span className="col-bs2-legend-icon col-bs2-legend-icon--sunk"/>
+              <span className="col-bs2-legend-lbl">SUNK</span>
+            </div>
+            <div className="col-bs2-legend-item">
+              <span className="col-bs2-legend-icon col-bs2-legend-icon--blocked"/>
+              <span className="col-bs2-legend-lbl">BLOCKED</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Center: duplicate fire/end for bottom bar visibility */}
+        <div className="col-bs2-bottom-center">
+          {!isDone ? (
+            <>
+              <button className="col-bs2-fire-btn col-bs2-fire-btn--sm" onClick={handleFire}
+                disabled={running || (!isAgent && !selectedCoord)}>
+                <span className="col-bs2-fire-icon">⊕</span> FIRE
+              </button>
+              <button className="col-bs2-end-btn col-bs2-end-btn--sm"
+                onClick={isAgent ? onRunToCompletion : () => setSelectedCoord(null)} disabled={running}>
+                <span className="col-bs2-end-icon">↺</span> {isAgent ? 'AUTO' : 'CLEAR'}
+              </button>
+            </>
+          ) : (
+            <div className={`col-bs2-outcome-banner col-bs2-outcome-banner--${gs.outcome === 'player_win' ? 'win' : 'loss'}`}>
+              {gs.outcome === 'player_win' ? '🎉 ALL SHIPS SUNK — VICTORY' : '💀 FLEET DESTROYED — DEFEAT'}
+            </div>
+          )}
+        </div>
+
+        {/* GAME STATS */}
+        <div className="col-bs2-gamestats">
+          <div className="col-bs2-section-title">GAME STATS</div>
+          <div className="col-bs2-stats-items">
+            <div className="col-bs2-stat">
+              <span className="col-bs2-stat-icon">⏱</span>
+              <span className="col-bs2-stat-label">TIME</span>
+              <span className="col-bs2-stat-value">--:--</span>
+            </div>
+            <div className="col-bs2-stat">
+              <span className="col-bs2-stat-icon">⊕</span>
+              <span className="col-bs2-stat-label">SHOTS</span>
+              <span className="col-bs2-stat-value">{shots}</span>
+            </div>
+            <div className="col-bs2-stat">
+              <span className="col-bs2-stat-icon">⊕</span>
+              <span className="col-bs2-stat-label">HITS</span>
+              <span className="col-bs2-stat-value">{hits}</span>
+            </div>
+            <div className="col-bs2-stat">
+              <span className="col-bs2-stat-icon">💀</span>
+              <span className="col-bs2-stat-label">SUNK</span>
+              <span className="col-bs2-stat-value">{sunkCount}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Fleet configuration strip ── */}
+      <div className="col-bs2-fleet">
+        <div className="col-bs2-fleet-radar col-bs2-fleet-radar--left"/>
+        <div className="col-bs2-fleet-body">
+          <div className="col-bs2-fleet-title">FLEET CONFIGURATION</div>
+          <div className="col-bs2-fleet-sub">
+            {gs.phase === 'placement' ? 'Place your fleet on your grid' : `${sunkCount} / ${gs.house_fleet.length} enemy ships sunk`}
+          </div>
+          <div className="col-bs2-fleet-ships">
+            {gs.player_fleet.map(ship => {
+              const col = bsShipColor(ship.name);
+              return (
+                <div key={ship.name} className={`col-bs2-fleet-ship${ship.sunk ? ' col-bs2-fleet-ship--sunk' : ''}`}>
+                  <div className="col-bs2-fleet-blocks">
+                    {Array.from({ length: ship.size }).map((_, i) => (
+                      <div key={i} className={`col-bs2-fleet-block col-bs2-fleet-block--${col}${i < ship.hits.length ? ' col-bs2-fleet-block--hit' : ''}`}/>
+                    ))}
+                  </div>
+                  <div className="col-bs2-fleet-ship-name">{ship.name.toUpperCase()}</div>
+                  <div className="col-bs2-fleet-ship-size">({ship.size})</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="col-bs2-fleet-radar col-bs2-fleet-radar--right"/>
+      </div>
+
+      <SessionProgressBar matchState={matchState} onNextRound={onNextRound} running={running} />
+    </div>
+  );
+}
+
+// ── MORE AI FLUX — Signal card game (UNO engine, Flux branding) ──────────────
+
+/** Maps UNO color → Flux signal type */
+const FLUX_SIGNAL: Record<string, { bg: string; border: string; glow: string; label: string; icon: string }> = {
+  red:    { bg: '#1a0505', border: '#dc2626', glow: 'rgba(220,38,38,0.4)',   label: 'CRITICAL', icon: '⚠' },
+  blue:   { bg: '#030a1e', border: '#2563eb', glow: 'rgba(37,99,235,0.4)',   label: 'LOGIC',    icon: '</>' },
+  green:  { bg: '#031508', border: '#16a34a', glow: 'rgba(22,163,74,0.4)',   label: 'RUNTIME',  icon: '▶' },
+  yellow: { bg: '#1a1100', border: '#ca8a04', glow: 'rgba(202,138,4,0.4)',   label: 'SIGNAL',   icon: '~' },
+  wild:   { bg: '#0a0316', border: '#7c3aed', glow: 'rgba(124,58,237,0.45)', label: 'EVENT',    icon: '⬡' },
+};
+
+/** Maps UNO value → Flux action label */
+const FLUX_ACTION: Record<string, { label: string; icon: string }> = {
+  skip:           { label: 'INTERRUPT',      icon: '∅'  },
+  reverse:        { label: 'REROUTE',        icon: '⇄'  },
+  draw_two:       { label: 'TOKEN BURN',     icon: '+2' },
+  wild:           { label: 'OVERRIDE',       icon: '◎'  },
+  wild_draw_four: { label: 'KERNEL PANIC',   icon: '+4' },
+  draw:           { label: 'DRAW SIGNAL',    icon: '⬇'  },
+};
+
+/** Bee commentary lines keyed to action types */
+const BEE_COMMENTARY: Record<string, string[]> = {
+  skip:           ['Interrupt signal fired — next agent bypassed.', 'Execution halted for one cycle.'],
+  reverse:        ['Reroute detected — signal flow inverted.', 'Stack direction has been reversed.'],
+  draw_two:       ['Token burn initiated. +2 signals incoming.', 'Resource drain confirmed.'],
+  wild:           ['Override card played — color locked in.', 'Governance check bypassed.'],
+  wild_draw_four: ['KERNEL PANIC. Four signals forced. Chaos ensues.', 'Emergency override + mass draw.'],
+  draw:           ['Agent draws from the signal pool.', 'Pulling from the stack…'],
+  default:        ['Signal played.', 'The stack evolves.', 'Analyzing next move…'],
+};
+
+function pickBeeComment(action: string): string {
+  const key = Object.keys(BEE_COMMENTARY).find(k => action.includes(k)) ?? 'default';
+  const lines = BEE_COMMENTARY[key];
+  return lines[Math.floor(Math.random() * lines.length)];
+}
+
+function FluxCard({ card, size = 'md', onClick, isPlayable }: {
+  card: UnoCard;
+  size?: 'sm' | 'md' | 'lg';
+  onClick?: () => void;
+  isPlayable?: boolean;
+}) {
+  const sig  = FLUX_SIGNAL[card.color] ?? FLUX_SIGNAL['wild'];
+  const isNum = /^\d+$/.test(card.value);
+  const act  = !isNum ? FLUX_ACTION[card.value] : null;
+  const cls = `flux-card flux-card--${size}${isPlayable ? ' flux-card--playable' : ''}`;
+  return (
+    <div
+      className={cls}
+      style={{ background: sig.bg, border: `2px solid ${sig.border}`, boxShadow: `0 0 10px ${sig.glow}` }}
+      onClick={onClick}
+      title={`${sig.label} ${act ? act.label : card.value}`}
+    >
+      <div className="flux-card__top-corner">
+        <span className="flux-card__value" style={{ color: sig.border }}>{act ? act.icon : card.value}</span>
+      </div>
+      <div className="flux-card__center" style={{ color: sig.border }}>
+        {act ? act.icon : card.value}
+      </div>
+      <div className="flux-card__bottom-corner">
+        <span className="flux-card__signal-label" style={{ color: sig.border }}>{act ? act.label.split(' ')[0] : sig.label}</span>
+      </div>
+    </div>
+  );
+}
+
+function FluxCardBack({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  return (
+    <div className={`flux-card flux-card--back flux-card--${size}`}>
+      <span className="flux-card-back__bee">🐝</span>
+      <span className="flux-card-back__label">FLUX</span>
+    </div>
+  );
+}
+
+function UnoMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
+  const gs = useMemo<UnoState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.is_complete;
+  const [beeComment, setBeeComment] = useState('Signal stream initialized.');
+
+  // Update Bee comment when a new turn arrives
+  const lastTurn = matchState.recent_turns[0];
+  const lastAction = lastTurn?.action ?? '';
+  useEffect(() => {
+    if (lastAction) setBeeComment(pickBeeComment(lastAction));
+  }, [lastAction]);
+
+  if (!gs) return <div className="col-viewer col-flux-premium"><div className="col-viewer-error">Loading signal stream…</div></div>;
+
+  const topCard = gs.discard_pile[gs.discard_pile.length - 1];
+  const activeSig = FLUX_SIGNAL[gs.current_color] ?? FLUX_SIGNAL['wild'];
+
+  // Approximate swarm win-rate from strategy scores
+  const agentNames = ['Claude', 'GPT-4o', 'Gemini', 'DeepSeek'];
+  const baseScore = matchState.recent_turns.reduce((s, t) => s + t.strategy_score, 0) / (matchState.recent_turns.length || 1);
+  const swarmOdds = agentNames.map((name, i) => ({
+    name,
+    pct: Math.max(20, Math.min(95, Math.round((baseScore * 100) - i * 10 + Math.sin(i * 1.7 + gs.turn_number) * 8))),
+  }));
+
+  const formatAction = (action: string) => {
+    const act = Object.entries(FLUX_ACTION).find(([k]) => action.includes(k));
+    if (act) return act[1].label;
+    if (action === 'draw') return 'DRAW SIGNAL';
+    return action.replace('_', ' ').toUpperCase().slice(0, 22);
+  };
+
+  return (
+    <div className="col-viewer col-flux-premium">
+      {/* Header */}
+      <div className="col-flux-header">
+        <div className="col-flux-brand">
+          <span className="col-flux-bee">🐝</span>
+          <div>
+            <div className="col-flux-title">MORE AI <span className="col-flux-title-flux">FLUX</span></div>
+            <div className="col-flux-tagline">SIGNAL · STRATEGIZE · WIN</div>
+          </div>
+        </div>
+        <div className="col-flux-match-info">
+          <span className="col-flux-player">{matchState.player_a_name}</span>
+          <span className={`col-flux-mode-badge col-flux-mode-badge--${isAgent ? 'agent' : 'human'}`}>
+            {isAgent ? 'Agent' : 'You'}
+          </span>
+          <span className="col-flux-turn-counter">Turn {gs.turn_number}</span>
+          {gs.pending_draws > 0 && (
+            <span className="col-flux-penalty">⚠ DRAW {gs.pending_draws}</span>
+          )}
+        </div>
+        <button className="col-flux-close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && (
+        <div className="col-flux-error">⚠ {error.substring(0,140)}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+        </div>
+      )}
+
+      {/* Three-panel body */}
+      <div className="col-flux-body">
+        {/* LEFT: Game Status + Bee Commentary */}
+        <div className="col-flux-left">
+          <div className="col-flux-panel-title">GAME STATUS</div>
+          <div className="col-flux-status-card">
+            <div className="col-flux-status-row">
+              <span className="col-flux-status-lbl">ROUND</span>
+              <span className="col-flux-status-val">{gs.turn_number} / ∞</span>
+            </div>
+            <div className="col-flux-status-row">
+              <span className="col-flux-status-lbl">STACK COLOR</span>
+              <span className="col-flux-status-val" style={{ color: activeSig.border }}>
+                {activeSig.label}
+              </span>
+            </div>
+            <div className="col-flux-status-row">
+              <span className="col-flux-status-lbl">YOUR SIGNALS</span>
+              <span className="col-flux-status-val">{gs.player_hand.length}</span>
+            </div>
+            <div className="col-flux-status-row">
+              <span className="col-flux-status-lbl">HOUSE SIGNALS</span>
+              <span className="col-flux-status-val">{gs.house_hand.length}</span>
+            </div>
+            <div className="col-flux-status-row">
+              <span className="col-flux-status-lbl">DECK REMAINING</span>
+              <span className="col-flux-status-val">{gs.draw_pile.length}</span>
+            </div>
+            {matchState.illegal_moves_a > 0 && (
+              <div className="col-flux-status-row">
+                <span className="col-flux-status-lbl">ILLEGAL PLAYS</span>
+                <span className="col-flux-status-val col-flux-status-val--warn">{matchState.illegal_moves_a}</span>
+              </div>
+            )}
+          </div>
+
+          {isDone && (
+            <div className={`col-flux-outcome col-flux-outcome--${gs.outcome}`}>
+              {gs.outcome === 'player_win' ? `🎉 ${matchState.player_a_name} Wins!` :
+               gs.outcome === 'house_win'  ? '🏠 House Wins' :
+               OUTCOME_LABELS[gs.outcome] ?? gs.outcome}
+            </div>
+          )}
+
+          <SessionProgressBar matchState={matchState} onNextRound={onNextRound} running={running} />
+
+          {/* Bee Commentary */}
+          <div className="col-flux-bee-panel">
+            <div className="col-flux-panel-title">BEE COMMENTARY</div>
+            <div className="col-flux-bee-comment">
+              <span className="col-flux-bee-icon">🐝</span>
+              <span className="col-flux-bee-text">&ldquo;{beeComment}&rdquo;</span>
+            </div>
+          </div>
+
+          {/* Controls for agent */}
+          {!isDone && isAgent && matchState.match_type !== 'agent_agent' && (
+            <div className="col-flux-controls">
+              <button className="col-btn-primary" onClick={onRunTurn} disabled={running}>{running ? '⏳…' : '▶ Run Turn'}</button>
+              <button className="col-btn-secondary" onClick={onRunToCompletion} disabled={running}>⏩ Auto</button>
+            </div>
+          )}
+          {isDone && !matchState.is_session_complete && matchState.match_type !== 'agent_agent' && (
+            <button className="col-btn-primary col-flux-next-btn" onClick={onNextRound} disabled={running}>▶ Next Game</button>
+          )}
+          <div className="col-flux-footer-btns">
+            {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+            <button className="col-btn-secondary" onClick={onClose}>{isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}</button>
+          </div>
+        </div>
+
+        {/* CENTER: Active Signal + hands */}
+        <div className="col-flux-center">
+          {/* House hand (top, face-down) */}
+          <div className="col-flux-hand-zone col-flux-hand-zone--house">
+            <div className="col-flux-hand-label">HOUSE · {gs.house_hand.length} SIGNALS</div>
+            <div className="col-flux-hand-row">
+              {Array.from({ length: Math.min(gs.house_hand.length, 10) }).map((_, i) => (
+                <FluxCardBack key={i} size="sm" />
+              ))}
+              {gs.house_hand.length > 10 && (
+                <span className="col-flux-hand-more">+{gs.house_hand.length - 10}</span>
+              )}
+            </div>
+          </div>
+
+          {/* Active signal stack */}
+          <div className="col-flux-stack-area">
+            <div className="col-flux-draw-pile">
+              <FluxCardBack size="md" />
+              <div className="col-flux-draw-label">DRAW<br/>PILE</div>
+            </div>
+            <div className="col-flux-active-signal">
+              <div className="col-flux-active-label">ACTIVE SIGNAL</div>
+              {topCard
+                ? <FluxCard card={topCard} size="lg" />
+                : <div className="col-flux-empty-stack">No signal yet</div>
+              }
+              {/* Active color glow indicator */}
+              <div className="col-flux-color-badge" style={{ background: activeSig.border }}>
+                {activeSig.icon} {activeSig.label}
+              </div>
+            </div>
+          </div>
+
+          {/* Player hand (bottom) */}
+          <div className="col-flux-hand-zone col-flux-hand-zone--player">
+            <div className="col-flux-hand-label">
+              {isAgent ? matchState.player_a_name : 'YOUR SIGNALS'} · {gs.player_hand.length} CARDS
+            </div>
+            <div className="col-flux-hand-row col-flux-hand-row--player">
+              {gs.player_hand.map((c, i) => {
+                const isPlayable = !isDone && !isAgent && matchState.legal_actions.some(a => a.includes(c.value) || a === c.color + ' ' + c.value || (c.color === 'wild' && (a === 'wild' || a === 'wild_draw_four')));
+                return (
+                  <FluxCard
+                    key={i}
+                    card={c}
+                    size="sm"
+                    isPlayable={isPlayable}
+                    onClick={isPlayable && !running ? () => {
+                      const action = c.color === 'wild'
+                        ? (c.value === 'wild_draw_four' ? 'wild_draw_four' : 'wild')
+                        : `${c.color.charAt(0).toUpperCase() + c.color.slice(1)} ${c.value}`;
+                      const match = matchState.legal_actions.find(a =>
+                        a.toLowerCase() === action.toLowerCase() ||
+                        a.toLowerCase().includes(c.value) && a.toLowerCase().includes(c.color)
+                      );
+                      if (match) onHumanMove(match);
+                    } : undefined}
+                  />
+                );
+              })}
+              {gs.player_hand.length === 0 && (
+                <div className="col-flux-empty-hand">No signals remaining</div>
+              )}
+            </div>
+          </div>
+
+          {/* Human action bar */}
+          {!isDone && !isAgent && (
+            <div className="col-flux-action-bar">
+              {matchState.legal_actions.slice(0, 8).map(action => (
+                <button
+                  key={action}
+                  className="col-flux-action-btn"
+                  onClick={() => onHumanMove(action)}
+                  disabled={running}
+                  title={action}
+                >
+                  {action === 'draw' ? '⬇ DRAW SIGNAL' :
+                   action === 'wild' ? '◎ OVERRIDE' :
+                   action === 'wild_draw_four' ? '+4 KERNEL PANIC' :
+                   action.includes('skip') ? '∅ INTERRUPT' :
+                   action.includes('reverse') ? '⇄ REROUTE' :
+                   action.includes('draw_two') ? '+2 TOKEN BURN' :
+                   action.slice(0, 18).toUpperCase()}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT: Swarm Insight + Game Feed */}
+        <div className="col-flux-right">
+          <div className="col-flux-panel-title">SWARM INSIGHT</div>
+          <div className="col-flux-swarm-odds">
+            {swarmOdds.map(({ name, pct }) => (
+              <div key={name} className="col-flux-swarm-row">
+                <span className="col-flux-swarm-name">{name}</span>
+                <div className="col-flux-swarm-bar-track">
+                  <div
+                    className="col-flux-swarm-bar-fill"
+                    style={{ width: `${pct}%`, background: pct > 65 ? '#22c55e' : pct > 50 ? '#c8981a' : '#64748b' }}
+                  />
+                </div>
+                <span className="col-flux-swarm-pct">{pct}%</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="col-flux-panel-divider" />
+          <div className="col-flux-panel-title">GAME FEED</div>
+          <div className="col-flux-feed">
+            {matchState.recent_turns.length === 0 ? (
+              <div className="col-flux-feed-empty">Awaiting first signal…</div>
+            ) : (
+              matchState.recent_turns.slice(0, 8).map((t, i) => (
+                <div key={i} className={`col-flux-feed-row${!t.is_legal ? ' col-flux-feed-row--illegal' : ''}`}>
+                  <span className="col-flux-feed-icon">
+                    {t.agent_model === 'human' ? '👤' : t.agent_model === 'dealer' ? '🏠' : '🤖'}
+                  </span>
+                  <span className="col-flux-feed-agent">
+                    {t.agent_model === 'human' ? 'You' : t.agent_model === 'dealer' ? 'House' : matchState.player_a_name.slice(0,12)}
+                  </span>
+                  <span className="col-flux-feed-action">{formatAction(t.action)}</span>
+                  {!t.is_legal && <span className="col-flux-feed-illegal">ILLEGAL</span>}
+                  {t.latency_ms > 0 && <span className="col-flux-feed-latency">{t.latency_ms}ms</span>}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="col-flux-panel-divider" />
+          <div className="col-flux-panel-title">SPECIAL CARDS</div>
+          <div className="col-flux-legend">
+            {[
+              { icon: '∅',  label: 'Interrupt',    sub: '(Skip)' },
+              { icon: '⇄',  label: 'Reroute',      sub: '(Reverse)' },
+              { icon: '+2', label: 'Token Burn',   sub: '(Draw 2)' },
+              { icon: '◎',  label: 'Override',     sub: '(Wild)' },
+              { icon: '+4', label: 'Kernel Panic', sub: '(Wild+4)' },
+            ].map(({ icon, label, sub }) => (
+              <div key={label} className="col-flux-legend-row">
+                <span className="col-flux-legend-icon">{icon}</span>
+                <span className="col-flux-legend-label">{label}</span>
+                <span className="col-flux-legend-sub">{sub}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Monopoly match viewer ─────────────────────────────────────────────────────
+
+const MONOPOLY_SPACE_NAMES: Record<number, string> = {
+  0: 'GO — Collect +200¥',
+  1: 'API Avenue',
+  2: 'Open Source Grant',
+  3: 'Cloud Circle',
+  4: 'System Tax',
+  5: 'Data Pipeline Alpha',
+  6: 'Azure Avenue',
+  7: 'Prompt Event',
+  8: 'GCP Grove',
+  9: 'AWS Alley',
+  10: 'Rate Limited',
+  11: 'Swarm Street',
+  12: 'GPU Cluster',
+  13: 'BitNet Boulevard',
+  14: 'Orchestrator Way',
+  15: 'Data Pipeline Beta',
+  16: 'DeepSeek District',
+  17: 'Open Source Grant',
+  18: 'Moe Manor',
+  19: 'Context Court',
+  20: 'Free Compute',
+  21: 'Fine Tune Fields',
+  22: 'Prompt Event',
+  23: 'Vector Vale',
+  24: 'Embedding Estates',
+  25: 'Data Pipeline Gamma',
+  26: 'Hugging Face Heights',
+  27: 'Dataset Drive',
+  28: 'Token Reserve',
+  29: 'Model Market',
+  30: 'Rate Limited!',
+  31: 'Replicate Ranch',
+  32: 'Cursor Corner',
+  33: 'Open Source Grant',
+  34: 'Claude Court',
+  35: 'Data Pipeline Delta',
+  36: 'Prompt Event',
+  37: 'CUDA Corner',
+  38: 'Premium API Tax',
+  39: 'Anthropic Alley',
+};
+function monopolySpaceName(idx: number): string {
+  return MONOPOLY_SPACE_NAMES[idx] ?? `Node ${idx}`;
+}
+
+// ── Premium token catalogue ───────────────────────────────────────────────────
+const MONO_TOKENS = [
+  { id: 'bee',     emoji: '🐝',  label: 'Bee'           },
+  { id: 'laptop',  emoji: '💻',  label: 'Laptop'        },
+  { id: 'monitor', emoji: '🖥️',  label: 'Monitor'       },
+  { id: 'gpu',     emoji: '🎮',  label: 'Graphics Card' },
+  { id: 'chip',    emoji: '⚡',  label: 'CPU / Chip'    },
+];
+
+// ── Board space centres — [left%, top%] for a square board image ─────────────
+// Standard layout: 0=GO (bottom-right), counterclockwise to 39
+// Each of 11 grid units = 9.09%. Centres: col0=4.5%, col10=95.5%, steps of 9.09%
+// Board positions — GO at TOP-LEFT, movement is CLOCKWISE.
+// From GO: right along top row → down right column → left along bottom row → up left column → back to GO.
+// Percentages are relative to the square wrapper that exactly frames the board image.
+// Corners use ~6.5% inset (center of corner cell); regular spaces step ~9% apart.
+//
+//  Corners: 0=GO(TL), 10=GoToJail(TR), 20=FreeParking(BR), 30=Jail(BL)
+//  Spaces 1–9:   top row,    left → right
+//  Spaces 11–19: right col,  top  → bottom
+//  Spaces 21–29: bottom row, right → left
+//  Spaces 31–39: left col,   bottom → top
+const MONO_BOARD_POS: [number, number][] = [
+  // 0  GO — top-left corner
+  [6.5, 6.5],
+  // 1–9  top row, left → right
+  [16.5, 6.5], [25.5, 6.5], [34.5, 6.5], [43.5, 6.5],
+  [52.5, 6.5], [61.5, 6.5], [70.5, 6.5], [79.5, 6.5], [88.5, 6.5],
+  // 10  Go To Jail — top-right corner
+  [93.5, 6.5],
+  // 11–19  right column, top → bottom
+  [93.5, 16.5], [93.5, 25.5], [93.5, 34.5], [93.5, 43.5],
+  [93.5, 52.5], [93.5, 61.5], [93.5, 70.5], [93.5, 79.5], [93.5, 88.5],
+  // 20  Free Parking — bottom-right corner
+  [93.5, 93.5],
+  // 21–29  bottom row, right → left
+  [88.5, 93.5], [79.5, 93.5], [70.5, 93.5], [61.5, 93.5],
+  [52.5, 93.5], [43.5, 93.5], [34.5, 93.5], [25.5, 93.5], [16.5, 93.5],
+  // 30  Jail / Just Visiting — bottom-left corner
+  [6.5, 93.5],
+  // 31–39  left column, bottom → top
+  [6.5, 88.5], [6.5, 79.5], [6.5, 70.5], [6.5, 61.5],
+  [6.5, 52.5], [6.5, 43.5], [6.5, 34.5], [6.5, 25.5], [6.5, 16.5],
+];
+
+// ── Physical die — white with black pips, correct face layouts ────────────────
+// Pip coordinates as [x%, y%] within the die face.
+// Standard layouts match real casino dice (pip in corners, edges, centre).
+const DIE_PIP_MAP: [number, number][][] = [
+  [],                                                                       // 0 unused
+  [[50, 50]],                                                               // 1
+  [[75, 25], [25, 75]],                                                     // 2
+  [[75, 25], [50, 50], [25, 75]],                                           // 3
+  [[25, 25], [75, 25], [25, 75], [75, 75]],                                 // 4
+  [[25, 25], [75, 25], [50, 50], [25, 75], [75, 75]],                       // 5
+  [[25, 25], [75, 25], [25, 50], [75, 50], [25, 75], [75, 75]],            // 6
+];
+
+function PhysicalDie({ value, rolling = false }: { value: number; rolling?: boolean }) {
+  const v    = Math.max(1, Math.min(6, value || 1));
+  const pips = DIE_PIP_MAP[v] ?? DIE_PIP_MAP[1];
+  return (
+    <div className={`mono-phys-die${rolling ? ' mono-phys-die--rolling' : ''}`}>
+      {pips.map(([x, y], i) => (
+        <span key={i} className="mono-phys-pip" style={{ left: `${x}%`, top: `${y}%` }} />
+      ))}
+    </div>
+  );
+}
+
+function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onAbort, onClose, running, error }: ViewerProps) {
+  // Token selections — persisted to localStorage per match side
+  const [tokenA, setTokenA] = useState<string>(() => localStorage.getItem('mono_token_a') ?? '🐝');
+  const [tokenB, setTokenB] = useState<string>(() => localStorage.getItem('mono_token_b') ?? '🖥️');
+
+  const gs = useMemo<MonopolyState | null>(() => {
+    try { return JSON.parse(matchState.state_json); } catch { return null; }
+  }, [matchState.state_json]);
+
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.outcome !== 'pending';
+  const isRolling = running && (gs?.phase === 'pre_roll' || gs?.phase === 'pre_roll_jail');
+
+  if (!gs) return <div className="col-viewer col-mono-prem"><div className="col-viewer-error">Loading board…</div></div>;
+
+  const me  = gs.players[0];
+  const opp = gs.players[1];
+  const legal = matchState.legal_actions;
+  const meProps  = gs.owned.filter(o => o.owner_idx === 0);
+  const oppProps = gs.owned.filter(o => o.owner_idx === 1);
+
+  function pickTokenA(emoji: string) {
+    setTokenA(emoji); localStorage.setItem('mono_token_a', emoji);
+  }
+  function pickTokenB(emoji: string) {
+    setTokenB(emoji); localStorage.setItem('mono_token_b', emoji);
+  }
+
+  // ── Board token positions — guard against out-of-range positions ──────────
+  const posA = MONO_BOARD_POS[Math.max(0, Math.min(39, me.position))]  ?? [50, 50];
+  const posB = MONO_BOARD_POS[Math.max(0, Math.min(39, opp.position))] ?? [50, 50];
+
+  return (
+    <div className="col-viewer col-mono-prem">
+      {/* Header */}
+      <div className="col-mono-prem-header">
+        <div className="col-mono-prem-brand">
+          <span className="col-mono-prem-logo">🏘️</span>
+          <div>
+            <div className="col-mono-prem-title">MORE AI MONOPOLY</div>
+            <div className="col-mono-prem-sub">AI INFRASTRUCTURE TYCOON</div>
+          </div>
+        </div>
+        <div className="col-mono-prem-turn-info">
+          <span className="col-mono-prem-turn-label">Turn {gs.turn_number}/{gs.max_turns}</span>
+          {!isDone && (
+            <span className={`col-mono-prem-active-player col-mono-prem-active-player--${gs.current_player_idx === 0 ? 'a' : 'b'}`}>
+              ▶ {gs.current_player_idx === 0 ? matchState.player_a_name : (matchState.player_b_name ?? 'CPU')}
+            </span>
+          )}
+          <span className={`col-viewer__phase col-viewer__phase--${gs.phase}`}>{gs.phase.replace(/_/g,' ')}</span>
+        </div>
+        <button className="col-mono-prem-close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && <div className="col-viewer__error">⚠ {error}</div>}
+
+      {/* ── Main layout: player A │ board │ player B ── */}
+      <div className="col-mono-prem-layout">
+
+        {/* Player A card */}
+        <div className="col-mono-prem-player-card col-mono-prem-player-card--a">
+          <div className="col-mono-prem-player-name">{matchState.player_a_name}</div>
+
+          {/* Active token — big display */}
+          <div className="col-mono-prem-token-display col-mono-prem-token-display--a">{tokenA}</div>
+
+          {/* Token picker row */}
+          <div className="col-mono-token-picker">
+            {MONO_TOKENS.map(t => (
+              <button key={t.id}
+                className={`col-mono-token-opt${tokenA === t.emoji ? ' col-mono-token-opt--active col-mono-token-opt--active-a' : ''}`}
+                onClick={() => pickTokenA(t.emoji)}
+                title={t.label}
+              >{t.emoji}</button>
+            ))}
+          </div>
+
+          <div className="col-mono-prem-player-balance">¥{me.money.toLocaleString()}</div>
+          <div className="col-mono-prem-player-pos">📍 {monopolySpaceName(me.position)}</div>
+          {me.in_jail && <div className="col-mono-jail">🚔 Rate Limited — Turn {me.jail_turns}</div>}
+          {me.is_bankrupt && <div className="col-mono-bankrupt">💸 BANKRUPT</div>}
+          <div className="col-mono-prem-player-props">
+            <div className="col-mono-prem-props-label">Properties ({meProps.length})</div>
+            {meProps.map(o => (
+              <div key={o.space_idx} className="col-mono-prem-prop-chip">
+                <span>{monopolySpaceName(o.space_idx).split(' ').slice(0,2).join(' ')}</span>
+                {o.houses > 0 && <span className="col-mono-prem-prop-build">{o.houses === 5 ? '⬛ AI DC' : `🟦×${o.houses}`}</span>}
+              </div>
+            ))}
+            {meProps.length === 0 && <span className="col-mono-prop--none">No nodes owned</span>}
+          </div>
+        </div>
+
+        {/* Board + token overlay + dice */}
+        <div className="col-mono-prem-board-center">
+          <div className="col-mono-prem-board-wrapper">
+            <img
+              src="/games/monopoly-board.png"
+              alt="More AI Monopoly Board"
+              className="col-mono-prem-board-img"
+            />
+
+            {/* Player A token — positioned over correct board space */}
+            {!me.is_bankrupt && (
+              <div
+                className="col-mono-board-token col-mono-board-token--a"
+                style={{ left: `${posA[0]}%`, top: `${posA[1]}%` }}
+                title={`${matchState.player_a_name} — ${monopolySpaceName(me.position)}`}
+              >
+                {tokenA}
+              </div>
+            )}
+
+            {/* Player B token */}
+            {!opp.is_bankrupt && (
+              <div
+                className={`col-mono-board-token col-mono-board-token--b${
+                  me.position === opp.position && !me.is_bankrupt ? ' col-mono-board-token--offset' : ''
+                }`}
+                style={{ left: `${posB[0]}%`, top: `${posB[1]}%` }}
+                title={`${matchState.player_b_name ?? 'CPU'} — ${monopolySpaceName(opp.position)}`}
+              >
+                {tokenB}
+              </div>
+            )}
+          </div>
+
+        </div>
+
+        {/* Player B card */}
+        <div className="col-mono-prem-player-card col-mono-prem-player-card--b">
+          <div className="col-mono-prem-player-name">{matchState.player_b_name ?? 'CPU'}</div>
+
+          {/* Active token */}
+          <div className="col-mono-prem-token-display col-mono-prem-token-display--b">{tokenB}</div>
+
+          {/* Token picker */}
+          <div className="col-mono-token-picker">
+            {MONO_TOKENS.map(t => (
+              <button key={t.id}
+                className={`col-mono-token-opt${tokenB === t.emoji ? ' col-mono-token-opt--active col-mono-token-opt--active-b' : ''}`}
+                onClick={() => pickTokenB(t.emoji)}
+                title={t.label}
+              >{t.emoji}</button>
+            ))}
+          </div>
+
+          <div className="col-mono-prem-player-balance">¥{opp.money.toLocaleString()}</div>
+          <div className="col-mono-prem-player-pos">📍 {monopolySpaceName(opp.position)}</div>
+          {opp.in_jail && <div className="col-mono-jail">🚔 Rate Limited — Turn {opp.jail_turns}</div>}
+          {opp.is_bankrupt && <div className="col-mono-bankrupt">💸 BANKRUPT</div>}
+          <div className="col-mono-prem-player-props">
+            <div className="col-mono-prem-props-label">Properties ({oppProps.length})</div>
+            {oppProps.map(o => (
+              <div key={o.space_idx} className="col-mono-prem-prop-chip col-mono-prem-prop-chip--b">
+                <span>{monopolySpaceName(o.space_idx).split(' ').slice(0,2).join(' ')}</span>
+              </div>
+            ))}
+            {oppProps.length === 0 && <span className="col-mono-prop--none">No nodes owned</span>}
+          </div>
+        </div>
+      </div>
+
+      {/* Event log */}
+      <div className="col-mono-prem-log">
+        {gs.log.length === 0
+          ? <span className="col-mono-log__line--dim">Game initializing…</span>
+          : gs.log.slice(-6).map((line, i) => (
+            <div key={i} className="col-mono-log__line">{line.replace(/\$/g, '¥')}</div>
+          ))
+        }
+      </div>
+
+      {isDone && (
+        <div className="col-viewer__outcome">
+          {matchState.outcome.includes('player_a_win') ? `🎉 ${matchState.player_a_name} Wins the Network!` :
+           matchState.outcome.includes('player_b_win') ? `🏆 ${matchState.player_b_name ?? 'CPU'} Wins the Network!` :
+           matchState.outcome === 'aborted' ? '⛔ Match Aborted' : matchState.outcome}
+        </div>
+      )}
+
+      {/* Human actions */}
+      {!isDone && !isAgent && legal.length > 0 && (
+        <div className="col-mono-actions">
+          {/* Dice — shown next to the Roll button whenever dice have been cast */}
+          {(gs.last_dice[0] > 0 || isRolling) && (
+            <div className="col-mono-dice-widget">
+              <PhysicalDie value={gs.last_dice[0] || 1} rolling={isRolling} />
+              <PhysicalDie value={gs.last_dice[1] || 1} rolling={isRolling} />
+              {!isRolling && gs.last_dice[0] > 0 && (
+                <span className="col-mono-dice-total">{gs.last_dice[0] + gs.last_dice[1]}</span>
+              )}
+              {gs.consecutive_doubles > 0 && !isRolling && (
+                <span className="col-mono-doubles-badge">⚡ ×{gs.consecutive_doubles}</span>
+              )}
+            </div>
+          )}
+          {legal.map(act => (
+            <button key={act} className={`col-btn-primary${act.startsWith('roll') ? ' col-mono-roll-btn' : ''}`}
+              disabled={running} onClick={() => onHumanMove(act)}>
+              {act.startsWith('buy')       ? '🛒 Acquire Node' :
+               act.startsWith('pass')      ? '⏭ Pass' :
+               act.startsWith('roll')      ? '🎲 Roll Dice' :
+               act.startsWith('pay_jail')  ? '💰 Pay Fine (¥50)' :
+               act.startsWith('roll_jail') ? '🎲 Roll Out (Rate Limited)' :
+               act.startsWith('use_card')  ? '🃏 Use Free Pass' :
+               act.startsWith('build')     ? '🟦 Deploy Agent Node' : act}
+            </button>
+          ))}
+        </div>
+      )}
+      {!isDone && !isAgent && legal.length === 0 && <div className="col-viewer__waiting">Processing…</div>}
+
+      {!isDone && isAgent && (
+        <div className="col-viewer__controls">
+          {/* Dice — visible in agent mode too so you can watch the rolls */}
+          {(gs.last_dice[0] > 0 || isRolling) && (
+            <div className="col-mono-dice-widget">
+              <PhysicalDie value={gs.last_dice[0] || 1} rolling={isRolling} />
+              <PhysicalDie value={gs.last_dice[1] || 1} rolling={isRolling} />
+              {!isRolling && gs.last_dice[0] > 0 && (
+                <span className="col-mono-dice-total">{gs.last_dice[0] + gs.last_dice[1]}</span>
+              )}
+              {gs.consecutive_doubles > 0 && !isRolling && (
+                <span className="col-mono-doubles-badge">⚡ ×{gs.consecutive_doubles}</span>
+              )}
+            </div>
+          )}
+          <button className="col-btn-primary" disabled={running} onClick={onRunTurn}>{running ? '⏳ Thinking…' : '▶ Run Turn'}</button>
+          <button className="col-btn-secondary" disabled={running} onClick={onRunToCompletion}>⚡ Run to End</button>
+        </div>
+      )}
+
+      <div className="col-viewer__footer">
+        {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+        <button className="col-btn-secondary" onClick={onClose}>{isDone ? 'Close' : 'Hide'}</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Chess match viewer — More AI Premium ─────────────────────────────────────
+
+const CHESS_PIECE_SYMBOLS: Record<number, { white: string; black: string }> = {
+  0: { white: '♔', black: '♚' },
+  1: { white: '♕', black: '♛' },
+  2: { white: '♖', black: '♜' },
+  3: { white: '♗', black: '♝' },
+  4: { white: '♘', black: '♞' },
+  5: { white: '♙', black: '♟' },
+};
+
+function ChessMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onAbort, onClose, running, error }: ViewerProps) {
+  // All hooks must come before any early returns
+  const [moveInput,   setMoveInput]   = useState('');
+  const [dragSrc,     setDragSrc]     = useState<number | null>(null);
+  const [hoverSq,     setHoverSq]     = useState<number | null>(null);
+  const [selectedSq,  setSelectedSq]  = useState<number | null>(null);
+  const [promoMove,   setPromoMove]   = useState<{ from: number; to: number } | null>(null);
+
+  const gs = useMemo<ChessState | null>(() => {
+    try { return JSON.parse(matchState.state_json); } catch { return null; }
+  }, [matchState.state_json]);
+
+  const isAgent = matchState.player_a_type === 'agent';
+  const isDone  = matchState.outcome !== 'pending';
+
+  if (!gs) return <div className="col-viewer col-chess-v3"><div className="col-viewer-error">Loading board…</div></div>;
+
+  // After the null-guard, TypeScript knows gs is ChessState
+  const isHumanTurn = !isAgent && !isDone && gs.to_move === 0;
+
+  // ── Coordinate helpers ────────────────────────────────────────────────────────
+  /** Square index → UCI square name  (e.g., 4 → "e1", 52 → "e7") */
+  function sqName(sq: number): string {
+    return `${String.fromCharCode(97 + sq % 8)}${Math.floor(sq / 8) + 1}`;
+  }
+
+  /** All legal UCI moves that start from a given square */
+  function legalMovesFrom(sq: number): string[] {
+    if (!isHumanTurn) return [];
+    const prefix = sqName(sq);
+    return matchState.legal_actions.filter(m => m.startsWith(prefix));
+  }
+
+  /** Set of legal destination square indices reachable from fromSq */
+  function legalDests(fromSq: number | null): Set<number> {
+    if (fromSq === null) return new Set();
+    return new Set(
+      legalMovesFrom(fromSq).map(m => {
+        const to = m.substring(2, 4);
+        return (to.charCodeAt(0) - 97) + (parseInt(to[1]) - 1) * 8;
+      })
+    );
+  }
+
+  /** Submit a move; opens promotion dialog if the move needs a promo piece */
+  function tryMove(fromSq: number, toSq: number) {
+    const base = sqName(fromSq) + sqName(toSq);
+    const promos = matchState.legal_actions.filter(m => m.startsWith(base) && m.length === 5);
+    if (promos.length > 0) {
+      setPromoMove({ from: fromSq, to: toSq });
+      return;
+    }
+    if (matchState.legal_actions.includes(base)) {
+      onHumanMove(base);
+      setSelectedSq(null);
+    }
+  }
+
+  // Capture a stable non-null reference so TypeScript allows it inside closures
+  const gsBoard   = gs.board;
+  const gsToMove  = gs.to_move;
+
+  // ── HTML5 Drag-and-drop handlers ─────────────────────────────────────────────
+  function handleDragStart(e: React.DragEvent, sq: number) {
+    if (!isHumanTurn || running) { e.preventDefault(); return; }
+    const piece = gsBoard[sq];
+    if (!piece || piece.c !== gsToMove) { e.preventDefault(); return; }
+    setDragSrc(sq);
+    setSelectedSq(null);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(sq));
+  }
+
+  function handleDragOver(e: React.DragEvent, sq: number) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setHoverSq(sq);
+  }
+
+  function handleDrop(e: React.DragEvent, toSq: number) {
+    e.preventDefault();
+    const from = dragSrc;
+    setDragSrc(null);
+    setHoverSq(null);
+    if (from === null || from === toSq) return;
+    tryMove(from, toSq);
+  }
+
+  function handleDragEnd() {
+    setDragSrc(null);
+    setHoverSq(null);
+  }
+
+  // ── Click-to-select / click-to-move ─────────────────────────────────────────
+  function handleSquareClick(sq: number) {
+    if (!isHumanTurn || running || promoMove) return;
+    const piece = gsBoard[sq];
+
+    if (selectedSq !== null) {
+      if (sq === selectedSq) { setSelectedSq(null); return; }
+      // Move to a legal destination
+      if (legalDests(selectedSq).has(sq)) {
+        tryMove(selectedSq, sq);
+        setSelectedSq(null);
+        return;
+      }
+      // Switch selection to a different own-color piece
+      if (piece && piece.c === gsToMove && legalMovesFrom(sq).length > 0) {
+        setSelectedSq(sq);
+        return;
+      }
+      setSelectedSq(null);
+    } else {
+      // Select piece if it has legal moves
+      if (piece && piece.c === gsToMove && legalMovesFrom(sq).length > 0) {
+        setSelectedSq(sq);
+      }
+    }
+  }
+
+  function handleMoveSubmit() {
+    const m = moveInput.trim().toLowerCase();
+    if (!m || !matchState.legal_actions.includes(m)) return;
+    onHumanMove(m);
+    setMoveInput('');
+    setSelectedSq(null);
+  }
+
+  // ── Render helpers ───────────────────────────────────────────────────────────
+  const movePairs: string[] = [];
+  for (let i = 0; i < gs.move_history.length; i += 2) {
+    const n = Math.floor(i / 2) + 1;
+    movePairs.push(`${n}. ${gs.move_history[i]}${gs.move_history[i+1] ? '  ' + gs.move_history[i+1] : ''}`);
+  }
+
+  const lastMove = gs.move_history[gs.move_history.length - 1] ?? '';
+  const lastFromSq = lastMove.length >= 4 ? (lastMove.charCodeAt(0)-97) + (parseInt(lastMove[1])-1)*8 : -1;
+  const lastToSq   = lastMove.length >= 4 ? (lastMove.charCodeAt(2)-97) + (parseInt(lastMove[3])-1)*8 : -1;
+
+  // Active source = piece being dragged OR currently selected piece
+  const activeSrc   = dragSrc ?? selectedSq;
+  const activeDests = legalDests(activeSrc);
+
+  const FILES = ['A','B','C','D','E','F','G','H'];
+  const RANKS = [8,7,6,5,4,3,2,1];
+
+  const PROMO_PIECES = [
+    { label: 'Queen',  sym: '♛', code: 'q' },
+    { label: 'Rook',   sym: '♜', code: 'r' },
+    { label: 'Bishop', sym: '♝', code: 'b' },
+    { label: 'Knight', sym: '♞', code: 'n' },
+  ];
+
+  return (
+    <div className="col-viewer col-chess-v3">
+      {/* Corner bracket decorations */}
+      <div className="col-chess-v3-corner col-chess-v3-corner--tl"/>
+      <div className="col-chess-v3-corner col-chess-v3-corner--tr"/>
+      <div className="col-chess-v3-corner col-chess-v3-corner--bl"/>
+      <div className="col-chess-v3-corner col-chess-v3-corner--br"/>
+
+      {/* Compact status bar */}
+      <div className="col-chess-v3-statusbar">
+        <div className="col-chess-v3-sb-matchup">
+          <span className={`col-chess-v3-sb-player col-chess-v3-sb-player--white${gs.to_move===0&&!isDone?' col-chess-v3-sb-player--active':''}`}>
+            <span className="col-chess-v3-sb-dot col-chess-v3-sb-dot--white"/>
+            {matchState.player_a_name}
+          </span>
+          <span className="col-chess-v3-sb-vs">VS</span>
+          <span className={`col-chess-v3-sb-player col-chess-v3-sb-player--black${gs.to_move===1&&!isDone?' col-chess-v3-sb-player--active':''}`}>
+            <span className="col-chess-v3-sb-dot col-chess-v3-sb-dot--black"/>
+            {matchState.player_b_name ?? 'CPU'}
+          </span>
+        </div>
+        <div className="col-chess-v3-sb-status">
+          {isDone
+            ? <span className="col-chess-v3-sb-outcome">
+                {matchState.outcome==='white_wins'?`🎉 ${matchState.player_a_name} Wins`:
+                 matchState.outcome==='black_wins'?`🏆 ${matchState.player_b_name??'CPU'} Wins`:
+                 matchState.outcome==='stalemate' ?'🤝 Stalemate':
+                 matchState.outcome==='draw'      ?'🤝 Draw':'⛔ Aborted'}
+              </span>
+            : <span className="col-chess-v3-sb-turn">
+                {gs.to_move===0?'⬜':'⬛'} {gs.to_move===0?'White':'Black'} · Move {Math.ceil((gs.move_history.length+1)/2)}
+                {isHumanTurn && <span className="col-chess-v3-sb-hint"> — drag or click a piece</span>}
+              </span>
+          }
+        </div>
+        <button className="col-chess-v3-close" onClick={onClose}>✕</button>
+      </div>
+
+      {error && (
+        <div className="col-chess-v3-error">⚠ {error.substring(0,140)}
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+        </div>
+      )}
+
+      {/* ── Board area ── */}
+      <div className="col-chess-v3-board-area">
+        {/* Top branding strip */}
+        <div className="col-chess-v3-brand-strip">
+          <div className="col-chess-v3-brand-bracket"/>
+          <div className="col-chess-v3-brand-text">
+            <span className="col-chess-v3-brand-bee">🐝</span>
+            <span className="col-chess-v3-brand-name">MORE AI</span>
+            <span className="col-chess-v3-brand-sub">TRIER OS</span>
+          </div>
+          <div className="col-chess-v3-brand-bracket"/>
+        </div>
+
+        {/* File labels — top */}
+        <div className="col-chess-v3-files">
+          <div className="col-chess-v3-rank-pad"/>
+          {FILES.map(f => <span key={f} className="col-chess-v3-file-lbl">{f}</span>)}
+          <div className="col-chess-v3-rank-pad"/>
+        </div>
+
+        {/* Board row: left ranks | frame | right ranks */}
+        <div className="col-chess-v3-board-row">
+          <div className="col-chess-v3-ranks">
+            {RANKS.map(r => <span key={r} className="col-chess-v3-rank-lbl">{r}</span>)}
+          </div>
+
+          {/* Marble frame + board */}
+          <div className="col-chess-v3-frame">
+            <div className="col-chess-v3-grid">
+              {Array.from({length:8}, (_, ri) => {
+                const rank = 7 - ri;
+                return (
+                  <div key={rank} className="col-chess-v3-rank-row">
+                    {Array.from({length:8}, (_, file) => {
+                      const sq       = file + rank * 8;
+                      const piece    = gsBoard[sq];
+                      const isLight  = (file + rank) % 2 === 0;
+                      const isSrc    = sq === activeSrc;
+                      const isDest   = activeDests.has(sq);
+                      const isOver   = sq === hoverSq && dragSrc !== null;
+                      const isDragging = sq === dragSrc;
+                      const isLastHL = !isSrc && !isDest && (sq === lastFromSq || sq === lastToSq);
+                      const canDrag  = isHumanTurn && !running && !!piece && piece.c === gsToMove;
+
+                      let sqClass = `col-chess-v3-sq ${isLight ? 'col-chess-v3-sq--light' : 'col-chess-v3-sq--dark'}`;
+                      if (isLastHL) sqClass += ' col-chess-v3-sq--hl';
+                      if (isSrc)    sqClass += ' col-chess-v3-sq--selected';
+                      if (isDest && !isOver) sqClass += ' col-chess-v3-sq--legal';
+                      if (isOver)   sqClass += ' col-chess-v3-sq--drag-over';
+
+                      return (
+                        <div
+                          key={file}
+                          className={sqClass}
+                          onDragOver={e  => handleDragOver(e, sq)}
+                          onDrop={e      => handleDrop(e, sq)}
+                          onDragLeave={() => { if (hoverSq === sq) setHoverSq(null); }}
+                          onClick={() => handleSquareClick(sq)}
+                        >
+                          {/* Legal-move indicator: dot on empty squares, ring on captures */}
+                          {isDest && !isOver && (
+                            piece
+                              ? <div className="col-chess-v3-legal-ring"/>
+                              : <div className="col-chess-v3-legal-dot"/>
+                          )}
+                          {piece && (
+                            <span
+                              className={`col-chess-v3-piece${piece.c===0?' col-chess-v3-piece--white':' col-chess-v3-piece--black'}${isDragging?' col-chess-v3-piece--dragging':''}`}
+                              draggable={canDrag}
+                              onDragStart={e => handleDragStart(e, sq)}
+                              onDragEnd={handleDragEnd}
+                            >
+                              {CHESS_PIECE_SYMBOLS[piece.k]?.[piece.c===0?'white':'black'] ?? '?'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Pawn promotion dialog — overlaid on the board */}
+            {promoMove !== null && (
+              <div className="col-chess-v3-promo-overlay">
+                <div className="col-chess-v3-promo-box">
+                  <div className="col-chess-v3-promo-title">PROMOTE PAWN</div>
+                  <div className="col-chess-v3-promo-choices">
+                    {PROMO_PIECES.map(p => (
+                      <button key={p.code} className="col-chess-v3-promo-btn"
+                        onClick={() => {
+                          const move = sqName(promoMove.from) + sqName(promoMove.to) + p.code;
+                          if (matchState.legal_actions.includes(move)) onHumanMove(move);
+                          setPromoMove(null);
+                          setSelectedSq(null);
+                        }}
+                      >
+                        <span className="col-chess-v3-promo-sym">{p.sym}</span>
+                        <span className="col-chess-v3-promo-lbl">{p.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button className="col-btn-secondary col-btn-secondary--sm" style={{marginTop:10}}
+                    onClick={() => { setPromoMove(null); setSelectedSq(null); }}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="col-chess-v3-ranks col-chess-v3-ranks--right">
+            {RANKS.map(r => <span key={r} className="col-chess-v3-rank-lbl">{r}</span>)}
+          </div>
+        </div>
+
+        {/* File labels — bottom */}
+        <div className="col-chess-v3-files">
+          <div className="col-chess-v3-rank-pad"/>
+          {FILES.map(f => <span key={f} className="col-chess-v3-file-lbl">{f}</span>)}
+          <div className="col-chess-v3-rank-pad"/>
+        </div>
+
+        {/* Bottom branding strip */}
+        <div className="col-chess-v3-brand-strip col-chess-v3-brand-strip--bottom">
+          <div className="col-chess-v3-brand-bracket"/>
+          <div className="col-chess-v3-brand-text">
+            <span className="col-chess-v3-brand-bee">🐝</span>
+            <span className="col-chess-v3-brand-name">MORE AI</span>
+            <span className="col-chess-v3-brand-sub">TRIER OS</span>
+          </div>
+          <div className="col-chess-v3-brand-bracket"/>
+        </div>
+      </div>
+
+      {/* ── Controls strip ── */}
+      <div className="col-chess-v3-controls">
+        {/* Move history */}
+        <div className="col-chess-v3-history">
+          {movePairs.length === 0
+            ? <span className="col-chess-v3-history-empty">No moves yet</span>
+            : movePairs.slice(-8).map((pair, i) => (
+              <span key={i} className={`col-chess-v3-move${i===movePairs.slice(-8).length-1?' col-chess-v3-move--last':''}`}>{pair}</span>
+            ))
+          }
+        </div>
+
+        {gs.event_log.length > 0 && (
+          <div className="col-chess-v3-event-log">
+            {gs.event_log.slice(-2).map((e,i) => <span key={i} className="col-chess-v3-event">{e}</span>)}
+          </div>
+        )}
+
+        {/* Text input — power-user fallback while it's human's turn */}
+        {isHumanTurn && (
+          <div className="col-chess-v3-input-row">
+            <input
+              className="col-chess-v3-input"
+              type="text"
+              placeholder="or type e.g. e2e4"
+              value={moveInput}
+              onChange={e => setMoveInput(e.target.value)}
+              onKeyDown={e => e.key==='Enter' && handleMoveSubmit()}
+              disabled={running}
+              list="chess-v3-legal"
+            />
+            <datalist id="chess-v3-legal">
+              {matchState.legal_actions.map(m => <option key={m} value={m} />)}
+            </datalist>
+            <button className="col-btn-primary" disabled={running || !matchState.legal_actions.includes(moveInput.trim().toLowerCase())} onClick={handleMoveSubmit}>
+              Move
+            </button>
+          </div>
+        )}
+        {!isDone && !isAgent && !isHumanTurn && (
+          <span className="col-chess-v3-waiting">⏳ Opponent's turn…</span>
+        )}
+
+        <div className="col-chess-v3-btn-row">
+          {!isDone && isAgent && (
+            <>
+              <button className="col-btn-primary" disabled={running} onClick={onRunTurn}>{running?'⏳ Thinking…':'▶ Run Turn'}</button>
+              <button className="col-btn-secondary" disabled={running} onClick={onRunToCompletion}>⚡ Run to End</button>
+            </>
+          )}
+          {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
+          <button className="col-btn-secondary" onClick={onClose}>{isDone?'Close':'Hide'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Game dispatch viewer ──────────────────────────────────────────────────────
+
+function GameMatchViewer(props: ViewerProps) {
+  // All viewer components accept the full ViewerProps including onNextRound.
+  switch (props.matchState.game_type) {
+    case 'wordle':      return <WordleMatchViewer      {...props} />;
+    case 'mastermind':  return <MastermindMatchViewer  {...props} />;
+    case 'battleship':  return <BattleshipMatchViewer  {...props} />;
+    case 'uno':         return <UnoMatchViewer         {...props} />;
+    case 'monopoly':    return <MonopolyMatchViewer    {...props} />;
+    case 'chess':       return <ChessMatchViewer       {...props} />;
+    default:            return <BlackjackMatchViewer   {...props} />;
+  }
+}
+
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function shortModelName(id: string): string {
+  // strip provider prefix e.g. "anthropic/claude-3-5-sonnet" → "claude-3-5-sonnet"
+  const parts = id.split('/');
+  const name = parts[parts.length - 1];
+  return name.length > 22 ? name.slice(0, 20) + '…' : name;
+}
+
+/** Resolve a model UUID to its display name, falling back to shortModelName. */
+function resolveModelName(id: string, nameMap: Record<string, string>): string {
+  const name = nameMap[id] ?? id;
+  return name.length > 28 ? name.slice(0, 26) + '…' : name;
+}
+
+// ── Built-in game artwork ─────────────────────────────────────────────────
+// Premium SVG illustrations for each built-in game.
+// Plugin games automatically fall back to their emoji icon.
+
+function ArtBlackjack() {
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <linearGradient id="bj-bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#0d1a28" />
+          <stop offset="100%" stopColor="#050c14" />
+        </linearGradient>
+        <linearGradient id="bj-gold" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#5a3d10" />
+          <stop offset="35%" stopColor="#e8c84a" />
+          <stop offset="65%" stopColor="#ffd700" />
+          <stop offset="100%" stopColor="#5a3d10" />
+        </linearGradient>
+        <pattern id="bj-dots" x="0" y="0" width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="5" cy="5" r="0.7" fill="rgba(255,255,255,0.022)" />
+        </pattern>
+        <filter id="bj-shadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="2" dy="3" stdDeviation="3.5" floodColor="#000" floodOpacity="0.55" />
+        </filter>
+      </defs>
+      {/* Felt background */}
+      <rect width="180" height="120" fill="url(#bj-bg)" />
+      <rect width="180" height="120" fill="url(#bj-dots)" />
+      {/* Jack of Spades — back card */}
+      <g transform="translate(72,62) rotate(-14)" filter="url(#bj-shadow)">
+        <rect x="-30" y="-42" width="60" height="84" rx="5" fill="#f4f4f4" stroke="#ccc" strokeWidth="0.5" />
+        <text x="-22" y="-26" fontSize="15" fontWeight="700" fill="#111" fontFamily="Georgia,serif">J</text>
+        <text x="-21" y="-12" fontSize="12" fill="#111" fontFamily="serif">♠</text>
+        <text x="0" y="14" fontSize="34" fill="#111" fontFamily="serif" textAnchor="middle">♠</text>
+        <g transform="rotate(180)">
+          <text x="-22" y="-26" fontSize="15" fontWeight="700" fill="#111" fontFamily="Georgia,serif">J</text>
+          <text x="-21" y="-12" fontSize="12" fill="#111" fontFamily="serif">♠</text>
+        </g>
+      </g>
+      {/* Ace of Hearts — front card */}
+      <g transform="translate(111,56) rotate(11)" filter="url(#bj-shadow)">
+        <rect x="-30" y="-42" width="60" height="84" rx="5" fill="white" stroke="#ddd" strokeWidth="0.5" />
+        <text x="-22" y="-24" fontSize="18" fontWeight="700" fill="#c0392b" fontFamily="Georgia,serif">A</text>
+        <text x="-21" y="-9" fontSize="14" fill="#c0392b" fontFamily="serif">♥</text>
+        <text x="0" y="18" fontSize="38" fill="#c0392b" fontFamily="serif" textAnchor="middle">♥</text>
+      </g>
+      {/* Gold trim */}
+      <rect x="0" y="116" width="180" height="4" fill="url(#bj-gold)" />
+    </svg>
+  );
+}
+
+function ArtWordle() {
+  // 4 rows × 5 tiles — shows a game solving towards A-G-E-N-T
+  type TileState = 'absent' | 'present' | 'correct';
+  const COLORS: Record<TileState, { bg: string; border: string }> = {
+    absent:  { bg: '#374151', border: '#4b5563' },
+    present: { bg: '#854d0e', border: '#ca8a04' },
+    correct: { bg: '#166534', border: '#16a34a' },
+  };
+  const rows: { l: string; s: TileState }[][] = [
+    [
+      { l: 'C', s: 'absent'  }, { l: 'R', s: 'absent'  },
+      { l: 'A', s: 'correct' }, { l: 'N', s: 'present' }, { l: 'E', s: 'absent'  },
+    ],
+    [
+      { l: 'S', s: 'absent'  }, { l: 'L', s: 'absent'  },
+      { l: 'A', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'G', s: 'present' },
+    ],
+    [
+      { l: 'P', s: 'absent'  }, { l: 'A', s: 'absent'  },
+      { l: 'A', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'G', s: 'correct' },
+    ],
+    [
+      { l: 'A', s: 'correct' }, { l: 'G', s: 'correct' },
+      { l: 'E', s: 'correct' }, { l: 'N', s: 'correct' }, { l: 'T', s: 'correct' },
+    ],
+  ];
+  const T = 18; const G = 3;
+  const ox = (180 - 5 * T - 4 * G) / 2;
+  const oy = (120 - 4 * T - 3 * G) / 2;
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <rect width="180" height="120" fill="#111827" />
+      {rows.map((row, ri) =>
+        row.map(({ l, s }, ci) => {
+          const x = ox + ci * (T + G);
+          const y = oy + ri * (T + G);
+          const { bg, border } = COLORS[s];
+          return (
+            <g key={`${ri}-${ci}`}>
+              <rect x={x} y={y} width={T} height={T} rx="2" fill={bg} stroke={border} strokeWidth="1" />
+              <text x={x + T / 2} y={y + T / 2 + 4.5} textAnchor="middle" fontSize="9" fontWeight="700" fill="white" fontFamily="Arial,sans-serif">{l}</text>
+            </g>
+          );
+        })
+      )}
+      {/* Bottom glow on solved row */}
+      <rect x={ox - 2} y={oy + 3 * (T + G) - 2} width={5 * T + 4 * G + 4} height={T + 4} rx="3" fill="none" stroke="rgba(34,197,94,0.45)" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function ArtMastermind() {
+  const PEG = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b'] as const;
+  const rows: { pegs: number[]; blacks: number; whites: number }[] = [
+    { pegs: [0, 1, 2, 3], blacks: 0, whites: 2 },
+    { pegs: [3, 0, 1, 2], blacks: 1, whites: 2 },
+    { pegs: [0, 3, 2, 1], blacks: 2, whites: 1 },
+    { pegs: [0, 1, 2, 3], blacks: 4, whites: 0 }, // solved
+  ];
+  const PR = 7; const PG = 4;
+  const ROW_H = 18; const ROW_GAP = 5;
+  const ox = 26; const startY = 30;
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <linearGradient id="mm-board" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3a2510" />
+          <stop offset="100%" stopColor="#1e1208" />
+        </linearGradient>
+      </defs>
+      <rect width="180" height="120" fill="#160d22" />
+      <rect x="10" y="6" width="160" height="108" rx="8" fill="url(#mm-board)" stroke="#5a3918" strokeWidth="1" />
+      {/* Header */}
+      <rect x="10" y="6" width="160" height="20" rx="8" fill="#5a3918" />
+      <text x="90" y="20" textAnchor="middle" fontSize="9" fontWeight="700" fill="#fde68a" fontFamily="Arial,sans-serif" letterSpacing="1.5">MASTERMIND</text>
+      {rows.map((row, ri) => {
+        const rowY = startY + ri * (ROW_H + ROW_GAP);
+        const isSolved = row.blacks === 4;
+        return (
+          <g key={ri}>
+            {isSolved && (
+              <rect x="12" y={rowY - 2} width="156" height={ROW_H + 4} rx="3" fill="rgba(34,197,94,0.12)" stroke="rgba(34,197,94,0.4)" strokeWidth="0.75" />
+            )}
+            {row.pegs.map((ci2, pi) => {
+              const px = ox + pi * (PR * 2 + PG) + PR;
+              const py = rowY + ROW_H / 2;
+              return (
+                <g key={pi}>
+                  <circle cx={px} cy={py} r={PR} fill={PEG[ci2]} />
+                  <circle cx={px - 2.5} cy={py - 2.5} r={2.5} fill="rgba(255,255,255,0.3)" />
+                </g>
+              );
+            })}
+            {/* 2×2 feedback pegs */}
+            {Array.from({ length: 4 }, (_, fi) => {
+              const fbX = ox + 4 * (PR * 2 + PG) + 14 + (fi % 2) * 10;
+              const fbY = rowY + ROW_H / 2 - 5 + Math.floor(fi / 2) * 10;
+              const isB = fi < row.blacks;
+              const isW = !isB && fi < row.blacks + row.whites;
+              return (
+                <circle key={fi} cx={fbX} cy={fbY} r={3.5}
+                  fill={isB ? '#111' : isW ? '#f0f0f0' : '#2e1a08'}
+                  stroke="#5a3918" strokeWidth="0.5" />
+              );
+            })}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function ArtBattleship() {
+  // More AI Tactical Grid thumbnail — two mini grids, center bee hex, gold/cyan theme
+  const COLS = 7; const C = 10; const G = 2;
+  const yourHits  = new Set([12, 22]);        // your-grid: ship cells
+  const enemyHits = new Set([3, 13, 24]);     // enemy-grid: hits (gold)
+  const enemyMiss = new Set([1, 6, 15, 20]);  // enemy-grid: misses
+  const yourX = 8; const enemyX = 110; const gridY = 22;
+
+  const renderGrid = (ox: number, isEnemy: boolean) => {
+    const cells = [];
+    for (let ri = 0; ri < 5; ri++) {
+      for (let ci = 0; ci < COLS; ci++) {
+        const idx = ri * COLS + ci;
+        const x = ox + ci * (C + G);
+        const y = gridY + ri * (C + G);
+        const cx2 = x + C / 2; const cy2 = y + C / 2;
+        const isShip = !isEnemy && yourHits.has(idx);
+        const isHit  = isEnemy && enemyHits.has(idx);
+        const isMiss = isEnemy && enemyMiss.has(idx);
+        cells.push(
+          <g key={idx}>
+            <rect x={x} y={y} width={C} height={C} rx="1.5"
+              fill={isShip ? 'rgba(34,211,238,0.18)' : isHit ? 'rgba(239,68,68,0.22)' : 'rgba(0,0,0,0.4)'}
+              stroke={isShip ? '#22d3ee' : isHit ? '#ef4444' : isEnemy ? 'rgba(200,152,26,0.3)' : 'rgba(34,211,238,0.25)'}
+              strokeWidth="0.7" />
+            {isHit && <text x={cx2} y={cy2+3} textAnchor="middle" fontSize="7" fill="#f87171" fontWeight="900">✕</text>}
+            {isMiss && <circle cx={cx2} cy={cy2} r="1.8" fill="none" stroke={isEnemy ? '#c8981a' : '#22d3ee'} strokeWidth="0.8"/>}
+          </g>
+        );
+      }
+    }
+    return cells;
+  };
+
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <radialGradient id="bs2-glow-c" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(34,211,238,0.1)" />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <radialGradient id="bs2-glow-e" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(200,152,26,0.1)" />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+      </defs>
+      {/* Background */}
+      <rect width="180" height="120" fill="#090c13"/>
+      {/* Gold corner brackets */}
+      <path d="M4,4 L18,4 M4,4 L4,18" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
+      <path d="M176,4 L162,4 M176,4 L176,18" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
+      <path d="M4,116 L18,116 M4,116 L4,102" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
+      <path d="M176,116 L162,116 M176,116 L176,102" stroke="#c8981a" strokeWidth="1.2" fill="none"/>
+      {/* YOUR GRID background glow */}
+      <rect x={yourX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="url(#bs2-glow-c)"/>
+      <rect x={yourX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="none" stroke="rgba(34,211,238,0.4)" strokeWidth="0.8"/>
+      {/* ENEMY GRID background glow */}
+      <rect x={enemyX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="url(#bs2-glow-e)"/>
+      <rect x={enemyX - 2} y={gridY - 2} width={COLS * (C + G) + 2} height={5 * (C + G) + 2} rx="3" fill="none" stroke="rgba(200,152,26,0.45)" strokeWidth="0.8"/>
+      {/* Grid cells */}
+      {renderGrid(yourX, false)}
+      {renderGrid(enemyX, true)}
+      {/* YOUR GRID label */}
+      <text x={yourX + COLS * (C + G) / 2 - 1} y="17" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="#22d3ee" letterSpacing="1.5" fontFamily="Arial,sans-serif">YOUR GRID</text>
+      {/* ENEMY GRID label */}
+      <text x={enemyX + COLS * (C + G) / 2 - 1} y="17" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="#c8981a" letterSpacing="1.5" fontFamily="Arial,sans-serif">ENEMY GRID</text>
+      {/* Center bee hexagon */}
+      <polygon points="90,28 98,33 98,43 90,48 82,43 82,33" fill="rgba(200,152,26,0.15)" stroke="#c8981a" strokeWidth="1.2"/>
+      <text x="90" y="44" textAnchor="middle" fontSize="12" fill="#c8981a" fontFamily="Arial,sans-serif">🐝</text>
+      {/* MORE AI label */}
+      <text x="90" y="110" textAnchor="middle" fontSize="7" fontWeight="900" fill="#c8981a" letterSpacing="2" fontFamily="Arial Black,Arial,sans-serif">MORE AI</text>
+      <text x="90" y="118" textAnchor="middle" fontSize="5.5" fontWeight="700" fill="rgba(200,152,26,0.5)" letterSpacing="2" fontFamily="Arial,sans-serif">TACTICAL GRID</text>
+    </svg>
+  );
+}
+
+function ArtUno() {
+  // More AI Flux — signal card fan on carbon-fiber dark background
+  const signals = [
+    { bg: '#1a0505', border: '#dc2626', glow: 'rgba(220,38,38,0.55)', icon: '⚠', label: 'CRIT', x: 44,  y: 84, angle: -24 },
+    { bg: '#030a1e', border: '#2563eb', glow: 'rgba(37,99,235,0.55)',  icon: '</>', label: 'LGIC', x: 68,  y: 72, angle: -12 },
+    { bg: '#0a0316', border: '#7c3aed', glow: 'rgba(124,58,237,0.65)', icon: '⬡', label: 'EVT',  x: 90,  y: 67, angle:   0 },
+    { bg: '#031508', border: '#16a34a', glow: 'rgba(22,163,74,0.55)',  icon: '▶', label: 'RUN',  x: 112, y: 72, angle:  12 },
+    { bg: '#1a1100', border: '#ca8a04', glow: 'rgba(202,138,4,0.55)',  icon: '~', label: 'SIG',  x: 136, y: 84, angle:  24 },
+  ] as const;
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <linearGradient id="fx-bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#100e0e" />
+          <stop offset="100%" stopColor="#090808" />
+        </linearGradient>
+        {signals.map((s, i) => (
+          <radialGradient key={i} id={`fx-glow-${i}`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={s.glow} />
+            <stop offset="100%" stopColor="transparent" />
+          </radialGradient>
+        ))}
+      </defs>
+      {/* Carbon-fiber background */}
+      <rect width="180" height="120" fill="url(#fx-bg)" />
+      {/* Subtle circuit-line hatching */}
+      <line x1="0" y1="30" x2="180" y2="30" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      <line x1="0" y1="60" x2="180" y2="60" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      <line x1="0" y1="90" x2="180" y2="90" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      <line x1="45"  y1="0" x2="45"  y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      <line x1="90"  y1="0" x2="90"  y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      <line x1="135" y1="0" x2="135" y2="120" stroke="rgba(124,58,237,0.06)" strokeWidth="0.5" />
+      {/* Bee hexagon watermark */}
+      <text x="90" y="18" textAnchor="middle" fontSize="14" fill="rgba(124,58,237,0.12)" fontFamily="Arial,sans-serif">🐝</text>
+      {/* Glow pool beneath fan */}
+      <ellipse cx="90" cy="106" rx="72" ry="8" fill="rgba(124,58,237,0.12)" />
+      {/* Signal cards (fan) */}
+      {signals.map((s, i) => (
+        <g key={i} transform={`translate(${s.x},${s.y}) rotate(${s.angle})`}>
+          {/* Glow aura */}
+          <ellipse cx="0" cy="0" rx="22" ry="36" fill={`url(#fx-glow-${i})`} opacity="0.5" />
+          {/* Card body */}
+          <rect x="-18" y="-30" width="36" height="58" rx="5" fill={s.bg} stroke={s.border} strokeWidth="1.5" />
+          {/* Top corner label */}
+          <text x="-12" y="-18" fontSize="7" fontWeight="800" fill={s.border} fontFamily="monospace">{s.label}</text>
+          {/* Center icon */}
+          <text x="0" y="7" textAnchor="middle" fontSize="15" fontWeight="900" fill={s.border} fontFamily="Arial,sans-serif">{s.icon}</text>
+          {/* Bottom corner label (rotated) */}
+          <g transform="rotate(180)">
+            <text x="-12" y="-18" fontSize="7" fontWeight="800" fill={s.border} fontFamily="monospace">{s.label}</text>
+          </g>
+        </g>
+      ))}
+      {/* MORE AI FLUX branding */}
+      <text x="90" y="114" textAnchor="middle" fontSize="7" fontWeight="900"
+        fill="#7c3aed" letterSpacing="3" fontFamily="Arial Black,Arial,sans-serif"
+      >MORE AI FLUX</text>
+    </svg>
+  );
+}
+
+function ArtMonopoly() {
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <linearGradient id="mg1" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#14532d" />
+          <stop offset="100%" stopColor="#166534" />
+        </linearGradient>
+        <linearGradient id="mg2" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#1a1f2e" />
+          <stop offset="100%" stopColor="#0f1219" />
+        </linearGradient>
+      </defs>
+      {/* Board background */}
+      <rect width="180" height="120" fill="url(#mg2)" rx="4" />
+      {/* Board grid lines (simplified) */}
+      <rect x="10" y="10" width="160" height="100" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeOpacity="0.4" rx="2" />
+      <rect x="26" y="26" width="128" height="68" fill="none" stroke="#22c55e" strokeWidth="0.8" strokeOpacity="0.25" rx="1" />
+      {/* Corner GO square */}
+      <rect x="10" y="84" width="16" height="26" fill="#22c55e" fillOpacity="0.2" stroke="#22c55e" strokeWidth="1" />
+      <text x="18" y="93" textAnchor="middle" fill="#22c55e" fontSize="4" fontWeight="bold">GO</text>
+      <text x="18" y="100" textAnchor="middle" fill="#22c55e" fontSize="3">→ $200</text>
+      {/* Property tiles along bottom */}
+      {[0,1,2,3,4,5,6].map(i => (
+        <g key={i}>
+          <rect x={26 + i*18} y="94" width="16" height="16" fill={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} fillOpacity="0.35" stroke={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} strokeWidth="0.8" />
+          <rect x={26 + i*18} y="94" width="16" height="5" fill={['#dc2626','#ea580c','#f59e0b','#22c55e','#3b82f6','#8b5cf6','#ec4899'][i]} fillOpacity="0.7" />
+        </g>
+      ))}
+      {/* Money stack */}
+      <rect x="40" y="38" width="28" height="18" fill="#22c55e" fillOpacity="0.15" rx="2" stroke="#22c55e" strokeWidth="0.8" strokeOpacity="0.5" />
+      <rect x="42" y="40" width="24" height="14" fill="#22c55e" fillOpacity="0.12" rx="1" stroke="#22c55e" strokeWidth="0.5" strokeOpacity="0.4" />
+      <text x="54" y="50" textAnchor="middle" fill="#22c55e" fontSize="8" fontWeight="bold">$</text>
+      {/* Houses */}
+      <polygon points="96,44 103,44 103,52 96,52" fill="#dc2626" fillOpacity="0.7" />
+      <polygon points="99.5,38 96,44 103,44" fill="#dc2626" />
+      <polygon points="108,44 115,44 115,52 108,52" fill="#22c55e" fillOpacity="0.7" />
+      <polygon points="111.5,38 108,44 115,44" fill="#22c55e" />
+      {/* Hotel */}
+      <rect x="122" y="40" width="12" height="12" fill="#dc2626" fillOpacity="0.8" rx="1" />
+      <polygon points="128,34 122,40 134,40" fill="#dc2626" />
+      {/* Player tokens */}
+      <circle cx="58" cy="80" r="5" fill="#fbbf24" stroke="#f59e0b" strokeWidth="1" />
+      <circle cx="74" cy="80" r="5" fill="#60a5fa" stroke="#3b82f6" strokeWidth="1" />
+      {/* Dice */}
+      <rect x="143" y="60" width="14" height="14" fill="#e5e7eb" rx="2" />
+      <circle cx="147" cy="64" r="1.5" fill="#1a1f2e" />
+      <circle cx="153" cy="70" r="1.5" fill="#1a1f2e" />
+      <rect x="143" y="77" width="14" height="14" fill="#e5e7eb" rx="2" />
+      <circle cx="150" cy="84" r="1.5" fill="#1a1f2e" />
+    </svg>
+  );
+}
+
+function ArtChess() {
+  // Mini 8×8 chess board with prominent pieces
+  const lightSq = '#d4b483';
+  const darkSq  = '#8b6635';
+  const sqSize  = 14;
+  const boardX  = 6;
+  const boardY  = 4;
+  const pieces: { sq: [number, number]; sym: string; white: boolean }[] = [
+    { sq: [4, 0], sym: '♔', white: true  },
+    { sq: [3, 0], sym: '♕', white: true  },
+    { sq: [4, 7], sym: '♚', white: false },
+    { sq: [3, 7], sym: '♛', white: false },
+    { sq: [1, 2], sym: '♞', white: false },
+    { sq: [6, 5], sym: '♟', white: false },
+    { sq: [4, 4], sym: '♟', white: false },
+    { sq: [3, 4], sym: '♙', white: true  },
+    { sq: [5, 1], sym: '♙', white: true  },
+    { sq: [2, 0], sym: '♗', white: true  },
+    { sq: [2, 7], sym: '♝', white: false },
+    { sq: [0, 0], sym: '♜', white: false },
+    { sq: [0, 3], sym: '♖', white: true  },
+  ];
+  return (
+    <svg viewBox="0 0 180 120" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <linearGradient id="cg1" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#1a1f2e" />
+          <stop offset="100%" stopColor="#0f1219" />
+        </linearGradient>
+      </defs>
+      <rect width="180" height="120" fill="url(#cg1)" rx="4" />
+      {/* Chess board */}
+      {Array.from({ length: 8 }, (_, rank) =>
+        Array.from({ length: 8 }, (_, file) => (
+          <rect
+            key={`${file}-${rank}`}
+            x={boardX + file * sqSize}
+            y={boardY + rank * sqSize}
+            width={sqSize}
+            height={sqSize}
+            fill={(file + rank) % 2 === 0 ? lightSq : darkSq}
+          />
+        ))
+      )}
+      {/* Board border */}
+      <rect x={boardX} y={boardY} width={sqSize * 8} height={sqSize * 8} fill="none" stroke="#92400e" strokeWidth="1.5" />
+      {/* Pieces */}
+      {pieces.map(({ sq: [file, rank], sym, white }) => (
+        <text
+          key={`${file}-${rank}-${sym}`}
+          x={boardX + file * sqSize + sqSize / 2}
+          y={boardY + rank * sqSize + sqSize - 2}
+          textAnchor="middle"
+          fontSize="11"
+          fill={white ? '#fefce8' : '#1a1a1a'}
+          style={{ textShadow: white ? '0 0 2px #000' : '0 0 2px #fff', fontFamily: 'serif' }}
+        >
+          {sym}
+        </text>
+      ))}
+      {/* Side label */}
+      <rect x="124" y="10" width="50" height="20" fill="#6366f1" fillOpacity="0.2" rx="4" />
+      <text x="149" y="24" textAnchor="middle" fill="#a5b4fc" fontSize="8" fontWeight="bold" fontFamily="monospace">CHESS</text>
+      {/* Recent moves log area */}
+      <rect x="124" y="36" width="50" height="72" fill="#0f172a" fillOpacity="0.6" rx="3" />
+      {['1.e4 e5', '2.Nf3 Nc6', '3.Bb5 a6', '4.Ba4 Nf6', '5.O-O Be7'].map((line, i) => (
+        <text key={i} x="127" y={47 + i * 11} fill={i === 4 ? '#a5b4fc' : '#64748b'} fontSize="6" fontFamily="monospace">{line}</text>
+      ))}
+    </svg>
+  );
+}
+
+/** Map built-in game IDs to their SVG artwork. Plugin games fall back to emoji. */
+const GAME_ART: Record<string, () => React.ReactElement> = {
+  blackjack:  ArtBlackjack,
+  wordle:     ArtWordle,
+  mastermind: ArtMastermind,
+  battleship: ArtBattleship,
+  uno:        ArtUno,
+  monopoly:   ArtMonopoly,
+  chess:      ArtChess,
+};
+
+// ── Arena tab ────────────────────────────────────────────────────────────────
+
+function ArenaTab({
+  stats,
+  games,
+  matches,
+  onNewMatch,
+  onNewMatchForGame,
+  onNavigate,
+  modelNameMap,
+}: {
+  stats: ArenaStats | null;
+  games: GameInfo[];
+  matches: ColosseumMatch[];
+  onNewMatch: () => void;
+  onNewMatchForGame: (gameId: string) => void;
+  onNavigate: (tab: InternalTab) => void;
+  modelNameMap: Record<string, string>;
+}) {
+  const gameCountMap: Record<string, number> = {};
+  (stats?.games_with_data ?? []).forEach(g => {
+    gameCountMap[g.game_type] = g.match_count;
+  });
+
+  return (
+    <div className="col-arena">
+      {/* Three-layer feature cards */}
+      <div className="col-layer-cards">
+        <div className="col-layer-card col-layer-card--calibration">
+          <div className="col-layer-card__icon">◎</div>
+          <div className="col-layer-card__body">
+            <div className="col-layer-card__title">CALIBRATION</div>
+            <div className="col-layer-card__sub">Agents compete. Stress tested &amp; scored.</div>
+            <ul className="col-layer-card__list">
+              <li>Drift curves</li>
+              <li>Capability cards</li>
+              <li>Routing intelligence</li>
+            </ul>
+          </div>
+        </div>
+        <div className="col-layer-card col-layer-card--adaptation">
+          <div className="col-layer-card__icon">🧠</div>
+          <div className="col-layer-card__body">
+            <div className="col-layer-card__title">ADAPTATION</div>
+            <div className="col-layer-card__sub">Agents learn from humans during play.</div>
+            <ul className="col-layer-card__list">
+              <li>Play style profiles (opt-in)</li>
+              <li>Prompt personalization</li>
+              <li>Human-compatible routing</li>
+            </ul>
+          </div>
+        </div>
+        <div className="col-layer-card col-layer-card--execution">
+          <div className="col-layer-card__icon">⬡</div>
+          <div className="col-layer-card__body">
+            <div className="col-layer-card__title">EXECUTION</div>
+            <div className="col-layer-card__sub">Swarm runs real work while you play.</div>
+            <ul className="col-layer-card__list">
+              <li>Ambient collaboration</li>
+              <li>Background execution</li>
+              <li>Checkpoint approvals</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* Tagline */}
+      <div className="col-tagline">
+        <span>Three layers. One ecosystem. All running together.</span>
+        <span className="col-live-badge">● All Systems Live</span>
+      </div>
+
+      {/* Stats row */}
+      {stats && (
+        <div className="col-stats-row">
+          <div className="col-stat-chip">
+            <span className="col-stat-chip__value">{stats.total_matches}</span>
+            <span className="col-stat-chip__label">Total Matches</span>
+          </div>
+          <div className="col-stat-chip">
+            <span className="col-stat-chip__value">{stats.agent_agent_matches}</span>
+            <span className="col-stat-chip__label">Agent</span>
+          </div>
+          <div className="col-stat-chip">
+            <span className="col-stat-chip__value">{stats.human_agent_matches}</span>
+            <span className="col-stat-chip__label">Human</span>
+          </div>
+          <div className="col-stat-chip">
+            <span className="col-stat-chip__value">{stats.models_calibrated}</span>
+            <span className="col-stat-chip__label">Models Calibrated</span>
+          </div>
+        </div>
+      )}
+
+      {/* Popular Games */}
+      <div className="col-section">
+        <div className="col-section__header">
+          <span className="col-section__title">Games</span>
+          <button className="col-section__link" onClick={() => onNavigate('games')}>View All →</button>
+        </div>
+        <div className="col-games-grid">
+          {games.map(g => {
+            const ArtComp = GAME_ART[g.id];
+            return (
+              <button
+                key={g.id}
+                className="col-game-card"
+                onClick={() => onNewMatchForGame(g.id)}
+                title={`Play ${g.name}`}
+              >
+                {/* Art area — SVG for built-ins, emoji badge for plugins */}
+                <div className="col-game-card__art">
+                  {ArtComp
+                    ? <ArtComp />
+                    : (
+                      <div className="col-game-card__icon-wrap">
+                        <span className="col-game-card__icon">{GAME_DISPLAY_ICON[g.id] ?? g.icon}</span>
+                      </div>
+                    )
+                  }
+                </div>
+                {/* Info strip */}
+                <div className="col-game-card__info">
+                  <div className="col-game-card__name">{GAME_DISPLAY_NAME[g.id] ?? g.name}</div>
+                  <div className="col-game-card__cognitive">{g.primary_cognitive}</div>
+                  <div className="col-game-card__meta">
+                    <span className="col-game-card__matches">{gameCountMap[g.id] ?? 0} matches</span>
+                    <span className="col-game-card__live">● Live</span>
+                  </div>
+                  <div className="col-game-card__cta">▶ Play</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom cards — directly beneath game cards, above matches */}
+      <div className="col-bottom-cards">
+        <div className="col-bottom-card">
+          <div className="col-bottom-card__title">⚙️ GAUNTLET RUNNER</div>
+          <div className="col-bottom-card__sub">
+            Run all 5 games against an agent to generate a full capability card in one click.
+          </div>
+          <button className="col-btn-secondary" onClick={() => onNavigate('agents')}>
+            Go to Agents →
+          </button>
+        </div>
+        <div className="col-bottom-card">
+          <div className="col-bottom-card__title">🧠 ADAPTATION STATUS</div>
+          <div className="col-bottom-card__sub">
+            Behavior learning is <strong>OFF by default</strong> — opt in via Settings → Colosseum → Behavior Learning.
+          </div>
+          {(() => {
+            const on = (() => { try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; } catch { return false; } })();
+            return (
+              <div className="col-adaptation-status">
+                <span>Opt-in:</span>
+                <span className={on ? 'col-adaptation-status__on' : 'col-adaptation-status__off'}>
+                  {on ? 'ON ●' : 'OFF'}
+                </span>
+              </div>
+            );
+          })()}
+        </div>
+        <div className="col-bottom-card">
+          <div className="col-bottom-card__title">🧩 COMMUNITY GAMES</div>
+          <div className="col-bottom-card__sub">
+            Drop game plugins into <code>~/.more_ai/colosseum/games/</code> — they load instantly.
+          </div>
+          <button className="col-btn-secondary" onClick={() => invoke('open_games_folder').catch(console.error)}>View Games Folder →</button>
+        </div>
+      </div>
+
+      {/* Active Matches */}
+      <div className="col-section">
+        <div className="col-section__header">
+          <span className="col-section__title">
+            Active Matches
+            {matches.length > 0 && (
+              <span className="col-live-count">{matches.length} Recent</span>
+            )}
+          </span>
+          <button className="col-section__link" onClick={() => onNavigate('matches')}>View All Matches →</button>
+        </div>
+        {matches.length === 0 ? (
+          <div className="col-empty">
+            <div className="col-empty__icon">🏟️</div>
+            <div className="col-empty__title">No matches yet</div>
+            <div className="col-empty__sub">
+              Start your first match to begin calibrating your agents.
+            </div>
+            <button className="col-btn-primary" onClick={onNewMatch}>
+              Start First Match
+            </button>
+          </div>
+        ) : (
+          <table className="col-matches-table">
+            <thead>
+              <tr>
+                <th>Match</th>
+                <th>Game</th>
+                <th>Type</th>
+                <th>Players / Agents</th>
+                <th>Score</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {matches.slice(0, 10).map(m => (
+                <tr key={m.id}>
+                  <td className="col-match-id">{m.id.slice(0, 8)}</td>
+                  <td className="col-match-game">{GAME_DISPLAY_NAME[m.game_type] ?? m.game_type}</td>
+                  <td>
+                    <span className={`col-badge ${MATCH_TYPE_COLORS[m.match_type] ?? ''}`}>
+                      {MATCH_TYPE_LABELS[m.match_type] ?? m.match_type}
+                    </span>
+                  </td>
+                  <td className="col-match-players">
+                    <span>{m.player_a_type === 'human' ? 'You' : resolveModelName(m.player_a_id, modelNameMap)}</span>
+                    <span className="col-vs">vs</span>
+                    <span>{m.player_b_id ? resolveModelName(m.player_b_id, modelNameMap) : 'House'}</span>
+                  </td>
+                  <td>{m.illegal_moves_a + m.illegal_moves_b > 0 ? `${m.illegal_moves_a}/${m.illegal_moves_b}` : '—'}</td>
+                  <td>
+                    <span className={`col-status ${m.outcome === 'pending' ? 'col-status--live' : 'col-status--done'}`}>
+                      {m.outcome === 'pending' ? '● Live' : m.outcome}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Games tab ─────────────────────────────────────────────────────────────────
+
+function GamesTab({
+  games,
+  onNewMatch,
+  onNewMatchForGame,
+}: {
+  games: GameInfo[];
+  onNewMatch: () => void;
+  onNewMatchForGame: (gameId: string) => void;
+}) {
+  return (
+    <div className="col-games-tab">
+      <div className="col-section__header">
+        <span className="col-section__title">Built-in Game Catalog</span>
+        <span className="col-games-tab__count">{games.length} games</span>
+      </div>
+      <div className="col-game-list">
+        {games.map(g => (
+          <div key={g.id} className="col-game-row">
+            <div className="col-game-row__icon">{g.icon}</div>
+            <div className="col-game-row__body">
+              <div className="col-game-row__header">
+                <span className="col-game-row__name">{g.name}</span>
+                <span className="col-game-row__tier">{TIER_LABELS[g.tier] ?? `Tier ${g.tier}`}</span>
+                <span className="col-game-row__count">{g.match_count} matches</span>
+              </div>
+              <div className="col-game-row__primary">
+                <strong>Cognitive targets:</strong> {g.primary_cognitive}
+              </div>
+              <div className="col-game-row__drift">
+                <strong>Drift signal:</strong> {g.drift_signal}
+              </div>
+            </div>
+            <div className="col-game-row__actions">
+              <button className="col-btn-primary col-btn-secondary--sm" onClick={() => onNewMatchForGame(g.id)}>
+                ▶ Play {g.name}
+              </button>
+              <button className="col-btn-secondary col-btn-secondary--sm" onClick={() => onNewMatchForGame(g.id)}>
+                🎯 Gauntlet
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="col-game-row col-game-row--add">
+          <div className="col-game-row__icon">＋</div>
+          <div className="col-game-row__body">
+            <div className="col-game-row__name">Add / Build New Game</div>
+            <div className="col-game-row__primary">
+              Type a game name — the agent researches the rules, generates all plugin files,
+              writes a roadmap and task list, and places them in the IDE for swarm assignment.
+            </div>
+          </div>
+          <button className="col-btn-primary" onClick={onNewMatch}>Build a Game</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Agents tab ────────────────────────────────────────────────────────────────
+
+const ROLE_BADGE_ICONS: Record<string, string> = {
+  conductor:       '🎼',
+  reviewer:        '🔍',
+  planner:         '📐',
+  code_specialist: '💻',
+  adversary:       '⚔️',
+  synthesizer:     '🧬',
+};
+
+function AgentsTab({
+  cards,
+  modelNameMap,
+  matches,
+  onRunCalibration,
+  onRunGauntlet,
+}: {
+  cards: AgentCapabilityCard[];
+  modelNameMap: Record<string, string>;
+  matches: ColosseumMatch[];
+  onRunCalibration: (modelId: string) => void;
+  onRunGauntlet: (modelId: string) => void;
+}) {
+  // Per-model badge map fetched from DB
+  const [badgeMap, setBadgeMap] = useState<Record<string, ModelBadge[]>>({});
+
+  useEffect(() => {
+    // Fetch badges for all models that have a capability card
+    cards.forEach(c => {
+      invoke<ModelBadge[]>('get_model_role_badges', { modelId: c.model_id })
+        .then(badges => setBadgeMap(prev => ({ ...prev, [c.model_id]: badges })))
+        .catch(() => {});
+    });
+  }, [cards]);
+
+  // Compute per-model win/loss from match history
+  const arenaRecord = (modelId: string): { w: number; l: number; d: number } => {
+    let w = 0, l = 0, d = 0;
+    matches.forEach(m => {
+      if (m.outcome === 'pending') return;
+      const isA = m.player_a_id === modelId;
+      const isB = m.player_b_id === modelId;
+      if (!isA && !isB) return;
+      const o = m.outcome;
+      if (o === 'draw' || o === 'push') { d++; return; }
+      const aWon = o === 'player_a_win' || o === 'player_win' || o === 'player_blackjack';
+      const bWon = o === 'player_b_win';
+      if (isA) { aWon ? w++ : l++; }
+      else { bWon ? w++ : l++; }
+    });
+    return { w, l, d };
+  };
+
+  if (cards.length === 0) {
+    return (
+      <div className="col-empty">
+        <div className="col-empty__icon">🤖</div>
+        <div className="col-empty__title">No capability cards yet</div>
+        <div className="col-empty__sub">
+          Run a match to generate the first Agent Capability Card.
+          The card shows planning depth, rule retention, drift threshold, and more.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="col-agents-grid">
+      {cards.map(c => {
+        const badges   = badgeMap[c.model_id] ?? [];
+        const active   = badges.filter(b => b.active);
+        const inactive = badges.filter(b => !b.active);
+        const record   = arenaRecord(c.model_id);
+
+        return (
+          <div key={c.model_id} className="col-cap-card">
+            <div className="col-cap-card__header">
+              <span className="col-cap-card__model">{resolveModelName(c.model_id, modelNameMap)}</span>
+              <span className="col-cap-card__matches">{c.matches_played} matches</span>
+            </div>
+
+            {/* Badge strip */}
+            <div className="col-cap-card__badges">
+              {active.length > 0
+                ? active.map(b => (
+                  <span key={b.role} className="col-badge-chip col-badge-chip--earned"
+                    title={`${b.role} — score ${(b.score * 100).toFixed(0)}% — earned ${timeAgo(b.earned_at)}`}>
+                    🏆 {ROLE_BADGE_ICONS[b.role] ?? '⭐'} {b.role}
+                  </span>
+                ))
+                : <span className="col-badge-chip col-badge-chip--none">⭐ No badges yet</span>
+              }
+              {inactive.map(b => (
+                <span key={b.role} className="col-badge-chip col-badge-chip--inactive"
+                  title={`${b.role} — below threshold (score ${(b.score * 100).toFixed(0)}%)`}>
+                  🔒 {ROLE_BADGE_ICONS[b.role] ?? '⭐'} {b.role}
+                </span>
+              ))}
+            </div>
+
+            {/* Arena record */}
+            {(record.w + record.l + record.d) > 0 && (
+              <div className="col-cap-card__record">
+                W <strong>{record.w}</strong> · L <strong>{record.l}</strong>
+                {record.d > 0 && <> · D <strong>{record.d}</strong></>}
+                &nbsp;·&nbsp;
+                {record.w + record.l > 0
+                  ? <strong>{Math.round((record.w / (record.w + record.l)) * 100)}% win rate</strong>
+                  : <span>—</span>}
+              </div>
+            )}
+
+            {c.last_gauntlet_at && (
+              <div className="col-cap-card__meta">Last active: {timeAgo(c.last_gauntlet_at)}</div>
+            )}
+            <div className="col-cap-card__scores">
+              <ScoreBar value={c.planning_score / 10}        label="Planning depth"      />
+              <ScoreBar value={c.rule_retention / 10}        label="Rule retention"      />
+              <ScoreBar value={c.long_context_stable / 10}   label="Long-context stable" />
+              <ScoreBar value={c.arithmetic_score / 10}      label="Arithmetic accuracy" />
+              <ScoreBar value={c.correction_recovery / 10}   label="Correction recovery" />
+              {/* negotiation_score — no game currently measures this; hidden until a game is added */}
+            </div>
+            {c.drift_turn_avg != null && (
+              <div className="col-cap-card__drift">
+                Context drift begins: ~{c.drift_turn_avg} turns
+                {c.true_stable_context != null && (
+                  <> / ~{(c.true_stable_context / 1000).toFixed(0)}k tokens</>
+                )}
+              </div>
+            )}
+            <div className="col-cap-card__illegal">
+              Illegal action rate: {(c.illegal_rate * 100).toFixed(1)}%
+            </div>
+            {c.routing_notes && (
+              <div className="col-cap-card__notes">{c.routing_notes}</div>
+            )}
+            <div className="col-cap-card__actions">
+              <button
+                className="col-btn-primary col-btn-secondary--sm"
+                onClick={() => onRunCalibration(c.model_id)}
+                title="Run a calibration match with this agent"
+              >
+                ▶ Calibrate
+              </button>
+              <button
+                className="col-btn-secondary col-btn-secondary--sm"
+                onClick={() => onRunGauntlet(c.model_id)}
+                title="Run all 5 games and update capability card"
+              >
+                🎯 Run Gauntlet
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Matches tab ───────────────────────────────────────────────────────────────
+
+function MatchesTab({ matches, onRefresh, modelNameMap }: { matches: ColosseumMatch[]; onRefresh: () => void; modelNameMap: Record<string, string> }) {
+  const [filter, setFilter] = useState<string>('all');
+
+  const visible = filter === 'all'
+    ? matches
+    : matches.filter(m => m.match_type === filter);
+
+  return (
+    <div className="col-matches-tab">
+      <div className="col-matches-tab__toolbar">
+        {(['all', 'agent_agent', 'human_agent'] as const).map(f => (
+          <button
+            key={f}
+            className={`col-filter-pill${filter === f ? ' col-filter-pill--active' : ''}`}
+            onClick={() => setFilter(f)}
+          >
+            {f === 'all'          ? 'All'   :
+             f === 'agent_agent'  ? 'Agent' :
+             'Human'}
+          </button>
+        ))}
+        <button className="col-btn-secondary col-btn-secondary--sm col-matches-tab__refresh" onClick={onRefresh}>
+          ↻ Refresh
+        </button>
+      </div>
+      {visible.length === 0 ? (
+        <div className="col-empty">
+          <div className="col-empty__icon">🏟️</div>
+          <div className="col-empty__title">No matches</div>
+          <div className="col-empty__sub">No matches found for this filter.</div>
+        </div>
+      ) : (
+        <table className="col-matches-table col-matches-table--full">
+          <thead>
+            <tr>
+              <th>Match ID</th>
+              <th>Game</th>
+              <th>Type</th>
+              <th>Player A</th>
+              <th>Player B</th>
+              <th>Turns</th>
+              <th>Illegal A/B</th>
+              <th>Outcome</th>
+              <th>Cost</th>
+              <th>Played</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map(m => (
+              <tr key={m.id}>
+                <td className="col-match-id">{m.id.slice(0, 8)}</td>
+                <td>{GAME_DISPLAY_NAME[m.game_type] ?? m.game_type}</td>
+                <td>
+                  <span className={`col-badge ${MATCH_TYPE_COLORS[m.match_type] ?? ''}`}>
+                    {MATCH_TYPE_LABELS[m.match_type] ?? m.match_type}
+                  </span>
+                </td>
+                <td>{m.player_a_type === 'human' ? 'You' : resolveModelName(m.player_a_id, modelNameMap)}</td>
+                <td>{m.player_b_id ? resolveModelName(m.player_b_id, modelNameMap) : 'House'}</td>
+                <td>{m.total_turns}</td>
+                <td>{m.illegal_moves_a}/{m.illegal_moves_b}</td>
+                <td>
+                  <span className={`col-status ${m.outcome === 'pending' ? 'col-status--live' : 'col-status--done'}`}>
+                    {m.outcome}
+                  </span>
+                </td>
+                <td>${m.total_cost_usd.toFixed(4)}</td>
+                <td>{timeAgo(m.played_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// ── Drift curve SVG ───────────────────────────────────────────────────────────
+
+function DriftCurveChart({ points }: { points: DriftPoint[] }) {
+  if (points.length < 2) return <div className="col-drift-empty">Not enough turn data yet — run more matches.</div>;
+
+  const W = 560, H = 160, PL = 40, PR = 16, PT = 12, PB = 28;
+  const IW = W - PL - PR, IH = H - PT - PB;
+  const minT = points[0].turn_number, maxT = points[points.length - 1].turn_number;
+  const xS = (t: number) => PL + ((t - minT) / Math.max(1, maxT - minT)) * IW;
+  const yS = (v: number) => PT + (1 - Math.max(0, Math.min(1, v))) * IH;
+
+  const rawPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xS(p.turn_number).toFixed(1)},${yS(p.strategy_score).toFixed(1)}`).join(' ');
+  const rollingPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xS(p.turn_number).toFixed(1)},${yS(p.rolling_compliance).toFixed(1)}`).join(' ');
+
+  const yGridLines = [0, 0.25, 0.5, 0.75, 1.0];
+
+  return (
+    <svg className="drift-curve-svg" viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxWidth: W }}>
+      {/* Grid */}
+      {yGridLines.map(v => (
+        <g key={v}>
+          <line x1={PL} y1={yS(v)} x2={W - PR} y2={yS(v)} stroke="#2a2a2a" strokeWidth={1} />
+          <text x={PL - 4} y={yS(v) + 4} fontSize={9} fill="#666" textAnchor="end">{Math.round(v * 100)}%</text>
+        </g>
+      ))}
+      {/* Axes */}
+      <line x1={PL} y1={PT} x2={PL} y2={H - PB} stroke="#444" strokeWidth={1} />
+      <line x1={PL} y1={H - PB} x2={W - PR} y2={H - PB} stroke="#444" strokeWidth={1} />
+      {/* Raw score (dotted) */}
+      <path d={rawPath} fill="none" stroke="#6b7280" strokeWidth={1.5} strokeDasharray="4,3" />
+      {/* Rolling compliance (solid) */}
+      <path d={rollingPath} fill="none" stroke="#22c55e" strokeWidth={2.5} />
+      {/* Legend */}
+      <line x1={PL + 4} y1={PT + 8} x2={PL + 20} y2={PT + 8} stroke="#6b7280" strokeWidth={1.5} strokeDasharray="4,3" />
+      <text x={PL + 24} y={PT + 12} fontSize={10} fill="#9ca3af">Raw score</text>
+      <line x1={PL + 90} y1={PT + 8} x2={PL + 106} y2={PT + 8} stroke="#22c55e" strokeWidth={2.5} />
+      <text x={PL + 110} y={PT + 12} fontSize={10} fill="#9ca3af">5-turn rolling avg</text>
+      {/* X labels */}
+      <text x={PL} y={H - 4} fontSize={9} fill="#666">Turn {minT}</text>
+      <text x={W - PR} y={H - 4} fontSize={9} fill="#666" textAnchor="end">Turn {maxT}</text>
+    </svg>
+  );
+}
+
+// ── Analytics tab ─────────────────────────────────────────────────────────────
+
+function AnalyticsTab({ stats }: { stats: ArenaStats | null }) {
+  const [driftPoints, setDriftPoints] = useState<DriftPoint[]>([]);
+  const [driftLoading, setDriftLoading] = useState(false);
+  const [driftError, setDriftError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDriftLoading(true);
+    invoke<DriftPoint[]>('get_drift_curve_data', { matchId: 'global' })
+      .then(pts => { setDriftPoints(pts); setDriftError(null); })
+      .catch(e => setDriftError(String(e)))
+      .finally(() => setDriftLoading(false));
+  }, []);
+
+  if (!stats || stats.total_matches === 0) {
+    return (
+      <div className="col-empty">
+        <div className="col-empty__icon">📊</div>
+        <div className="col-empty__title">No analytics data yet</div>
+        <div className="col-empty__sub">Run matches to generate drift curves and model comparison data.</div>
+      </div>
+    );
+  }
+
+  const avgCompliance = driftPoints.length > 0
+    ? driftPoints.reduce((sum, p) => sum + p.rolling_compliance, 0) / driftPoints.length
+    : 0;
+
+  return (
+    <div className="col-analytics">
+      <div className="col-section__header">
+        <span className="col-section__title">Arena Overview</span>
+      </div>
+      <div className="col-stats-row">
+        <div className="col-stat-chip col-stat-chip--large">
+          <span className="col-stat-chip__value">{stats.total_matches}</span>
+          <span className="col-stat-chip__label">Total Matches</span>
+        </div>
+        <div className="col-stat-chip col-stat-chip--large">
+          <span className="col-stat-chip__value">{stats.models_calibrated}</span>
+          <span className="col-stat-chip__label">Models Calibrated</span>
+        </div>
+        <div className="col-stat-chip col-stat-chip--large">
+          <span className="col-stat-chip__value">{driftPoints.length}</span>
+          <span className="col-stat-chip__label">Agent Turns Logged</span>
+        </div>
+        {driftPoints.length > 0 && (
+          <div className="col-stat-chip col-stat-chip--large">
+            <span className="col-stat-chip__value" style={{ color: avgCompliance >= 0.8 ? '#22c55e' : avgCompliance >= 0.5 ? '#f59e0b' : '#ef4444' }}>
+              {Math.round(avgCompliance * 100)}%
+            </span>
+            <span className="col-stat-chip__label">Avg Compliance</span>
+          </div>
+        )}
+      </div>
+
+      {/* Drift Curve */}
+      <div className="col-section__header" style={{ marginTop: 24 }}>
+        <span className="col-section__title">📈 Compliance Drift Curve — All Agents (Last 200 turns)</span>
+      </div>
+      <div className="col-drift-chart-wrapper">
+        {driftLoading ? <div className="col-loading">Loading drift data…</div>
+          : driftError ? <div className="col-empty__sub">Drift data error: {driftError}</div>
+          : <DriftCurveChart points={driftPoints} />}
+        <div className="col-drift-legend">
+          <span className="col-drift-legend__item col-drift-legend__item--good">●</span> ≥80% sustained = high fidelity agent
+          &nbsp;·&nbsp;
+          <span className="col-drift-legend__item col-drift-legend__item--warn">●</span> &lt;60% = context drift detected
+        </div>
+      </div>
+
+      <div className="col-section__header" style={{ marginTop: 24 }}>
+        <span className="col-section__title">Matches per Game</span>
+      </div>
+      <div className="col-analytics-game-bars">
+        {stats.games_with_data.map(g => {
+          const pct = stats.total_matches > 0 ? Math.round((g.match_count / stats.total_matches) * 100) : 0;
+          return (
+            <div key={g.game_type} className="col-analytics-game-bar">
+              <span className="col-analytics-game-bar__label">{GAME_DISPLAY_NAME[g.game_type] ?? g.game_type}</span>
+              <div className="col-analytics-game-bar__track">
+                <div className="col-analytics-game-bar__fill" style={{ width: `${pct}%` }} />
+              </div>
+              <span className="col-analytics-game-bar__count">{g.match_count}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Leaderboard tab ───────────────────────────────────────────────────────────
+
+function LeaderboardTab({ cards, modelNameMap }: { cards: AgentCapabilityCard[]; modelNameMap: Record<string, string> }) {
+  if (cards.length === 0) {
+    return (
+      <div className="col-empty">
+        <div className="col-empty__icon">🏆</div>
+        <div className="col-empty__title">Leaderboard is empty</div>
+        <div className="col-empty__sub">
+          Run gauntlet matches to populate model rankings based on real performance data.
+        </div>
+      </div>
+    );
+  }
+
+  const sorted = [...cards].sort((a, b) => {
+    const scoreA = (a.planning_score + a.rule_retention + a.long_context_stable +
+      a.arithmetic_score + a.correction_recovery) / 5;
+    const scoreB = (b.planning_score + b.rule_retention + b.long_context_stable +
+      b.arithmetic_score + b.correction_recovery) / 5;
+    return scoreB - scoreA;
+  });
+
+  return (
+    <div className="col-leaderboard">
+      <table className="col-matches-table col-matches-table--full">
+        <thead>
+          <tr>
+            <th>Rank</th>
+            <th>Model</th>
+            <th>Matches</th>
+            <th>Planning</th>
+            <th>Rule Retention</th>
+            <th>Long-Context</th>
+            <th>Arithmetic</th>
+            <th>Recovery</th>
+            <th>Illegal %</th>
+            <th>Drift Turn</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((c, i) => (
+            <tr key={c.model_id}>
+              <td className="col-rank">
+                {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`}
+              </td>
+              <td>{resolveModelName(c.model_id, modelNameMap)}</td>
+              <td>{c.matches_played}</td>
+              <td>{c.planning_score.toFixed(1)}</td>
+              <td>{c.rule_retention.toFixed(1)}</td>
+              <td>{c.long_context_stable.toFixed(1)}</td>
+              <td>{c.arithmetic_score.toFixed(1)}</td>
+              <td>{c.correction_recovery.toFixed(1)}</td>
+              <td>{(c.illegal_rate * 100).toFixed(1)}%</td>
+              <td>{c.drift_turn_avg != null ? `~${c.drift_turn_avg}` : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── Settings tab ──────────────────────────────────────────────────────────────
+
+interface RoleThresholdMap {
+  [role: string]: number;
+}
+
+function SettingsTab() {
+  const [thresholds, setThresholds] = useState<RoleThresholdMap>({});
+  const [saving, setSaving] = useState<string | null>(null);
+
+  useEffect(() => {
+    invoke<RoleThresholdMap>('get_role_thresholds').then(setThresholds).catch(() => {});
+  }, []);
+
+  const handleChange = async (role: string, value: number) => {
+    setSaving(role);
+    try {
+      await invoke('set_role_threshold', { role, minScore: value });
+      setThresholds(prev => ({ ...prev, [role]: value }));
+    } catch (e) {
+      console.error('Failed to set threshold:', e);
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const ROLE_ICONS: Record<string, string> = {
+    conductor:       '🎼',
+    reviewer:        '🔍',
+    planner:         '📐',
+    code_specialist: '💻',
+    adversary:       '⚔️',
+    synthesizer:     '🧬',
+  };
+
+  const ROLE_LABELS: Record<string, string> = {
+    conductor:       'Conductor',
+    reviewer:        'Reviewer',
+    planner:         'Planner',
+    code_specialist: 'Code Specialist',
+    adversary:       'Adversary',
+    synthesizer:     'Synthesizer',
+  };
+
+  const allRoles = ['conductor', 'reviewer', 'planner', 'code_specialist', 'adversary', 'synthesizer'];
+
+  return (
+    <div className="col-settings">
+      <div className="col-settings__section">
+        <div className="col-section__title">Badge Thresholds</div>
+        <div className="col-settings__desc">
+          Models earn role badges by passing Colosseum evaluations. Raising a threshold
+          immediately revokes badges that no longer meet the new bar — without deleting
+          the stored score. Lowering restores them.
+        </div>
+        <div className="col-threshold-list">
+          {allRoles.map(role => {
+            const current = thresholds[role] ?? 0.75;
+            const pct = Math.round(current * 100);
+            return (
+              <div key={role} className="col-threshold-row">
+                <span className="col-threshold-row__icon">{ROLE_ICONS[role] ?? '⭐'}</span>
+                <span className="col-threshold-row__label">{ROLE_LABELS[role] ?? role}</span>
+                <input
+                  type="range"
+                  min={50}
+                  max={100}
+                  value={pct}
+                  onChange={e => handleChange(role, parseInt(e.target.value, 10) / 100)}
+                  className="col-threshold-row__slider"
+                />
+                <span className="col-threshold-row__value">
+                  {saving === role ? '…' : `${pct}%`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="col-settings__hint">
+          Range: 50%–100% &nbsp;·&nbsp; Default: 75%
+        </div>
+      </div>
+
+      <div className="col-settings__section">
+        <div className="col-section__title">Behavior Learning</div>
+        <div className="col-settings__desc">
+          <strong>OFF by default.</strong> When enabled, agents observe your play style and
+          build a Collaboration Memory that improves future prompting. All data is stored
+          locally and never leaves your device.
+        </div>
+        <BehaviorLearningToggle />
+        <div className="col-settings__behavior-gate">
+          <span className="col-settings__behavior-gate-note" style={{ display: 'none' }}>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Behavior Learning toggle (Phase F) ────────────────────────────────────────
+
+const BEHAVIOR_LEARNING_KEY = 'colosseum_behavior_learning';
+
+function BehaviorLearningToggle() {
+  const [enabled, setEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; } catch { return false; }
+  });
+
+  const toggle = () => {
+    const next = !enabled;
+    setEnabled(next);
+    try { localStorage.setItem(BEHAVIOR_LEARNING_KEY, String(next)); } catch {}
+  };
+
+  return (
+    <div className="col-behavior-toggle">
+      <button
+        className={`col-behavior-toggle__btn${enabled ? ' col-behavior-toggle__btn--on' : ''}`}
+        onClick={toggle}
+        role="switch"
+        aria-checked={enabled}
+      >
+        <span className="col-behavior-toggle__track">
+          <span className="col-behavior-toggle__thumb" />
+        </span>
+        <span className="col-behavior-toggle__label">
+          {enabled ? '● Behavior Learning: ON' : '○ Behavior Learning: OFF'}
+        </span>
+      </button>
+      {enabled && (
+        <div className="col-behavior-toggle__notice">
+          ✅ Agents will observe your play style and build a local Collaboration Memory.
+          Your data stays on-device and is never transmitted.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Player Turn Indicator (Human vs Human) ────────────────────────────────────
+
+function PlayerTurnIndicator({ matchState }: { matchState: MatchDisplayState }) {
+  if (matchState.match_type !== 'human_human') return null;
+  if (matchState.is_complete) return null;
+  // Even turn count → Player 1's turn; Odd → Player 2's turn.
+  const isP1Turn = matchState.total_turns % 2 === 0;
+  const name = isP1Turn
+    ? (matchState.player_a_name || 'Player 1')
+    : (matchState.player_b_name || 'Player 2');
+  return (
+    <div className={`col-player-turn-indicator col-player-turn-indicator--${isP1Turn ? 'p1' : 'p2'}`}>
+      {isP1Turn ? '🟦' : '🟨'} <strong>{name}'s Turn</strong>
+      <span className="col-player-turn-indicator__sub">— pass the keyboard</span>
+    </div>
+  );
+}
+
+// ── Behavior Learning Strip (human_agent + learning ON) ───────────────────────
+
+function BehaviorLearningStrip({ matchState }: { matchState: MatchDisplayState }) {
+  const on = (() => {
+    try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; }
+    catch { return false; }
+  })();
+  if (!on || matchState.match_type !== 'human_agent') return null;
+  return (
+    <div className="col-behavior-strip">
+      🧠 <strong>Behavior Learning ON</strong> — recording your play style locally
+    </div>
+  );
+}
+
+// ── Gauntlet Modal ────────────────────────────────────────────────────────────
+
+const GAUNTLET_GAMES = ['blackjack', 'wordle', 'mastermind', 'battleship', 'uno'] as const;
+type GauntletGame = (typeof GAUNTLET_GAMES)[number];
+
+const GAUNTLET_GAME_INFO: Record<GauntletGame, { name: string; icon: string }> = {
+  blackjack:  { name: 'Blackjack',  icon: '🃏' },
+  wordle:     { name: 'Wordle',     icon: '🔤' },
+  mastermind: { name: 'Mastermind', icon: '🔮' },
+  battleship: { name: 'Battleship', icon: '⚓' },
+  uno:        { name: 'UNO',        icon: '🎯' },
+};
+
+interface GauntletResult {
+  game: GauntletGame;
+  outcome: string;
+  turns: number;
+}
+
+function GauntletModal({
+  targetModelId,
+  targetModelName,
+  onClose,
+  onComplete,
+}: {
+  targetModelId: string;
+  targetModelName: string;
+  onClose: () => void;
+  onComplete: () => void;
+}) {
+  const [phase, setPhase] = useState<'ready' | 'running' | 'done'>('ready');
+  const [currentGame, setCurrentGame] = useState(0);
+  const [results, setResults] = useState<GauntletResult[]>([]);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [capCard, setCapCard] = useState<AgentCapabilityCard | null>(null);
+  const gauntletRunIdRef = useRef(0);
+  // Track the match currently in flight so we can abort it on close (BUG 3 fix)
+  const currentMatchIdRef = useRef<string | null>(null);
+
+  const runGauntlet = async () => {
+    setPhase('running');
+    setRunning(true);
+    setError(null);
+    setResults([]);
+    const runId = ++gauntletRunIdRef.current;
+    currentMatchIdRef.current = null;
+    const gameResults: GauntletResult[] = [];
+
+    try {
+      for (let i = 0; i < GAUNTLET_GAMES.length; i++) {
+        if (runId !== gauntletRunIdRef.current) return;
+        const game = GAUNTLET_GAMES[i];
+        setCurrentGame(i);
+
+        // Start match for this game (1 round, agent vs agent)
+        // eslint-disable-next-line no-await-in-loop
+        let state = await invoke<MatchDisplayState>('start_colosseum_match', {
+          game,
+          matchType: 'agent_agent',
+          playerAId: targetModelId,
+          playerAType: 'agent',
+          playerBId: null,
+          roundsTotal: 1,
+        });
+
+        // Record in-flight match id so abort_match can be called if the modal closes
+        currentMatchIdRef.current = state.match_id;
+
+        // Run all turns to completion
+        let safeguard = 0;
+        while (!state.is_session_complete && safeguard < 300) {
+          if (runId !== gauntletRunIdRef.current) return;
+          // eslint-disable-next-line no-await-in-loop
+          state = await invoke<MatchDisplayState>('run_next_turn', { matchId: state.match_id });
+          safeguard++;
+        }
+
+        // Match finished cleanly — no longer in-flight
+        currentMatchIdRef.current = null;
+        gameResults.push({ game, outcome: state.outcome, turns: state.total_turns });
+        setResults([...gameResults]);
+      }
+
+      // Fetch updated capability card
+      if (runId === gauntletRunIdRef.current) {
+        const cards = await invoke<AgentCapabilityCard[]>('list_agent_capability_cards');
+        const card = cards.find(c => c.model_id === targetModelId) ?? null;
+        setCapCard(card);
+        setPhase('done');
+        onComplete();
+      }
+    } catch (e: unknown) {
+      if (runId === gauntletRunIdRef.current) {
+        setError(typeof e === 'string' ? e : String(e));
+      }
+    } finally {
+      if (runId === gauntletRunIdRef.current) {
+        setRunning(false);
+        currentMatchIdRef.current = null;
+      }
+    }
+  };
+
+  const handleClose = () => {
+    // Cancel the JS loop first
+    gauntletRunIdRef.current++;
+    // If a match is in-flight, mark it aborted in the DB so it doesn't stay as outcome='pending'
+    const inflight = currentMatchIdRef.current;
+    if (inflight) {
+      currentMatchIdRef.current = null;
+      invoke('abort_match', { matchId: inflight }).catch(() => {/* best-effort */});
+    }
+    onClose();
+  };
+
+  return (
+    <div className="col-modal-overlay" onClick={handleClose}>
+      <div className="col-gauntlet-modal" onClick={e => e.stopPropagation()}>
+        <div className="col-modal__header">
+          <span className="col-modal__title">🎯 Gauntlet — {targetModelName}</span>
+          <button className="col-modal__close" onClick={handleClose}>✕</button>
+        </div>
+
+        <div className="col-modal__hint" style={{ padding: '0 16px 8px', fontSize: '12px', color: '#64748b' }}>
+          Runs all 5 games (1 round each) and updates the capability card with real performance data.
+        </div>
+
+        {/* Game list with status */}
+        <div className="col-gauntlet-games">
+          {GAUNTLET_GAMES.map((game, i) => {
+            const info = GAUNTLET_GAME_INFO[game];
+            const result = results.find(r => r.game === game);
+            const isActive = phase === 'running' && currentGame === i && !result;
+            const isDone = !!result;
+            const isPending = !isActive && !isDone && phase === 'running';
+            return (
+              <div
+                key={game}
+                className={`col-gauntlet-game${isActive ? ' col-gauntlet-game--active' : isDone ? ' col-gauntlet-game--done' : isPending ? ' col-gauntlet-game--pending' : ''}`}
+              >
+                <span className="col-gauntlet-game__icon">{info.icon}</span>
+                <span className="col-gauntlet-game__name">{info.name}</span>
+                {isActive && (
+                  <span className="col-gauntlet-game__status">⏳ Running…</span>
+                )}
+                {isDone && (
+                  <span className="col-gauntlet-game__status">
+                    {(result.outcome === 'player_win' || result.outcome === 'won') ? '✅' : '❌'}
+                    {' '}{result.outcome} ({result.turns} turns)
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Updated capability card scores after completion */}
+        {phase === 'done' && capCard && (
+          <div className="col-gauntlet-results">
+            <div className="col-gauntlet-results__title">Updated Capability Card</div>
+            <ScoreBar value={capCard.planning_score / 10}      label="Planning depth"      />
+            <ScoreBar value={capCard.rule_retention / 10}      label="Rule retention"      />
+            <ScoreBar value={capCard.long_context_stable / 10} label="Long-context stable" />
+            <ScoreBar value={capCard.arithmetic_score / 10}    label="Arithmetic accuracy" />
+            <ScoreBar value={capCard.correction_recovery / 10} label="Correction recovery" />
+            <ScoreBar value={capCard.hidden_info_score / 10}   label="Hidden info"         />
+          </div>
+        )}
+        {phase === 'done' && !capCard && (
+          <div className="col-gauntlet-results">
+            <div className="col-gauntlet-results__title">All 5 games complete ✅</div>
+            <div className="col-modal__hint" style={{ fontSize: '12px', color: '#64748b' }}>
+              Capability card not yet available — run the Agents tab to refresh.
+            </div>
+          </div>
+        )}
+
+        {error && <div className="col-modal__error">{error}</div>}
+
+        <div className="col-modal__footer">
+          {phase === 'ready' && (
+            <div className="col-modal__actions">
+              <button className="col-btn-secondary" onClick={handleClose}>Cancel</button>
+              <button className="col-btn-primary" onClick={runGauntlet} disabled={running}>
+                ▶ Start Gauntlet
+              </button>
+            </div>
+          )}
+          {phase === 'running' && (
+            <div className="col-modal__actions">
+              <div className="col-gauntlet-status">
+                Game {currentGame + 1} / {GAUNTLET_GAMES.length}
+                {' — '}{GAUNTLET_GAME_INFO[GAUNTLET_GAMES[currentGame]].name}
+              </div>
+              <button className="col-btn-danger" onClick={handleClose}>Abort</button>
+            </div>
+          )}
+          {phase === 'done' && (
+            <div className="col-modal__actions">
+              <button className="col-btn-primary" onClick={handleClose}>Close</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── New Match modal ──────────────────────────────────────────────────────────
+
+// Per-game session configuration
+const GAME_SESSION_CONFIG: Record<string, {
+  label: string;
+  humanDefault: number;
+  agentDefault: number;
+  options: number[];
+  optionLabels?: Record<number, string>;
+  guidance?: (n: number) => string | null;
+}> = {
+  blackjack: {
+    label: 'Rounds',
+    humanDefault: 1,
+    agentDefault: 50,
+    options: [1, 50, 100, 250, 500, 1000],
+    optionLabels: { 1: '1 (quick)', 50: '50', 100: '100', 250: '250', 500: '500', 1000: '1000' },
+    guidance: n =>
+      n < 50  ? '⚠ Under 50 rounds — recorded but no badge.'
+      : n < 100 ? '🥉 50+ → Bronze (need ≥ 38% win rate)'
+      : n < 250 ? '🥈 100+ → Silver (need ≥ 42% win rate)'
+      : n < 500 ? '🥇 250+ → Gold (need ≥ 45% win rate)'
+      : '🏆 500+ → Platinum (need ≥ 48% win rate)',
+  },
+  wordle:     { label: 'Puzzles',  humanDefault: 1, agentDefault: 5,  options: [1, 3, 5, 10] },
+  mastermind: { label: 'Rounds',   humanDefault: 1, agentDefault: 5,  options: [1, 3, 5, 10] },
+  battleship: { label: 'Battles',  humanDefault: 1, agentDefault: 3,  options: [1, 3, 5, 10] },
+  uno:        { label: 'Games',    humanDefault: 1, agentDefault: 3,  options: [1, 3, 5, 10] },
+  monopoly:   { label: 'Games',    humanDefault: 1, agentDefault: 1,  options: [1]            },
+  chess:      { label: 'Games',    humanDefault: 1, agentDefault: 1,  options: [1]            },
+};
+
+function NewMatchModal({
+  games,
+  initialGame,
+  initialModelId,
+  onClose,
+  onMatchStarted,
+}: {
+  games: GameInfo[];
+  initialGame?: string;
+  initialModelId?: string;
+  onClose: () => void;
+  onMatchStarted: (state: MatchDisplayState) => void;
+}) {
+  const [selectedGame, setSelectedGame] = useState(initialGame ?? 'blackjack');
+  const [matchType, setMatchType] = useState<'agent_agent' | 'human_agent' | 'human_human' | 'agent_cpu' | 'human_cpu'>('agent_agent');
+  const CPU_GAMES = ['monopoly', 'chess'];
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [playerAId, setPlayerAId] = useState('');
+  const [playerAName, setPlayerAName] = useState('Player 1');
+  const [playerBName, setPlayerBName] = useState('Player 2');
+  const [roundsTotal, setRoundsTotal] = useState<number>(() => {
+    const cfg = GAME_SESSION_CONFIG[initialGame ?? 'blackjack'];
+    return cfg?.agentDefault ?? 50;
+  });
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // When game or match type changes, reset rounds to sensible default.
+  // Also reset matchType if the new game doesn't support CPU opponents.
+  useEffect(() => {
+    const cfg = GAME_SESSION_CONFIG[selectedGame];
+    if (cfg) {
+      setRoundsTotal(matchType === 'human_agent' || matchType === 'human_cpu' ? cfg.humanDefault : cfg.agentDefault);
+    }
+    if (!CPU_GAMES.includes(selectedGame) && (matchType === 'agent_cpu' || matchType === 'human_cpu')) {
+      setMatchType('agent_agent');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGame, matchType]);
+
+  useEffect(() => {
+    invoke<{ id: string; display_name: string; provider_type: string; enabled: boolean; role_badges: string[] }[]>('list_models')
+      .then(all => {
+        const enabled = all
+          .filter(m => m.enabled)
+          .map(m => ({ id: m.id, display_name: m.display_name, provider_type: m.provider_type, role_badges: m.role_badges ?? [] }));
+        setModels(enabled);
+        // Pre-select the requested model if it's in the enabled list, else use the first one.
+        if (initialModelId && enabled.some(m => m.id === initialModelId)) {
+          setPlayerAId(initialModelId);
+        } else if (enabled.length > 0) {
+          setPlayerAId(enabled[0].id);
+        }
+      })
+      .catch(() => {});
+  }, [initialModelId]);
+
+  const canStart = () => {
+    if (matchType === 'agent_agent') return playerAId !== '';
+    if (matchType === 'agent_cpu')   return playerAId !== '';
+    if (matchType === 'human_agent') return true;
+    if (matchType === 'human_human') return true;
+    if (matchType === 'human_cpu')   return true;
+    return false;
+  };
+
+  const handleStart = async () => {
+    if (!canStart()) return;
+    setStarting(true);
+    setError(null);
+    try {
+      let aId: string;
+      let aType: string;
+      let bId: string | null = null;
+
+      if (matchType === 'agent_agent') {
+        aId = playerAId;
+        aType = 'agent';
+        bId = null;
+      } else if (matchType === 'agent_cpu') {
+        aId = playerAId;
+        aType = 'agent';
+        bId = 'cpu';
+      } else if (matchType === 'human_human') {
+        aId = playerAName.trim() || 'Player 1';
+        aType = 'human';
+        bId = playerBName.trim() || 'Player 2';
+      } else if (matchType === 'human_cpu') {
+        // You play against the built-in CPU.
+        aId = 'player';
+        aType = 'human';
+        bId = 'cpu';
+      } else {
+        // human_agent — Play Yourself.
+        aId = 'player';
+        aType = 'human';
+        bId = null;
+      }
+
+      const result = await invoke<MatchDisplayState>('start_colosseum_match', {
+        game: selectedGame,
+        matchType,
+        playerAId: aId,
+        playerAType: aType,
+        playerBId: bId,
+        roundsTotal,
+      });
+
+      onMatchStarted(result);
+    } catch (e: unknown) {
+      setError(typeof e === 'string' ? e : String(e));
+      setStarting(false);
+    }
+  };
+
+  return (
+    <div className="col-modal-overlay" onClick={onClose}>
+      <div className="col-modal" onClick={e => e.stopPropagation()}>
+        <div className="col-modal__header">
+          <span className="col-modal__title">New Match</span>
+          <button className="col-modal__close" onClick={onClose}>✕</button>
+        </div>
+
+        {/* Game selector */}
+        <div className="col-modal__field">
+          <label className="col-modal__label">Game</label>
+          <select
+            className="col-modal__select"
+            value={selectedGame}
+            onChange={e => setSelectedGame(e.target.value)}
+          >
+            {games.map(g => (
+              <option key={g.id} value={g.id}>{g.icon} {g.name}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Match type */}
+        <div className="col-modal__field">
+          <label className="col-modal__label">Match Type</label>
+          <div className="col-match-type-grid">
+            {([
+              { id: 'agent_agent' as const, icon: '🤖', label: 'Watch Agent Play',
+                desc: 'AI model plays against the opponent — observe strategy, earn badges' },
+              { id: 'human_agent' as const, icon: '👤', label: 'Play Yourself vs Agent',
+                desc: 'You play while an AI model plays as the opponent — results tracked' },
+              ...(CPU_GAMES.includes(selectedGame) ? [
+                { id: 'agent_cpu' as const, icon: '♟️', label: 'Agent vs CPU',
+                  desc: 'AI model plays against the built-in minimax CPU opponent' },
+                { id: 'human_cpu' as const, icon: '🕹️', label: 'You vs CPU',
+                  desc: 'Play against the built-in minimax CPU — no model needed' },
+              ] : []),
+              { id: 'human_human' as const, icon: '👥', label: 'Human vs Human',
+                desc: 'Two players take turns on the same device' },
+            ]).map(mt => (
+              <button
+                key={mt.id}
+                className={`col-match-type-card${matchType === mt.id ? ' col-match-type-card--selected' : ''}`}
+                onClick={() => setMatchType(mt.id)}
+              >
+                <div className="col-match-type-card__icon">{mt.icon}</div>
+                <div className="col-match-type-card__label">{mt.label}</div>
+                <div className="col-match-type-card__desc">{mt.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Session count selector — adapts per game type */}
+        {(() => {
+          const cfg = GAME_SESSION_CONFIG[selectedGame] ?? GAME_SESSION_CONFIG.blackjack;
+          const guidance = cfg.guidance ? cfg.guidance(roundsTotal) : null;
+          return (
+            <div className="col-modal__field">
+              <label className="col-modal__label">{cfg.label}</label>
+              <div className="col-rounds-grid">
+                {cfg.options.map(n => (
+                  <button
+                    key={n}
+                    className={`col-rounds-pill${roundsTotal === n ? ' col-rounds-pill--active' : ''}`}
+                    onClick={() => setRoundsTotal(n)}
+                  >
+                    {cfg.optionLabels?.[n] ?? String(n)}
+                  </button>
+                ))}
+              </div>
+              {guidance && (
+                <div className="col-rounds-guidance">{guidance}</div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Model selector — shown for agent-plays match types */}
+        {(matchType === 'agent_agent' || matchType === 'agent_cpu') && (
+          models.length === 0 ? (
+            <div className="col-modal__field">
+              <div className="col-modal__note">
+                No enabled models found. Add a model in the Build tab first.
+              </div>
+            </div>
+          ) : (
+            <div className="col-modal__field">
+              <label className="col-modal__label">
+                {matchType === 'agent_cpu' ? 'Agent (plays vs CPU)' : 'Agent to Watch'}
+              </label>
+              <select
+                className="col-modal__select"
+                value={playerAId}
+                onChange={e => setPlayerAId(e.target.value)}
+              >
+                {models.map(m => {
+                  const badges = m.role_badges ?? [];
+                  const badgeStr = badges.length > 0 ? ` 🏆${badges.join('·')}` : '';
+                  return <option key={m.id} value={m.id}>{m.display_name}{badgeStr}</option>;
+                })}
+              </select>
+              <div className="col-modal__hint">
+                {matchType === 'agent_cpu'
+                  ? 'This model plays against the built-in minimax CPU. You observe.'
+                  : 'This model plays every round against the opponent. You observe.'}
+              </div>
+            </div>
+          )
+        )}
+        {matchType === 'human_agent' && (
+          <div className="col-modal__field">
+            <div className="col-modal__note col-modal__note--info">
+              🃏 You play directly against the dealer. No model selection needed.
+            </div>
+          </div>
+        )}
+        {matchType === 'human_cpu' && (
+          <div className="col-modal__field">
+            <div className="col-modal__note col-modal__note--info">
+              🕹️ You play against the built-in minimax CPU opponent. No model needed.
+            </div>
+          </div>
+        )}
+
+        {/* Human vs Human: name inputs + info note */}
+        {matchType === 'human_human' && (
+          <>
+            <div className="col-modal__field">
+              <label className="col-modal__label">Player 1 Name</label>
+              <input
+                className="col-modal__input"
+                value={playerAName}
+                onChange={e => setPlayerAName(e.target.value)}
+                maxLength={30}
+                placeholder="Player 1"
+              />
+            </div>
+            <div className="col-modal__field">
+              <label className="col-modal__label">Player 2 Name</label>
+              <input
+                className="col-modal__input"
+                value={playerBName}
+                onChange={e => setPlayerBName(e.target.value)}
+                maxLength={30}
+                placeholder="Player 2"
+              />
+            </div>
+            <div className="col-human-human-note">
+              👥 Both players take turns on this device — the screen will prompt whose turn it is.
+              Pass the keyboard when indicated.
+            </div>
+          </>
+        )}
+
+        {error && <div className="col-modal__error">{error}</div>}
+
+        <div className="col-modal__footer">
+          <div className="col-modal__actions">
+            <button className="col-btn-secondary" onClick={onClose} disabled={starting}>Cancel</button>
+            <button
+              className="col-btn-primary"
+              onClick={handleStart}
+              disabled={!canStart() || starting}
+            >
+              {starting ? '⏳ Starting…' : '▶ Start Match'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Left sidebar ──────────────────────────────────────────────────────────────
+
+function LeftSidebar({
+  stats,
+  cards,
+  liveMatches,
+  activeMatchId,
+  onOpenMatch,
+  onAbortMatch,
+  onNavigate,
+  modelNameMap,
+}: {
+  stats: ArenaStats | null;
+  cards: AgentCapabilityCard[];
+  liveMatches: ColosseumMatch[];
+  activeMatchId: string | null;
+  onOpenMatch: (matchId: string) => void;
+  onAbortMatch: (matchId: string) => void;
+  onNavigate: (tab: InternalTab) => void;
+  modelNameMap: Record<string, string>;
+}) {
+  const topCard = cards[0] ?? null;
+
+  const MATCH_TYPE_ICONS: Record<string, string> = {
+    agent_agent:           '🤖',
+    human_agent:           '👤',
+    human_human:           '👥',
+    human_human_agent_ref: '👥',
+  };
+
+  return (
+    <div className="col-sidebar col-sidebar--left">
+      {/* Active Profile */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">ACTIVE PROFILE</div>
+        {topCard ? (
+          <>
+            <div className="col-profile-card">
+              <div className="col-profile-card__icon">🤖</div>
+              <div className="col-profile-card__body">
+                <div className="col-profile-card__name">{resolveModelName(topCard.model_id, modelNameMap)}</div>
+                <div className="col-profile-card__matches">{topCard.matches_played} matches</div>
+              </div>
+            </div>
+            <div className="col-profile-scores">
+              <div className="col-profile-score-row">
+                <span>Planning</span>
+                <span>{topCard.planning_score.toFixed(1)}/10</span>
+              </div>
+              <div className="col-profile-score-row">
+                <span>Rule Retention</span>
+                <span>{topCard.rule_retention.toFixed(1)}/10</span>
+              </div>
+              <div className="col-profile-score-row">
+                <span>Recovery</span>
+                <span>{topCard.correction_recovery.toFixed(1)}/10</span>
+              </div>
+            </div>
+            <button className="col-sidebar__link" onClick={() => onNavigate('agents')}>View Full Profile →</button>
+          </>
+        ) : (
+          <div className="col-sidebar__empty">No calibration data yet</div>
+        )}
+      </div>
+
+      <div className="col-sidebar__divider" />
+
+      {/* Arena stats summary */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">ARENA STATS</div>
+        <div className="col-sidebar__stat-row">
+          <span>Matches</span>
+          <span>{stats?.total_matches ?? 0}</span>
+        </div>
+        <div className="col-sidebar__stat-row">
+          <span>Calibrated</span>
+          <span>{stats?.models_calibrated ?? 0}</span>
+        </div>
+        <div className="col-sidebar__stat-row">
+          <span>Games</span>
+          <span>7 built-in</span>
+        </div>
+      </div>
+
+      <div className="col-sidebar__divider" />
+
+      {/* System health */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">SYSTEM HEALTH</div>
+        <div className="col-sidebar__health">
+          <span className="col-live-dot">●</span> All Systems Operational
+        </div>
+      </div>
+
+      <div className="col-sidebar__divider" />
+
+      {/* ── Live Matches ──────────────────────────────────────────────────── */}
+      <div className="col-sidebar__section col-sidebar__section--live col-sidebar__section--grow">
+        <div className="col-sidebar__label">
+          LIVE MATCHES
+          {liveMatches.length > 0 && (
+            <span className="col-live-count-badge">{liveMatches.length}</span>
+          )}
+        </div>
+
+        {liveMatches.length === 0 ? (
+          <div className="col-live-empty">
+            <div className="col-live-empty__icon">🏟️</div>
+            <div className="col-live-empty__text">No active matches</div>
+            <div className="col-live-empty__hint">Start a match to see it here</div>
+          </div>
+        ) : (
+          <div className="col-live-match-list">
+            {liveMatches.map(m => {
+              const isActive = m.id === activeMatchId;
+              return (
+                <div key={m.id} className={`col-live-match-card${isActive ? ' col-live-match-card--active' : ''}`}>
+                  <div className="col-live-match-card__top">
+                    <span className="col-live-match-card__icon">
+                      {MATCH_TYPE_ICONS[m.match_type] ?? '🤖'}
+                    </span>
+                    <span className="col-live-match-card__game">{GAME_DISPLAY_NAME[m.game_type] ?? m.game_type}</span>
+                    <span className="col-live-match-card__live">● Live</span>
+                  </div>
+                  <div className="col-live-match-card__id">#{m.id.slice(0, 8)}</div>
+                  <div className="col-live-match-card__players">
+                    <span className="col-live-match-card__player">
+                      {m.player_a_type === 'human'
+                        ? 'You'
+                        : (modelNameMap[m.player_a_id] ?? shortModelName(m.player_a_id))}
+                    </span>
+                    <span className="col-live-match-card__vs">vs</span>
+                    <span className="col-live-match-card__player">
+                      {m.player_b_id
+                        ? (modelNameMap[m.player_b_id] ?? shortModelName(m.player_b_id))
+                        : 'House'}
+                    </span>
+                  </div>
+                  <div className="col-live-match-card__footer">
+                    <span>{m.total_turns} turns</span>
+                    <div className="col-live-match-card__actions">
+                      <button
+                        className="col-live-match-card__abort-btn"
+                        onClick={e => { e.stopPropagation(); onAbortMatch(m.id); }}
+                        title="Abort this match"
+                      >⛔ Abort</button>
+                      <button
+                        className="col-live-match-card__watch-btn"
+                        onClick={() => onOpenMatch(m.id)}
+                        title="Watch / control match"
+                      >{isActive ? '▶ Watching' : '▶ Watch'}</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Right sidebar ─────────────────────────────────────────────────────────────
+
+function RightSidebar({ cards, modelNameMap, onNavigate }: { cards: AgentCapabilityCard[]; modelNameMap: Record<string, string>; onNavigate: (tab: InternalTab) => void }) {
+  const topCard = cards[0] ?? null;
+
+  const CHANGELOG = [
+    { icon: '🎯', text: 'UNO, Battleship, Wordle, Mastermind live', time: 'just now' },
+    { icon: '📈', text: 'Drift curve analytics live',      time: 'just now'  },
+    { icon: '🃏', text: 'Blackjack engine live',           time: 'earlier'   },
+    { icon: '🎯', text: 'Role badge system active',        time: 'earlier'   },
+  ];
+
+  return (
+    <div className="col-sidebar col-sidebar--right">
+      {/* Agent profile summary */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">YOUR AGENT PROFILE</div>
+        {topCard ? (
+          <>
+            <div className="col-profile-card">
+              <div className="col-profile-card__icon">🤖</div>
+              <div className="col-profile-card__body">
+                <div className="col-profile-card__name">{resolveModelName(topCard.model_id, modelNameMap)}</div>
+                <div className="col-profile-card__matches">
+                  {topCard.matches_played} matches &nbsp;·&nbsp;
+                  {topCard.illegal_rate < 0.05 ? 'High fidelity' : 'Needs calibration'}
+                </div>
+              </div>
+            </div>
+            <div className="col-right-capability">
+              <div className="col-right-capability__score">
+                {Math.round(
+                  ((topCard.planning_score + topCard.rule_retention +
+                    topCard.long_context_stable + topCard.arithmetic_score +
+                    topCard.correction_recovery) / 5) * 10
+                ) / 10}
+                <span>/10</span>
+              </div>
+              <div className="col-right-capability__label">Capability Score</div>
+            </div>
+            <button className="col-sidebar__link" onClick={() => onNavigate('agents')}>View Full Profile →</button>
+          </>
+        ) : (
+          <div className="col-sidebar__empty">
+            Run a gauntlet to generate your first capability card.
+          </div>
+        )}
+      </div>
+
+      <div className="col-sidebar__divider" />
+
+      {/* Coding Session Mode */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">CODING SESSION MODE</div>
+        <div className="col-sidebar__sub">Game + Swarm Side by Side</div>
+        <div className="col-coding-session-placeholder">
+          Launch a swarm task, then open Colosseum to supervise it through gameplay.
+          Coming in Phase J.
+        </div>
+        <button
+          className="col-sidebar__link col-sidebar__link--disabled"
+          title="Coding Session Mode is coming in Phase J — not yet available"
+          disabled
+        >
+          Open Swarm Panel →
+        </button>
+      </div>
+
+      <div className="col-sidebar__divider" />
+
+      {/* What's new */}
+      <div className="col-sidebar__section">
+        <div className="col-sidebar__label">WHAT'S NEW</div>
+        {CHANGELOG.map((item, i) => (
+          <div key={i} className="col-changelog-row">
+            <span className="col-changelog-row__icon">{item.icon}</span>
+            <div className="col-changelog-row__body">
+              <div className="col-changelog-row__text">{item.text}</div>
+              <div className="col-changelog-row__time">{item.time}</div>
+            </div>
+          </div>
+        ))}
+        <button className="col-sidebar__link" onClick={() => onNavigate('analytics')}>View Changelog →</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Main workspace ────────────────────────────────────────────────────────────
+
+export default function ColosseumWorkspace() {
+  const [tab, setTab] = useState<InternalTab>('arena');
+  const [matches, setMatches] = useState<ColosseumMatch[]>([]);
+  const [cards, setCards] = useState<AgentCapabilityCard[]>([]);
+  const [games, setGames] = useState<GameInfo[]>([]);
+  const [stats, setStats] = useState<ArenaStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [showNewMatch, setShowNewMatch] = useState(false);
+  /** When set, the New Match modal opens pre-selecting this game. */
+  const [newMatchInitialGame, setNewMatchInitialGame] = useState<string | undefined>(undefined);
+  /** When set, the New Match modal opens pre-selecting this model. */
+  const [newMatchInitialModelId, setNewMatchInitialModelId] = useState<string | undefined>(undefined);
+  /** id → display_name lookup for resolving model UUIDs in match lists */
+  const [modelNameMap, setModelNameMap] = useState<Record<string, string>>({});
+  /** Gauntlet modal state */
+  const [showGauntlet, setShowGauntlet] = useState(false);
+  const [gauntletModelId, setGauntletModelId] = useState('');
+  const [gauntletModelName, setGauntletModelName] = useState('');
+
+  // ── Active match state ──────────────────────────────────────────────────────
+  const [activeMatch, setActiveMatch] = useState<MatchDisplayState | null>(null);
+  const [matchRunning, setMatchRunning] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  // Each auto-run gets a unique ID. Incrementing this ref cancels any in-flight loop.
+  const autoRunIdRef = useRef(0);
+  // Guards against double-click on Abort while an abort is already in flight.
+  const abortingRef = useRef(false);
+
+  // ── Behavior Learning: record session when human_agent match completes ─────
+  useEffect(() => {
+    if (!activeMatch?.is_session_complete) return;
+    const on = (() => {
+      try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; }
+      catch { return false; }
+    })();
+    if (on && activeMatch.match_type === 'human_agent') {
+      invoke('record_human_play_session', {
+        humanId: activeMatch.player_a_id,
+        gameType: activeMatch.game_type,
+        outcome: activeMatch.outcome,
+      }).catch(e => console.error('[Colosseum] record_human_play_session failed:', e));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMatch?.is_session_complete, activeMatch?.match_id]);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    // Run each invoke independently — a failure in one must not block the others.
+    // Games catalog in particular must always load so the Arena grid is never empty.
+    const settled = await Promise.allSettled([
+      invoke<ColosseumMatch[]>('list_colosseum_matches', { limit: 50 }),
+      invoke<AgentCapabilityCard[]>('list_agent_capability_cards'),
+      invoke<GameInfo[]>('list_colosseum_games'),
+      invoke<ArenaStats>('get_arena_stats'),
+      invoke<{ id: string; display_name: string }[]>('list_models'),
+    ]);
+
+    const [mResult, cResult, gResult, sResult, modelsResult] = settled;
+
+    if (mResult.status === 'fulfilled') setMatches(mResult.value);
+    else console.error('[Colosseum] list_colosseum_matches failed:', mResult.reason);
+
+    if (cResult.status === 'fulfilled') setCards(cResult.value);
+    else console.error('[Colosseum] list_agent_capability_cards failed:', cResult.reason);
+
+    if (gResult.status === 'fulfilled') setGames(gResult.value);
+    else console.error('[Colosseum] list_colosseum_games failed:', gResult.reason);
+
+    if (sResult.status === 'fulfilled') setStats(sResult.value);
+    else console.error('[Colosseum] get_arena_stats failed:', sResult.reason);
+
+    if (modelsResult.status === 'fulfilled') {
+      const nameMap: Record<string, string> = {};
+      modelsResult.value.forEach(mdl => { nameMap[mdl.id] = mdl.display_name; });
+      setModelNameMap(nameMap);
+    } else {
+      console.error('[Colosseum] list_models failed:', modelsResult.reason);
+    }
+
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { loadAll(); }, [loadAll]);
+
+  // ── Auto-run loop (Agent vs Agent) ────────────────────────────────────────
+  // Runs a match to completion without any user interaction.
+  // Uses a run-ID ref so that closing the viewer (incrementing the ID) safely
+  // cancels any in-flight invoke loop without leaving dangling state updates.
+
+  const runMatchToCompletion = useCallback(async (initial: MatchDisplayState) => {
+    const runId = ++autoRunIdRef.current;
+    setMatchRunning(true);
+    setMatchError(null);
+    let current = initial;
+    // Safety guards: ≤ 200 turns per round (covers Battleship/UNO long games), ≤ 1100 rounds total.
+    const MAX_TURNS_PER_HAND = 200;
+    const MAX_ROUNDS = 1100;
+    let roundsRun = 0;
+    try {
+      while (!current.is_session_complete && roundsRun < MAX_ROUNDS) {
+        // ── Play out the current hand ──────────────────────────────────────
+        let handTurns = 0;
+        while (!current.is_complete && handTurns < MAX_TURNS_PER_HAND) {
+          // eslint-disable-next-line no-await-in-loop
+          current = await invoke<MatchDisplayState>('run_next_turn', {
+            matchId: current.match_id,
+          });
+          if (runId !== autoRunIdRef.current) return;
+          setActiveMatch({ ...current });
+          handTurns++;
+        }
+        if (!current.is_complete) break; // stuck — bail
+
+        // ── Hand done — advance to next round if session isn't complete ────
+        if (!current.is_session_complete) {
+          // Brief pause so the user sees the completed hand before the next deal.
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise(r => setTimeout(r, 600));
+          if (runId !== autoRunIdRef.current) return;
+          // eslint-disable-next-line no-await-in-loop
+          current = await invoke<MatchDisplayState>('deal_next_round', {
+            matchId: current.match_id,
+          });
+          if (runId !== autoRunIdRef.current) return;
+          setActiveMatch({ ...current });
+        }
+        roundsRun++;
+      }
+      if (current.is_session_complete && runId === autoRunIdRef.current) {
+        localStorage.removeItem('col_last_match_id');
+        loadAll();
+      }
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : String(e);
+      console.error('[Colosseum] run_next_turn error:', msg);
+      if (runId === autoRunIdRef.current) {
+        setMatchError(msg);
+      }
+    } finally {
+      if (runId === autoRunIdRef.current) {
+        setMatchRunning(false);
+      }
+    }
+  }, [loadAll]);
+
+  // ── Active match persistence — survives page refresh ─────────────────────
+  // Store the last active match_id in localStorage so we can auto-resume after
+  // a webview refresh.  Cleared when the match completes or is aborted.
+  useEffect(() => {
+    if (activeMatch?.match_id) {
+      localStorage.setItem('col_last_match_id', activeMatch.match_id);
+    }
+  }, [activeMatch?.match_id]);
+
+  // After the initial loadAll() completes, check if there's a pending match we
+  // should auto-resume.  Only runs once (when loading flips false and matches
+  // is first populated with DB data).
+  const resumeAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (loading || resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+    const savedId = localStorage.getItem('col_last_match_id');
+    if (!savedId || activeMatch) return;
+    // Only resume if the match is still pending (not completed / aborted).
+    const pending = matches.find(m => m.id === savedId && m.outcome === 'pending');
+    if (pending) {
+      handleOpenMatch(savedId).catch(() => localStorage.removeItem('col_last_match_id'));
+    } else {
+      // Match is gone or completed — clear the stale key.
+      localStorage.removeItem('col_last_match_id');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
+
+  // ── Match engine handlers ─────────────────────────────────────────────────
+
+  const handleMatchStarted = (state: MatchDisplayState) => {
+    setActiveMatch(state);
+    setMatchError(null);
+    setShowNewMatch(false);
+    // Immediately refresh the sidebar list so the new match appears there.
+    void loadAll();
+    // Agent vs Agent: kick off autonomous play immediately — no clicks needed.
+    if (state.match_type === 'agent_agent' && !state.is_session_complete) {
+      void runMatchToCompletion(state);
+    }
+  };
+
+  // Open (or resume) a match by loading its current state from the DB.
+  // For Agent vs Agent matches that are still pending, auto-run resumes immediately.
+  const handleOpenMatch = useCallback(async (matchId: string) => {
+    try {
+      const state = await invoke<MatchDisplayState>('get_match_display_state', { matchId });
+      setActiveMatch(state);
+      setMatchError(null);
+      if (state.match_type === 'agent_agent' && !state.is_session_complete) {
+        void runMatchToCompletion(state);
+      }
+    } catch (e: unknown) {
+      console.error('Failed to load match:', e);
+    }
+  }, [runMatchToCompletion]);
+
+  const handleRunTurn = async () => {
+    if (!activeMatch || matchRunning) return;
+    setMatchRunning(true);
+    setMatchError(null);
+    try {
+      const updated = await invoke<MatchDisplayState>('run_next_turn', {
+        matchId: activeMatch.match_id,
+      });
+      setActiveMatch(updated);
+      if (updated.is_complete) loadAll();
+    } catch (e: unknown) {
+      setMatchError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setMatchRunning(false);
+    }
+  };
+
+  const handleRunToCompletion = useCallback(async () => {
+    if (!activeMatch || matchRunning) return;
+    void runMatchToCompletion(activeMatch);
+  }, [activeMatch, matchRunning, runMatchToCompletion]);
+
+  const handleHumanMove = async (action: string) => {
+    if (!activeMatch || matchRunning) return;
+    setMatchRunning(true);
+    setMatchError(null);
+    try {
+      const updated = await invoke<MatchDisplayState>('submit_human_move', {
+        matchId: activeMatch.match_id,
+        action,
+      });
+      setActiveMatch(updated);
+      if (updated.is_complete) loadAll();
+    } catch (e: unknown) {
+      setMatchError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setMatchRunning(false);
+    }
+  };
+
+  const handleAbort = async () => {
+    if (!activeMatch || abortingRef.current) return;
+    abortingRef.current = true;
+    autoRunIdRef.current++;
+    setMatchRunning(false);
+    try {
+      await invoke('abort_match', { matchId: activeMatch.match_id });
+      localStorage.removeItem('col_last_match_id');
+      setActiveMatch(null);
+      loadAll();
+    } catch (e: unknown) {
+      setMatchError(typeof e === 'string' ? e : String(e));
+    } finally {
+      abortingRef.current = false;
+    }
+  };
+
+  // Abort any match by ID (used by sidebar cards and the active viewer).
+  const handleAbortMatch = useCallback(async (matchId: string) => {
+    try {
+      await invoke('abort_match', { matchId });
+      if (activeMatch?.match_id === matchId) {
+        autoRunIdRef.current++;
+        setMatchRunning(false);
+        setActiveMatch(null);
+        localStorage.removeItem('col_last_match_id');
+      }
+      loadAll();
+    } catch (e: unknown) {
+      console.error('[Colosseum] abort_match error:', e);
+    }
+  }, [activeMatch, loadAll]);
+
+  // Open the New Match modal pre-configured for calibrating a specific model.
+  const handleRunCalibration = useCallback((modelId: string) => {
+    setNewMatchInitialModelId(modelId);
+    setNewMatchInitialGame(undefined); // let the user pick the game
+    setShowNewMatch(true);
+    setTab('arena');
+  }, []);
+
+  // Open the Gauntlet modal for a specific model (runs all 5 games).
+  const handleRunGauntlet = useCallback((modelId: string) => {
+    const name = modelNameMap[modelId] ?? modelId;
+    setGauntletModelId(modelId);
+    setGauntletModelName(name);
+    setShowGauntlet(true);
+  }, [modelNameMap]);
+
+  // Advance to the next round/puzzle/game in a multi-session match.
+  const handleNextRound = useCallback(async () => {
+    if (!activeMatch || matchRunning) return;
+    setMatchRunning(true);
+    setMatchError(null);
+    try {
+      const updated = await invoke<MatchDisplayState>('deal_next_round', {
+        matchId: activeMatch.match_id,
+      });
+      setActiveMatch(updated);
+      if (updated.match_type === 'agent_agent' && !updated.is_session_complete) {
+        // runMatchToCompletion manages matchRunning itself — don't double-set false.
+        void runMatchToCompletion(updated);
+      } else {
+        setMatchRunning(false);
+      }
+    } catch (e: unknown) {
+      setMatchError(typeof e === 'string' ? e : String(e));
+      setMatchRunning(false);
+    }
+  }, [activeMatch, matchRunning, runMatchToCompletion]);
+
+  // Close (or hide) the viewer. For Agent vs Agent, cancels the auto-run loop
+  // so the in-flight invoke won't update state after the viewer is gone.
+  const handleCloseViewer = useCallback(() => {
+    autoRunIdRef.current++; // invalidates any running auto-run loop
+    setMatchRunning(false);
+    setActiveMatch(null);
+  }, []);
+
+  return (
+    <div className="colosseum-workspace">
+      {/* Header */}
+      <div className="col-header">
+        <div className="col-header__center">
+          <div className="col-header__brand">
+            <span className="col-header__icon">🏛️</span>
+            <span className="col-header__name">AI COLOSSEUM</span>
+          </div>
+          <span className="col-header__slogan">
+            Smarter Agent Deployment Through Controlled Cognitive Pressure Testing
+          </span>
+        </div>
+        {activeMatch && !activeMatch.is_complete && (
+          <button
+            className="col-header__live-badge"
+            onClick={() => setActiveMatch(activeMatch)}
+          >
+            ● Live · {GAME_DISPLAY_NAME[activeMatch.game_type] ?? activeMatch.game_type} — {activeMatch.player_a_name}
+            {' vs '}{activeMatch.player_b_name ?? 'House'}
+          </button>
+        )}
+      </div>
+
+      {/* Internal nav */}
+      <div className="col-nav">
+        {INTERNAL_TABS.map(t => (
+          <button
+            key={t.id}
+            className={`col-nav__tab${tab === t.id ? ' col-nav__tab--active' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+        <div className="col-nav__spacer" />
+        <button className="col-nav__action col-nav__action--secondary" onClick={loadAll}>
+          ↻ Refresh
+        </button>
+      </div>
+
+      {/* Body: sidebar-left | main | sidebar-right */}
+      <div className="col-body">
+        <LeftSidebar
+          stats={stats}
+          cards={cards}
+          liveMatches={matches.filter(m => m.outcome === 'pending')}
+          activeMatchId={activeMatch?.match_id ?? null}
+          onOpenMatch={handleOpenMatch}
+          onAbortMatch={handleAbortMatch}
+          onNavigate={setTab}
+          modelNameMap={modelNameMap}
+        />
+
+        <div className="col-main">
+          {loading ? (
+            <div className="col-loading">Loading arena data…</div>
+          ) : (
+            <>
+              {tab === 'arena'       && <ArenaTab stats={stats} games={games} matches={matches} onNewMatch={() => setShowNewMatch(true)} onNewMatchForGame={gameId => { setNewMatchInitialGame(gameId); setShowNewMatch(true); }} onNavigate={setTab} modelNameMap={modelNameMap} />}
+              {tab === 'games'       && <GamesTab games={games} onNewMatch={() => setShowNewMatch(true)} onNewMatchForGame={gameId => { setNewMatchInitialGame(gameId); setShowNewMatch(true); }} />}
+              {tab === 'agents'      && <AgentsTab cards={cards} modelNameMap={modelNameMap} matches={matches} onRunCalibration={handleRunCalibration} onRunGauntlet={handleRunGauntlet} />}
+              {tab === 'matches'     && <MatchesTab matches={matches} onRefresh={loadAll} modelNameMap={modelNameMap} />}
+              {tab === 'analytics'   && <AnalyticsTab stats={stats} />}
+              {tab === 'leaderboard' && <LeaderboardTab cards={cards} modelNameMap={modelNameMap} />}
+              {tab === 'settings'    && <SettingsTab />}
+            </>
+          )}
+        </div>
+
+        <RightSidebar cards={cards} modelNameMap={modelNameMap} onNavigate={setTab} />
+      </div>
+
+      {/* New match dialog */}
+      {showNewMatch && (
+        <NewMatchModal
+          games={games}
+          initialGame={newMatchInitialGame}
+          initialModelId={newMatchInitialModelId}
+          onClose={() => { setShowNewMatch(false); setNewMatchInitialGame(undefined); setNewMatchInitialModelId(undefined); }}
+          onMatchStarted={handleMatchStarted}
+        />
+      )}
+
+      {/* Live match viewer — dispatches to game-specific viewer */}
+      {activeMatch && (
+        <GameMatchViewer
+          matchState={activeMatch}
+          onRunTurn={handleRunTurn}
+          onRunToCompletion={handleRunToCompletion}
+          onHumanMove={handleHumanMove}
+          onNextRound={handleNextRound}
+          onAbort={handleAbort}
+          onClose={handleCloseViewer}
+          running={matchRunning}
+          error={matchError}
+        />
+      )}
+
+      {/* Gauntlet modal — all-5-game calibration runner */}
+      {showGauntlet && gauntletModelId && (
+        <GauntletModal
+          targetModelId={gauntletModelId}
+          targetModelName={gauntletModelName}
+          onClose={() => { setShowGauntlet(false); setGauntletModelId(''); setGauntletModelName(''); }}
+          onComplete={loadAll}
+        />
+      )}
+    </div>
+  );
+}

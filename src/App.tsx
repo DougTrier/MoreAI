@@ -75,9 +75,10 @@ import { StreamingToolbar } from './components/StreamingToolbar';
 import { VideoEditorWorkspace } from './components/VideoEditorWorkspace';
 import SavingsMeter from './components/SavingsMeter';
 import WorkLedgerPanel from './components/WorkLedgerPanel';
+import ColosseumWorkspace from './components/ColosseumWorkspace';
 import './App.css';
 
-type TabId = 'p2p' | 'webview' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
+type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
@@ -236,6 +237,12 @@ function AppInner() {
     setMountedTabs(prev => prev.has(activeTab) ? prev : new Set([...prev, activeTab]));
   }, [activeTab, setUIContext]);
 
+  // NOTE: The AI WebView browser window is a proper detached pop-out window.
+  // It is NOT tab-synchronized — no hide/show on tab switch.
+  // The browser window opens beside the main app window when the user first
+  // navigates (webview_navigate shows it). After that, the user manages it
+  // like any OS window — they can run it alongside Colosseum, IDE, etc.
+
   const goToSettings = (section: SettingsSection = 'governance') => {
     setSettingsSection(section);
     setActiveTab('settings');
@@ -330,8 +337,9 @@ function AppInner() {
           <div className="app-header-nav-row" data-tauri-drag-region>
 
         <nav className="app-nav">
-          {/* ── Row 1: Chat pill + Category pills ── */}
+          {/* ── Row 1: Chat | Build | AI Colosseum | AI Web | Collaborate | Create | Platform ── */}
           <div className="app-nav-cats">
+            {/* Chat */}
             <button
               className={`app-cat-pill${activeTab === 'chat' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('chat'); setExpandedCat(null); }}
@@ -339,13 +347,14 @@ function AppInner() {
             >
               {t('app.chat', 'Chat')}
             </button>
-            <div className="app-nav-cats-divider" />
-            {filteredNAV_CATS.map(cat => {
+            {/* Build category */}
+            {(() => {
+              const cat = filteredNAV_CATS.find(c => c.id === 'build');
+              if (!cat) return null;
               const isActive = getCatForTab(activeTab, NAV_CATS) === cat.id;
               const isOpen   = expandedCat === cat.id || (expandedCat === null && isActive);
               return (
                 <button
-                  key={cat.id}
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
                 >
@@ -353,8 +362,24 @@ function AppInner() {
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
                 </button>
               );
-            })}
-            <div className="app-nav-cats-divider" />
+            })()}
+            {/* AI Colosseum */}
+            <button
+              className={`app-cat-pill${activeTab === 'colosseum' ? ' app-cat-pill--active' : ''}`}
+              onClick={() => { setActiveTab('colosseum'); setExpandedCat(null); }}
+              title="AI Colosseum — Smarter Agent Deployment Through Controlled Cognitive Pressure Testing"
+            >
+              {t('app.tab.colosseum', 'AI Colosseum')}
+            </button>
+            {/* AI Web */}
+            <button
+              className={`app-cat-pill${activeTab === 'webview' ? ' app-cat-pill--active' : ''}`}
+              onClick={() => { setActiveTab('webview'); setExpandedCat(null); }}
+              title="AI Web — shared operational browser for governed human-agent co-navigation"
+            >
+              {t('app.tab.webview', 'AI Web')}
+            </button>
+            {/* Collaborate */}
             <button
               className={`app-cat-pill${activeTab === 'p2p' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('p2p'); setExpandedCat(null); }}
@@ -362,22 +387,54 @@ function AppInner() {
             >
               {t('app.tab.p2p', 'Collaborate')}
             </button>
-            <button
-              className={`app-cat-pill${activeTab === 'webview' ? ' app-cat-pill--active' : ''}`}
-              onClick={() => { setActiveTab('webview'); setExpandedCat(null); }}
-              title="AI WebView — shared operational browser for governed human-agent co-navigation"
-            >
-              {t('app.tab.webview', 'AI WebView')}
-            </button>
+            <div className="app-nav-cats-divider" />
+            {/* Create category */}
+            {(() => {
+              const cat = filteredNAV_CATS.find(c => c.id === 'create');
+              if (!cat) return null;
+              const isActive = getCatForTab(activeTab, NAV_CATS) === cat.id;
+              const isOpen   = expandedCat === cat.id || (expandedCat === null && isActive);
+              return (
+                <button
+                  className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
+                  onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                >
+                  {cat.label}
+                  <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
+                </button>
+              );
+            })()}
+            {/* Platform category */}
+            {(() => {
+              const cat = filteredNAV_CATS.find(c => c.id === 'platform');
+              if (!cat) return null;
+              const isActive = getCatForTab(activeTab, NAV_CATS) === cat.id;
+              const isOpen   = expandedCat === cat.id || (expandedCat === null && isActive);
+              return (
+                <button
+                  className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
+                  onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                >
+                  {cat.label}
+                  <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
+                </button>
+              );
+            })()}
           </div>
 
           {/* ── Row 2: Sub-tabs for expanded / active category (always rendered for stable height) ── */}
           {(() => {
             const shownCatId = expandedCat ?? getCatForTab(activeTab, NAV_CATS);
             const shownCat   = shownCatId ? filteredNAV_CATS.find(c => c.id === shownCatId) : null;
-            const subTabs: NavTab[] = shownCat?.tabs ?? ([
-              { id: 'chat', label: t('app.chat', 'Chat'), sub: t('app.chatSub', 'Multi-Model AI'), title: t('app.chatTitle', 'Send prompts to one or more AI models simultaneously') },
-            ] as NavTab[]);
+            const subTabs: NavTab[] = shownCat?.tabs ?? (
+              activeTab === 'colosseum'
+                ? [{ id: 'colosseum', label: '🏛️ AI Colosseum', sub: 'Cognitive Arena', title: 'AI Colosseum — Smarter Agent Deployment Through Controlled Cognitive Pressure Testing' }] as NavTab[]
+                : activeTab === 'p2p'
+                ? [{ id: 'p2p', label: t('app.tab.p2p', 'Collaborate'), sub: 'P2P Session', title: 'Collaborate — real-time shared workspace over P2P' }] as NavTab[]
+                : activeTab === 'webview'
+                ? [{ id: 'webview', label: t('app.tab.webview', 'AI Web'), sub: 'Governed Browser', title: 'AI Web — shared operational browser for governed human-agent co-navigation' }] as NavTab[]
+                : [{ id: 'chat', label: t('app.chat', 'Chat'), sub: t('app.chatSub', 'Multi-Model AI'), title: t('app.chatTitle', 'Send prompts to one or more AI models simultaneously') }] as NavTab[]
+            );
             return (
               <div className="app-nav-tabs">
                 {subTabs.map(t => (
@@ -573,6 +630,10 @@ function AppInner() {
 
         <div style={{ display: activeTab === 'webview' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
           <AIWebViewWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'colosseum' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <ColosseumWorkspace />
         </div>
 
         <div style={{ display: activeTab === 'briefing' ? 'block' : 'none', width: '100%', height: '100%' }}>
