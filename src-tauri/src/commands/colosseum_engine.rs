@@ -534,12 +534,59 @@ fn parse_action(response: &str) -> String {
 
 // ─── Model calling ────────────────────────────────────────────────────────────
 
+/// List models installed in Ollama at `base` url.
+/// Returns a Vec of model name strings from /api/tags, or empty on failure.
+async fn ollama_installed_models(base: &str) -> Vec<String> {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return vec![],
+    };
+    let resp = match client.get(format!("{base}/api/tags")).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return vec![],
+    };
+    let json: serde_json::Value = match resp.json().await {
+        Ok(j) => j,
+        Err(_) => return vec![],
+    };
+    json["models"]
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(|s| s.to_string()))
+        .collect()
+}
+
 async fn call_ollama(endpoint_url: &str, model_name: &str, prompt: &str) -> Result<String, String> {
     let base = if endpoint_url.is_empty() {
         "http://localhost:11434".to_string()
     } else {
         endpoint_url.trim_end_matches('/').to_string()
     };
+
+    // Validate the model is actually installed before sending a full prompt.
+    // This surfaces a clear error instead of an opaque 404 / "File Not Found".
+    let installed = ollama_installed_models(&base).await;
+    if !installed.is_empty() {
+        // Exact match OR tag-stripped match (e.g. "qwen2.5-coder:7b" vs "qwen2.5-coder:7b-instruct")
+        let found = installed.iter().any(|m| {
+            m == model_name
+                || m.split(':').next().unwrap_or("") == model_name.split(':').next().unwrap_or("")
+        });
+        if !found {
+            // Find closest name for the hint
+            let names = installed.join(", ");
+            return Err(format!(
+                "Ollama model '{model_name}' is not installed. \
+                 Run `ollama pull {model_name}` to install it. \
+                 Installed models: [{names}]"
+            ));
+        }
+    }
+
     let url = format!("{base}/api/generate");
 
     let body = serde_json::json!({
@@ -1394,29 +1441,6 @@ pub async fn start_colosseum_match(
         .map_err(|e| format!("DB error: {e}"))?
         .ok_or_else(|| format!("Model not found: {player_a_id}"))?;
 
-        // For local models (Ollama / llama_cpp) only one active match at a time.
-        // Two concurrent Ollama calls to the same model cause queuing / OOM.
-        if matches!(model_row.provider_type.as_str(), "ollama" | "llama_cpp") {
-            let score_pool = get_score_pool();
-            let active_count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM colosseum_matches
-                 WHERE (player_a_id = ? OR player_b_id = ?)
-                   AND outcome = 'pending'",
-            )
-            .bind(&player_a_id)
-            .bind(&player_a_id)
-            .fetch_one(score_pool)
-            .await
-            .unwrap_or(None)
-            .unwrap_or(0);
-
-            if active_count > 0 {
-                return Err(format!(
-                    "Local model '{player_a_id}' is already in an active match. \
-                     Abort or complete the existing match before starting a new one."
-                ));
-            }
-        }
     }
 
     // Insert match row (only after successful validation).
