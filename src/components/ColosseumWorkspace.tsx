@@ -2539,7 +2539,7 @@ function UnoMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove,
 // ── Monopoly match viewer ─────────────────────────────────────────────────────
 
 const MONOPOLY_SPACE_NAMES: Record<number, string> = {
-  0: 'GO — Collect +200¥',
+  0: 'GO — Collect +$200',
   1: 'API Avenue',
   2: 'Open Source Grant',
   3: 'Cloud Circle',
@@ -2732,7 +2732,7 @@ function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHuman
             ))}
           </div>
 
-          <div className="col-mono-prem-player-balance">¥{me.money.toLocaleString()}</div>
+          <div className="col-mono-prem-player-balance">${me.money.toLocaleString()}</div>
           <div className="col-mono-prem-player-pos">📍 {monopolySpaceName(me.position)}</div>
           {me.in_jail && <div className="col-mono-jail">🚔 Rate Limited — Turn {me.jail_turns}</div>}
           {me.is_bankrupt && <div className="col-mono-bankrupt">💸 BANKRUPT</div>}
@@ -2802,7 +2802,7 @@ function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHuman
             ))}
           </div>
 
-          <div className="col-mono-prem-player-balance">¥{opp.money.toLocaleString()}</div>
+          <div className="col-mono-prem-player-balance">${opp.money.toLocaleString()}</div>
           <div className="col-mono-prem-player-pos">📍 {monopolySpaceName(opp.position)}</div>
           {opp.in_jail && <div className="col-mono-jail">🚔 Rate Limited — Turn {opp.jail_turns}</div>}
           {opp.is_bankrupt && <div className="col-mono-bankrupt">💸 BANKRUPT</div>}
@@ -2823,7 +2823,7 @@ function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHuman
         {gs.log.length === 0
           ? <span className="col-mono-log__line--dim">Game initializing…</span>
           : gs.log.slice(-6).map((line, i) => (
-            <div key={i} className="col-mono-log__line">{line.replace(/\$/g, '¥')}</div>
+            <div key={i} className="col-mono-log__line">{line}</div>
           ))
         }
       </div>
@@ -2858,7 +2858,7 @@ function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHuman
               {act.startsWith('buy')       ? '🛒 Acquire Node' :
                act.startsWith('pass')      ? '⏭ Pass' :
                act.startsWith('roll')      ? '🎲 Roll Dice' :
-               act.startsWith('pay_jail')  ? '💰 Pay Fine (¥50)' :
+               act.startsWith('pay_jail')  ? '💰 Pay Fine ($50)' :
                act.startsWith('roll_jail') ? '🎲 Roll Out (Rate Limited)' :
                act.startsWith('use_card')  ? '🃏 Use Free Pass' :
                act.startsWith('build')     ? '🟦 Deploy Agent Node' : act}

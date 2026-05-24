@@ -47,7 +47,7 @@ import { FolderWatcherWorkspace } from './components/FolderWatcherWorkspace';
 import OptimizationNotificationPanel from './components/OptimizationNotificationPanel';
 import { getRoleById, type RoleId } from './lib/roles';
 import { BrainProvider, useBrainAction } from './lib/brainContext';
-import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, SHOW_OLLAMA_TOGGLE, type UIContextId } from './lib/uiContext';
+import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, type UIContextId } from './lib/uiContext';
 import AdversaryWorkspace from './components/AdversaryWorkspace';
 import PlaybooksWorkspace from './components/PlaybooksWorkspace';
 import AgentsHubWorkspace from './components/AgentsHubWorkspace';
@@ -249,7 +249,6 @@ function AppInner() {
   };
 
   const showWorkflowPrefs = SHOW_WORKFLOW_PREFS.includes(uiContext);
-  const showOllamaToggle  = SHOW_OLLAMA_TOGGLE.includes(uiContext);
 
   // Poll Ollama status and listen for status change events
   useEffect(() => {
@@ -300,6 +299,8 @@ function AppInner() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [ollamaRestarting, setOllamaRestarting] = useState(false);
+
   const handleToggleOllama = async () => {
     setOllamaToggling(true);
     try {
@@ -310,6 +311,17 @@ function AppInner() {
       }
     } catch {
       setOllamaToggling(false);
+    }
+  };
+
+  const handleRestartOllama = async () => {
+    setOllamaRestarting(true);
+    try {
+      await invoke('restart_ollama_service');
+    } catch {
+      // status event from backend will clear the flag
+    } finally {
+      setOllamaRestarting(false);
     }
   };
 
@@ -533,44 +545,54 @@ function AppInner() {
               ⚠ {zombieAlert.length > 1 ? `${zombieAlert.length} services` : portLabel(zombieAlert[0])} still running — click to fix
             </button>
           )}
-          {showOllamaToggle && (
-            <div className="ollama-start-group">
-              {!ollamaRunning && (
-                <div className="ollama-parallel-stepper" title="Concurrent model slots (OLLAMA_NUM_PARALLEL)">
-                  <button
-                    className="ollama-step-btn"
-                    onClick={() => setOllamaNumParallel(n => Math.max(1, n - 1))}
-                    disabled={ollamaNumParallel <= 1}
-                  >−</button>
-                  <span className="ollama-step-val">{ollamaNumParallel}</span>
-                  <button
-                    className="ollama-step-btn"
-                    onClick={() => setOllamaNumParallel(n => Math.min(8, n + 1))}
-                    disabled={ollamaNumParallel >= 8}
-                  >+</button>
-                </div>
-              )}
+          {/* Ollama status — always visible on every page */}
+          <div className="ollama-start-group">
+            {!ollamaRunning && (
+              <div className="ollama-parallel-stepper" title="Concurrent model slots (OLLAMA_NUM_PARALLEL)">
+                <button
+                  className="ollama-step-btn"
+                  onClick={() => setOllamaNumParallel(n => Math.max(1, n - 1))}
+                  disabled={ollamaNumParallel <= 1}
+                >−</button>
+                <span className="ollama-step-val">{ollamaNumParallel}</span>
+                <button
+                  className="ollama-step-btn"
+                  onClick={() => setOllamaNumParallel(n => Math.min(8, n + 1))}
+                  disabled={ollamaNumParallel >= 8}
+                >+</button>
+              </div>
+            )}
+            <button
+              className={`btn-ollama-toggle ${ollamaRunning ? 'btn-ollama--running' : ollamaAutoStarting ? 'btn-ollama--starting' : 'btn-ollama--stopped'}`}
+              onClick={handleToggleOllama}
+              disabled={ollamaToggling || ollamaAutoStarting || ollamaRestarting}
+              title={ollamaRunning
+                ? 'Stop Ollama Server'
+                : ollamaAutoStarting
+                  ? 'Ollama is starting automatically for this swarm…'
+                  : `Start Ollama with ${ollamaNumParallel} concurrent slot${ollamaNumParallel !== 1 ? 's' : ''}`}
+            >
+              <span className="ollama-dot" />
+              {ollamaAutoStarting
+                ? 'Starting Ollama…'
+                : ollamaToggling
+                  ? '…'
+                  : ollamaRunning
+                    ? t('app.stopLocalServer', 'Stop Local Server')
+                    : t('app.startLocalServer', 'Start Local Server')}
+            </button>
+            {/* Restart — only meaningful when Ollama is running or stale */}
+            {(ollamaRunning || ollamaRestarting) && (
               <button
-                className={`btn-ollama-toggle ${ollamaRunning ? 'btn-ollama--running' : ollamaAutoStarting ? 'btn-ollama--starting' : 'btn-ollama--stopped'}`}
-                onClick={handleToggleOllama}
-                disabled={ollamaToggling || ollamaAutoStarting}
-                title={ollamaRunning
-                  ? 'Stop Ollama Server'
-                  : ollamaAutoStarting
-                    ? 'Ollama is starting automatically for this swarm…'
-                    : `Start Ollama with ${ollamaNumParallel} concurrent slot${ollamaNumParallel !== 1 ? 's' : ''}`}
+                className="btn-ollama-restart"
+                onClick={handleRestartOllama}
+                disabled={ollamaRestarting || ollamaToggling}
+                title="Kill and restart Ollama (clears stale state)"
               >
-                <span className="ollama-dot" />
-                {ollamaAutoStarting
-                  ? 'Starting Ollama…'
-                  : ollamaToggling
-                    ? '…'
-                    : ollamaRunning
-                      ? t('app.stopLocalServer', 'Stop Local Server')
-                      : t('app.startLocalServer', 'Start Local Server')}
+                {ollamaRestarting ? '↺…' : '↺'}
               </button>
-            </div>
-          )}
+            )}
+          </div>
           {/* ── Global Language Cycle Button ── */}
           <button
             className="btn-about btn-lang-picker"

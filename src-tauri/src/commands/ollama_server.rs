@@ -20,7 +20,8 @@ use tauri::Emitter;
 
 static SERVER_PID:      Mutex<Option<u32>> = Mutex::new(None);
 // Remembered across restarts so the watchdog auto-recovery uses the same setting.
-static NUM_PARALLEL:    Mutex<u32>         = Mutex::new(1);
+// pub(crate) so colosseum_engine can read the current parallelism setting.
+pub(crate) static NUM_PARALLEL: Mutex<u32> = Mutex::new(1);
 // Starts true — Ollama never auto-restarts unless the user explicitly starts it.
 // Cleared only when the user clicks Start. Set again when the user clicks Stop.
 static USER_STOPPED:    AtomicBool         = AtomicBool::new(true);
