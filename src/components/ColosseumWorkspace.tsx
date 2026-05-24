@@ -1091,6 +1091,9 @@ function BlackjackMatchViewer({
                     className={`bj2-round-btn ${cls} bj2-pos-draggable`}
                     style={{ position: 'absolute', left: px, top: py, zIndex: 500, cursor: 'grab' }}
                     onPointerDown={(e) => startDrag(action, e)}
+                    onPointerMove={handleBtnMove}
+                    onPointerUp={handleBtnUp}
+                    onPointerCancel={handleBtnUp}
                     draggable={false}
                   >
                     <div className="bj2-round-circle bj2-round-circle--posmode">
@@ -1297,20 +1300,119 @@ const OUTCOME_LABELS: Record<string, string> = {
   house_win: '🏠 House Wins',
 };
 
+// ── Wordle premium SVG icons ──────────────────────────────────────────────────
+const WrdBeeLogo = () => (
+  <svg viewBox="0 0 80 96" width="54" height="64">
+    {/* Antennae */}
+    <line x1="31" y1="12" x2="20" y2="2" stroke="#c8981a" strokeWidth="2.2" strokeLinecap="round"/>
+    <circle cx="19" cy="1.5" r="3" fill="#c8981a"/>
+    <line x1="49" y1="12" x2="60" y2="2" stroke="#c8981a" strokeWidth="2.2" strokeLinecap="round"/>
+    <circle cx="61" cy="1.5" r="3" fill="#c8981a"/>
+    {/* Wings */}
+    <ellipse cx="17" cy="30" rx="15" ry="9" fill="rgba(200,152,26,0.18)" stroke="#c8981a" strokeWidth="1.5"/>
+    <ellipse cx="63" cy="30" rx="15" ry="9" fill="rgba(200,152,26,0.18)" stroke="#c8981a" strokeWidth="1.5"/>
+    {/* Head */}
+    <circle cx="40" cy="18" r="13" fill="#0c0c0c" stroke="#c8981a" strokeWidth="1.8"/>
+    <text x="40" y="22" textAnchor="middle" fontSize="9" fill="#c8981a" fontWeight="bold" fontFamily="monospace" letterSpacing="0">AI</text>
+    {/* Eyes */}
+    <circle cx="34" cy="15" r="3" fill="#c8981a"/>
+    <circle cx="46" cy="15" r="3" fill="#c8981a"/>
+    {/* Body */}
+    <ellipse cx="40" cy="62" rx="19" ry="26" fill="#0c0c0c" stroke="#c8981a" strokeWidth="1.8"/>
+    {/* Stripes */}
+    <rect x="21" y="52" width="38" height="7" rx="3.5" fill="#c8981a" opacity="0.35"/>
+    <rect x="21" y="64" width="38" height="7" rx="3.5" fill="#c8981a" opacity="0.35"/>
+    {/* Circuit lines on body */}
+    <line x1="40" y1="48" x2="40" y2="86" stroke="rgba(200,152,26,0.2)" strokeWidth="1"/>
+    {/* Stinger */}
+    <path d="M36 86 L40 94 L44 86" fill="#c8981a" opacity="0.6"/>
+  </svg>
+);
+
+const WrdIconBulb = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="9" y1="18" x2="15" y2="18"/><line x1="10" y1="22" x2="14" y2="22"/>
+    <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/>
+  </svg>
+);
+const WrdIconBarChart = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round">
+    <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+  </svg>
+);
+const WrdIconGear = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+  </svg>
+);
+const WrdStatTarget = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round">
+    <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>
+  </svg>
+);
+const WrdStatTrophy = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="6 9 4 9 4 5 6 5"/><polyline points="18 9 20 9 20 5 18 5"/>
+    <path d="M4 5h16v5a8 8 0 0 1-8 8 8 8 0 0 1-8-8V5z"/>
+    <line x1="12" y1="18" x2="12" y2="21"/><line x1="8" y1="21" x2="16" y2="21"/>
+  </svg>
+);
+const WrdStatChart = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round">
+    <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+  </svg>
+);
+const WrdStatFlame = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 0 1-7 7 7 7 0 0 1-5-3 2.5 2.5 0 0 1 1.5-4.5z"/>
+  </svg>
+);
+const WrdStatStar = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="#c8981a" stroke="#c8981a" strokeWidth="1">
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+  </svg>
+);
+const WrdStatCalendar = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#c8981a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>
+    <line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+    <rect x="8" y="14" width="3" height="3" rx="0.5" fill="#c8981a"/>
+    <rect x="13" y="14" width="3" height="3" rx="0.5" fill="#c8981a"/>
+  </svg>
+);
+
 function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
   const [humanInput, setHumanInput] = useState('');
   const gs = useMemo<WordleState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
   const isAgent = matchState.player_a_type === 'agent';
   const isDone  = matchState.is_complete;
 
-  if (!gs) return <div className="col-viewer col-wordle-premium"><div className="col-viewer-error">Loading…</div></div>;
+  // Countdown to midnight (new word of the day)
+  const [countdown, setCountdown] = useState('');
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      const midnight = new Date(now); midnight.setHours(24, 0, 0, 0);
+      const d = midnight.getTime() - now.getTime();
+      const h = Math.floor(d / 3600000);
+      const m = Math.floor((d % 3600000) / 60000);
+      const s = Math.floor((d % 60000) / 1000);
+      setCountdown(`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  if (!gs) return <div className="wrd2-root"><div className="col-viewer-error">Loading…</div></div>;
 
   const submitHuman = () => {
     const w = humanInput.trim().toUpperCase();
     if (w.length === 5) { onHumanMove(w); setHumanInput(''); }
   };
 
-  // Build keyboard state from guesses
+  // Build keyboard colour state from submitted guesses
   const keyState: Record<string, string> = {};
   gs.guesses.forEach(g => g.feedback.forEach(fb => {
     const prev = keyState[fb.letter];
@@ -1327,63 +1429,67 @@ function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMo
   };
 
   return (
-    <div className="col-viewer col-wordle-premium">
-      {/* Header */}
-      <div className="col-wordle-header">
-        <div className="col-wordle-header__left">
-          <span className="col-wordle-bee">🐝</span>
-          <span className="col-wordle-brand-chip">AI</span>
+    <div className="wrd2-root">
+
+      {/* ── Header ───────────────────────────────────────────────────────── */}
+      <div className="wrd2-header">
+        <div className="wrd2-header__bee"><WrdBeeLogo /></div>
+
+        <div className="wrd2-header__center">
+          <div className="wrd2-h-title">MORE AI</div>
+          <div className="wrd2-h-sub">
+            <span className="wrd2-h-dash" />
+            <span>WORDLE</span>
+            <span className="wrd2-h-dash" />
+          </div>
         </div>
-        <div className="col-wordle-header__center">
-          <div className="col-wordle-title">MORE AI</div>
-          <div className="col-wordle-subtitle">— WORDLE —</div>
-        </div>
-        <div className="col-wordle-header__right">
-          <span className="col-wordle-player-label">{matchState.player_a_name}</span>
-          <span className={`col-wordle-mode-tag col-wordle-mode-tag--${isAgent ? 'agent' : 'human'}`}>
-            {isAgent ? 'Agent' : 'You'}
-          </span>
-          <button className="col-wordle-close-btn" onClick={onClose}>✕</button>
+
+        <div className="wrd2-header__nav">
+          <button className="wrd2-nav-btn" title="How to Play"><WrdIconBulb /><span>HOW TO PLAY</span></button>
+          <button className="wrd2-nav-btn" title="Statistics"><WrdIconBarChart /><span>STATS</span></button>
+          <button className="wrd2-nav-btn" title="Settings"><WrdIconGear /><span>SETTINGS</span></button>
+          <button className="wrd2-close-btn" onClick={onClose}>✕</button>
         </div>
       </div>
 
       {error && (
-        <div className="col-wordle-error-banner">
+        <div className="wrd2-error-banner">
           ⚠ {error}
           <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
         </div>
       )}
 
-      {/* Three-panel body */}
-      <div className="col-wordle-body">
-        {/* LEFT: How to Play */}
-        <div className="col-wordle-side-panel">
-          <div className="col-wordle-panel-title">HOW TO PLAY</div>
-          <p className="col-wordle-how-rule">Guess the 5-letter word in 6 tries.</p>
-          <p className="col-wordle-how-rule">Each guess must be a valid 5-letter word.</p>
-          <p className="col-wordle-how-rule">After each guess, the color of the tiles will change to show how close your guess was to the word.</p>
-          <div className="col-wordle-legend">
-            <div className="col-wordle-legend-row">
-              <div className="col-wordle-legend-sq col-wordle-legend-sq--correct" />
-              <span>Correct letter in the right place</span>
+      {/* ── Body ─────────────────────────────────────────────────────────── */}
+      <div className="wrd2-body">
+
+        {/* LEFT: How to Play panel */}
+        <div className="wrd2-panel">
+          <div className="wrd2-panel-title">HOW TO PLAY</div>
+          <p className="wrd2-rule">Guess the 5-letter word in 6 tries.</p>
+          <p className="wrd2-rule">Each guess must be a valid 5-letter word.</p>
+          <p className="wrd2-rule">After each guess, the color of the tiles will change to show how close your guess was to the word.</p>
+          <div className="wrd2-legend">
+            <div className="wrd2-legend-row">
+              <div className="wrd2-legend-sq wrd2-legend-sq--green" />
+              <span>Correct letter<br/>in the right place</span>
             </div>
-            <div className="col-wordle-legend-row">
-              <div className="col-wordle-legend-sq col-wordle-legend-sq--present" />
-              <span>Correct letter in the wrong place</span>
+            <div className="wrd2-legend-row">
+              <div className="wrd2-legend-sq wrd2-legend-sq--yellow" />
+              <span>Correct letter<br/>in the wrong place</span>
             </div>
-            <div className="col-wordle-legend-row">
-              <div className="col-wordle-legend-sq col-wordle-legend-sq--absent" />
-              <span>Letter not in the word</span>
+            <div className="wrd2-legend-row">
+              <div className="wrd2-legend-sq wrd2-legend-sq--gray" />
+              <span>Letter not<br/>in the word</span>
             </div>
           </div>
           {matchState.recent_turns.length > 0 && (
-            <div className="col-wordle-turn-log">
-              <div className="col-wordle-panel-title" style={{ marginTop: 12 }}>RECENT GUESSES</div>
-              {matchState.recent_turns.slice(0, 5).map((t, i) => (
-                <div key={i} className="col-wordle-log-row">
-                  <span className="col-wordle-log-num">#{t.turn_number}</span>
-                  <span className="col-wordle-log-word">{t.action}</span>
-                  {!t.is_legal && <span className="col-wordle-log-illegal">ILLEGAL</span>}
+            <div className="wrd2-recent">
+              <div className="wrd2-panel-title" style={{ marginTop: 10, marginBottom: 4 }}>RECENT</div>
+              {matchState.recent_turns.slice(0, 4).map((t, i) => (
+                <div key={i} className="wrd2-recent-row">
+                  <span className="wrd2-recent-num">#{t.turn_number}</span>
+                  <span className="wrd2-recent-word">{t.action}</span>
+                  {!t.is_legal && <span className="wrd2-recent-illegal">BAD</span>}
                 </div>
               ))}
             </div>
@@ -1391,23 +1497,21 @@ function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMo
         </div>
 
         {/* CENTER: Tile grid */}
-        <div className="col-wordle-grid-area">
-          <div className="col-wordle-grid">
+        <div className="wrd2-grid-area">
+          <div className="wrd2-grid">
             {Array.from({ length: gs.max_attempts }).map((_, rowIdx) => {
               const guess = gs.guesses[rowIdx];
               const isCurrentRow = !isDone && rowIdx === gs.guesses.length;
               return (
-                <div key={rowIdx} className="col-wordle-row">
+                <div key={rowIdx} className={`wrd2-row${isCurrentRow ? ' wrd2-row--active' : ''}`}>
                   {Array.from({ length: 5 }).map((_, colIdx) => {
                     const fb = guess?.feedback[colIdx];
                     const inputLetter = isCurrentRow ? humanInput[colIdx] : undefined;
                     const letter = fb?.letter ?? inputLetter ?? '';
                     const result = fb?.result;
                     return (
-                      <div
-                        key={colIdx}
-                        className={`col-wordle-tile${result ? ` col-wordle-tile--${result}` : isCurrentRow && inputLetter ? ' col-wordle-tile--input' : ''}`}
-                      >
+                      <div key={colIdx}
+                        className={`wrd2-tile${result ? ` wrd2-tile--${result}` : ''}${isCurrentRow && inputLetter ? ' wrd2-tile--typed' : ''}`}>
                         {letter}
                       </div>
                     );
@@ -1418,115 +1522,99 @@ function WordleMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMo
           </div>
 
           {isDone && (
-            <div className={`col-wordle-outcome col-wordle-outcome--${gs.outcome}`}>
+            <div className={`wrd2-outcome wrd2-outcome--${gs.outcome}`}>
               {(gs.outcome === 'won' || gs.outcome === 'player_win')
-                ? `🎉 Solved in ${gs.guesses.length} guess${gs.guesses.length !== 1 ? 'es' : ''}!`
+                ? `🎉 Solved in ${gs.guesses.length} ${gs.guesses.length === 1 ? 'guess' : 'guesses'}!`
                 : `❌ The word was: ${gs.target}`}
             </div>
           )}
           <SessionProgressBar matchState={matchState} onNextRound={onNextRound} running={running} />
         </div>
 
-        {/* RIGHT: Statistics */}
-        <div className="col-wordle-side-panel col-wordle-side-panel--stats">
-          <div className="col-wordle-panel-title">STATISTICS</div>
-          <div className="col-wordle-stats-grid">
-            <div className="col-wordle-stat">
-              <span className="col-wordle-stat__icon">🎯</span>
-              <span className="col-wordle-stat__val">{matchState.rounds_total > 1 ? matchState.rounds_played : (isDone ? 1 : 0)}</span>
-              <span className="col-wordle-stat__lbl">Played</span>
-            </div>
-            <div className="col-wordle-stat">
-              <span className="col-wordle-stat__icon">🏆</span>
-              <span className="col-wordle-stat__val">{matchState.rounds_played > 0 ? `${Math.round(matchState.win_rate * 100)}%` : '—'}</span>
-              <span className="col-wordle-stat__lbl">Win %</span>
-            </div>
-            <div className="col-wordle-stat">
-              <span className="col-wordle-stat__icon">📊</span>
-              <span className="col-wordle-stat__val">{matchState.rounds_won}</span>
-              <span className="col-wordle-stat__lbl">Current Streak</span>
-            </div>
-            <div className="col-wordle-stat">
-              <span className="col-wordle-stat__icon">🔥</span>
-              <span className="col-wordle-stat__val">{matchState.rounds_won}</span>
-              <span className="col-wordle-stat__lbl">Max Streak</span>
-            </div>
-            <div className="col-wordle-stat">
-              <span className="col-wordle-stat__icon">⭐</span>
-              <span className="col-wordle-stat__val">{gs.attempts_used > 0 ? gs.attempts_used : '—'}</span>
-              <span className="col-wordle-stat__lbl">Best Score</span>
-            </div>
+        {/* RIGHT: Stats + Word of the Day panel */}
+        <div className="wrd2-panel wrd2-panel--right">
+          <div className="wrd2-panel-title">STATISTICS</div>
+          <div className="wrd2-stats">
+            {([
+              { Icon: WrdStatTarget,   label: 'Played',         val: String(matchState.rounds_total > 1 ? matchState.rounds_played : (isDone ? 1 : 0)) },
+              { Icon: WrdStatTrophy,   label: 'Win %',          val: matchState.rounds_played > 0 ? `${Math.round(matchState.win_rate * 100)}%` : '—' },
+              { Icon: WrdStatChart,    label: 'Current Streak', val: String(matchState.rounds_won) },
+              { Icon: WrdStatFlame,    label: 'Max Streak',     val: String(matchState.rounds_won) },
+              { Icon: WrdStatStar,     label: 'Best Score',     val: gs.attempts_used > 0 ? String(gs.attempts_used) : '—' },
+            ] as { Icon: () => React.ReactElement; label: string; val: string }[]).map(({ Icon, label, val }) => (
+              <div key={label} className="wrd2-stat">
+                <div className="wrd2-stat__icon"><Icon /></div>
+                <div className="wrd2-stat__text">
+                  <span className="wrd2-stat__label">{label}</span>
+                  <span className="wrd2-stat__val">{val}</span>
+                </div>
+              </div>
+            ))}
           </div>
 
-          <div className="col-wordle-panel-divider" />
-          <div className="col-wordle-panel-title">GAME STATUS</div>
-          <div className="col-wordle-wotd">
-            <span className="col-wordle-wotd__icon">📅</span>
+          <div className="wrd2-panel-divider" />
+          <div className="wrd2-panel-title">WORD OF THE DAY</div>
+          <div className="wrd2-wotd">
+            <div className="wrd2-wotd__icon"><WrdStatCalendar /></div>
             <div>
-              <div className="col-wordle-wotd__val">{gs.attempts_used} / {gs.max_attempts}</div>
-              <div className="col-wordle-wotd__lbl">Attempts used</div>
+              <div className="wrd2-wotd__lbl">New word in</div>
+              <div className="wrd2-wotd__val">{countdown}</div>
             </div>
           </div>
-          {gs.eliminated.length > 0 && (
-            <div className="col-wordle-eliminated">
-              <span className="col-wordle-elim-label">Eliminated:</span>
-              <span className="col-wordle-elim-letters">{gs.eliminated.slice(0, 20).join(' ')}</span>
-            </div>
-          )}
 
-          <div className="col-wordle-panel-divider" />
-
-          {/* Controls */}
+          {/* Agent controls */}
           {!isDone && isAgent && matchState.match_type !== 'agent_agent' && (
-            <div className="col-wordle-ctrl-row">
+            <div className="wrd2-ctrl-row" style={{ marginTop: 12 }}>
               <button className="col-btn-primary" onClick={onRunTurn} disabled={running}>{running ? '⏳…' : '▶ Next Turn'}</button>
               <button className="col-btn-secondary" onClick={onRunToCompletion} disabled={running}>⏩ Auto</button>
             </div>
           )}
           {!isDone && matchState.match_type === 'agent_agent' && (
-            <div className="col-wordle-auto-status">
-              {running ? '⚡ Auto-running…' : '⏸ Paused'}
-            </div>
+            <div className="wrd2-auto-status">{running ? '⚡ Auto-running…' : '⏸ Paused'}</div>
           )}
           {isDone && !matchState.is_session_complete && matchState.match_type !== 'agent_agent' && (
-            <button className="col-btn-primary col-wordle-next-btn" onClick={onNextRound} disabled={running}>▶ Next Puzzle</button>
+            <button className="col-btn-primary" style={{ marginTop: 10, width: '100%' }} onClick={onNextRound} disabled={running}>▶ Next Puzzle</button>
           )}
-          <div className="col-wordle-ctrl-row" style={{ marginTop: 'auto' }}>
+          <div className="wrd2-ctrl-row" style={{ marginTop: 'auto', paddingTop: 8 }}>
             {!isDone && <button className="col-btn-danger" onClick={onAbort}>Abort</button>}
             <button className="col-btn-secondary" onClick={onClose}>{isDone ? (matchState.is_session_complete ? 'Close' : 'Hide') : 'Hide'}</button>
           </div>
         </div>
       </div>
 
-      {/* Premium Keyboard */}
-      <div className="col-wordle-keyboard">
-        {['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map((rowStr, ri) => (
-          <div key={ri} className="col-wordle-kbd-row">
+      {/* ── Keyboard ─────────────────────────────────────────────────────── */}
+      <div className="wrd2-keyboard">
+        {(['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'] as const).map((rowStr, ri) => (
+          <div key={ri} className="wrd2-kbd-row">
             {ri === 2 && (
-              <button
-                className="col-wordle-key col-wordle-key--enter"
+              <button className="wrd2-key wrd2-key--enter"
                 onClick={() => handleKeyClick('ENTER')}
-                disabled={isDone || isAgent || running || humanInput.length !== 5}
-              >ENTER</button>
+                disabled={isDone || isAgent || running || humanInput.length !== 5}>
+                ENTER
+              </button>
             )}
             {rowStr.split('').map(k => (
-              <button
-                key={k}
-                className={`col-wordle-key${keyState[k] ? ` col-wordle-key--${keyState[k]}` : ''}`}
+              <button key={k}
+                className={`wrd2-key${keyState[k] ? ` wrd2-key--${keyState[k]}` : ''}`}
                 onClick={() => handleKeyClick(k)}
-                disabled={isDone || isAgent || running}
-              >{k}</button>
+                disabled={isDone || isAgent || running}>
+                {k}
+              </button>
             ))}
             {ri === 2 && (
-              <button
-                className="col-wordle-key col-wordle-key--back"
+              <button className="wrd2-key wrd2-key--back"
                 onClick={() => handleKeyClick('⌫')}
-                disabled={isDone || isAgent || running || humanInput.length === 0}
-              >⌫</button>
+                disabled={isDone || isAgent || running || humanInput.length === 0}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c8981a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/>
+                  <line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/>
+                </svg>
+              </button>
             )}
           </div>
         ))}
       </div>
+
     </div>
   );
 }
