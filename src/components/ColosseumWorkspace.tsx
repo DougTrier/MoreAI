@@ -635,24 +635,51 @@ function BlackjackMatchViewer({
 
   // Assign default positions only for cards that don't already have a saved spot.
   // Never clears existing positions — user layout survives hand-to-hand.
+  // New cards (hit, dealer draw) land to the RIGHT of the current rightmost card
+  // in their hand so they never overlap, even when the user has moved earlier cards.
   useEffect(() => {
     setCardPositions(prev => {
       const next = { ...prev };
       let changed = false;
+
+      // Card step = rendered width (76px × zoom:1.5 = 114px) + 10px gap = 124px,
+      // expressed as a fraction of the image width at the current arena size.
+      const { w, h } = arenaSizeRef.current;
+      const ib = getImageBounds(w, h);
+      const cardStepF = ib.w > 0 ? 124 / ib.w : 0.089; // fallback at native width
+
+      // Helper: find rightmost card among prefix of a hand, return its {xF, yF} or null
+      const rightmost = (prefix: string[]): { xF: number; yF: number } | null => {
+        let best: { xF: number; yF: number } | null = null;
+        for (const key of prefix) {
+          const c = next[key];
+          if (c && (!best || c.xF > best.xF)) best = c;
+        }
+        return best;
+      };
+
       matchState.dealer_hand.forEach((_, i) => {
         const k = `d${i}`;
         if (!(k in next)) {
-          next[k] = { xF: 0.36 + i * 0.07, yF: 0.12 };
+          const prev = rightmost(Array.from({ length: i }, (_, j) => `d${j}`));
+          next[k] = prev
+            ? { xF: prev.xF + cardStepF, yF: prev.yF }
+            : { xF: 0.36, yF: 0.12 };
           changed = true;
         }
       });
+
       matchState.player_hand.forEach((_, i) => {
         const k = `p${i}`;
         if (!(k in next)) {
-          next[k] = { xF: 0.36 + i * 0.07, yF: 0.52 };
+          const prev = rightmost(Array.from({ length: i }, (_, j) => `p${j}`));
+          next[k] = prev
+            ? { xF: prev.xF + cardStepF, yF: prev.yF }
+            : { xF: 0.36, yF: 0.52 };
           changed = true;
         }
       });
+
       return changed ? next : prev;
     });
   }, [matchState.dealer_hand.length, matchState.player_hand.length]);
