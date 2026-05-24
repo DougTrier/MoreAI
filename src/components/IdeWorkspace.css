@@ -511,6 +511,25 @@
   line-height: 1;
 }
 
+.ide-agent-budget-select {
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  border-radius: 4px;
+  color: rgba(34, 211, 238, 0.85);
+  font-size: 11px;
+  padding: 1px 4px;
+  cursor: pointer;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 70px;
+}
+.ide-agent-budget-select:hover,
+.ide-agent-budget-select:focus {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.06);
+}
+
 .ide-agent-clear-btn {
   margin-left: auto;
   background: transparent;

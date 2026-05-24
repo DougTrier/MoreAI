@@ -43,7 +43,8 @@ const MAX_GREP_RESULTS:  usize = 50;      // grep result ceiling
 const MAX_CMD_OUTPUT:    usize = 50_000;  // 50 KB terminal output cap
 const MAX_GREP_LINE_LEN: usize = 300;     // truncate long matched lines
 const RESULT_PREVIEW:    usize = 2_000;   // chars sent in tool_result event
-const DEFAULT_MAX_TURNS: u32   = 20;      // hard budget per loop run
+const DEFAULT_MAX_TURNS: u32   = 500;     // default budget per loop run
+const HARD_MAX_TURNS:    u32   = 5_000;   // absolute ceiling — prevents infinite loops
 
 const GREP_SKIP: &[&str] = &[
     "node_modules", "target", ".git", "dist", "__pycache__", ".next",
@@ -199,7 +200,9 @@ pub async fn execute_agent_loop(
     let ws    = input.workspace_path.clone();
     let allow_write    = input.allow_write.unwrap_or(false);
     let allow_terminal = input.allow_terminal.unwrap_or(false);
-    let budget = input.max_tool_calls.unwrap_or(DEFAULT_MAX_TURNS);
+    // 0 means "unlimited" from the frontend — clamp to HARD_MAX_TURNS.
+    let raw_budget = input.max_tool_calls.unwrap_or(DEFAULT_MAX_TURNS);
+    let budget = if raw_budget == 0 { HARD_MAX_TURNS } else { raw_budget.min(HARD_MAX_TURNS) };
 
     // ── Load model row ──────────────────────────────────────────────────────
     let row = sqlx::query(

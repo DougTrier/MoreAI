@@ -506,6 +506,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   );
   const [agentAllowWrite, setAgentAllowWrite] = useState(() => localStorage.getItem('agent_allow_write') === 'true');
   const [agentAllowTerminal, setAgentAllowTerminal] = useState(() => localStorage.getItem('agent_allow_terminal') === 'true');
+  // 0 = unlimited (Rust clamps to HARD_MAX_TURNS = 5000)
+  const [agentMaxToolCalls, setAgentMaxToolCalls] = useState<number>(() => {
+    const v = parseInt(localStorage.getItem('agent_max_tool_calls') ?? '500', 10);
+    return isNaN(v) ? 500 : v;
+  });
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
   const [agentRunning, setAgentRunning] = useState(false);
   const agentCleanupRef = useRef<(() => void) | null>(null);
@@ -1016,6 +1021,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_agent_submode', agentSubMode); }, [agentSubMode]);
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
+  useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
   // Clean up agent event listeners on unmount
   useEffect(() => () => { agentCleanupRef.current?.(); }, []);
   useEffect(() => {
@@ -1966,7 +1972,7 @@ Rules:
           history,
           allow_write: agentAllowWrite,
           allow_terminal: agentAllowTerminal,
-          max_tool_calls: 20,
+          max_tool_calls: agentMaxToolCalls,
         },
       });
     } catch (e: any) {
@@ -2958,6 +2964,21 @@ Rules:
                 <label className="ide-agent-perm-label" title="Allow the agent to run terminal commands">
                   <input type="checkbox" checked={agentAllowTerminal} onChange={e => setAgentAllowTerminal(e.target.checked)} />
                   <span>Run commands</span>
+                </label>
+                <label className="ide-agent-perm-label" title="Maximum number of tool calls per run (0 = unlimited, capped at 5000)">
+                  <span>Budget:</span>
+                  <select
+                    className="ide-agent-budget-select"
+                    value={agentMaxToolCalls}
+                    onChange={e => setAgentMaxToolCalls(Number(e.target.value))}
+                  >
+                    <option value={50}>50</option>
+                    <option value={200}>200</option>
+                    <option value={500}>500</option>
+                    <option value={1000}>1 000</option>
+                    <option value={2000}>2 000</option>
+                    <option value={0}>Unlimited</option>
+                  </select>
                 </label>
                 {agentMessages.length > 0 && (
                   <button
