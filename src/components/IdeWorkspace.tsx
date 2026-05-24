@@ -473,6 +473,14 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
+  /**
+   * IDE execution mode.
+   * 'conductor' — one model orchestrates a swarm; conductor files are private.
+   * 'manual'    — models respond directly, no conductor overhead.
+   */
+  const [ideMode, setIdeMode] = useState<'conductor' | 'manual'>(
+    () => (localStorage.getItem('ide_mode') as 'conductor' | 'manual' | null) ?? 'conductor',
+  );
   /** Explicitly chosen Conductor model ID — null until user selects one. */
   const [selectedConductorId, setSelectedConductorId] = useState<string | null>(
     () => localStorage.getItem('ide_conductor_model_id'),
@@ -967,6 +975,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_terminal_height', String(terminalHeight)); }, [terminalHeight]);
   useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
   useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
+  useEffect(() => { localStorage.setItem('ide_mode', ideMode); }, [ideMode]);
   useEffect(() => {
     if (selectedConductorId) localStorage.setItem('ide_conductor_model_id', selectedConductorId);
     else localStorage.removeItem('ide_conductor_model_id');
@@ -1142,8 +1151,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // ── Orchestra / Conductor split ──
   // conductorModelId is EXPLICITLY chosen by the user via the conductor selector.
   // It must be a valid model (in allModels) to activate conductor mode.
+  // In 'manual' mode we force null even if the user had previously selected a conductor.
   const conductorModelId: string | null =
-    selectedConductorId && allModels.some(m => m.id === selectedConductorId)
+    ideMode === 'conductor' &&
+    selectedConductorId &&
+    allModels.some(m => m.id === selectedConductorId)
       ? selectedConductorId
       : null;
 
@@ -2680,13 +2692,31 @@ Rules:
       {/* ── Right Prompt Panel ── */}
       <aside className="ide-prompt-panel" style={{ width: promptWidth, minWidth: promptWidth, maxWidth: promptWidth }}>
 
-        {/* ── Conductor selector — always visible, picks the orchestrating model ── */}
+        {/* ── IDE Mode toggle — Conductor vs Manual ── */}
+        <div className="ide-mode-toggle">
+          <button
+            className={`ide-mode-btn${ideMode === 'conductor' ? ' ide-mode-btn--active' : ''}`}
+            onClick={() => setIdeMode('conductor')}
+            title="Conductor mode — one model orchestrates the swarm"
+          >
+            🎼 Conductor
+          </button>
+          <button
+            className={`ide-mode-btn${ideMode === 'manual' ? ' ide-mode-btn--active' : ''}`}
+            onClick={() => setIdeMode('manual')}
+            title="Manual mode — pick models directly, they all respond"
+          >
+            🤖 Manual
+          </button>
+        </div>
+
+        {/* ── Conductor selector — only in Conductor mode ── */}
         {/*
           Qualified models: (a) spec-qualified (API model OR local with ≥ 400K context),
           OR (b) Colosseum-certified (earned the 'conductor' role badge).
           🏆 = Colosseum-certified   ⭐ = spec-qualified only
         */}
-        {(() => {
+        {ideMode === 'conductor' && (() => {
           const CONDUCTOR_MIN_CTX = 400_000;
           const isConductorQualified = (m: ModelRecord): boolean => {
             if (!m.enabled) return false;
@@ -2759,6 +2789,14 @@ Rules:
           );
         })()}
 
+        {/* ── Manual mode: show active models list when no models are selected ── */}
+        {ideMode === 'manual' && activeIdeModelIds.length === 0 && (
+          <div className="ide-manual-hint">
+            <span className="ide-manual-hint-icon">🤖</span>
+            <span>Add models in the model bar above — all selected models will respond directly to your prompts.</span>
+          </div>
+        )}
+
         {/* Right panel tab bar */}
         <div className="ide-prompt-header">
           <div className="ide-terminal-tabs">
@@ -2816,7 +2854,7 @@ Rules:
              Files live outside the workspace dir so sub-agents never see them
              in the file tree or Monaco context injection — only the Conductor
              gets private file content via per_model_system_prompts. */}
-        {rightTab === 'ai' && isConductorMode && (
+        {rightTab === 'ai' && ideMode === 'conductor' && isConductorMode && (
           <>
             <div
               className="ide-conductor-files-box"
@@ -2873,7 +2911,16 @@ Rules:
             <>
               <div className="ide-message ai-message">
                 <div className="ai-model-badge">SYSTEM</div>
-                {isConductorMode ? (
+                {ideMode === 'manual' ? (
+                  <>
+                    <p>🤖 <strong>Manual mode</strong> — your prompts go directly to every model in the bar.</p>
+                    <ul>
+                      <li>Add models using the local / online dropdowns in the model bar.</li>
+                      <li>All selected models respond in parallel in this panel.</li>
+                      <li>Switch to <strong>Conductor</strong> mode when you need a swarm with a dedicated orchestrator.</li>
+                    </ul>
+                  </>
+                ) : isConductorMode ? (
                   <>
                     <p>🎼 <strong>{allModels.find(m => m.id === conductorModelId)?.display_name ?? 'Conductor'}</strong> is ready. Send a prompt to start.</p>
                     <ul>
@@ -2882,20 +2929,12 @@ Rules:
                       <li>Save Conductor Files <em>outside</em> your project folder to keep them hidden from sub-agents.</li>
                     </ul>
                   </>
-                ) : !conductorModelId ? (
+                ) : (
                   <>
                     <p>Select a Conductor using the dropdown above to begin orchestra mode.</p>
                     <ul>
                       <li>Choose a capable model (API models recommended).</li>
                       <li>Add orchestra models in the model bar — they fill slots in the center panel.</li>
-                    </ul>
-                  </>
-                ) : (
-                  <>
-                    <p>{t('idews.assistantReady', 'IDE Assistant ready.')}</p>
-                    <ul>
-                      <li>{t('idews.assistantHint1', 'Open a file and click "Add Context".')}</li>
-                      <li>{t('idews.assistantHint2', 'Type your prompt and click Send.')}</li>
                     </ul>
                   </>
                 )}
