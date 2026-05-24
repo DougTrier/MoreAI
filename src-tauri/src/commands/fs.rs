@@ -37,7 +37,12 @@ fn build_tree_text(dir: &Path, depth: usize, max_depth: usize, out: &mut String,
         if *count > 200 { out.push_str(&format!("{}… (truncated)\n", indent)); break; }
         let is_dir = entry.metadata().map(|m| m.is_dir()).unwrap_or(false);
         if is_dir {
-            let skip = matches!(name.as_str(), "node_modules" | "target" | ".git" | "dist" | "__pycache__" | ".next" | "build");
+            let name_lc = name.to_lowercase();
+            let skip = matches!(name_lc.as_str(),
+                "node_modules" | "target" | ".git" | "dist" | "__pycache__" |
+                ".next" | "build" | "_archive" | "archive" | ".cache" |
+                "vendor" | "venv" | ".venv" | "test-results" | "playwright-report"
+            );
             if skip { out.push_str(&format!("{}{}/  [skipped]\n", indent, name)); continue; }
             out.push_str(&format!("{}{}/\n", indent, name));
             build_tree_text(&entry.path(), depth + 1, max_depth, out, count);
@@ -248,10 +253,16 @@ pub struct ContextFileEntry {
 const MAX_TOTAL_CONTEXT: u64 = 50 * 1024 * 1024;
 
 /// Directories that are always skipped when collecting project-wide context.
+/// Names are matched case-insensitively (caller lowercases before comparing).
 const SKIP_DIRS: &[&str] = &[
     "node_modules", "target", ".git", "dist", "__pycache__", ".next",
     "build", ".svelte-kit", ".nuxt", "vendor", ".venv", "venv",
     "test-results", "playwright-report", ".cache",
+    // Archive / prototype dirs — exclude from AI context to prevent stale
+    // code / old patch scripts being injected into prompts (OF-001 / OF-016)
+    "_archive", "archive",
+    // Generated outputs — never source-of-truth for AI context
+    "screenshots", "dist-tauri", "gen",
 ];
 
 /// File extensions considered as text/source files for context injection.
