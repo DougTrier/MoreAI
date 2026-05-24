@@ -5745,7 +5745,7 @@
 /* ── Board tokens — absolutely positioned over the board image ──────────────── */
 .col-mono-board-token {
   position: absolute;
-  font-size: 1.35rem;
+  font-size: 3.4rem;
   line-height: 1;
   transform: translate(-50%, -50%);
   pointer-events: none;
@@ -5764,7 +5764,7 @@
 }
 /* When both tokens are on the same space, offset B slightly */
 .col-mono-board-token--offset {
-  transform: translate(-50%, calc(-50% + 10px));
+  transform: translate(-50%, calc(-50% + 22px));
 }
 
 /* ── Physical dice — white with black pips ───────────────────────────────────── */
