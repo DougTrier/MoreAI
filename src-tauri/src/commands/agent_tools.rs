@@ -63,6 +63,32 @@ const GREP_SKIP: &[&str] = &[
     "test-results", "playwright-report", "screenshots", "gen", "dist-tauri",
 ];
 
+/// Paths the agent is never allowed to write — secrets, databases, governance files.
+/// Checked case-insensitively against the relative path (forward-slashes).
+const WRITE_DENYLIST: &[&str] = &[
+    ".env", ".env.local", ".env.production", ".env.development", ".env.staging",
+    "governance/hashes.json", "governance/determinism.md", "governance/",
+    "keys.db", "more_ai.db", "model_scores.db", "provenance.db", "memory.db",
+];
+
+// ── Per-session message injection queue ──────────────────────────────────────
+
+/// Managed state that holds a per-session queue of messages injected by the
+/// user while an agent loop is already running.  The loop checks this queue
+/// at the start of each turn and splices any queued messages into the
+/// conversation before calling the model.
+pub struct AgentInjectState {
+    pub queues: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Vec<String>>>>,
+}
+
+impl AgentInjectState {
+    pub fn new() -> Self {
+        AgentInjectState {
+            queues: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
 // ── Event payloads ────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone)]
@@ -115,6 +141,22 @@ struct EvError {
     message: String,
 }
 
+/// Emitted when a mid-run injected message is spliced into the conversation.
+#[derive(Serialize, Clone)]
+struct EvInjectedMessage {
+    session_id: String,
+    message: String,
+}
+
+/// Emitted on agent:done and agent:error so the frontend can store the full
+/// message array and pass it back on the next run for seamless continuation.
+#[derive(Serialize, Clone)]
+struct EvMessagesSnapshot {
+    session_id:    String,
+    /// JSON-serialized Vec<serde_json::Value> — the complete messages array.
+    messages_json: String,
+}
+
 // ── Public types ──────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -126,15 +168,19 @@ pub struct GrepMatch {
 
 #[derive(Deserialize)]
 pub struct AgentLoopInput {
-    pub workspace_path:  String,
-    pub prompt:          String,
-    pub model_id:        String,
-    pub session_id:      String,
-    pub system_prompt:   Option<String>,
-    pub history:         Option<Vec<HistoryMsg>>,
-    pub allow_write:     Option<bool>,
-    pub allow_terminal:  Option<bool>,
-    pub max_tool_calls:  Option<u32>,
+    pub workspace_path:        String,
+    pub prompt:                String,
+    pub model_id:              String,
+    pub session_id:            String,
+    pub system_prompt:         Option<String>,
+    pub history:               Option<Vec<HistoryMsg>>,
+    pub allow_write:           Option<bool>,
+    pub allow_terminal:        Option<bool>,
+    pub max_tool_calls:        Option<u32>,
+    /// Full message array from a prior run — enables Stop → continue without losing context.
+    /// When supplied, the loop seeds from this instead of building fresh from `history`.
+    /// The new `prompt` is appended as the next user turn on top of it.
+    pub continuation_messages: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -274,9 +320,10 @@ fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: us
 
 #[tauri::command]
 pub async fn execute_agent_loop(
-    app:   AppHandle,
-    state: State<'_, AppState>,
-    input: AgentLoopInput,
+    app:          AppHandle,
+    state:        State<'_, AppState>,
+    inject_state: State<'_, AgentInjectState>,
+    input:        AgentLoopInput,
 ) -> Result<(), String> {
     let sid   = input.session_id.clone();
     let ws    = input.workspace_path.clone();
@@ -334,24 +381,35 @@ pub async fn execute_agent_loop(
     // ── Build initial message list ──────────────────────────────────────────
     let sys = input.system_prompt.clone().unwrap_or_else(|| {
         format!(
-            "You are an expert software engineer with full read access to the workspace at '{ws}'. \
+            "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
              Use your tools to read files, search code, and investigate before answering. \
              Always ground your answers in actual file contents — do not guess. \
-             Be concise and accurate."
+             Before each tool call, briefly state in 1-2 sentences what you are about to look for and why. \
+             Be thorough and verbose — explain your reasoning as you go."
         )
     });
 
-    let mut messages: Vec<serde_json::Value> = Vec::new();
-
-    // Inject history
-    if let Some(hist) = &input.history {
-        for h in hist.iter().rev().take(10).rev() {
-            messages.push(json!({ "role": h.role, "content": h.content }));
+    // If continuation_messages is provided, seed from the prior run's full message array
+    // and append the new user prompt on top.  Otherwise, build fresh from scratch.
+    let mut messages: Vec<serde_json::Value> = if let Some(mut cont) = input.continuation_messages {
+        cont.push(json!({ "role": "user", "content": input.prompt }));
+        cont
+    } else {
+        let mut m = Vec::new();
+        if let Some(hist) = &input.history {
+            for h in hist.iter().rev().take(20).rev() {
+                m.push(json!({ "role": h.role, "content": h.content }));
+            }
         }
-    }
+        m.push(json!({ "role": "user", "content": input.prompt }));
+        m
+    };
 
-    // Initial user message
-    messages.push(json!({ "role": "user", "content": input.prompt }));
+    // Clear any stale inject queue for this session before starting
+    {
+        let mut queues = inject_state.queues.lock().await;
+        queues.remove(&sid);
+    }
 
     // ── Agent loop ─────────────────────────────────────────────────────────
     let mut tool_calls_made: u32 = 0;
@@ -362,10 +420,55 @@ pub async fn execute_agent_loop(
     let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
 
     loop {
+        // ── Check inject queue ────────────────────────────────────────────
+        // Drain any messages the user typed into the running agent's input box.
+        // Injected messages are merged into the conversation before the model call.
+        {
+            let mut queues = inject_state.queues.lock().await;
+            if let Some(injected) = queues.get_mut(&sid) {
+                // drain all queued messages into local vec
+                let drained: Vec<String> = injected.drain(..).collect();
+                drop(queues); // release lock before emit
+                for msg_text in drained {
+                    let _ = app.emit("agent:injected_message", EvInjectedMessage {
+                        session_id: sid.clone(),
+                        message: msg_text.clone(),
+                    });
+                    // Splice into messages as a user turn.
+                    // For Anthropic: if last message is a user turn (tool results), merge into it.
+                    // For OpenAI: just append a new user message.
+                    if is_anthropic {
+                        let should_merge = messages.last()
+                            .and_then(|m| m["role"].as_str()) == Some("user");
+                        if should_merge {
+                            if let Some(last) = messages.last_mut() {
+                                match last["content"].as_array_mut() {
+                                    Some(arr) => arr.push(json!({ "type": "text", "text": format!("[User directive mid-run]: {msg_text}") })),
+                                    None => {
+                                        let existing = last["content"].take();
+                                        last["content"] = json!([
+                                            { "type": "text", "text": existing },
+                                            { "type": "text", "text": format!("[User directive mid-run]: {msg_text}") }
+                                        ]);
+                                    }
+                                }
+                            }
+                        } else {
+                            messages.push(json!({ "role": "user", "content": msg_text }));
+                        }
+                    } else {
+                        messages.push(json!({ "role": "user", "content": msg_text }));
+                    }
+                }
+            }
+        }
+
         if tool_calls_made >= budget {
             let msg = format!(
                 "Tool call budget ({budget}) reached. Stopping to prevent runaway execution."
             );
+            let snapshot = serde_json::to_string(&messages).unwrap_or_default();
+            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
             let _ = app.emit("agent:error", EvError { session_id: sid.clone(), message: msg });
             return Ok(());
         }
@@ -382,6 +485,8 @@ pub async fn execute_agent_loop(
         let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out } = match stream_result {
             Ok(r) => r,
             Err(e) => {
+                let snapshot = serde_json::to_string(&messages).unwrap_or_default();
+                let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
                 let _ = app.emit("agent:error", EvError { session_id: sid.clone(), message: e });
                 return Ok(());
             }
@@ -403,6 +508,11 @@ pub async fn execute_agent_loop(
 
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
+            // Emit the full message array so the frontend can resume from here
+            let snapshot = serde_json::to_string(&messages).unwrap_or_default();
+            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot {
+                session_id: sid.clone(), messages_json: snapshot,
+            });
             let _ = app.emit("agent:done", EvDone {
                 session_id:          sid.clone(),
                 tool_calls_made,
@@ -658,6 +768,17 @@ async fn execute_tool(
             }
             let rel = tool_input["path"].as_str()
                 .ok_or_else(|| "write_file: 'path' required".to_string())?;
+            // Governance denylist — agent cannot overwrite secrets, databases, or governance files
+            let rel_lower = rel.to_lowercase().replace('\\', "/");
+            for denied in WRITE_DENYLIST {
+                if rel_lower == *denied || rel_lower.ends_with(&format!("/{denied}")) || rel_lower.starts_with(denied) {
+                    return Err(format!(
+                        "write_file blocked by governance policy: '{}' is a protected path (secrets/database/governance). \
+                         This restriction protects API keys, audit logs, and governance integrity.",
+                        rel
+                    ));
+                }
+            }
             let content = tool_input["content"].as_str()
                 .ok_or_else(|| "write_file: 'content' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
@@ -1150,4 +1271,24 @@ fn build_anthropic_assistant_content(
         }));
     }
     json!(content)
+}
+
+// ── inject_agent_message ──────────────────────────────────────────────────────
+
+/// Push a user message into a running agent loop's inject queue.
+/// The message will be spliced into the conversation at the start of the
+/// next turn, before the model is called.  Returns immediately — the loop
+/// will pick it up asynchronously.
+#[tauri::command]
+pub async fn inject_agent_message(
+    inject_state: State<'_, AgentInjectState>,
+    session_id:   String,
+    message:      String,
+) -> Result<(), String> {
+    if message.trim().is_empty() {
+        return Err("inject_agent_message: message is empty".to_string());
+    }
+    let mut queues = inject_state.queues.lock().await;
+    queues.entry(session_id).or_insert_with(Vec::new).push(message);
+    Ok(())
 }
