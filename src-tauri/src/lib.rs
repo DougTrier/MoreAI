@@ -229,6 +229,9 @@ pub fn run() {
             // Initialize MCP Server state (Phase 3A — More AI MCP Server on port 7875)
             app_handle.manage(commands::mcp_server::McpServerState::new());
 
+            // Agent inject queue — per-session message injection for running loops
+            app_handle.manage(commands::agent_tools::AgentInjectState::new());
+
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
             // the frontend takes 2+ s to mount, so the slot is always populated before
@@ -2412,6 +2415,7 @@ pub fn run() {
             // IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
             commands::agent_tools::grep_workspace,
             commands::agent_tools::execute_agent_loop,
+            commands::agent_tools::inject_agent_message,
         ])
         // On window close: synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.

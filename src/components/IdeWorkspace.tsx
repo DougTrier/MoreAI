@@ -513,7 +513,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   });
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
   const [agentRunning, setAgentRunning] = useState(false);
-  const agentCleanupRef = useRef<(() => void) | null>(null);
+  const agentCleanupRef    = useRef<(() => void) | null>(null);
+  /** Full messages JSON from the last completed/stopped run — used to continue. */
+  const agentContinuationRef = useRef<string | null>(null);
+  /** Session ID of the currently running loop — needed for mid-run injection. */
+  const agentSessionIdRef  = useRef<string>('');
   // Per-turn stats & live timer
   const agentLoopStartRef  = useRef<number>(0);   // wall time when loop started
   const agentTurnStartRef  = useRef<number>(0);   // wall time when current turn started
@@ -1907,12 +1911,36 @@ Rules:
 
   // ── Agent Loop send handler ────────────────────────────────────────────────
   const handleSendAgentLoop = async () => {
-    if (!promptText.trim() || agentRunning) return;
+    if (!promptText.trim()) return;
     if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
 
-    const sessionId = 'agent_' + crypto.randomUUID();
     const userText = promptText.trim();
+    setPromptText('');
+    setSendError(null);
+
+    // ── Mid-run inject path ───────────────────────────────────────────────
+    // If a loop is already running, inject the message instead of starting a new loop.
+    if (agentRunning) {
+      const sessionId = agentSessionIdRef.current;
+      if (!sessionId) return;
+      // Show it immediately in the UI
+      setAgentMessages(prev => [
+        ...prev,
+        { id: crypto.randomUUID(), role: 'user' as const, text: `💬 ${userText}`, toolCalls: [] },
+      ]);
+      try {
+        await invoke('inject_agent_message', { sessionId, message: userText });
+      } catch (e: any) {
+        setSendError(String(e));
+      }
+      return;
+    }
+
+    // ── New run (or continuation) path ────────────────────────────────────
+    const sessionId = 'agent_' + crypto.randomUUID();
+    agentSessionIdRef.current = sessionId;
+
     const now = Date.now();
     agentLoopStartRef.current = now;
     agentTurnStartRef.current = now;
@@ -1922,23 +1950,31 @@ Rules:
     setAgentTotalIn(0);
     setAgentTotalOut(0);
     setAgentRunning(true);
-    setPromptText('');
-    setSendError(null);
 
+    // Add a visual run-separator if continuing a prior session
+    const isContinuation = agentContinuationRef.current !== null;
     const asstMsgId = crypto.randomUUID();
     setAgentMessages(prev => [
       ...prev,
+      ...(isContinuation && prev.length > 0
+        ? [{ id: crypto.randomUUID(), role: 'user' as const, text: '─── continuing ───', toolCalls: [] }]
+        : []),
       { id: crypto.randomUUID(), role: 'user' as const, text: userText, toolCalls: [] },
       { id: asstMsgId, role: 'assistant' as const, text: '', toolCalls: [] },
     ]);
 
-    // Build history from existing agent messages (last 10 turns)
-    const history = agentMessages.slice(-10).map(m => ({ role: m.role as 'user' | 'assistant', content: m.text }));
     const modelId = activeIdeModelIds[0];
+    // Parse continuation snapshot if available
+    let continuationMessages: any[] | null = null;
+    if (agentContinuationRef.current) {
+      try { continuationMessages = JSON.parse(agentContinuationRef.current); } catch {}
+    }
+    // Legacy history fallback (used when no snapshot is available)
+    const history = agentMessages.slice(-20).map(m => ({ role: m.role as 'user' | 'assistant', content: m.text }));
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError, onStats] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
         setAgentMessages(prev => prev.map(m =>
@@ -1991,22 +2027,33 @@ Rules:
         setAgentTotalIn(ev.payload.total_input);
         setAgentTotalOut(ev.payload.total_output);
       }),
+      // Store full message array snapshot so the next run can continue seamlessly
+      listen<{ session_id: string; messages_json: string }>('agent:messages_snapshot', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        agentContinuationRef.current = ev.payload.messages_json;
+      }),
+      // Mid-run injected message confirmation (already shown in UI from the inject handler)
+      listen<{ session_id: string; message: string }>('agent:injected_message', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        // The Rust side confirms the inject was spliced in — nothing extra needed
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); };
     agentCleanupRef.current = cleanup;
 
     try {
       await invoke('execute_agent_loop', {
         input: {
-          workspace_path: workspacePath,
-          prompt: userText,
-          model_id: modelId,
-          session_id: sessionId,
-          system_prompt: null,
-          history,
-          allow_write: agentAllowWrite,
-          allow_terminal: agentAllowTerminal,
-          max_tool_calls: agentMaxToolCalls,
+          workspace_path:        workspacePath,
+          prompt:                userText,
+          model_id:              modelId,
+          session_id:            sessionId,
+          system_prompt:         null,
+          history:               continuationMessages ? null : history,
+          continuation_messages: continuationMessages,
+          allow_write:           agentAllowWrite,
+          allow_terminal:        agentAllowTerminal,
+          max_tool_calls:        agentMaxToolCalls,
         },
       });
     } catch (e: any) {
@@ -3017,8 +3064,8 @@ Rules:
                 {agentMessages.length > 0 && (
                   <button
                     className="ide-agent-clear-btn"
-                    onClick={() => setAgentMessages([])}
-                    title="Clear agent conversation"
+                    onClick={() => { setAgentMessages([]); agentContinuationRef.current = null; }}
+                    title="Clear agent conversation and reset continuation context"
                   >Clear</button>
                 )}
               </div>
@@ -3403,12 +3450,22 @@ Rules:
             </div>
           )}
 
-          <textarea 
+          <textarea
             className="ide-prompt-textarea"
-            placeholder={t('idews.askAboutCode', 'Ask about the code...')}
+            placeholder={
+              ideMode === 'manual' && agentSubMode === 'agent' && agentRunning
+                ? '💬 Type to inject a message into the running agent...'
+                : t('idews.askAboutCode', 'Ask about the code...')
+            }
             rows={4}
             value={promptText}
             onChange={(e) => setPromptText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                if (ideMode === 'manual' && agentSubMode === 'agent') handleSendAgentLoop();
+              }
+            }}
             style={{ marginBottom: 0 }}
           />
 
@@ -3474,9 +3531,20 @@ Rules:
             {/* Agent mode send / stop */}
             {ideMode === 'manual' && agentSubMode === 'agent' ? (
               agentRunning ? (
-                <button className="ide-btn-cancel" onClick={() => { agentCleanupRef.current?.(); setAgentRunning(false); }} title="Stop the agent">
-                  ■ Stop Agent
-                </button>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    className="ide-btn-send"
+                    onClick={handleSendAgentLoop}
+                    disabled={!promptText.trim()}
+                    style={{ opacity: !promptText.trim() ? 0.5 : 1, background: 'rgba(167,139,250,0.15)', borderColor: 'rgba(167,139,250,0.5)', color: 'rgb(167,139,250)' }}
+                    title="Inject this message into the running agent loop (takes effect on next turn)"
+                  >
+                    💬 Inject
+                  </button>
+                  <button className="ide-btn-cancel" onClick={() => { agentCleanupRef.current?.(); setAgentRunning(false); }} title="Stop the agent">
+                    ■ Stop
+                  </button>
+                </div>
               ) : (
                 <button
                   className="ide-btn-primary"
