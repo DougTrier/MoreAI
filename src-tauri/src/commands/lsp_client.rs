@@ -87,6 +87,8 @@ pub struct KgRecallResult {
 type PendingRefs = Arc<Mutex<HashMap<u64, (String, String, u32)>>>;
 
 struct ServerHandle {
+    // AUDIT-CRIT-012: child is stored (not forgotten) so kill_on_drop(true) fires on shutdown
+    child: tokio::process::Child,
     writer: Arc<Mutex<tokio::process::ChildStdin>>,
     next_id: Arc<AtomicU64>,
     pending_refs: PendingRefs,
@@ -374,8 +376,8 @@ pub async fn start_lsp_client(
         "jsonrpc": "2.0", "method": "initialized", "params": {}
     })).await?;
 
-    std::mem::forget(child);
-
+    // AUDIT-CRIT-012: Do NOT forget child — store it in ServerHandle so kill_on_drop(true)
+    // fires when the handle is removed, and we can explicitly kill on stop_lsp_client.
     let bg_pending = Arc::clone(&pending_refs);
     let bg_pool    = pool.clone();
     let bg_app     = app.clone();
@@ -385,6 +387,7 @@ pub async fn start_lsp_client(
     });
 
     servers.insert(language.clone(), ServerHandle {
+        child,
         writer,
         next_id,
         pending_refs,
@@ -409,7 +412,7 @@ pub async fn stop_lsp_client(
     language: String,
 ) -> Result<(), String> {
     let mut servers = lsp_state.servers.lock().await;
-    if let Some(handle) = servers.remove(&language) {
+    if let Some(mut handle) = servers.remove(&language) {
         let id = handle.next_id.fetch_add(1, Ordering::SeqCst);
         let _ = write_rpc(&handle.writer, serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "shutdown", "params": null
@@ -417,6 +420,10 @@ pub async fn stop_lsp_client(
         let _ = write_rpc(&handle.writer, serde_json::json!({
             "jsonrpc": "2.0", "method": "exit", "params": null
         })).await;
+        // AUDIT-CRIT-012: Explicit kill + wait after graceful shutdown messages.
+        // kill_on_drop(true) would also fire on drop, but explicit is clearer.
+        let _ = handle.child.kill().await;
+        let _ = handle.child.wait().await;
     }
     let _ = app.emit("lsp:server_stopped", serde_json::json!({ "language": &language }));
     Ok(())

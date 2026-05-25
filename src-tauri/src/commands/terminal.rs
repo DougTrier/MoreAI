@@ -39,42 +39,48 @@ pub async fn execute_terminal_command(
 
     let cmd = command.clone();
 
-    task::spawn_blocking(move || {
-        let output = if cfg!(target_os = "windows") {
-            std::process::Command::new("cmd")
-                .args(["/C", &cmd])
-                .current_dir(&wd)
-                .output()
-        } else {
-            std::process::Command::new("sh")
-                .args(["-c", &cmd])
-                .current_dir(&wd)
-                .output()
-        };
+    // AUDIT-CRIT-001: 30-second timeout on user terminal commands. The comment
+    // above claimed this existed; this implements it via tokio::time::timeout.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        task::spawn_blocking(move || {
+            let output = if cfg!(target_os = "windows") {
+                std::process::Command::new("cmd")
+                    .args(["/C", &cmd])
+                    .current_dir(&wd)
+                    .output()
+            } else {
+                std::process::Command::new("sh")
+                    .args(["-c", &cmd])
+                    .current_dir(&wd)
+                    .output()
+            };
 
-        match output {
-            Ok(out) => {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                let mut result = String::with_capacity(
-                    (stdout.len() + stderr.len()).min(MAX_OUTPUT_BYTES + 64),
-                );
-                result.push_str(&stdout);
-                if !stderr.is_empty() {
-                    if !result.is_empty() {
-                        result.push('\n');
+            match output {
+                Ok(out) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let mut result = String::with_capacity(
+                        (stdout.len() + stderr.len()).min(MAX_OUTPUT_BYTES + 64),
+                    );
+                    result.push_str(&stdout);
+                    if !stderr.is_empty() {
+                        if !result.is_empty() {
+                            result.push('\n');
+                        }
+                        result.push_str(&stderr);
                     }
-                    result.push_str(&stderr);
+                    if result.len() > MAX_OUTPUT_BYTES {
+                        result.truncate(MAX_OUTPUT_BYTES);
+                        result.push_str("\n[output truncated]");
+                    }
+                    Ok(result)
                 }
-                if result.len() > MAX_OUTPUT_BYTES {
-                    result.truncate(MAX_OUTPUT_BYTES);
-                    result.push_str("\n[output truncated]");
-                }
-                Ok(result)
+                Err(e) => Err(e.to_string()),
             }
-            Err(e) => Err(e.to_string()),
-        }
-    })
+        })
+    )
     .await
+    .map_err(|_| "Command timed out after 30 seconds".to_string())?
     .map_err(|e| e.to_string())?
 }

@@ -71,7 +71,6 @@ pub async fn start_chatter_session(
     ).execute(&pool).await.map_err(|e| format!("Failed to create chatter session: {}", e))?;
 
     // Spawn the background orchestrator task
-    let user_prompt_bg = user_prompt.clone();
     let policy_id_bg = policy_id.clone();
     let session_id_bg = session_id.clone();
     
@@ -95,75 +94,29 @@ pub async fn start_chatter_session(
 
         if steps.is_empty() {
             let _ = sqlx::query!("UPDATE chatter_sessions SET status = 'failed' WHERE session_id = ?1", session_id_bg).execute(&pool).await;
+            let _ = tauri::Emitter::emit(&app, "chatter:error", serde_json::json!({
+                "session_id": session_id_bg,
+                "error": "No chatter steps found for this policy."
+            }));
             return;
         }
 
-        // We will execute sequentially for now
-        let mut previous_output = String::new();
-        let mut prev_msg_hash = "GENESIS".to_string();
+        // Agent Chatter requires real model adapter integration.
+        // Wire calls to the engine/AgentRouter here before enabling this feature.
+        // Until then, surface a real error rather than simulating fake output.
+        let error_msg = "Agent Chatter is not yet connected to a real model adapter. \
+                         Configure model integration in agent_chatter.rs before use.";
 
-        for (turn_index, step) in steps.into_iter().enumerate() {
-            let msg_id = uuid::Uuid::new_v4().to_string();
-            let started_turn = chrono::Utc::now().to_rfc3339();
-
-            let _ = tauri::Emitter::emit(&app, "chatter:turn_started", serde_json::json!({
-                "session_id": session_id_bg,
-                "turn_index": turn_index,
-                "role": step.role,
-                "model": "Mock Model"
-            }));
-
-            // TODO: Actually call OpenAIAdapter/AgentRouter. For now, simulate streaming.
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-            let simulated_output = format!("Output from role {} (turn {}) based on: {}", step.role, turn_index, if turn_index == 0 { &user_prompt_bg } else { &previous_output });
-            let _ = tauri::Emitter::emit(&app, "chatter:turn_chunk", serde_json::json!({
-                "session_id": session_id_bg,
-                "turn_index": turn_index,
-                "chunk": simulated_output
-            }));
-
-            // Hash chain
-            use sha2::{Sha256, Digest};
-            let mut hasher = Sha256::new();
-            hasher.update(prev_msg_hash.as_bytes());
-            hasher.update(simulated_output.as_bytes());
-            let msg_hash = hex::encode(hasher.finalize());
-
-            // Save chatter_messages
-            let ti = turn_index as u32;
-            let _ = sqlx::query!(
-                r#"
-                INSERT INTO chatter_messages 
-                (message_id, session_id, turn_index, from_role, to_role, from_model, to_model, provider, user_prompt, previous_output, handoff_reason, system_prompt, output, started_at, completed_at, status, prev_message_hash, message_hash)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'completed', ?16, ?17)
-                "#,
-                msg_id, session_id_bg, ti, Option::<String>::None, step.role, Option::<String>::None, "mock_model", "mock_provider", user_prompt_bg, previous_output, "handoff", "system prompt", simulated_output, started_turn, started_turn, prev_msg_hash, msg_hash
-            ).execute(&pool).await;
-
-            prev_msg_hash = msg_hash;
-            previous_output = simulated_output.clone();
-            
-            let _ = tauri::Emitter::emit(&app, "chatter:turn_completed", serde_json::json!({
-                "session_id": session_id_bg,
-                "turn_index": turn_index,
-                "output": simulated_output,
-                "latency_ms": 500,
-                "cost_usd": 0.001
-            }));
-        }
-
-        // Finish session
         let completed_at = chrono::Utc::now().to_rfc3339();
         let _ = sqlx::query!(
-            "UPDATE chatter_sessions SET status = 'completed', final_output = ?1, completed_at = ?2 WHERE session_id = ?3",
-            previous_output, completed_at, session_id_bg
+            "UPDATE chatter_sessions SET status = 'failed', completed_at = ?1 WHERE session_id = ?2",
+            completed_at,
+            session_id_bg
         ).execute(&pool).await;
 
-        let _ = tauri::Emitter::emit(&app, "chatter:session_completed", serde_json::json!({
+        let _ = tauri::Emitter::emit(&app, "chatter:error", serde_json::json!({
             "session_id": session_id_bg,
-            "final_output": previous_output,
-            "total_cost_usd": 0.001
+            "error": error_msg
         }));
     });
 

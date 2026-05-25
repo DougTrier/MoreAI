@@ -36,6 +36,7 @@ use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 
 use crate::AppState;
+use crate::commands::audit_chain::{append_internal, AppendEntryInput};
 use crate::key_store::retrieve_key;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -325,6 +326,23 @@ pub async fn execute_agent_loop(
     inject_state: State<'_, AgentInjectState>,
     input:        AgentLoopInput,
 ) -> Result<(), String> {
+    // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
+    // Queries the same governance_state table that verify_governance_internal writes to.
+    // Fail-closed: if any file is tampered and not opted-out, block the entire agent loop.
+    let compromised: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM governance_state WHERE status='tampered' AND user_opted_out=0",
+    )
+    .fetch_one(&*state.pool)
+    .await
+    .unwrap_or(0);
+    if compromised > 0 {
+        return Err(
+            "Agent loop blocked: governance posture is 'compromised'. \
+             Verify the governance pack in Settings → Governance before running the agent."
+                .to_string(),
+        );
+    }
+
     let sid   = input.session_id.clone();
     let ws    = input.workspace_path.clone();
     let allow_write    = input.allow_write.unwrap_or(false);
@@ -482,7 +500,7 @@ pub async fn execute_agent_loop(
             call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
         };
 
-        let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out } = match stream_result {
+        let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out, reasoning_content } = match stream_result {
             Ok(r) => r,
             Err(e) => {
                 let snapshot = serde_json::to_string(&messages).unwrap_or_default();
@@ -508,6 +526,24 @@ pub async fn execute_agent_loop(
 
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
+            // Push the final assistant message so continuation snapshots include it.
+            // Without this, the model's last response is absent from continuation_messages
+            // on the next run, causing a gap in the conversation history.
+            if is_anthropic {
+                let content = build_anthropic_assistant_content(&text_parts, &[]);
+                messages.push(json!({ "role": "assistant", "content": content }));
+            } else {
+                let final_text = text_parts.join("\n\n");
+                let mut asst = json!({ "role": "assistant", "content": final_text });
+                // Preserve reasoning_content for DeepSeek-R1 and similar reasoning models.
+                if let Some(ref rc) = reasoning_content {
+                    if !rc.is_empty() {
+                        asst["reasoning_content"] = json!(rc);
+                    }
+                }
+                messages.push(asst);
+            }
+
             // Emit the full message array so the frontend can resume from here
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
             let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot {
@@ -539,11 +575,19 @@ pub async fn execute_agent_loop(
                     }
                 })
             }).collect();
-            messages.push(json!({
+            let mut asst_msg = json!({
                 "role": "assistant",
                 "content": text_parts.join("\n\n"),
                 "tool_calls": oai_calls
-            }));
+            });
+            // DeepSeek-R1 (and other reasoning models) require reasoning_content to be
+            // passed back verbatim in every assistant message — omitting it causes HTTP 400.
+            if let Some(ref rc) = reasoning_content {
+                if !rc.is_empty() {
+                    asst_msg["reasoning_content"] = json!(rc);
+                }
+            }
+            messages.push(asst_msg);
         }
 
         // Collect tool results for batch append
@@ -570,14 +614,14 @@ pub async fn execute_agent_loop(
                         content = cached_content
                     ))
                 } else {
-                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal).await;
+                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid).await;
                     if let Ok(ref content) = res {
                         file_cache.insert(rel_path, (content.clone(), turns_made));
                     }
                     res
                 }
             } else {
-                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal).await
+                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid).await
             };
 
             let (result_text, is_error) = match result {
@@ -640,6 +684,8 @@ async fn execute_tool(
     workspace_path:  &str,
     allow_write:     bool,
     allow_terminal:  bool,
+    pool:            &sqlx::SqlitePool,
+    session_id:      &str,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
@@ -782,6 +828,25 @@ async fn execute_tool(
             let content = tool_input["content"].as_str()
                 .ok_or_else(|| "write_file: 'content' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
+
+            // AUDIT-MED-007: Append audit chain entry before the write so an app crash
+            // between the entry and the write leaves evidence of the intended mutation.
+            let prev_hash = std::fs::read_to_string(&full)
+                .map(|existing| {
+                    use sha2::{Sha256, Digest};
+                    hex::encode(Sha256::digest(existing.as_bytes()))
+                })
+                .unwrap_or_else(|_| "00000000".to_string());
+            let _ = append_internal(pool, AppendEntryInput {
+                session_id: session_id.to_string(),
+                entry_type: "agent_write_file".to_string(),
+                payload: format!("path={rel} bytes={} prev_hash={}", content.len(), &prev_hash[..8]),
+                payload_ref: rel.to_string(),
+                payload_preview: Some(content.chars().take(200).collect()),
+                actor: "ide-agent".to_string(),
+                governance_hash: String::new(),
+            }).await;
+
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Cannot create parent dirs for '{rel}': {e}"))?;
@@ -800,34 +865,94 @@ async fn execute_tool(
             }
             let command = tool_input["command"].as_str()
                 .ok_or_else(|| "run_command: 'command' required".to_string())?;
+
+            // AUDIT-CRIT-001: Block known-dangerous command patterns even when
+            // allow_terminal is true. These deny patterns catch the most common
+            // credential-exfiltration and destructive-write scenarios.
+            // A full policy engine (governance-gated, per-command approval) is the
+            // long-term fix; this is a practical safety net for the current state.
+            const AGENT_CMD_DENYLIST: &[&str] = &[
+                "curl | sh", "curl|sh", "wget | sh", "wget|sh",
+                "bash <(curl", "bash <(wget",
+                "cat .env", "type .env", "cat ~/.ssh", "cat /etc/shadow", "cat /etc/passwd",
+                "rm -rf /", "rmdir /s /q c:\\", "format c:",
+                "reg delete", "reg add HKLM",
+                "> /etc/", ">> /etc/",
+                "HASHES.json", "keys.db", "more_ai.db",
+            ];
+            let cmd_lower = command.to_lowercase();
+            for denied in AGENT_CMD_DENYLIST {
+                if cmd_lower.contains(&denied.to_lowercase()) {
+                    eprintln!(
+                        "[AGENT-SECURITY] run_command blocked — matched denylist pattern '{}': {}",
+                        denied, command
+                    );
+                    return Err(format!(
+                        "run_command denied: command matches security denylist pattern '{}'.",
+                        denied
+                    ));
+                }
+            }
+
             let wd_rel = tool_input["working_dir"].as_str().unwrap_or(".");
             let full_wd = resolve_path(workspace_path, wd_rel)?;
 
-            let out = if cfg!(target_os = "windows") {
-                std::process::Command::new("cmd")
-                    .args(["/C", command])
-                    .current_dir(&full_wd)
-                    .output()
-            } else {
-                std::process::Command::new("sh")
-                    .args(["-c", command])
-                    .current_dir(&full_wd)
-                    .output()
-            }.map_err(|e| format!("Cannot run command: {e}"))?;
+            // AUDIT-CRIT-001: Log every agent-executed shell command to stderr for audit visibility.
+            eprintln!(
+                "[AGENT-AUDIT] run_command: cwd={} cmd={}",
+                full_wd.display(), command
+            );
 
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let mut result = stdout.to_string();
-            if !stderr.is_empty() {
-                if !result.is_empty() { result.push('\n'); }
-                result.push_str("[stderr]\n");
-                result.push_str(&stderr);
-            }
-            if result.is_empty() { result = "(no output)".to_string(); }
-            if result.len() > MAX_CMD_OUTPUT {
-                result = format!("{}…[truncated at {MAX_CMD_OUTPUT} bytes]", &result[..MAX_CMD_OUTPUT]);
-            }
-            Ok(result)
+            // AUDIT-MED-007: Append audit chain entry before execution so an app crash
+            // between the entry and the command leaves evidence of the intended execution.
+            let _ = append_internal(pool, AppendEntryInput {
+                session_id: session_id.to_string(),
+                entry_type: "agent_run_command".to_string(),
+                payload: format!("cwd={} cmd={}", full_wd.display(), command),
+                payload_ref: command.to_string(),
+                payload_preview: Some(format!("cwd={} cmd={}", full_wd.display(), &command.chars().take(150).collect::<String>())),
+                actor: "ide-agent".to_string(),
+                governance_hash: String::new(),
+            }).await;
+
+            // AUDIT-CRIT-001: 30-second timeout on agent shell commands.
+            let cmd_str = command.to_string();
+            let full_wd_str = full_wd.to_string_lossy().to_string();
+            let result_str = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                tokio::task::spawn_blocking(move || -> Result<String, String> {
+                    let out = if cfg!(target_os = "windows") {
+                        std::process::Command::new("cmd")
+                            .args(["/C", &cmd_str])
+                            .current_dir(&full_wd_str)
+                            .output()
+                    } else {
+                        std::process::Command::new("sh")
+                            .args(["-c", &cmd_str])
+                            .current_dir(&full_wd_str)
+                            .output()
+                    }.map_err(|e| format!("Cannot run command: {e}"))?;
+
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let mut result = stdout.to_string();
+                    if !stderr.is_empty() {
+                        if !result.is_empty() { result.push('\n'); }
+                        result.push_str("[stderr]\n");
+                        result.push_str(&stderr);
+                    }
+                    if result.is_empty() { result = "(no output)".to_string(); }
+                    if result.len() > MAX_CMD_OUTPUT {
+                        result = format!("{}…[truncated at {MAX_CMD_OUTPUT} bytes]", &result[..MAX_CMD_OUTPUT]);
+                    }
+                    Ok(result)
+                })
+            )
+            .await
+            .map_err(|_| "run_command timed out after 30 seconds".to_string())?
+            .map_err(|e| format!("run_command task panicked: {e}"))?;
+
+            result_str
         }
 
         other => Err(format!("Unknown tool: '{other}'")),
@@ -1018,11 +1143,18 @@ fn build_tools_openai(allow_write: bool, allow_terminal: bool) -> serde_json::Va
 /// Result returned by both streaming call helpers.
 struct StreamResult {
     /// Accumulated assistant text (may be empty if the model went straight to tools).
-    text_parts:    Vec<String>,
+    text_parts:        Vec<String>,
     /// Tool calls extracted from the stream: (call_id, tool_name, tool_input_json).
-    tool_uses:     Vec<(String, String, serde_json::Value)>,
-    input_tokens:  u64,
-    output_tokens: u64,
+    tool_uses:         Vec<(String, String, serde_json::Value)>,
+    input_tokens:      u64,
+    output_tokens:     u64,
+    /// Reasoning/thinking tokens from DeepSeek-R1 and similar reasoning models.
+    /// The DeepSeek API returns this as `delta.reasoning_content` in the SSE stream
+    /// and requires it passed back verbatim in the assistant message on every
+    /// subsequent turn — omitting it causes HTTP 400 "reasoning_content must be
+    /// passed back to the API".  Always `None` for Anthropic (thinking blocks are
+    /// handled separately via content_block_start/stop).
+    reasoning_content: Option<String>,
 }
 
 /// Call the Anthropic Messages API in streaming (SSE) mode.
@@ -1136,7 +1268,7 @@ async fn call_anthropic_stream(
     }
 
     let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
-    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens })
+    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens, reasoning_content: None })
 }
 
 /// Call any OpenAI-compatible API in streaming (SSE) mode.
@@ -1186,7 +1318,10 @@ async fn call_openai_stream(
 
     let mut stream = resp.bytes_stream().eventsource();
 
-    let mut text_buf = String::new();
+    let mut text_buf       = String::new();
+    // Accumulated reasoning/thinking tokens (DeepSeek-R1, etc.)
+    // Must be passed back verbatim in the assistant message on the next turn.
+    let mut reasoning_buf  = String::new();
     let mut input_tokens:  u64 = 0;
     let mut output_tokens: u64 = 0;
     // index → (id, name, args_accumulated)
@@ -1225,6 +1360,15 @@ async fn call_openai_stream(
             }
         }
 
+        // Reasoning/thinking tokens (DeepSeek-R1 and other reasoning models).
+        // These are NOT emitted to the UI — they are captured silently and passed
+        // back in the assistant message so the API doesn't reject the next turn.
+        if let Some(chunk) = delta["reasoning_content"].as_str() {
+            if !chunk.is_empty() {
+                reasoning_buf.push_str(chunk);
+            }
+        }
+
         // Tool call deltas
         if let Some(tcs) = delta["tool_calls"].as_array() {
             for tc in tcs {
@@ -1250,7 +1394,8 @@ async fn call_openai_stream(
         .collect();
 
     let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
-    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens })
+    let reasoning_content = if reasoning_buf.is_empty() { None } else { Some(reasoning_buf) };
+    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens, reasoning_content })
 }
 
 /// Build the Anthropic-format assistant content block for a turn that included tool calls.

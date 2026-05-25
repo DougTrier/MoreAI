@@ -40,9 +40,45 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::AppState;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUDIT-HIGH-004 — In-flight cancellation registry
+//
+// Maps `spec_id → CancellationToken` for every background speculative task
+// currently calling the local Ollama inference endpoint.  When a row is
+// expired (TTL exceeded), marked as a miss, or the app shuts down, the
+// corresponding token is cancelled — `tokio::select!` in the background task
+// catches the cancellation and returns early, aborting the HTTP request.
+//
+// Token is inserted before the task is spawned and removed on any exit path
+// (success, failure, cancellation, or early return).
+
+static SPEC_CANCEL_TOKENS: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, CancellationToken>>,
+> = std::sync::OnceLock::new();
+
+fn spec_cancel_registry(
+) -> &'static tokio::sync::Mutex<std::collections::HashMap<String, CancellationToken>> {
+    SPEC_CANCEL_TOKENS
+        .get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Cancel all tokens registered for the given IDs and remove them from the registry.
+async fn cancel_spec_tokens(ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut registry = spec_cancel_registry().lock().await;
+    for id in ids {
+        if let Some(token) = registry.remove(id) {
+            token.cancel();
+        }
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -267,8 +303,26 @@ async fn call_ollama_speculative(
 }
 
 /// Lazily expire any 'running' or 'ready' rows that have exceeded TTL.
+/// AUDIT-HIGH-004: cancels in-flight Ollama tasks before marking rows expired.
 async fn expire_stale(pool: &sqlx::SqlitePool, ttl_secs: i64) {
     let now = chrono::Utc::now().to_rfc3339();
+
+    // Find which IDs are about to be expired so we can cancel their tasks first.
+    let expiring_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM speculative_executions
+         WHERE status IN ('running','ready')
+           AND CAST(strftime('%s', 'now') AS INTEGER)
+               - CAST(strftime('%s', created_at) AS INTEGER) > ?",
+    )
+    .bind(ttl_secs)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    // Cancel in-flight Ollama requests for these rows.
+    cancel_spec_tokens(&expiring_ids).await;
+
+    // Now update their status in the DB.
     let _ = sqlx::query(
         "UPDATE speculative_executions
          SET status = 'expired', completed_at = ?
@@ -359,7 +413,8 @@ pub async fn trigger_speculative_execution(
     // Expire any stale rows first
     expire_stale(pool, config.ttl_secs).await;
 
-    // Check concurrent limit
+    // Concurrency limit check — retained for early bail-out (non-atomic read is OK here;
+    // the authoritative atomic gate is the INSERT...SELECT below).
     use sqlx::Row;
     let running_count: i64 = sqlx::query(
         "SELECT COUNT(*) AS cnt FROM speculative_executions WHERE status IN ('running','ready')",
@@ -475,11 +530,18 @@ pub async fn trigger_speculative_execution(
         "Context: {context_fingerprint}\nPredicted action: {predicted_action}\nSkill: {skill}"
     );
 
-    sqlx::query(
+    // AUDIT-CRIT-015 fix: Atomic INSERT...SELECT with embedded count guard.
+    // Two concurrent callers both passing the early bail-out above cannot both
+    // insert: the WHERE clause re-checks the count inside the same SQLite write
+    // transaction, which SQLite serializes. If rows_affected == 0, another caller
+    // already filled the slot — bail out without spawning.
+    let inserted = sqlx::query(
         "INSERT INTO speculative_executions
              (id, trigger_id, trigger_type, context_fingerprint, predicted_action,
               skill, prompt, model_id, confidence, status, started_at, created_at)
-         VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)",
+         SELECT ?, '', ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?
+         WHERE (SELECT COUNT(*) FROM speculative_executions
+                WHERE status IN ('running','ready')) < ?",
     )
     .bind(&spec_id)
     .bind(&trigger_type)
@@ -491,9 +553,22 @@ pub async fn trigger_speculative_execution(
     .bind(normalised_confidence)
     .bind(&now)
     .bind(&now)
+    .bind(config.max_concurrent)
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
+
+    if inserted.rows_affected() == 0 {
+        // Concurrent caller already filled the slot — abort silently
+        return Ok(None);
+    }
+
+    // AUDIT-HIGH-004: Create a per-execution cancellation token and register it.
+    // The token is cancelled if the row is expired (TTL) or marked as a miss
+    // (user acted before result was ready) or the app shuts down.
+    let cancel_token = CancellationToken::new();
+    let cancel_for_task = cancel_token.clone();
+    spec_cancel_registry().lock().await.insert(spec_id.clone(), cancel_token);
 
     // Spawn the background inference
     let pool_bg      = (*pool).clone();
@@ -504,6 +579,12 @@ pub async fn trigger_speculative_execution(
     let model_bg     = model_id.unwrap_or_default();
 
     tauri::async_runtime::spawn(async move {
+        // Helper: remove this execution's token from registry on any exit path.
+        // Called in every return branch to ensure the map stays bounded.
+        let cleanup = || async {
+            spec_cancel_registry().lock().await.remove(&spec_id_bg);
+        };
+
         // Pick a model if we didn't have one from DNA
         let model = if model_bg.is_empty() {
             pick_fast_ollama_model().await.unwrap_or_default()
@@ -521,6 +602,7 @@ pub async fn trigger_speculative_execution(
             .bind(&spec_id_bg)
             .execute(&pool_bg)
             .await;
+            cleanup().await;
             return;
         }
 
@@ -535,7 +617,13 @@ pub async fn trigger_speculative_execution(
             .await;
         }
 
-        let result = call_ollama_speculative(&model, &action_bg, &skill_bg, &fp_bg).await;
+        // AUDIT-HIGH-004: wrap the Ollama HTTP call in select! — if the token is
+        // cancelled (TTL expired, user acted before ready, or app shutdown), return
+        // None and let the None branch mark the row as expired below.
+        let result = tokio::select! {
+            _ = cancel_for_task.cancelled() => None,
+            r = call_ollama_speculative(&model, &action_bg, &skill_bg, &fp_bg) => r,
+        };
         let now3 = chrono::Utc::now().to_rfc3339();
 
         match result {
@@ -555,7 +643,9 @@ pub async fn trigger_speculative_execution(
                 .await;
             }
             None => {
-                // Inference failed — expire the row silently
+                // Inference failed or was cancelled — expire the row if still 'running'.
+                // If it was already marked 'expired' or 'miss' by the cancellation path,
+                // this WHERE clause will no-op safely.
                 let _ = sqlx::query(
                     "UPDATE speculative_executions
                      SET status = 'expired', completed_at = ?
@@ -567,6 +657,8 @@ pub async fn trigger_speculative_execution(
                 .await;
             }
         }
+
+        cleanup().await;
     });
 
     // Return the record as it stands now (status='running')
@@ -648,8 +740,23 @@ pub async fn claim_speculative_result(
 
         Ok(Some(row_to_spec(&updated)))
     } else {
-        // Mark any 'running' rows for this action as miss (user acted before result ready)
+        // Mark any 'running' rows for this action as miss (user acted before result ready).
+        // AUDIT-HIGH-004: cancel in-flight Ollama requests before marking as miss.
         let now = chrono::Utc::now().to_rfc3339();
+        let miss_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM speculative_executions
+             WHERE predicted_action = ?
+               AND context_fingerprint = ?
+               AND status = 'running'",
+        )
+        .bind(&predicted_action)
+        .bind(&context_fingerprint)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        cancel_spec_tokens(&miss_ids).await;
+
         let _ = sqlx::query(
             "UPDATE speculative_executions
              SET status = 'miss', completed_at = ?

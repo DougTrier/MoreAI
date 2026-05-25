@@ -165,9 +165,11 @@ fn launch_server(script: &Path, py: &Path, log_path: Option<&Path>) -> Result<()
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let child = cmd.spawn().map_err(|e| format!("Cannot start server: {e}"))?;
-    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
-    std::mem::forget(child);
+    let mut child = cmd.spawn().map_err(|e| format!("Cannot start server: {e}"))?;
+    let pid = child.id();
+    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
+    // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
+    std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 

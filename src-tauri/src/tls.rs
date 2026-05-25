@@ -45,7 +45,7 @@ impl ServerCertVerifier for ExtractCertVerifier {
         let mut hasher = Sha256::new();
         hasher.update(end_entity.as_ref());
         let fingerprint = hex::encode(hasher.finalize());
-        *self.fingerprint.lock().unwrap_or_else(|e| e.into_inner()) = Some(fingerprint);
+        *self.fingerprint.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(fingerprint);
         Ok(ServerCertVerified::assertion())
     }
 

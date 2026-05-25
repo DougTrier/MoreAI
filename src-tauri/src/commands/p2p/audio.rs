@@ -10,11 +10,23 @@ use base64::engine::{general_purpose::STANDARD as B64, Engine};
 use bytes::Bytes;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, OwnedSemaphorePermit};
 
 use crate::commands::p2p::transport::{TransportState, P2PEnvelope, send_control_message};
+
+// AUDIT-HIGH-033: Gate P2P audio sessions to prevent fixed blocking-thread-pool saturation.
+// Tokio's blocking thread pool has a finite ceiling; each `spawn_blocking` audio capture task
+// consumes one thread for the duration of the session. Under N simultaneous audio sessions,
+// N blocking threads are held — potentially starving file I/O, SQLite queries, and sysinfo calls.
+// Max 4 concurrent P2P audio sessions. Returns TooManySessionsError when all slots are taken.
+const MAX_AUDIO_SESSIONS: usize = 4;
+
+fn audio_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(MAX_AUDIO_SESSIONS)))
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AudioDevice {
@@ -28,6 +40,9 @@ pub struct AudioState {
     pub ptt_active: bool,
     /// Drop this sender to stop the capture task.
     pub stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    /// AUDIT-HIGH-033: Holds the semaphore permit for this audio session.
+    /// Dropping this field releases one slot, allowing another session to start.
+    pub semaphore_permit: Option<OwnedSemaphorePermit>,
 }
 
 impl AudioState {
@@ -37,6 +52,7 @@ impl AudioState {
             mode: "push_to_talk".to_string(),
             ptt_active: false,
             stop_tx: None,
+            semaphore_permit: None,
         }
     }
 }
@@ -79,6 +95,17 @@ pub async fn enable_ptt_audio(
     if a.ptt_active {
         return Ok(());
     }
+
+    // AUDIT-HIGH-033: Acquire a semaphore slot before allocating a blocking thread.
+    // `try_acquire_owned` is non-blocking — fails immediately if all 4 slots are taken.
+    let permit = audio_semaphore()
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| format!(
+            "Too many simultaneous P2P audio sessions (max {}). \
+             Stop an existing session before starting a new one.",
+            MAX_AUDIO_SESSIONS
+        ))?;
 
     let host = cpal::default_host();
     let device = host
@@ -174,11 +201,15 @@ pub async fn enable_ptt_audio(
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
+                        // AUDIT-HIGH-034: The std::sync::Mutex guard over `sample_buf` is
+                        // ALWAYS released (via the scoped block drop) BEFORE any .await point.
+                        // INVARIANT: Never hold sample_buf guard across an .await — doing so
+                        // would block a Tokio worker thread for the duration of the async op.
                         let chunk: Vec<f32> = {
                             let mut buf = sample_buf.lock().unwrap();
                             if buf.len() < chunk_size { continue; }
                             buf.drain(..chunk_size).collect()
-                        };
+                        }; // ← guard dropped here before any .await below
 
                         // f32 → i16 LE bytes
                         let pcm_bytes: Vec<u8> = chunk.iter()
@@ -207,6 +238,9 @@ pub async fn enable_ptt_audio(
 
     a.ptt_active = true;
     a.stop_tx = Some(stop_tx);
+    // AUDIT-HIGH-033: Store permit so it lives for the duration of the session.
+    // Dropping AudioState.semaphore_permit (via disable_ptt_audio) releases the slot.
+    a.semaphore_permit = Some(permit);
     let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": true, "mode": a.mode}));
     // Notify connected peer of our mute state
     let ts_notify = Arc::clone(&*ts);
@@ -230,6 +264,8 @@ pub async fn disable_ptt_audio(
         let _ = tx.send(());
     }
     a.ptt_active = false;
+    // AUDIT-HIGH-033: Drop the semaphore permit — releases the slot for the next session.
+    drop(a.semaphore_permit.take());
     let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": false, "mode": a.mode}));
     // Notify connected peer of our mute state
     let ts_notify = Arc::clone(&*ts);

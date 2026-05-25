@@ -10,6 +10,7 @@ use crate::AppState;
 use chrono::{Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::State;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,7 +33,8 @@ pub struct PrewarmStatus {
 }
 
 static PREWARM_STATUS: Mutex<Option<PrewarmStatus>> = Mutex::new(None);
-static PREWARM_ENABLED: Mutex<bool> = Mutex::new(true);
+// AUDIT-MED-012: Mutex<bool> → AtomicBool — no need for a lock on a single boolean flag.
+static PREWARM_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Generates a prewarm prediction from the last 24h of execution history.
 #[tauri::command]
@@ -124,7 +126,7 @@ pub async fn trigger_prewarming(
     _session_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let enabled = *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner());
+    let enabled = PREWARM_ENABLED.load(Ordering::Relaxed);
     if !enabled {
         return Ok(());
     }
@@ -140,7 +142,7 @@ pub async fn trigger_prewarming(
         last_prewarm_at: Some(now),
         enabled: true,
     };
-    *PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+    *PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(status);
 
     // Keepalive ping for local Ollama models to keep them in VRAM
     for model_id in &prediction.predicted_models {
@@ -170,8 +172,8 @@ pub async fn trigger_prewarming(
 #[tauri::command]
 pub fn get_prewarming_status() -> PrewarmStatus {
     // Acquire locks independently to avoid ordering deadlock with trigger_prewarming.
-    let status = PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let enabled = *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner());
+    let status = PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
+    let enabled = PREWARM_ENABLED.load(Ordering::Relaxed);
     status.unwrap_or(PrewarmStatus {
         models_prewarmed: Vec::new(),
         kb_chunks_prefetched: 0,
@@ -184,7 +186,7 @@ pub fn get_prewarming_status() -> PrewarmStatus {
 /// Enables or disables predictive prewarming.
 #[tauri::command]
 pub fn set_prewarming_enabled(enabled: bool) {
-    *PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner()) = enabled;
+    PREWARM_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 /// I0 wiring — fire-and-forget keepalive for recently-used Ollama models.
@@ -194,7 +196,7 @@ pub fn set_prewarming_enabled(enabled: bool) {
 /// history to identify which Ollama models to warm. No-op when prewarming
 /// is disabled or no Ollama models were used recently.
 pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool) {
-    if !(*PREWARM_ENABLED.lock().unwrap_or_else(|e| e.into_inner())) {
+    if !PREWARM_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     use sqlx::Row;
@@ -213,7 +215,7 @@ pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool)
     .collect();
 
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    let mut status = PREWARM_STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut status = PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     *status = Some(PrewarmStatus {
         models_prewarmed: recent.clone(),
         kb_chunks_prefetched: 0,

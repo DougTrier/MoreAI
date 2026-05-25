@@ -53,6 +53,11 @@ pub struct GovernanceStatus {
     pub trust_posture: String,
     pub files: Vec<FileStatus>,
     pub last_checked_at: String,
+    /// True if ~/.more_ai/HASHES.json does not match the bundle-embedded reference.
+    /// When true, trust_posture is forced to "compromised" and file-level hashes
+    /// are NOT trusted (an attacker may have modified both pack files AND HASHES.json).
+    #[serde(default)]
+    pub hashes_json_tampered: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +71,16 @@ pub struct AuditEntry {
     pub occurred_at: String,
     pub detail: Option<String>,
 }
+
+/// AUDIT-CRIT-011: Canonical HASHES.json embedded into the binary at compile time.
+/// This is the tamper-detection root of trust.  Even if an attacker replaces
+/// ~/.more_ai/HASHES.json to match their modified pack files, the binary still
+/// contains the original reference — verification will detect the divergence and
+/// downgrade the posture to "compromised" regardless of per-file results.
+///
+/// When the governance pack is updated, HASHES.json changes, and the embedded
+/// bytes automatically update at the next compile — the reference stays current.
+const BUNDLE_HASHES_JSON: &[u8] = include_bytes!("../../../governance/HASHES.json");
 
 #[derive(serde::Deserialize)]
 struct HashesJson {
@@ -140,6 +155,30 @@ pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<Govern
     let state = app.state::<AppState>();
     let pool = &*state.pool;
     let dir = governance_dir(app);
+
+    // AUDIT-CRIT-011: Verify HASHES.json against the bundle-embedded reference BEFORE
+    // using it as the expected-hash source.  If they differ, an attacker has replaced
+    // ~/.more_ai/HASHES.json to cover up modified pack files — return "compromised".
+    let user_hashes_raw = std::fs::read(dir.join("HASHES.json")).unwrap_or_default();
+    let bundle_hash = sha256_hex(BUNDLE_HASHES_JSON);
+    let user_hash   = sha256_hex(&user_hashes_raw);
+    let hashes_json_tampered = bundle_hash != user_hash;
+    if hashes_json_tampered {
+        eprintln!(
+            "[GOVERNANCE-TAMPER] HASHES.json does not match bundle reference — \
+             posture downgraded. bundle_sha256={} user_sha256={}",
+            bundle_hash, user_hash
+        );
+        // Return immediately with a "compromised" posture — do not proceed with
+        // file-level verification using a potentially-tampered HASHES.json.
+        return Ok(GovernanceStatus {
+            trust_posture: "compromised".to_string(),
+            pack_version: "unknown".to_string(),
+            files: vec![],
+            last_checked_at: chrono::Utc::now().to_rfc3339(),
+            hashes_json_tampered: true,
+        });
+    }
 
     let hashes = read_hashes_json(&dir)?;
     let now = chrono::Utc::now().to_rfc3339();
@@ -254,6 +293,7 @@ pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<Govern
         trust_posture: posture.to_string(),
         files: file_statuses,
         last_checked_at: now,
+        hashes_json_tampered: false,
     })
 }
 

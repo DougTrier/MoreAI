@@ -1069,7 +1069,7 @@ pub async fn test_model_connection(
                     });
                 }
                 
-                let fp_opt = extracted_fingerprint.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let fp_opt = extracted_fingerprint.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
                 if let Some(fp) = fp_opt {
                     let _ = sqlx::query!("UPDATE models SET cert_fingerprint = ? WHERE id = ?", fp, id)
                         .execute(&*state.pool).await;

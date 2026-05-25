@@ -8,10 +8,58 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::Instant;
 use tauri::State;
 use uuid::Uuid;
 
 use crate::AppState;
+
+// ─── Intent token store (AUDIT-MED-002) ──────────────────────────────────────
+//
+// When `preflight_app_actions` passes policy, it issues a one-time intent token
+// (60-second TTL). `log_app_execution` validates and consumes the token to ensure
+// executions are logged only if preflight succeeded. Tokens are process-local
+// (ephemeral across restarts) — acceptable since execution intent survives at
+// most one session.
+
+static INTENT_STORE: OnceLock<std::sync::Mutex<HashMap<String, (String, Instant)>>> =
+    OnceLock::new();
+
+fn intent_store() -> &'static std::sync::Mutex<HashMap<String, (String, Instant)>> {
+    INTENT_STORE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Issue a one-time intent token for an approved preflight.
+/// Returns the token string.
+fn issue_intent_token(app_id: &str) -> String {
+    let token = Uuid::new_v4().to_string();
+    let mut store = intent_store().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    // Sweep expired tokens (TTL 60 s) on every issue to prevent unbounded growth.
+    store.retain(|_, (_, issued)| issued.elapsed().as_secs() < 60);
+    store.insert(token.clone(), (app_id.to_string(), Instant::now()));
+    token
+}
+
+/// Validate and consume an intent token. Returns `Ok(())` if valid for `app_id`.
+fn consume_intent_token(token: &str, app_id: &str) -> Result<(), String> {
+    let mut store = intent_store().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    match store.get(token) {
+        None => Err("Invalid or already-consumed intent token".to_string()),
+        Some((tid, issued)) if tid != app_id => {
+            Err(format!("Intent token was issued for app '{}', not '{}'", tid, app_id))
+        }
+        Some((_, issued)) if issued.elapsed().as_secs() >= 60 => {
+            store.remove(token);
+            Err("Intent token expired (>60 s)".to_string())
+        }
+        Some(_) => {
+            store.remove(token);
+            Ok(())
+        }
+    }
+}
 
 #[cfg(target_os = "windows")]
 use winreg::RegKey;
@@ -82,9 +130,15 @@ pub struct PreflightSummary {
     pub actions: Vec<String>,
     pub blocked: Vec<String>,
     pub unknown: Vec<String>,
+    /// True only when all requested actions are explicitly allowed AND none are unknown.
+    /// Unknown capabilities are NOT approved — they must be declared in the app's contract.
     pub approved_by_policy: bool,
     pub requires_user_approval: bool,
     pub warning: Option<String>,
+    /// One-time token (60 s TTL) issued when `approved_by_policy = true`.
+    /// Pass this to `log_app_execution` to prove preflight passed.
+    /// `None` when the preflight failed or requires user approval.
+    pub intent_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -280,6 +334,11 @@ pub async fn register_external_app(
     let allowed = to_json_vec(&allowed_actions);
     let blocked = to_json_vec(&blocked_actions);
 
+    // AUDIT-MED-001: Wrap the upsert + capability delete + capability inserts in a single
+    // transaction. Previously these were separate queries — an interruption between the
+    // DELETE and the INSERT loop would leave the app authorized with missing capabilities.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
     sqlx::query(
         "INSERT INTO external_apps
            (id, display_name, exe_path, execution_mode, version_pattern, script_api,
@@ -299,12 +358,12 @@ pub async fn register_external_app(
     )
     .bind(&app_id).bind(&display_name).bind(&exe_path).bind(&execution_mode)
     .bind(&version_pattern).bind(&script_api).bind(&allowed).bind(&blocked).bind(&notes)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     sqlx::query("DELETE FROM app_capabilities WHERE app_id = ?")
-        .bind(&app_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&app_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
 
     for cap in &capabilities {
         let id = Uuid::new_v4().to_string();
@@ -312,8 +371,10 @@ pub async fn register_external_app(
             "INSERT INTO app_capabilities (id, app_id, capability_id, description) VALUES (?, ?, ?, ?)"
         )
         .bind(&id).bind(&app_id).bind(&cap.capability_id).bind(&cap.description)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     }
+
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(app_id)
 }
@@ -423,6 +484,23 @@ pub async fn preflight_app_actions(
     actions: Vec<String>,
 ) -> Result<PreflightSummary, String> {
     let pool: &SqlitePool = &*state.pool;
+
+    // AUDIT-MED-003: Governance posture check at external-app execution boundary.
+    // Blocks all preflight (and therefore execution) when governance is compromised.
+    let compromised: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM governance_state WHERE status='tampered' AND user_opted_out=0",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    if compromised > 0 {
+        return Err(
+            "External app preflight blocked: governance posture is 'compromised'. \
+             Verify the governance pack in Settings → Governance."
+                .to_string(),
+        );
+    }
+
     let row = sqlx::query(
         "SELECT display_name, allowed_actions, blocked_actions, requires_approval
          FROM external_apps WHERE id = ? AND authorized = 1"
@@ -439,12 +517,27 @@ pub async fn preflight_app_actions(
 
     let blocked_hits: Vec<String> = actions.iter().filter(|a| blocked.contains(a)).cloned().collect();
     let unknown: Vec<String>      = actions.iter().filter(|a| !allowed.contains(a) && !blocked.contains(a)).cloned().collect();
-    let approved_by_policy        = blocked_hits.is_empty();
+
+    // AUDIT-MED-002: Unknown actions are NOT approved — they must be declared in the
+    // app's capability contract. Previously unknown actions incorrectly passed because
+    // only blocked_hits.is_empty() was checked.
+    let approved_by_policy = blocked_hits.is_empty() && unknown.is_empty();
 
     let warning = if !blocked_hits.is_empty() {
         Some(format!("Blocked actions: {}. These will not execute.", blocked_hits.join(", ")))
     } else if !unknown.is_empty() {
-        Some(format!("Unknown capabilities: {}. Not declared in this app's contract.", unknown.join(", ")))
+        Some(format!(
+            "Unknown capabilities: {}. Not declared in this app's contract — execution blocked.",
+            unknown.join(", ")
+        ))
+    } else {
+        None
+    };
+
+    // AUDIT-MED-002: Issue a one-time intent token when preflight passes and no user
+    // approval is required. The token must be passed to log_app_execution.
+    let intent_token = if approved_by_policy && !requires_approval {
+        Some(issue_intent_token(&app_id))
     } else {
         None
     };
@@ -453,7 +546,7 @@ pub async fn preflight_app_actions(
         app_id, app_name, actions,
         blocked: blocked_hits, unknown,
         approved_by_policy, requires_user_approval: requires_approval,
-        warning,
+        warning, intent_token,
     })
 }
 
@@ -466,8 +559,49 @@ pub async fn log_app_execution(
     output_path: Option<String>,
     status: String,
     error: Option<String>,
+    // AUDIT-MED-002: intent token from preflight_app_actions; required for final statuses.
+    intent_token: Option<String>,
 ) -> Result<String, String> {
     let pool: &SqlitePool = &*state.pool;
+
+    // AUDIT-MED-002: Verify the app is still authorized (cannot be bypassed).
+    let authorized: Option<i64> = sqlx::query_scalar(
+        "SELECT authorized FROM external_apps WHERE id = ?",
+    )
+    .bind(&app_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .flatten();
+
+    match authorized {
+        None => return Err(format!("App '{}' is not registered", app_id)),
+        Some(0) => return Err(format!("App '{}' is not authorized — revoked or never approved", app_id)),
+        _ => {}
+    }
+
+    // AUDIT-MED-002: Validate intent token for final statuses.
+    // Intermediate "running" updates are allowed without a token.
+    // Final statuses (completed, succeeded, failed, error, …) require a token.
+    let is_final = !matches!(status.as_str(), "running" | "started" | "in_progress");
+    if is_final {
+        match intent_token.as_deref() {
+            None => {
+                eprintln!(
+                    "[EXT-APPS-AUDIT] log_app_execution: final status '{}' for app '{}' \
+                     without intent token — rejected (AUDIT-MED-002)",
+                    status, app_id
+                );
+                return Err(
+                    "Intent token required for final status. Call preflight_app_actions first \
+                     and pass the returned intent_token."
+                        .to_string(),
+                );
+            }
+            Some(tok) => consume_intent_token(tok, &app_id)?,
+        }
+    }
+
     let id = Uuid::new_v4().to_string();
     let cap_json = to_json_vec(&capability_ids);
 

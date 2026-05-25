@@ -21,7 +21,8 @@
 //!
 //! SECURITY:
 //!   - API keys are read from keys.db — never included in tool responses (AI-6)
-//!   - File I/O is unrestricted (Claude Code / Cursor control the working directory)
+//!   - File I/O: write_file is guarded by MCP_WRITE_DENY_FILENAMES + governance-dir block
+//!     (AUDIT-CRIT-002). read_file is guarded by MCP_READ_DENY_FILENAMES blocking secrets.
 //!   - No telemetry, no network calls except to AI providers the user has configured
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,63 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::str::FromStr;
+
+// ── AUDIT-CRIT-002: MCP file I/O denylist ────────────────────────────────────
+
+/// Filenames that the MCP write_file tool must never overwrite.
+/// Mirrors SAVE_DENY_FILENAMES in fs.rs — kept in sync manually.
+const MCP_WRITE_DENY_FILENAMES: &[&str] = &[
+    "HASHES.json",
+    "more_ai.db", "keys.db", "model_scores.db", "provenance.db", "memory.db",
+    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
+    ".env.development", ".env.test", ".envrc",
+    ".npmrc", ".pypirc", ".netrc", "credentials",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+];
+
+/// Filenames that the MCP read_file tool must never expose to AI context.
+/// Mirrors CONTEXT_DENY_FILENAMES in fs.rs.
+const MCP_READ_DENY_FILENAMES: &[&str] = &[
+    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
+    ".env.development", ".env.test", ".envrc",
+    "HASHES.json",
+    ".npmrc", ".pypirc", ".netrc", ".aws", "credentials",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+];
+
+/// Guard write_file operations against protected filenames and governance dir.
+fn mcp_check_write_denylist(path: &std::path::Path) -> Result<(), String> {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if MCP_WRITE_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
+            return Err(format!(
+                "MCP write denied: '{}' is a protected filename.",
+                name
+            ));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        let governance_dir = home.join(".more_ai").join("governance");
+        if path.to_string_lossy().starts_with(governance_dir.to_string_lossy().as_ref()) {
+            return Err(
+                "MCP write denied: cannot write into governance directory.".to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Guard read_file operations against secret filenames.
+fn mcp_check_read_denylist(path: &std::path::Path) -> Result<(), String> {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if MCP_READ_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
+            return Err(format!(
+                "MCP read denied: '{}' contains sensitive material that must not be exposed to AI context.",
+                name
+            ));
+        }
+    }
+    Ok(())
+}
 
 // ── DB path resolution (mirrors db.rs without Tauri AppHandle) ───────────────
 
@@ -190,6 +248,30 @@ async fn tool_chat(
     prompt: &str,
     system: Option<&str>,
 ) -> Result<Value, String> {
+    // AUDIT-HIGH-019: Governance posture check at every MCP execution boundary.
+    // Query the same governance_state table that verify_governance_internal writes to.
+    // Blocks execution if any governance file is tampered and not opted-out by the user.
+    let compromised: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM governance_state WHERE status='tampered' AND user_opted_out=0",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    if compromised > 0 {
+        return Err(
+            "MCP tool_chat blocked: governance posture is 'compromised'. \
+             Verify the governance pack in More AI Settings before running AI tools."
+                .to_string(),
+        );
+    }
+
+    // AUDIT-HIGH-019: Audit log every MCP LLM call (stderr — visible to the MCP host process).
+    eprintln!(
+        "[MCP-AUDIT] tool_chat: model={model_id} prompt_chars={} system={}",
+        prompt.len(),
+        system.is_some()
+    );
+
     // Load model config from registry
     let row = sqlx::query!(
         "SELECT endpoint_url, provider_type, model_name, api_key_ref FROM models WHERE id = ?",
@@ -272,6 +354,8 @@ async fn tool_chat(
 
 fn tool_write_file(path: &str, content: &str) -> Result<Value, String> {
     let p = PathBuf::from(path);
+    // AUDIT-CRIT-002: Enforce write denylist — blocks governance, DB, and secret files.
+    mcp_check_write_denylist(&p)?;
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -286,6 +370,10 @@ fn tool_write_file(path: &str, content: &str) -> Result<Value, String> {
 // ── Tool: read_file ───────────────────────────────────────────────────────────
 
 fn tool_read_file(path: &str) -> Result<Value, String> {
+    let p = PathBuf::from(path);
+    // AUDIT-CRIT-002: Enforce read denylist — blocks secrets, .env files, and key material
+    // from being exposed to AI context via MCP read_file calls.
+    mcp_check_read_denylist(&p)?;
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("Cannot read {path}: {e}"))?;
     Ok(text_content(&content))

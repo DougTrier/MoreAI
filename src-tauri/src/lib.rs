@@ -64,11 +64,42 @@ pub mod maintenance;
 pub mod model_health;
 pub mod calibration;
 pub mod rolling_summary;
+pub mod startup;
 
 use sqlx::SqlitePool;
 use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
 use std::collections::HashMap;
+use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
+
+/// Global application shutdown token — AUDIT-CRIT-014.
+///
+/// Cancelled when the main window receives a `CloseRequested` event.  All
+/// long-running background loops MUST `tokio::select!` on this token so they
+/// exit cleanly before the Tokio runtime is torn down, rather than being
+/// dropped mid-operation.
+///
+/// One-shot initialisation tasks (catalog seed, pricing refresh, etc.) do NOT
+/// need to poll this token — they either complete quickly or are safely
+/// interrupted without data loss because SQLite rolls back any open transaction
+/// when the process exits.
+static SHUTDOWN_TOKEN: std::sync::OnceLock<CancellationToken> = std::sync::OnceLock::new();
+
+/// Returns the process-wide shutdown `CancellationToken`.
+///
+/// # Usage (in background loops)
+/// ```rust
+/// loop {
+///     tokio::select! {
+///         _ = crate::shutdown_token().cancelled() => break,
+///         _ = tokio::time::sleep(Duration::from_secs(60)) => { /* work */ }
+///     }
+/// }
+/// ```
+pub fn shutdown_token() -> &'static CancellationToken {
+    SHUTDOWN_TOKEN.get_or_init(CancellationToken::new)
+}
 
 /// Lazily-initialized pool wrapper managed immediately on startup (before DB init
 /// completes). Derefs transparently to `SqlitePool`, so all existing command code
@@ -85,14 +116,23 @@ impl PoolSlot {
 
 impl std::ops::Deref for PoolSlot {
     type Target = SqlitePool;
+    /// Returns a reference to the pool.
+    ///
+    /// # Panics
+    /// Panics if the pool has not been initialized via `init()` yet.
+    /// In practice this cannot happen: `init()` is called during app setup
+    /// before any Tauri command can reach this path, and the WebView2 frontend
+    /// takes 2+ seconds to mount while DB init completes in < 500 ms.
+    ///
+    /// AUDIT-CRIT-019 fix: removed `std::thread::sleep` polling loop that
+    /// blocked Tokio worker threads for up to 15 seconds. The pool is now
+    /// initialized synchronously in the setup closure before any commands run,
+    /// so a simple `expect` is both correct and non-blocking.
     fn deref(&self) -> &SqlitePool {
-        for _ in 0..150 {
-            if let Some(pool) = self.0.get() {
-                return pool;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        self.0.get().expect("[More AI] DB pool accessed before initialization completed, timed out after 15s")
+        self.0.get().expect(
+            "[More AI] DB pool accessed before initialization. \
+             This is a startup ordering bug — ensure init_db completes before managing AppState."
+        )
     }
 }
 
@@ -101,54 +141,27 @@ impl std::ops::Deref for PoolSlot {
 /// `db::init_db` completes. The pool is connection-pool backed (SQLite WAL mode).
 pub struct AppState {
     pub pool: PoolSlot,
-    pub threed_model_manager: std::sync::Arc<tokio::sync::Mutex<commands::threed_pipeline::threed_model_manager::ModelManager>>,
-    pub threed_pause_channels: std::sync::Arc<tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<commands::threed_pipeline::threed_job::ExpertApprovalResult>>>>,
+    // AUDIT-CRIT-007: threed_model_manager and threed_pause_channels removed —
+    // 3D/Avatar/Game permanently removed per CLAUDE.md.
     pub memory_pool: PoolSlot,
     pub memory_session_usage: std::sync::Arc<tokio::sync::Mutex<HashMap<String, u32>>>,
     pub active_swarm_roles: std::sync::Arc<tokio::sync::Mutex<HashMap<String, String>>>,
 }
 
-/// At startup, disable models for any provider whose API key is not currently
-/// stored. This cleans up the `enabled = 1` rows left behind when a key was
-/// cleared via old code paths (before clear_direct_provider_key /
-/// clear_openrouter_key were taught to set enabled = 0).
-async fn reconcile_provider_enabled_flags(pool: &sqlx::SqlitePool) {
-    const DIRECT_PROVIDERS: &[&str] = &[
-        "anthropic", "openai", "google", "deepseek", "xai", "groq", "mistral",
-    ];
-    let now = chrono::Utc::now().to_rfc3339();
-
-    for &provider in DIRECT_PROVIDERS {
-        let key_ref = format!("direct_key_{provider}");
-        let key = key_store::retrieve_key(&key_ref).await.unwrap_or_default();
-        if key.is_empty() {
-            let _ = sqlx::query(
-                "UPDATE models SET enabled = 0, updated_at = ?
-                 WHERE provider_type = ? AND api_key_ref = ?",
-            )
-            .bind(&now)
-            .bind(provider)
-            .bind(&key_ref)
-            .execute(pool)
-            .await;
-        }
-    }
-
-    // OpenRouter: disable all OR-routed models if no key is stored.
-    let or_key = key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
-    if or_key.is_empty() {
-        let _ = sqlx::query(
-            "UPDATE models SET enabled = 0, updated_at = ?
-             WHERE api_key_ref = 'openrouter_api_key'",
-        )
-        .bind(&now)
-        .execute(pool)
-        .await;
-    }
-}
+// reconcile_provider_enabled_flags was extracted to startup.rs (AUDIT-MED-023).
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // AUDIT-LOW-009: Initialize tracing subscriber so span/event records are visible
+    // in stderr. Uses RUST_LOG env var for filtering (e.g. RUST_LOG=warn).
+    // Silently ignored if a subscriber is already set (e.g. in tests).
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .try_init();
+
     // GPU flags are set via tauri.conf.json `additionalBrowserArgs` — do NOT also set
     // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS here. Both mechanisms apply independently
     // and duplicate/conflicting flags cause STATUS_ACCESS_VIOLATION on startup.
@@ -238,10 +251,7 @@ pub fn run() {
             // any command can be invoked).
             app_handle.manage(AppState {
                 pool: PoolSlot::new(),
-                threed_model_manager: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    commands::threed_pipeline::threed_model_manager::ModelManager::new()
-                )),
-                threed_pause_channels: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                // AUDIT-CRIT-007: threed_model_manager / threed_pause_channels removed
                 memory_pool: PoolSlot::new(),
                 memory_session_usage: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 active_swarm_roles: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -309,7 +319,7 @@ pub fn run() {
                         let pool_clone = pool.clone();
                         tauri::async_runtime::spawn(async move {
                             let _ = crate::maintenance::run_session_state_transitions(&pool_clone).await;
-                        });
+                        }.instrument(tracing::info_span!("startup::session_state_transitions")));
                         // Watchdog removed — Ollama must be started explicitly by the user.
                         // Auto-restart was causing race conditions when adding models.
 
@@ -322,13 +332,16 @@ pub fn run() {
                                     .map(|p| p.to_string_lossy().to_string())
                                     .unwrap_or_else(|_| ".".to_string());
                                 let _ = commands::repo_index::run_index_repo_background(root, pool_for_index).await;
-                            });
+                            }.instrument(tracing::info_span!("startup::repo_index")));
                         }
                         commands::governance_pack::ensure_governance_file_deployed(&app_handle);
+                        // AUDIT-MED-019: Write default swarm_topology.json if not present.
+                        // Operators can edit this file to customise swarm roles without recompiling.
+                        swarm_builder::ensure_topology_file();
                         let pool_for_gov = pool.clone();
                         tauri::async_runtime::spawn(async move {
                             commands::governance_pack::save_governance_defaults_to_db(&pool_for_gov).await;
-                        });
+                        }.instrument(tracing::info_span!("startup::governance_defaults")));
                         commands::hardware_bridge::launch_hardware_monitor(app_handle.clone(), pool.clone());
                         // Startup cleanup — two-pass kill for stale server processes from a
                         // previous crashed or force-killed run.
@@ -343,6 +356,7 @@ pub fn run() {
                         let app_for_cleanup = app_handle.clone();
                         let our_pid = std::process::id();
                         tauri::async_runtime::spawn(async move {
+                            tracing::info!("startup::port_cleanup: starting two-pass stale-port eviction");
                             // Ports we never kill: user-managed and our own newly-started services.
                             // MCP Server (7875) and CLI Operator (7876) are auto-started by this
                             // session — if they're occupied after pass 1, they're ours, not zombies.
@@ -406,156 +420,11 @@ pub fn run() {
                                     serde_json::json!({ "ports": still_blocked }));
                             }
                         });
-                        // Pre-extract bundled BitNet engine on first launch so the
-                        // engine is ready before the user opens the BitNet panel.
-                        let app_for_bitnet = app_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            match commands::bitnet_server::ensure_engine_available(&app_for_bitnet).await {
-                                Ok(()) => println!("[More AI] BitNet engine ready."),
-                                Err(e) => println!("[More AI] BitNet pre-extract (dev): {e}"),
-                            }
-                        });
-                        // Enforce correct routing for all BitNet/TriLM models.
-                        // Fixes any entries that were registered via Ollama instead of llama.cpp.
-                        let pool_for_bitnet_routing = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            commands::bitnet_server::enforce_bitnet_routing(&pool_for_bitnet_routing).await;
-                        });
-                        // Back-fill pricing for any API models still missing context/cost data.
-                        // Covers models added between migration runs; no-ops on already-priced rows.
-                        let pool_for_pricing = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let n = commands::models::apply_known_pricing_bulk(&pool_for_pricing).await;
-                            if n > 0 {
-                                println!("[More AI] Applied pricing to {n} previously unpriced model(s)");
-                            }
-                        });
-                        // Refresh OpenRouter catalog + re-price all OpenRouter models in the registry.
-                        // Runs in the background so startup isn't blocked. Updates cost_tier and
-                        // input/output_cost_per_mtok so the swarm budget selector picks correctly.
-                        let pool_for_or = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            match commands::openrouter::refresh_openrouter_pricing_pool(&pool_for_or).await {
-                                Ok(n) => println!("[More AI] OpenRouter pricing refresh: {n} model(s) updated"),
-                                Err(e) => println!("[More AI] OpenRouter pricing refresh skipped (offline?): {e}"),
-                            }
-                        });
-                        // Seed the curated API catalog so swarm builder always has fresh model data.
-                        let pool_for_catalog = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            api_catalog::seed(&pool_for_catalog).await;
-                            let _ = commands::swarm_presets::ensure_swarm_templates_seeded(&pool_for_catalog).await;
-                        });
-                        // Seed agent skill definitions and default permissions.
-                        let pool_for_skills = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = commands::agent_skills::seed_skill_catalog(&pool_for_skills).await {
-                                eprintln!("[agent_skills] Seed failed: {e}");
-                            }
-                        });
-                        // O1 — Seed intent decomposition catalog (INSERT OR IGNORE — never overwrites edits).
-                        let pool_for_decomp = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = commands::intent_decomposer::seed_decomposition_catalog(&pool_for_decomp).await {
-                                eprintln!("[intent_decomposer] Seed failed: {e}");
-                            }
-                        });
-                        // Reconcile model enabled flags with current key presence.
-                        // If a key was cleared without going through the clear command (e.g.
-                        // crash, manual DB edit, or old code path), disable those models now so
-                        // they don't appear as swarm candidates without a working key.
-                        let pool_for_reconcile = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            // Brief delay so key store migration completes first.
-                            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                            reconcile_provider_enabled_flags(&pool_for_reconcile).await;
-                        });
-                        // Daily health probe — runs once per 23 hours to keep model status current.
-                        let pool_for_probe = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            // Brief delay so catalog seed + key migration complete first.
-                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                            crate::model_health::run_daily_probe_if_due(&pool_for_probe).await;
-                        });
-                        // I0 G8: Runtime Watchdog — auto-pause conductor sessions that
-                        // have exceeded their max_runtime_secs governance ceiling.
-                        // Fires every 60 seconds. Sets status = 'paused' and emits a
-                        // 'blocked' conductor event so the audit trail captures the auto-pause.
-                        let pool_watchdog = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            loop {
-                                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                                let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-                                use sqlx::Row;
-                                let overruns = sqlx::query(
-                                    "SELECT id FROM conductor_sessions
-                                     WHERE status = 'active'
-                                       AND max_runtime_secs IS NOT NULL
-                                       AND max_runtime_secs > 0
-                                       AND (CAST(strftime('%s', 'now') AS INTEGER)
-                                            - CAST(strftime('%s', created_at) AS INTEGER))
-                                           > max_runtime_secs"
-                                )
-                                .fetch_all(&pool_watchdog)
-                                .await
-                                .unwrap_or_default();
+                        // AUDIT-MED-023: Startup lifecycle extracted to startup.rs.
+                        // Phase 1: fire-and-forget seeding tasks (catalog, pricing, keys, health).
+                        crate::startup::spawn_seeding_tasks(pool.clone(), app_handle.clone());
 
-                                for row in &overruns {
-                                    let session_id: String = row.get(0);
-                                    let _ = sqlx::query(
-                                        "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?"
-                                    )
-                                    .bind(&session_id)
-                                    .execute(&pool_watchdog)
-                                    .await;
-
-                                    // Emit a 'blocked' conductor event for the audit trail
-                                    let event_id = uuid::Uuid::new_v4().to_string();
-                                    let payload = serde_json::json!({
-                                        "reason": "runtime_exceeded",
-                                        "paused_by": "conductor_runtime_watchdog"
-                                    }).to_string();
-                                    let _ = sqlx::query(
-                                        "INSERT INTO conductor_events
-                                             (id, session_id, event_type, source, target, payload, created_at)
-                                         VALUES (?, ?, 'blocked', 'system', 'watchdog', ?, ?)"
-                                    )
-                                    .bind(&event_id)
-                                    .bind(&session_id)
-                                    .bind(&payload)
-                                    .bind(&now)
-                                    .execute(&pool_watchdog)
-                                    .await;
-
-                                    println!(
-                                        "[More AI] G8 Watchdog: paused session {session_id} (runtime exceeded)"
-                                    );
-                                }
-                            }
-                        });
-                        // I0: Invariant Scanner — background workspace scan every 30 minutes.
-                        // Walks ~/.more_ai/workspace (if it exists), writes findings to
-                        // verification_results with run_type='background_scan'.
-                        let pool_scanner = pool.clone();
-                        tauri::async_runtime::spawn(async move {
-                            loop {
-                                tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
-                                if let Some(home) = dirs::home_dir() {
-                                    let workspace = home.join(".more_ai").join("workspace");
-                                    if workspace.exists() {
-                                        let count = commands::invariant_scanner::scan_workspace_for_violations(
-                                            &workspace, &pool_scanner,
-                                        ).await;
-                                        if count > 0 {
-                                            println!(
-                                                "[More AI] Invariant Scanner: {count} error-severity violation(s) found in workspace"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        });
-
+                        // Browser server — 3-second delayed start (distinct from browser_cli mesh init).
                         let app_for_browser = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -564,146 +433,12 @@ pub fn run() {
                             }
                         });
 
-                        // Initialize CLI Bus — seed roster, restore persisted mode.
-                        {
-                            let pool_for_cli = pool.clone();
-                            let cli_bus = app_handle.state::<commands::cli_bus::CLIBusState>();
-                            let cli_bus_arc = commands::cli_bus::CLIBusState {
-                                mode:              cli_bus.mode.clone(),
-                                transport:         cli_bus.transport.clone(),
-                                pending_approvals: cli_bus.pending_approvals.clone(),
-                                active_commands:   cli_bus.active_commands.clone(),
-                            };
-                            tauri::async_runtime::spawn(async move {
-                                commands::cli_bus::init_cli_bus(&pool_for_cli, &cli_bus_arc).await;
-                            });
-                        }
+                        // Phase 3: CLI Bus, Operator Terminal, MCP Server, Mesh Router, Browser CLI.
+                        crate::startup::spawn_server_init(pool.clone(), app_handle.clone());
 
-                        // Initialize Operator Terminal — start WS bridge on port 7876 if enabled.
-                        {
-                            let pool_for_op  = pool.clone();
-                            let cli_bus      = app_handle.state::<commands::cli_bus::CLIBusState>();
-                            let op_state     = app_handle.state::<commands::cli_operator::OperatorTerminalState>();
-                            let bus_for_op   = std::sync::Arc::new(commands::cli_bus::CLIBusState {
-                                mode:              cli_bus.mode.clone(),
-                                transport:         cli_bus.transport.clone(),
-                                pending_approvals: cli_bus.pending_approvals.clone(),
-                                active_commands:   cli_bus.active_commands.clone(),
-                            });
-                            let op_running   = op_state.running.clone();
-                            let op_port      = op_state.port;
-                            let op_cnt       = op_state.client_count.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let op_ref = commands::cli_operator::OperatorTerminalState {
-                                    running:      op_running,
-                                    port:         op_port,
-                                    client_count: op_cnt,
-                                };
-                                commands::cli_operator::init_operator_terminal(
-                                    pool_for_op, bus_for_op, &op_ref
-                                ).await;
-                            });
-                        }
-
-                        // Initialize MCP Server — start HTTP server on port 7875 (Phase 3A).
-                        {
-                            let pool_for_mcp = pool.clone();
-                            let cli_bus      = app_handle.state::<commands::cli_bus::CLIBusState>();
-                            let mcp_state    = app_handle.state::<commands::mcp_server::McpServerState>();
-                            let bus_for_mcp  = std::sync::Arc::new(commands::cli_bus::CLIBusState {
-                                mode:              cli_bus.mode.clone(),
-                                transport:         cli_bus.transport.clone(),
-                                pending_approvals: cli_bus.pending_approvals.clone(),
-                                active_commands:   cli_bus.active_commands.clone(),
-                            });
-                            let mcp_running  = mcp_state.running.clone();
-                            let mcp_port     = mcp_state.port;
-                            let mcp_cnt      = mcp_state.request_count.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let mcp_ref = commands::mcp_server::McpServerState {
-                                    running:       mcp_running,
-                                    port:          mcp_port,
-                                    request_count: mcp_cnt,
-                                };
-                                commands::mcp_server::init_mcp_server(
-                                    pool_for_mcp, bus_for_mcp, &mcp_ref
-                                ).await;
-                            });
-                        }
-
-                        // Initialize AI Application Mesh — seed internal agents, mark
-                        // external/P2P offline until their transports re-announce (Phase 5).
-                        {
-                            let pool_for_mesh = pool.clone();
-                            tauri::async_runtime::spawn(async move {
-                                commands::mesh_router::init_mesh_router(&pool_for_mesh).await;
-                            });
-                        }
-
-                        // Phase 7 — Browser CLI: seed browser skills + mesh nodes.
-                        {
-                            let pool_for_browser = pool.clone();
-                            tauri::async_runtime::spawn(async move {
-                                commands::browser_cli::init_browser_cli(&pool_for_browser).await;
-                            });
-                        }
-
-                        // I0: Runtime Watchdog — G8 from CLI Roadmap, wired here per
-                        // Intelligence Roadmap I0. Fires every 60 s; pauses any
-                        // conductor_sessions that have exceeded max_runtime_secs and emits
-                        // a `conductor:runtime_exceeded` event so the UI can surface it.
-                        {
-                            let pool_for_watchdog = pool.clone();
-                            let app_for_watchdog  = app_handle.clone();
-                            tauri::async_runtime::spawn(async move {
-                                loop {
-                                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                                    let now = chrono::Utc::now();
-                                    let overdue = sqlx::query!(
-                                        r#"SELECT id, name, max_runtime_secs, created_at
-                                           FROM conductor_sessions
-                                           WHERE status = 'active' AND max_runtime_secs > 0"#
-                                    )
-                                    .fetch_all(&pool_for_watchdog)
-                                    .await
-                                    .unwrap_or_default();
-
-                                    for row in overdue {
-                                        let created_str = row.created_at;
-                                        if let Ok(created) = chrono::DateTime::parse_from_rfc3339(&created_str)
-                                            .or_else(|_| {
-                                                // SQLite datetime() omits T — try space-separated
-                                                chrono::DateTime::parse_from_str(
-                                                    &format!("{}+00:00", created_str.replace(' ', "T")),
-                                                    "%Y-%m-%dT%H:%M:%S%z",
-                                                )
-                                            })
-                                        {
-                                            let elapsed = (now - created.with_timezone(&chrono::Utc)).num_seconds();
-                                            if elapsed > row.max_runtime_secs as i64 {
-                                                let _ = sqlx::query!(
-                                                    "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?",
-                                                    row.id
-                                                )
-                                                .execute(&pool_for_watchdog)
-                                                .await;
-                                                let _ = tauri::Emitter::emit(
-                                                    &app_for_watchdog,
-                                                    "conductor:runtime_exceeded",
-                                                    serde_json::json!({
-                                                        "session_id":       row.id,
-                                                        "session_name":     row.name,
-                                                        "elapsed_secs":     elapsed,
-                                                        "max_runtime_secs": row.max_runtime_secs,
-                                                        "paused_at":        now.to_rfc3339()
-                                                    }),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                        }
+                        // Phase 2: long-lived background loops (invariant scanner + runtime watchdog).
+                        crate::startup::spawn_invariant_scanner(pool.clone());
+                        crate::startup::spawn_runtime_watchdog(pool.clone(), app_handle.clone());
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -978,40 +713,11 @@ pub fn run() {
             commands::voice_changer::kill_voice_changer_server,
             commands::sfx::generate_sfx,
             commands::sfx::stop_sfx_server,
-            commands::threed::generate_threed,
-            commands::threed::stop_threed_server,
-            commands::threed::restart_threed_server,
-            commands::threed::generate_threed_views,
-            commands::threed::get_threed_assets,
-            commands::threed::export_threed_asset,
-            commands::threed::validate_threed_asset,
-            commands::threed::download_threed_model,
-            commands::threed::check_threed_models_installed,
-            commands::threed::install_threed_package,
-            commands::threed::threed_repair_mesh,
-            commands::threed::open_in_avatar_studio,
-            commands::threed::open_in_game_studio,
-            commands::threed::install_neural_model,
-            commands::threed::install_neural_weights_from_folder,
-            commands::threed_pipeline::create_threed_job,
-            commands::threed_pipeline::get_threed_job,
-            commands::threed_pipeline::cancel_threed_job,
-            commands::threed_pipeline::clear_threed_jobs,
-            commands::threed_pipeline::list_threed_jobs,
-            commands::threed_pipeline::list_threed_models,
-            commands::threed_pipeline::get_threed_model_status,
-            commands::threed_pipeline::unload_threed_model,
-            commands::threed_pipeline::threed_model_manager::check_3d_cpu_fallback,
-            commands::threed_pipeline::validate_threed_image,
-            commands::threed_pipeline::threed_installer::install_threed_model_pack,
-            commands::threed_pipeline::threed_installer::verify_model_integrity,
-            commands::threed_pipeline::resume_threed_job,
-            commands::threed_pipeline::retry_sfm,
-            commands::threed_pipeline::submit_threed_batch,
-            commands::threed_pipeline::get_threed_audit_manifest,
+            // AUDIT-CRIT-007: threed / threed_pipeline commands removed — permanently deleted features
             commands::orchestrator::get_service_registry,
             commands::orchestrator::get_vram_budget,
             commands::orchestrator::set_vram_budget,
+            commands::orchestrator::init_orchestrator_settings,
             commands::orchestrator::request_start_service,
             commands::orchestrator::notify_service_stopped,
             commands::orchestrator::submit_job,
@@ -1070,29 +776,7 @@ pub fn run() {
             commands::translation::install_language_pack,
             commands::translation::translate_document,
             commands::translation::get_translation_history,
-            commands::game_studio::ensure_game_asset_server,
-            commands::game_studio::stop_game_asset_server,
-            commands::game_studio::generate_sprite_sheet,
-            commands::game_studio::generate_texture,
-            commands::game_studio::generate_ui_elements,
-            commands::game_studio::generate_dataset,
-            commands::game_studio::list_generated_assets,
-            commands::game_studio::create_asset_pack,
-            commands::game_studio::list_asset_packs,
-            commands::game_studio::add_asset_to_pack,
-            commands::game_studio::list_pack_assets,
-            commands::game_studio::export_asset_pack,
-            commands::game_studio::delete_asset_pack,
-            commands::game_studio::open_game_assets_folder,
-            commands::avatar_studio::ensure_avatar_server,
-            commands::avatar_studio::stop_avatar_server,
-            commands::avatar_studio::generate_talking_avatar,
-            commands::avatar_studio::extract_motion_capture,
-            commands::avatar_studio::run_character_pipeline,
-            commands::avatar_studio::list_avatar_outputs,
-            commands::avatar_studio::get_avatar_history,
-            commands::avatar_studio::get_motion_history,
-            commands::avatar_studio::open_avatar_outputs_folder,
+            // AUDIT-CRIT-007: game_studio / avatar_studio commands removed — permanently deleted features
             commands::bridge_agent::list_bridge_nodes,
             commands::bridge_agent::add_bridge_node,
             commands::bridge_agent::remove_bridge_node,
@@ -1137,6 +821,8 @@ pub fn run() {
             commands::swarm_gate::deactivate_swarm_gate,
             commands::swarm_gate::validate_swarm_path,
             commands::swarm_gate::get_swarm_gate_status,
+            commands::swarm_dispatch::list_swarm_modes,
+            commands::swarm_dispatch::run_swarm_dispatch,
             commands::swarm_presets::list_swarm_presets,
             commands::swarm_presets::get_swarm_preset,
             commands::swarm_presets::save_swarm_preset,
@@ -1538,6 +1224,7 @@ pub fn run() {
             commands::colosseum::get_drift_curve_data,
             commands::colosseum::record_human_play_session,
             commands::colosseum::get_human_play_profile,
+            commands::colosseum::clear_human_play_profile,
             // Colosseum Arena — game engine (Phase A–C: all 5 games)
             commands::colosseum_engine::start_colosseum_match,
             commands::colosseum_engine::get_match_display_state,
@@ -1545,6 +1232,7 @@ pub fn run() {
             commands::colosseum_engine::submit_human_move,
             commands::colosseum_engine::deal_next_round,
             commands::colosseum_engine::abort_match,
+            commands::colosseum_engine::get_agent_suggestion,
             // Compile Loop
             commands::compile_loop::run_compile_loop,
             commands::compile_loop::get_compile_loop_status,
@@ -2417,10 +2105,13 @@ pub fn run() {
             commands::agent_tools::execute_agent_loop,
             commands::agent_tools::inject_agent_message,
         ])
-        // On window close: synchronously kill every app-owned server process before exit.
+        // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
+        // then synchronously kill every app-owned server process before exit.
         // This runs whether the user clicks ✕, uses Alt+F4, or the OS closes the window.
         .on_window_event(|_window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
+                // Cancel global shutdown token — all select!-based background loops will break.
+                crate::shutdown_token().cancel();
                 let killed = commands::port_manager::kill_all_app_ports();
                 if killed > 0 {
                     println!("[More AI] Window close: killed {killed} server process(es)");

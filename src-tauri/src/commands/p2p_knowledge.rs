@@ -96,7 +96,7 @@ pub async fn share_profile_with_peer(
     let profile = export_optimization_profile(pipeline_id, state).await?;
     
     // Simulate HTTP POST to peer_url/profiles/share
-    let mut network = MOCK_PEER_NETWORK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut network = MOCK_PEER_NETWORK.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     let entry = network.entry(peer_url.clone()).or_insert_with(Vec::new);
     entry.push(profile);
     
@@ -109,7 +109,7 @@ pub async fn fetch_profiles_from_peer(
 ) -> Result<Vec<OptimizationProfile>, String> {
     // 15.6 Bridge Agent Client command
     // Simulate HTTP GET from peer_url/profiles/fetch
-    let network = MOCK_PEER_NETWORK.lock().unwrap_or_else(|e| e.into_inner());
+    let network = MOCK_PEER_NETWORK.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     if let Some(profiles) = network.get(&peer_url) {
         Ok(profiles.clone())
     } else {

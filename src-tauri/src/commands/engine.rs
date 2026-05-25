@@ -43,6 +43,443 @@ use crate::adapters::{ModelAdapter, StreamDonePayload, StreamErrorPayload, Adapt
 use crate::adapters::test_adapter::TestAdapter;
 use crate::adapters::openai_adapter::OpenAIAdapter;
 use crate::key_store::retrieve_key;
+use tracing::Instrument;
+
+/// AUDIT-MED-022: When an mpsc channel queue exceeds 75% of its capacity, log a warning
+/// so operators can distinguish "system healthy" from "system near-backpressure" in logs.
+/// Channel capacity is 100; threshold is 25 remaining (75% consumed).
+const MPSC_BACKPRESSURE_THRESHOLD: usize = 25;
+
+// ── AUDIT-MED-020: Pre-flight middleware ──────────────────────────────────────
+// Extracted from `execute_prompt` so pre-flight validation is independently
+// testable and the governance/trust/antigravity checks form an explicit pipeline
+// stage separate from the inference-dispatch stage.
+
+/// Payload emitted to the frontend on the `stream:trace` channel.
+/// Lives at module level so both `run_pre_flight_checks` and downstream helpers
+/// can emit trace events without redeclaring the type.
+#[derive(Clone, serde::Serialize)]
+struct TracePayload {
+    timestamp: String,
+    message: String,
+}
+
+/// Emit a `stream:trace` event to the frontend.  All governance and pre-flight
+/// log messages go through this function so the event name is consistent.
+fn emit_exec_trace(app: &AppHandle, msg: &str) {
+    let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
+        timestamp: Utc::now().to_rfc3339(),
+        message: msg.to_string(),
+    });
+}
+
+/// Results produced by the pre-flight pipeline.
+/// Consumed by `execute_prompt` after `run_pre_flight_checks` returns `Ok`.
+struct PreFlightResult {
+    /// SHA-256 hex digest of all governance `.md` files (sorted, concatenated).
+    pub governance_hash: String,
+    /// JSON array of governance file names loaded into the session context.
+    pub governance_files_json: String,
+    /// JSON object recording whether boundary policy allowed or blocked execution.
+    pub boundary_decision: String,
+    /// Structured boundary evaluation — `is_valid` gates whether the session runs.
+    pub boundary_eval: BoundaryEvaluation,
+    /// Per-model trust policy snapshot (serialised JSON), keyed by model UUID.
+    pub trust_decisions: std::collections::HashMap<String, String>,
+    /// Combined system prompt: real-time context + project context + governance rules.
+    pub system_prompt_opt: Option<String>,
+}
+
+/// Run all pre-flight validation gates for `execute_prompt`.
+///
+/// Checks (in order):
+/// 1. Empty model selection guard
+/// 2. Model health gate (DB `model_selection_view`)
+/// 3. Governance state check
+/// 4. Agent contract input validation (if `agent_contract_id` present)
+/// 5. Antigravity compliance proof verification
+/// 6. Governance folder presence + 200 KB size guard
+/// 7. Real-time context + project context + governance content assembly
+/// 8. Phase 4E: model trust profile validation
+/// 9. I0: Dynamic Router decision event (observability only — does not change selection)
+///
+/// Returns `Err(String)` at the first failing gate so the caller can surface
+/// a typed `TrierError` to the frontend without running any inference.
+async fn run_pre_flight_checks(
+    app: &AppHandle,
+    state: &State<'_, crate::AppState>,
+    antigravity_state: &State<'_, crate::antigravity_gate::AntigravityState>,
+    input: &ExecutePromptInput,
+) -> Result<PreFlightResult, String> {
+    // Gate 1: non-empty model list
+    if input.model_ids.is_empty() {
+        return Err(crate::error::TrierError::new(
+            "NO_MODELS_SELECTED",
+            crate::error::ErrorSeverity::Medium,
+            "Execution Blocked",
+            "No AI models were selected for execution.",
+        ).to_string_err());
+    }
+
+    // Gate 2: Phase 4 Pre-Flight Health Gate
+    for m_id in &input.model_ids {
+        if let Ok(Some(row)) = sqlx::query(
+            "SELECT selection_status FROM model_selection_view WHERE id = ?"
+        )
+        .bind(m_id)
+        .fetch_optional(&*state.pool)
+        .await
+        {
+            use sqlx::Row as _;
+            let status: String = row.get("selection_status");
+            if status != "selectable" {
+                let err_msg = format!("Execution blocked: Model {} is currently {}.", m_id, status);
+                return Err(crate::error::TrierError::new(
+                    "PREFLIGHT_HEALTH_FAILED",
+                    crate::error::ErrorSeverity::High,
+                    "Model Unavailable",
+                    &err_msg,
+                ).to_string_err());
+            }
+        }
+    }
+
+    // Gate 3: RC-4 Governance State Check
+    if let Ok(gov_state) = crate::commands::governance::get_governance_state() {
+        if !gov_state.exists {
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_MISSING",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                "Governance folder is missing or invalid.",
+            ).with_resource("~/.more_ai/governance")
+             .with_fix("Create the default governance folder in Settings.")
+             .to_string_err());
+        }
+        if !gov_state.is_valid {
+            let mut err_msg = gov_state.error_message
+                .unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
+            if let Some(f) = gov_state.files.iter().find(|f| !f.is_valid) {
+                err_msg = format!("Governance rule {} failed validation.", f.name);
+            }
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_INVALID",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &err_msg,
+            ).with_resource("~/.more_ai/governance")
+             .with_fix("Fix syntax errors in governance configurations.")
+             .to_string_err());
+        }
+    }
+
+    // Gate 4: Task 13.5 Agent Contract Input Validation
+    if let Some(ref contract_id) = input.agent_contract_id {
+        let mut input_json = input.prompt.clone();
+        if !input_json.trim().starts_with('{') {
+            input_json = serde_json::json!({
+                "prompt": input.prompt.clone(),
+                "text":   input.prompt.clone(),
+            }).to_string();
+        }
+        if let Err(violation) = crate::commands::contract_validator::validate_input(
+            contract_id.clone(), input_json, state.clone(),
+        ).await {
+            let _ = crate::commands::trace_writer::write_execution_trace(
+                &state.pool,
+                crate::commands::trace_writer::ExecutionTrace {
+                    id:                    uuid::Uuid::new_v4().to_string(),
+                    session_id:            input.session_id.clone(),
+                    model_id:              input.model_ids.first().cloned().unwrap_or_default(),
+                    task_type:             "ContractViolation".to_string(),
+                    latency_ms:            0,
+                    tokens_in:             0,
+                    tokens_out:            0,
+                    cache_hit:             false,
+                    confidence_score:      None,
+                    retries:               0,
+                    output_accepted:       false,
+                    error_message:         Some(format!("Input Violation: {}", violation.message)),
+                    created_at:            chrono::Utc::now().to_rfc3339(),
+                    context_tokens_saved:  Some(0),
+                },
+            ).await;
+            return Err(format!("Agent Contract Violation (Input): {}", violation.message));
+        }
+    }
+
+    // Gate 5: Antigravity compliance proof verification (Phase X-D)
+    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
+        .map_err(|e| crate::error::TrierError::new(
+            "ANTIGRAVITY_READ_ERROR",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Gate Blocked",
+            &format!("Failed to read MoreAI Governance.md: {}", e),
+        ).with_resource("MoreAI Governance.md")
+         .with_fix("Ensure the file exists in the correct path and is readable.")
+         .to_string_err())?;
+
+    if let Some(ref content) = governance_content_opt {
+        let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
+        let challenge = {
+            let challenges = antigravity_state.challenges.lock().await;
+            challenges.get(&input.session_id).cloned()
+                .ok_or("Governance compliance validation failed: No active challenge found for session")?
+        };
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(
+            &challenge, &input.compliance_block, &current_hash, 60,
+        ) {
+            let err_msg = format!("Governance compliance validation failed: {}", e);
+            emit_exec_trace(app, &format!("antigravity:validation_failed:{}", e));
+            return Err(crate::error::TrierError::new(
+                "ANTIGRAVITY_COMPLIANCE_FAILED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Proof Invalid",
+                &err_msg,
+            ).to_string_err());
+        }
+        // Consume challenge on success
+        antigravity_state.challenges.lock().await.remove(&input.session_id);
+        emit_exec_trace(app, "antigravity:validation_passed");
+    } else {
+        emit_exec_trace(app, "antigravity:bypassed (empty governance file — user opted out)");
+    }
+
+    // Gate 6: Governance folder presence + content assembly + 200 KB guard
+    let governance_dir = dirs::home_dir()
+        .ok_or_else(|| "Could not resolve home directory".to_string())?
+        .join(".more_ai")
+        .join("governance");
+
+    if !governance_dir.exists() || !governance_dir.is_dir() {
+        let err_msg = "Governance folder missing or invalid. Execution blocked. Please create ~/.more_ai/governance";
+        emit_exec_trace(app, err_msg);
+        return Err(crate::error::TrierError::new(
+            "GOVERNANCE_MISSING",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Validation Failed",
+            err_msg,
+        ).with_resource("~/.more_ai/governance")
+         .with_fix("Create the default governance folder in Settings.")
+         .to_string_err());
+    }
+
+    // Evaluate context-file boundaries BEFORE loading governance content so we
+    // can surface boundary errors early (avoids reading filesystem unnecessarily).
+    let meta_files = input.context_files.as_ref().map(|files| {
+        files.iter().map(|f| ContextFileMetadata {
+            name: f.name.clone(),
+            path: f.path.clone(),
+            size: f.size,
+        }).collect()
+    });
+    let eval_input = EvaluateBoundariesInput {
+        model_ids:     input.model_ids.clone(),
+        context_files: meta_files,
+    };
+    let boundary_eval = evaluate_boundaries(state.clone(), eval_input).await.unwrap_or_else(|e| {
+        BoundaryEvaluation {
+            is_valid: false,
+            errors:   vec![format!("Boundary evaluation failed: {}", e)],
+            offending_files: vec![],
+        }
+    });
+    let boundary_decision = serde_json::json!({
+        "status":  if boundary_eval.is_valid { "allowed" } else { "blocked" },
+        "reasons": boundary_eval.errors,
+    }).to_string();
+
+    // Read and hash all governance .md files (sorted for determinism)
+    let mut governance_files_meta: Vec<String> = Vec::new();
+    let mut governance_content = String::new();
+    let mut hasher = Sha256::new();
+    let mut total_size: usize = 0;
+
+    let mut entries: Vec<PathBuf> = fs::read_dir(&governance_dir)
+        .map_err(|e| crate::error::TrierError::new(
+            "GOVERNANCE_MISSING",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Validation Failed",
+            &format!("Failed to read governance folder: {}", e),
+        ).with_resource("~/.more_ai/governance")
+         .with_fix("Create the default governance folder in Settings.")
+         .to_string_err())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
+        .collect();
+    entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+
+    for path in entries {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let content = fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read governance file {}: {}", name, e))?;
+
+        total_size += content.len();
+        if total_size > 204_800 {
+            let err_msg = format!(
+                "Governance content exceeds 200KB limit (file: {}). Execution blocked.", name
+            );
+            emit_exec_trace(app, &err_msg);
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_BLOCKED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &err_msg,
+            ).with_resource("~/.more_ai/governance")
+             .with_fix("Reduce governance files to under 200KB total.")
+             .to_string_err());
+        }
+
+        // Skip substantively empty files (headings + rules only)
+        let substantive: String = content.lines()
+            .filter(|l| {
+                let t = l.trim();
+                !t.is_empty() && !t.starts_with('#') && t != "---"
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if substantive.is_empty() {
+            hasher.update(name.as_bytes());
+            hasher.update(content.as_bytes());
+            governance_files_meta.push(name);
+            continue;
+        }
+
+        governance_content.push_str(&format!("--- Governance: {} ---\n{}\n\n", name, content));
+        hasher.update(name.as_bytes());
+        hasher.update(content.as_bytes());
+        governance_files_meta.push(name);
+    }
+
+    let governance_hash = hasher.finalize().iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>();
+    let governance_files_json = serde_json::to_string(&governance_files_meta)
+        .map_err(|e| format!("Failed to serialize governance files: {}", e))?;
+
+    emit_exec_trace(app, &format!(
+        "Governance loaded: {} files, Hash: {}",
+        governance_files_meta.len(), &governance_hash[..8]
+    ));
+
+    // Gate 7: Assemble system prompt (realtime context + project context + governance)
+    let mut project_context = String::new();
+    if let Some(pid) = &input.project_id {
+        if let Ok(Some(proj)) = crate::commands::project_memory::get_project(pid.clone(), state.clone()).await {
+            project_context.push_str(&format!("--- Project Context: {} ---\n", proj.name));
+            if let Some(bv) = proj.brand_voice {
+                project_context.push_str(&format!("Brand Voice:\n{}\n\n", bv));
+            }
+            if let Some(sp) = proj.style_preferences {
+                project_context.push_str(&format!("Style Preferences:\n{}\n\n", sp));
+            }
+        }
+    }
+    let rt_context = build_realtime_context().await;
+    let system_prompt_opt = {
+        let mut parts = vec![rt_context];
+        if !project_context.is_empty() { parts.push(project_context); }
+        if !governance_content.is_empty() { parts.push(governance_content); }
+        Some(parts.join("\n"))
+    };
+
+    // Gate 8: Phase 4E Model Trust Profile validation
+    let trust_config = match crate::commands::governance::get_model_trust_state() {
+        Ok(c) => c,
+        Err(e) => {
+            let err_msg = format!("Governance blocked: {}", e);
+            emit_exec_trace(app, &err_msg);
+            return Err(crate::error::TrierError::new(
+                "GOVERNANCE_BLOCKED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &e,
+            ).with_fix("Correct the invalid governance rules.").to_string_err());
+        }
+    };
+    let mut trust_decisions = std::collections::HashMap::new();
+    for m_id in &input.model_ids {
+        let row = sqlx::query!("SELECT id, source_class FROM models WHERE id = ?", m_id)
+            .fetch_optional(&*state.pool)
+            .await
+            .unwrap_or(None);
+        if let Some(r) = row {
+            let id = r.id;
+            let sc = r.source_class;
+            let policy = trust_config.model_overrides.get(&id)
+                .or_else(|| trust_config.source_class_policies.get(&sc))
+                .unwrap_or(&trust_config.default_policy);
+            trust_decisions.insert(id.clone(), serde_json::to_string(policy).unwrap_or_default());
+            emit_exec_trace(app, &format!(
+                "🛡️ Trust Profile ({}): risk={:?}, actions={:?}", id, policy.risk_level, policy.allowed_actions
+            ));
+            let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
+            let has_draft   = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
+            if !has_suggest && !has_draft {
+                let msg = format!(
+                    "Trust policy violation: model '{}' is not authorized to execute prompts \
+                     (requires Suggest or Draft action).", id
+                );
+                emit_exec_trace(app, &msg);
+                return Err(crate::error::TrierError::new(
+                    "BOUNDARY_VIOLATION",
+                    crate::error::ErrorSeverity::High,
+                    "Boundary Policy Blocked",
+                    &msg,
+                ).to_string_err());
+            }
+        }
+    }
+
+    // Gate 9: I0 Dynamic Router — observability event only (does not override model selection)
+    {
+        let intent_json = serde_json::json!({
+            "task_type":      "general",
+            "prompt_preview": input.prompt.chars().take(200).collect::<String>(),
+        }).to_string();
+        let available_json = serde_json::to_string(&input.model_ids).unwrap_or_else(|_| "[]".to_string());
+        if let Ok(decision) = crate::commands::dynamic_router::route_internal(
+            &intent_json, "balanced", &available_json, &*state.pool,
+        ).await {
+            let _ = app.emit("router:decision", serde_json::json!({
+                "timestamp":       Utc::now().to_rfc3339(),
+                "session_id":      &input.session_id,
+                "mode":            decision.mode,
+                "selected_models": decision.selected_models,
+                "reasoning":       decision.reasoning,
+                "is_local_only":   decision.is_local_only,
+            }));
+        }
+    }
+
+    Ok(PreFlightResult {
+        governance_hash,
+        governance_files_json,
+        boundary_decision,
+        boundary_eval,
+        trust_decisions,
+        system_prompt_opt,
+    })
+}
+
+/// Check mpsc channel backpressure before sending.  If capacity is low, emit a
+/// structured tracing warning so the issue is visible in production logs.
+/// This does NOT block or drop the send — it is an observability hint only.
+#[inline(always)]
+fn check_backpressure<T>(tx: &tokio::sync::mpsc::Sender<T>, channel_name: &str) {
+    let remaining = tx.capacity();
+    if remaining <= MPSC_BACKPRESSURE_THRESHOLD {
+        let used = tx.max_capacity() - remaining;
+        let pct = used * 100 / tx.max_capacity();
+        tracing::warn!(
+            channel = channel_name,
+            capacity_used_pct = pct,
+            remaining_slots = remaining,
+            "mpsc backpressure"
+        );
+    }
+}
 
 /// Holds a `CancellationToken` for every in-flight session.
 /// Calling `token.cancel()` signals all adapter and receiver tasks for that session to stop.
@@ -303,299 +740,17 @@ pub async fn execute_prompt(
     antigravity_state: State<'_, crate::antigravity_gate::AntigravityState>,
     input: ExecutePromptInput,
 ) -> Result<String, String> {
-    if input.model_ids.is_empty() {
-        return Err(crate::error::TrierError::new("NO_MODELS_SELECTED", crate::error::ErrorSeverity::Medium, "Execution Blocked", "No AI models were selected for execution.").to_string_err());
-    }
-
-    // Phase 4: Pre-Flight Health Gate
-    for m_id in &input.model_ids {
-        if let Ok(Some(row)) = sqlx::query(
-            "SELECT selection_status FROM model_selection_view WHERE id = ?"
-        )
-        .bind(m_id)
-        .fetch_optional(&*state.pool)
-        .await
-        {
-            use sqlx::Row;
-            let status: String = row.get("selection_status");
-            if status != "selectable" {
-                let err_msg = format!("Execution blocked: Model {} is currently {}.", m_id, status);
-                return Err(crate::error::TrierError::new("PREFLIGHT_HEALTH_FAILED", crate::error::ErrorSeverity::High, "Model Unavailable", &err_msg).to_string_err());
-            }
-        }
-    }
-
-    // Phase 0: RC-4 Pre-flight Governance Check
-    if let Ok(gov_state) = crate::commands::governance::get_governance_state() {
-        if !gov_state.exists {
-            return Err(crate::error::TrierError::new(
-                "GOVERNANCE_MISSING",
-                crate::error::ErrorSeverity::Critical,
-                "Governance Validation Failed",
-                "Governance folder is missing or invalid."
-            ).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
-        }
-        if !gov_state.is_valid {
-            let mut err_msg = gov_state.error_message.unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
-            if let Some(f) = gov_state.files.iter().find(|f| !f.is_valid) {
-                err_msg = format!("Governance rule {} failed validation.", f.name);
-            }
-            return Err(crate::error::TrierError::new(
-                "GOVERNANCE_INVALID",
-                crate::error::ErrorSeverity::Critical,
-                "Governance Validation Failed",
-                &err_msg
-            ).with_resource("~/.more_ai/governance").with_fix("Fix syntax errors in governance configurations.").to_string_err());
-        }
-    }
-
-    // Task 13.5: Contract Validation (Input)
-    if let Some(ref contract_id) = input.agent_contract_id {
-        // Prepare the input JSON payload based on the user's string prompt.
-        // We assume the prompt is either already a JSON object, or we wrap it in a struct.
-        // If it's pure text, we wrap it into `{"prompt": "..."}` or `{"text": "..."}`.
-        let mut input_json = input.prompt.clone();
-        if !input_json.trim().starts_with('{') {
-            input_json = serde_json::json!({ "prompt": input.prompt.clone(), "text": input.prompt.clone() }).to_string();
-        }
-        
-        if let Err(violation) = crate::commands::contract_validator::validate_input(contract_id.clone(), input_json, state.clone()).await {
-            // Log violation and abort dispatch
-            let _v_json = serde_json::to_string(&violation).unwrap_or_default();
-            let _ = crate::commands::trace_writer::write_execution_trace(&state.pool, crate::commands::trace_writer::ExecutionTrace {
-                id: uuid::Uuid::new_v4().to_string(),
-                session_id: input.session_id.clone(),
-                model_id: input.model_ids.first().cloned().unwrap_or_default(),
-                task_type: "ContractViolation".to_string(),
-                latency_ms: 0,
-                tokens_in: 0,
-                tokens_out: 0,
-                cache_hit: false,
-                confidence_score: None,
-                retries: 0,
-                output_accepted: false,
-                error_message: Some(format!("Input Violation: {}", violation.message)),
-                created_at: chrono::Utc::now().to_rfc3339(),
-                context_tokens_saved: Some(0),
-            }).await;
-
-            return Err(format!("Agent Contract Violation (Input): {}", violation.message));
-        }
-    }
-
-    // GOVERNANCE GATE (Phase X-D)
-    #[derive(Clone, serde::Serialize)]
-    struct TracePayload {
-        timestamp: String,
-        message: String,
-    }
-    let emit_trace = |app: &AppHandle, msg: &str| {
-        let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
-            timestamp: Utc::now().to_rfc3339(),
-            message: msg.to_string(),
-        });
-    };
-
-    let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
-
-    if let Some(ref content) = governance_content_opt {
-        let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
-
-        let challenge = {
-            let challenges = antigravity_state.challenges.lock().await;
-            challenges.get(&input.session_id).cloned().ok_or("Governance compliance validation failed: No active challenge found for session")?
-        };
-
-        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
-            let err_msg = format!("Governance compliance validation failed: {}", e);
-            emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
-            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
-        }
-
-        // Consume on success
-        {
-            let mut challenges = antigravity_state.challenges.lock().await;
-            challenges.remove(&input.session_id);
-        }
-        emit_trace(&app, "antigravity:validation_passed");
-    } else {
-        emit_trace(&app, "antigravity:bypassed (empty governance file — user opted out)");
-    }
-
-    // Phase 0: Governance Folder Injection (Phase 3A)
-    let governance_dir = dirs::home_dir()
-        .ok_or_else(|| "Could not resolve home directory".to_string())?
-        .join(".more_ai")
-        .join("governance");
-
-    if !governance_dir.exists() || !governance_dir.is_dir() {
-        let err_msg = "Governance folder missing or invalid. Execution blocked. Please create ~/.more_ai/governance";
-        emit_trace(&app, err_msg);
-        return Err(crate::error::TrierError::new("GOVERNANCE_MISSING", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", err_msg).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
-    }
-
-    let meta_files = input.context_files.as_ref().map(|files| {
-        files.iter().map(|f| ContextFileMetadata {
-            name: f.name.clone(),
-            path: f.path.clone(),
-            size: f.size,
-        }).collect()
-    });
-
-    let eval_input = EvaluateBoundariesInput {
-        model_ids: input.model_ids.clone(),
-        context_files: meta_files,
-    };
-
-    let boundary_eval = evaluate_boundaries(state.clone(), eval_input).await.unwrap_or_else(|e| {
-        BoundaryEvaluation {
-            is_valid: false,
-            errors: vec![format!("Boundary evaluation failed: {}", e)],
-            offending_files: vec![],
-        }
-    });
-
-    let boundary_decision = serde_json::json!({
-        "status": if boundary_eval.is_valid { "allowed" } else { "blocked" },
-        "reasons": boundary_eval.errors
-    }).to_string();
-
-    let mut governance_files_meta = Vec::new();
-    let mut governance_content = String::new();
-    let mut hasher = Sha256::new();
-    let mut total_size = 0;
-
-    let mut entries: Vec<PathBuf> = fs::read_dir(&governance_dir)
-        .map_err(|e| crate::error::TrierError::new("GOVERNANCE_MISSING", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &format!("Failed to read governance folder: {}", e)).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err())?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
-        .collect();
-
-    // Sort deterministically
-    entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-
-    for path in entries {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let content = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read governance file {}: {}", name, e))?;
-        
-        total_size += content.len();
-        if total_size > 204800 { // 200KB limit
-            let err_msg = format!("Governance content exceeds 200KB limit (file: {}). Execution blocked.", name);
-            emit_trace(&app, &err_msg);
-            return Err(crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &err_msg).with_resource("~/.more_ai/governance").with_fix("Reduce governance files to under 200KB total.").to_string_err());
-        }
-
-        // Only include files with substantive content — skip placeholder-only files
-        // (files that contain only headings, horizontal rules, and whitespace).
-        let substantive: String = content.lines()
-            .filter(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') && t != "---" })
-            .collect::<Vec<_>>().join(" ");
-        if substantive.is_empty() {
-            hasher.update(name.as_bytes());
-            hasher.update(content.as_bytes());
-            governance_files_meta.push(name);
-            continue;
-        }
-
-        governance_content.push_str(&format!("--- Governance: {} ---\n{}\n\n", name, content));
-
-        hasher.update(name.as_bytes());
-        hasher.update(content.as_bytes());
-
-        governance_files_meta.push(name);
-    }
-
-    let governance_hash = hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
-    let governance_files_json = serde_json::to_string(&governance_files_meta)
-        .map_err(|e| format!("Failed to serialize governance files: {}", e))?;
-
-    emit_trace(&app, &format!("Governance loaded: {} files, Hash: {}", governance_files_meta.len(), &governance_hash[..8]));
-
-    let mut project_context = String::new();
-    if let Some(pid) = &input.project_id {
-        if let Ok(Some(proj)) = crate::commands::project_memory::get_project(pid.clone(), state.clone()).await {
-            project_context.push_str(&format!("--- Project Context: {} ---\n", proj.name));
-            if let Some(bv) = proj.brand_voice {
-                project_context.push_str(&format!("Brand Voice:\n{}\n\n", bv));
-            }
-            if let Some(sp) = proj.style_preferences {
-                project_context.push_str(&format!("Style Preferences:\n{}\n\n", sp));
-            }
-        }
-    }
-
-    let rt_context = build_realtime_context().await;
-    let system_prompt_opt = {
-        let mut parts = vec![rt_context];
-        if !project_context.is_empty() { parts.push(project_context); }
-        if !governance_content.is_empty() { parts.push(governance_content); }
-        Some(parts.join("\n"))
-    };
-
-    // Phase 4E: Model Trust Profile validation
-    let trust_config = match crate::commands::governance::get_model_trust_state() {
-        Ok(c) => c,
-        Err(e) => {
-            let err_msg = format!("Governance blocked: {}", e);
-            emit_trace(&app, &err_msg);
-            return Err(crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &e).with_fix("Correct the invalid governance rules.").to_string_err());
-        }
-    };
-
-    // C-003: Use parameterized per-model queries — never string-interpolate IDs into SQL.
-    let mut trust_decisions = std::collections::HashMap::new();
-    for m_id in &input.model_ids {
-        let row = sqlx::query!("SELECT id, source_class FROM models WHERE id = ?", m_id)
-            .fetch_optional(&*state.pool)
-            .await
-            .unwrap_or(None);
-
-        if let Some(r) = row {
-            let id = r.id;
-            let sc = r.source_class;
-
-            let policy = trust_config.model_overrides.get(&id)
-                .or_else(|| trust_config.source_class_policies.get(&sc))
-                .unwrap_or(&trust_config.default_policy);
-
-            trust_decisions.insert(id.clone(), serde_json::to_string(policy).unwrap_or_default());
-
-            emit_trace(&app, &format!("🛡️ Trust Profile ({}): risk={:?}, actions={:?}", id, policy.risk_level, policy.allowed_actions));
-
-            let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
-            let has_draft = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
-            if !has_suggest && !has_draft {
-                let msg = format!("Trust policy violation: model '{}' is not authorized to execute prompts (requires Suggest or Draft action).", id);
-                emit_trace(&app, &msg);
-                return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
-            }
-        }
-    }
-
-    // I0: Dynamic Router — call route_internal to emit a routing decision event and
-    // build routing intelligence for the DNA layer. Does not override user's model selection.
-    {
-        let intent_json = serde_json::json!({
-            "task_type": "general",
-            "prompt_preview": input.prompt.chars().take(200).collect::<String>()
-        }).to_string();
-        let available_json = serde_json::to_string(&input.model_ids).unwrap_or_else(|_| "[]".to_string());
-        if let Ok(decision) = crate::commands::dynamic_router::route_internal(
-            &intent_json, "balanced", &available_json, &*state.pool,
-        ).await {
-            let _ = app.emit("router:decision", serde_json::json!({
-                "timestamp": Utc::now().to_rfc3339(),
-                "session_id": &input.session_id,
-                "mode": decision.mode,
-                "selected_models": decision.selected_models,
-                "reasoning": decision.reasoning,
-                "is_local_only": decision.is_local_only,
-            }));
-        }
-    }
+    // AUDIT-MED-020: All pre-flight validation runs through the dedicated interceptor.
+    // See `run_pre_flight_checks` above for the 9-gate pipeline.
+    let pf = run_pre_flight_checks(&app, &state, &antigravity_state, &input).await?;
+    let PreFlightResult {
+        governance_hash,
+        governance_files_json,
+        boundary_decision,
+        boundary_eval,
+        trust_decisions,
+        system_prompt_opt,
+    } = pf;
 
     let session_id = input.session_id.clone();
     let now = Utc::now().to_rfc3339();
@@ -681,17 +836,17 @@ pub async fn execute_prompt(
             if m.source_class.contains("bridge") || m.source_class == "p2p_friend_share" {
                 if m.health_status.as_deref() != Some("online") {
                     let err = format!("Execution blocked: Bridge node '{}' is not online.", m.display_name);
-                    emit_trace(&app, &err);
+                    emit_exec_trace(&app,&err);
                     return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
                 }
                 if m.shareable == 0 {
                     let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", m.display_name);
-                    emit_trace(&app, &err);
+                    emit_exec_trace(&app,&err);
                     return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
                 }
                 if m.cost_tier != "free" && m.cost_tier != "local" {
                     let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", m.display_name);
-                    emit_trace(&app, &err);
+                    emit_exec_trace(&app,&err);
                     return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
                 }
             }
@@ -724,7 +879,7 @@ pub async fn execute_prompt(
 
     if !boundary_eval.is_valid {
         let msg = format!("Execution blocked by Data Boundary Policy:\n{}", boundary_eval.errors.join("\n"));
-        emit_trace(&app, &msg);
+        emit_exec_trace(&app,&msg);
         // Session row was already written with status='blocked'; stamp completed_at so it has a terminal timestamp.
         let _ = sqlx::query("UPDATE sessions SET completed_at = ? WHERE id = ?")
             .bind(&now).bind(&session_id)
@@ -739,7 +894,7 @@ pub async fn execute_prompt(
     if has_ollama {
         if let Err(e) = crate::commands::ollama_server::ensure_ollama_running(&app).await {
             // Non-fatal — log and proceed; the adapter will surface a connection error
-            emit_trace(&app, &format!("Ollama auto-start warning: {e}"));
+            emit_exec_trace(&app,&format!("Ollama auto-start warning: {e}"));
         }
     }
 
@@ -749,17 +904,14 @@ pub async fn execute_prompt(
     // in-flight API request alive when turn N+1 fires — two concurrent requests
     // hit the same endpoint simultaneously, causing rate-limit errors or a silent
     // hang on the slow model (the DeepSeek Pro "stuck on second turn" bug).
-    {
-        let mut tokens = engine_state.cancel_tokens.lock().await;
-        if let Some(old_token) = tokens.remove(&session_id) {
-            old_token.cancel(); // signals all child tokens derived from it
-        }
-    }
+    //
+    // AUDIT-HIGH-030 fix: The previous implementation used TWO separate lock
+    // acquisitions (one to cancel the old token, one to insert the new token)
+    // and then ANOTHER lock per model inside the `for run in expanded_runs` loop.
+    // A cancel_model(session_id:effective_id) call between the session token
+    // registration and the per-model token registration found no per-model token
+    // and silently no-op'd. Fix: all token registrations happen in ONE lock scope.
     let cancel_token = CancellationToken::new();
-    {
-        let mut tokens = engine_state.cancel_tokens.lock().await;
-        tokens.insert(session_id.clone(), cancel_token.clone());
-    }
 
     // 4. Spawn independent Tokio tasks
     // Expand models by instance count. For single-instance models, effective_id == model.id.
@@ -818,6 +970,32 @@ pub async fn execute_prompt(
         }
     }
     let all_instance_labels: Vec<String> = expanded_runs.iter().map(|r| r.instance_label.clone()).collect();
+
+    // AUDIT-HIGH-030: Pre-create ALL per-model child tokens before any lock acquisition,
+    // then register session token + all per-model tokens atomically in one lock scope.
+    // This eliminates the race window between session-token registration and per-model
+    // token registration where cancel_model(session_id:effective_id) silently no-op'd.
+    let per_model_tokens: std::collections::HashMap<String, CancellationToken> =
+        expanded_runs.iter()
+            .map(|run| {
+                let key = format!("{}:{}", session_id, run.effective_id);
+                (key, cancel_token.child_token())
+            })
+            .collect();
+
+    {
+        let mut tokens = engine_state.cancel_tokens.lock().await;
+        // Cancel old session token (and all its derived children) from the previous turn.
+        if let Some(old_token) = tokens.remove(&session_id) {
+            old_token.cancel();
+        }
+        // Register session token.
+        tokens.insert(session_id.clone(), cancel_token.clone());
+        // Register all per-model child tokens atomically in the same lock scope.
+        for (key, token) in &per_model_tokens {
+            tokens.insert(key.clone(), token.clone());
+        }
+    }
 
     // NOTE: Combined-history building was removed in the multi-turn swarm fix.
     // Per-model history (inside the for loop below) now queries swarm_messages
@@ -909,12 +1087,12 @@ pub async fn execute_prompt(
         let session_id_adapter = session_id.clone();
         let m_id_adapter = run.model_id.clone();
         let api_key_ref_adapter = run.api_key_ref.clone();
-        // Per-model child token — inherits session cancellation but can also be cancelled alone.
-        let model_ct = cancel_token.child_token();
-        {
-            let mut tokens = engine_state.cancel_tokens.lock().await;
-            tokens.insert(format!("{}:{}", session_id, run.effective_id), model_ct.clone());
-        }
+        // AUDIT-HIGH-030: Child token was pre-created and registered atomically above.
+        // Take it from the pre-built map — no new lock acquisition needed here.
+        let model_ct = per_model_tokens
+            .get(&format!("{}:{}", session_id, run.effective_id))
+            .cloned()
+            .unwrap_or_else(|| cancel_token.child_token()); // fallback: shouldn't happen
         let ct_adapter = model_ct.clone();
 
         let mut prompt_adapter = input.prompt.clone();
@@ -966,7 +1144,7 @@ pub async fn execute_prompt(
                         let char_limit = (max_tokens as usize) * 4;
                         if prompt_adapter.len() > char_limit {
                             prompt_adapter.truncate(char_limit);
-                            emit_trace(&app, &format!("clean_mode:context_pruned max_tokens={}", max_tokens));
+                            emit_exec_trace(&app,&format!("clean_mode:context_pruned max_tokens={}", max_tokens));
                         }
                     }
                 }
@@ -974,9 +1152,9 @@ pub async fn execute_prompt(
                 // (actual validation is best-effort at this stage — full schema validation requires
                 // a second-pass which is scheduled via retry logic in the adapter layer)
                 if clean_cfg.structured_output_enforced {
-                    emit_trace(&app, "clean_mode:structured_output_enforced");
+                    emit_exec_trace(&app,"clean_mode:structured_output_enforced");
                 }
-                emit_trace(&app, "clean_mode:pipeline_active");
+                emit_exec_trace(&app,"clean_mode:pipeline_active");
             }
         }
 
@@ -1210,7 +1388,7 @@ pub async fn execute_prompt(
                 // produces invalid [user, user] message sequences that OpenAI rejects.
                 // An empty history is safer: the peer awareness block in the system
                 // prompt already gives each model cross-agent context for turn 2+.
-                emit_trace(&app, &format!(
+                emit_exec_trace(&app,&format!(
                     "per_model_history: no rows found for '{}' in conv {} turn<{} — using empty fallback",
                     run.instance_label, &conv_id_for_swarm[..8.min(conv_id_for_swarm.len())], turn_number
                 ));
@@ -1226,11 +1404,11 @@ pub async fn execute_prompt(
 
         if effective <= 4000 {
             // UTILITY mode enforcement: no conversation history, no rolling summary
-            emit_trace(&app, &format!("UTILITY mode enforced for {}: dropping conversation history.", run.model_id));
+            emit_exec_trace(&app,&format!("UTILITY mode enforced for {}: dropping conversation history.", run.model_id));
             final_history.clear();
         } else if history_tokens as i64 > usable {
             // context overflow!
-            emit_trace(&app, &format!("Context overflow for {} ({} > {}). Extracting rolling summary...", run.model_id, history_tokens, usable));
+            emit_exec_trace(&app,&format!("Context overflow for {} ({} > {}). Extracting rolling summary...", run.model_id, history_tokens, usable));
             let mut rs = crate::rolling_summary::RollingSummary::default();
             for (_role, content) in &effective_history {
                 rs.extract_from_turn(content);
@@ -1393,6 +1571,7 @@ pub async fn execute_prompt(
                         .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(String::from))
                         .unwrap_or_default();
                     if !cached_text.is_empty() {
+                        check_backpressure(&tx_adapter, "adapter_stream_cache");
                         let _ = tx_adapter.send(AdapterEvent::Chunk(cached_text)).await;
                         let _ = tx_adapter.send(AdapterEvent::Done).await;
                         return; // cache hit served — skip adapter call
@@ -1415,6 +1594,9 @@ pub async fn execute_prompt(
                 "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
                 "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
                 "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
+                // AUDIT-HIGH-013: TestAdapter only reachable in debug builds.
+                // Release builds treat "test_adapter" as an unknown provider → error.
+                #[cfg(debug_assertions)]
                 "test_adapter" => Arc::new(TestAdapter),
                 _ => {
                     let _ = tx_adapter.send(AdapterEvent::Error(
@@ -1455,7 +1637,7 @@ pub async fn execute_prompt(
             if let Err(e) = result {
                 let _ = tx_adapter.send(AdapterEvent::Error(e)).await;
             }
-        });
+        }.instrument(tracing::info_span!("engine::adapter_task")));
 
         // Task 2: Receive AdapterEvents, emit Tauri events, write to SQLite.
         // effective_id is used in event names so multi-instance of same model don't collide.
@@ -2047,7 +2229,7 @@ pub async fn execute_prompt(
                     }
                 }
             }
-        });
+        }.instrument(tracing::info_span!("engine::receiver_task")));
     }
 
     Ok(session_id)
@@ -2122,19 +2304,7 @@ pub async fn retry_prompt(
         }
     }
 
-    // GOVERNANCE GATE
-    #[derive(Clone, serde::Serialize)]
-    struct TracePayload {
-        timestamp: String,
-        message: String,
-    }
-    let emit_trace = |app: &AppHandle, msg: &str| {
-        let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
-            timestamp: Utc::now().to_rfc3339(),
-            message: msg.to_string(),
-        });
-    };
-
+    // GOVERNANCE GATE — uses module-level emit_exec_trace (AUDIT-MED-020)
     let workspace_path = crate::antigravity_gate::resolve_workspace_path();
     let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
         .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
@@ -2149,7 +2319,7 @@ pub async fn retry_prompt(
 
         if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
             let err_msg = format!("Governance compliance validation failed: {}", e);
-            emit_trace(&app, &format!("antigravity:validation_failed:{}", e));
+            emit_exec_trace(&app,&format!("antigravity:validation_failed:{}", e));
             return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
         }
 
@@ -2158,9 +2328,9 @@ pub async fn retry_prompt(
             let mut challenges = antigravity_state.challenges.lock().await;
             challenges.remove(&input.session_id);
         }
-        emit_trace(&app, "antigravity:validation_passed");
+        emit_exec_trace(&app,"antigravity:validation_passed");
     } else {
-        emit_trace(&app, "antigravity:bypassed (empty governance file — user opted out)");
+        emit_exec_trace(&app,"antigravity:bypassed (empty governance file — user opted out)");
     }
 
     // 1. Delete the old response and error rows for this model in this session
@@ -2196,17 +2366,17 @@ pub async fn retry_prompt(
     if model.source_class.contains("bridge") || model.source_class == "p2p_friend_share" {
         if model.health_status.as_deref() != Some("online") {
             let err = format!("Execution blocked: Bridge node '{}' is not online.", model.display_name);
-            emit_trace(&app, &err);
+            emit_exec_trace(&app,&err);
             return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
         }
         if model.shareable == 0 {
             let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", model.display_name);
-            emit_trace(&app, &err);
+            emit_exec_trace(&app,&err);
             return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
         }
         if model.cost_tier != "free" && model.cost_tier != "local" {
             let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", model.display_name);
-            emit_trace(&app, &err);
+            emit_exec_trace(&app,&err);
             return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
         }
     }
@@ -2294,7 +2464,7 @@ pub async fn retry_prompt(
                     total_size += file_content.len();
                     if total_size > 204800 {
                         let err_msg = format!("Governance content exceeds 200KB limit (file: {}). Execution blocked.", name);
-                        emit_trace(&app, &err_msg);
+                        emit_exec_trace(&app,&err_msg);
                         let _ = tx.send(crate::adapters::AdapterEvent::Error(
                             crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &err_msg)
                                 .with_resource("~/.more_ai/governance")
@@ -2373,6 +2543,8 @@ pub async fn retry_prompt(
             "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
             "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
             "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
+            // AUDIT-HIGH-013: TestAdapter only reachable in debug builds.
+            #[cfg(debug_assertions)]
             "test_adapter" => Arc::new(TestAdapter),
             _ => {
                 let _ = tx_adapter.send(AdapterEvent::Error(

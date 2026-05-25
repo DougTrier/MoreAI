@@ -461,6 +461,14 @@ impl ModelAdapter for OpenAIAdapter {
                                     if let Some(delta) = ev.delta {
                                         if delta.delta_type.as_deref() == Some("text_delta") {
                                             if let Some(text) = delta.text {
+                                                // AUDIT-MED-022: Backpressure telemetry.
+                                                if tx.capacity() <= tx.max_capacity() / 4 {
+                                                    eprintln!(
+                                                        "[BACKPRESSURE] mpsc channel 'adapter_stream' is {}% full ({} slots remaining)",
+                                                        (tx.max_capacity() - tx.capacity()) * 100 / tx.max_capacity(),
+                                                        tx.capacity()
+                                                    );
+                                                }
                                                 if tx.send(AdapterEvent::Chunk(text)).await.is_err() {
                                                     return Err("Channel closed".to_string());
                                                 }
@@ -643,6 +651,14 @@ impl ModelAdapter for OpenAIAdapter {
                                 if let Some(rc) = &choice.delta.reasoning_content {
                                     if !rc.is_empty() {
                                         content_chunks += 1;
+                                        // AUDIT-MED-022: Backpressure telemetry — warn when channel ≥75% full.
+                                        if tx.capacity() <= tx.max_capacity() / 4 {
+                                            eprintln!(
+                                                "[BACKPRESSURE] mpsc channel 'adapter_stream' is {}% full ({} slots remaining)",
+                                                (tx.max_capacity() - tx.capacity()) * 100 / tx.max_capacity(),
+                                                tx.capacity()
+                                            );
+                                        }
                                         if tx.send(AdapterEvent::Chunk(rc.clone())).await.is_err() {
                                             return Err("Channel closed".to_string());
                                         }

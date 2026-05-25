@@ -139,12 +139,12 @@ pub fn get_metrics() -> &'static Mutex<RouterMetrics> {
 }
 
 pub fn invalidate_router_cache() {
-    get_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clear();
 }
 
 #[tauri::command]
 pub async fn get_memory_metrics() -> Result<RouterMetrics, String> {
-    let metrics = get_metrics().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let metrics = get_metrics().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
     Ok(metrics)
 }
 
@@ -159,7 +159,7 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
 
     // Check cache
     {
-        let cache = get_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let cache = get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
         if let Some(entry) = cache.get(&cache_key) {
             if now - entry.timestamp <= 60 {
                 if let Ok(mut m) = get_metrics().lock() {
@@ -398,7 +398,7 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
             }
             
             // Insert to cache
-            get_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(cache_key, CacheEntry {
+            get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).insert(cache_key, CacheEntry {
                 response: resp.clone(),
                 timestamp: now,
             });

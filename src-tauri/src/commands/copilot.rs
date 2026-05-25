@@ -62,14 +62,14 @@ static REVIEW_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new
 /// Returns the user's preferred Copilot review mode ("inline" or "chat").
 #[command]
 pub fn get_user_review_mode() -> String {
-    let mode = REVIEW_MODE.lock().unwrap_or_else(|e| e.into_inner());
+    let mode = REVIEW_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     if mode.is_empty() { "inline".to_string() } else { mode.clone() }
 }
 
 /// Persists the user's preferred Copilot review mode for this session.
 #[command]
 pub fn set_user_review_mode(mode: String) {
-    *REVIEW_MODE.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    *REVIEW_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = mode;
 }
 
 #[derive(Debug, Serialize, Deserialize)]

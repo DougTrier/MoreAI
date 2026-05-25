@@ -180,13 +180,16 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
 
         if exists == 0 {
             let new_id = uuid::Uuid::new_v4().to_string();
+            // AUDIT-HIGH-006: New OpenRouter catalog models are inserted with enabled=0.
+            // Users must explicitly enable a model before it appears in routing or
+            // execution. Catalog sync expands what is *available*, not what *runs*.
             let res = sqlx::query(
                 "INSERT OR IGNORE INTO models
                    (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
                     model_name, enabled, supports_streaming, cert_fingerprint,
                     cost_tier, shareable, max_context_tokens, supports_vision,
                     input_cost_per_mtok, output_cost_per_mtok, created_at, updated_at)
-                 VALUES (?, ?, 'custom_openai', ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, 'custom_openai', ?, 'online_api', ?, ?, 0, 1, '', ?, 0, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&new_id)
             .bind(&m.name)

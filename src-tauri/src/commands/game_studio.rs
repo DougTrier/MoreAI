@@ -131,10 +131,12 @@ fn extract_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
-    let child = std::process::Command::new(py).arg(script).spawn()
+    let mut child = std::process::Command::new(py).arg(script).spawn()
         .map_err(|e| format!("Cannot start game asset server: {e}"))?;
-    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
-    std::mem::forget(child);
+    let pid = child.id();
+    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
+    // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
+    std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 

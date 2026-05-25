@@ -148,9 +148,9 @@ pub fn extract_vocals(
         .spawn()
         .map_err(|e| format!("Failed to start extraction process: {e}"))?;
 
-    *state.process.lock().unwrap_or_else(|e| e.into_inner())       = Some(child);
-    *state.progress_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress_file);
-    *state.cancel_file.lock().unwrap_or_else(|e| e.into_inner())   = Some(cancel_file);
+    *state.process.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })       = Some(child);
+    *state.progress_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(progress_file);
+    *state.cancel_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })   = Some(cancel_file);
 
     Ok(())
 }
@@ -160,7 +160,7 @@ pub fn extract_vocals(
 pub fn get_extract_progress(
     state: tauri::State<'_, ExtractorState>,
 ) -> ExtractProgress {
-    let path = match state.progress_file.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    let path = match state.progress_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone() {
         Some(p) => p,
         None => return ExtractProgress {
             phase:       "idle".to_string(),
