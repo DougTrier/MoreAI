@@ -1225,6 +1225,23 @@ pub fn run() {
             commands::colosseum::record_human_play_session,
             commands::colosseum::get_human_play_profile,
             commands::colosseum::clear_human_play_profile,
+            // Phase G — Adaptive Collaboration Memory
+            commands::colosseum::list_adaptive_collab_memories,
+            commands::colosseum::get_adaptive_collab_memory,
+            commands::colosseum::upsert_adaptive_collab_memory,
+            commands::colosseum::clear_adaptive_collab_memories,
+            // Phase H — Human Compatibility Scoring
+            commands::colosseum::list_human_compatibility_scores,
+            commands::colosseum::update_human_compatibility_score,
+            // Phase M — Gauntlet Scheduler
+            commands::colosseum::list_gauntlet_schedules,
+            commands::colosseum::set_gauntlet_schedule,
+            commands::colosseum::mark_gauntlet_ran,
+            commands::colosseum::get_due_gauntlet_schedules,
+            commands::colosseum::remove_gauntlet_schedule,
+            // Phase N — P2P Human vs Human
+            commands::colosseum::get_p2p_match_view,
+            commands::colosseum::link_match_to_p2p_session,
             // Colosseum Arena — game engine (Phase A–C: all 5 games)
             commands::colosseum_engine::start_colosseum_match,
             commands::colosseum_engine::get_match_display_state,

@@ -470,6 +470,16 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
             state_json TEXT NOT NULL DEFAULT '{}',
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )",
+        // ── Phase M — Gauntlet Scheduler ──────────────────────────────────────
+        // Stores per-model weekly gauntlet schedules. One row per model.
+        "CREATE TABLE IF NOT EXISTS gauntlet_schedules (
+            model_id      TEXT PRIMARY KEY,
+            model_name    TEXT NOT NULL DEFAULT '',
+            enabled       INTEGER NOT NULL DEFAULT 1,
+            weekday       INTEGER NOT NULL DEFAULT 1,  -- 0=Sun … 6=Sat
+            last_run_at   TEXT,
+            next_run_date TEXT
+        )",
     ];
 
     for stmt in ddl_statements {

@@ -8116,3 +8116,242 @@
   align-items: center;
   flex-wrap: wrap;
 }
+
+/* ── Phase G — Adaptive Collaboration Memory panel ───────────────────────── */
+
+.col-bl-panel__acm-section {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.col-bl-panel__acm-card {
+  background: rgba(99, 102, 241, 0.05);
+  border: 1px solid rgba(99, 102, 241, 0.18);
+  border-radius: 6px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.col-bl-panel__acm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.col-bl-panel__acm-model {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a5b4fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-bl-panel__acm-confidence {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.col-bl-panel__acm-hint {
+  font-size: 11px;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.06);
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+
+.col-bl-panel__acm-prefs {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.col-bl-panel__acm-meta {
+  font-size: 10px;
+  color: #475569;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  padding-top: 3px;
+  margin-top: 2px;
+}
+
+/* ── Phase H — Compatibility Score chip on Agent cards ───────────────────── */
+
+.col-compat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  border: 1px solid rgba(100, 116, 139, 0.25);
+  background: rgba(15, 23, 42, 0.6);
+  color: #94a3b8;
+  margin-top: 4px;
+  cursor: default;
+}
+
+.col-compat-chip--green {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.3);
+  background: rgba(74, 222, 128, 0.05);
+}
+
+.col-compat-chip--amber {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.05);
+}
+
+.col-compat-chip--red {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.05);
+}
+
+/* ── Phase N — P2P match code display panel ──────────────────────────────── */
+
+.col-human-human-note--p2p {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.28);
+  color: #fcd34d;
+}
+
+.col-p2p-code-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 24px;
+  background: rgba(99, 102, 241, 0.06);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  border-radius: 8px;
+  margin: 8px 0;
+}
+
+.col-p2p-code-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #c7d2fe;
+}
+
+.col-p2p-code-panel__code {
+  font-size: 28px;
+  font-family: 'Courier New', monospace;
+  letter-spacing: 4px;
+  color: #a5b4fc;
+  font-weight: 700;
+  background: rgba(99, 102, 241, 0.08);
+  padding: 8px 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+.col-p2p-code-panel__hint {
+  font-size: 11px;
+  color: #64748b;
+  text-align: center;
+  max-width: 340px;
+  line-height: 1.5;
+}
+
+.col-p2p-code-panel__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ── Phase L — Build a Game inline panel ─────────────────────────────────── */
+
+.col-game-row--build-open {
+  flex-direction: column;
+  align-items: stretch;
+  height: auto;
+  padding: 0;
+}
+
+.col-build-game-modal {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.col-build-game__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.col-build-game__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.col-build-game__close {
+  background: none;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 4px;
+  line-height: 1;
+}
+.col-build-game__close:hover { color: #e2e8f0; }
+
+.col-build-game__desc {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.col-build-game__input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.col-build-game__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.col-build-game__step {
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.col-build-game__result {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  padding: 10px 12px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* ── Phase M — Due Gauntlet Banner ───────────────────────────────────────── */
+
+.col-due-gauntlet-banner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 20px;
+  background: rgba(167, 139, 250, 0.08);
+  border-bottom: 1px solid rgba(167, 139, 250, 0.2);
+  font-size: 12px;
+  color: #c4b5fd;
+  flex-shrink: 0;
+}
