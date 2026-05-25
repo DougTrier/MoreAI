@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pricing_prompt, pricing_completion FROM openrouter_catalog WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "pricing_prompt",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "pricing_completion",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "91161ec81c01e58a2b1e17ee2465aac8035120c275fcd30a81a95f42fcd76503"
+}

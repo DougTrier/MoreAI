@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT * FROM router_quality_matrix ORDER BY capability, complexity, avg_user_rating DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "capability",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "complexity",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "provider",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "model",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "sample_count",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_user_rating",
+        "ordinal": 5,
+        "type_info": "Float"
+      },
+      {
+        "name": "success_rate",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_latency_ms",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_cost_usd",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "last_used_at",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "7b218f8cfdcf2a530909c7378db738d320c8a5872bb2eb4f63a51f44e76782ad"
+}

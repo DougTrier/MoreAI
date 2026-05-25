@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_playbooks (id, name, description, steps_json, domain, step_count, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?)\n         ON CONFLICT(name) DO UPDATE SET description = excluded.description,\n             steps_json = excluded.steps_json, domain = excluded.domain,\n             step_count = excluded.step_count",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "cc7d28a3e6d6b317fb880d3f1fb18e14f8afe717e6dc72b51d3e54b3121c347b"
+}

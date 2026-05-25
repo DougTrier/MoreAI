@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?\n         WHERE model_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "20561280d4b557f4d9137b7c0441a7b912670ce68cc8a23cd5db07c32127b565"
+}

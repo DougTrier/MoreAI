@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT task_type, model_id, latency_ms, tokens_in, tokens_out, output_accepted, confidence_score \n         FROM execution_traces \n         WHERE created_at >= datetime('now', '-30 days')",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tokens_in",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tokens_out",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "output_accepted",
+        "ordinal": 5,
+        "type_info": "Bool"
+      },
+      {
+        "name": "confidence_score",
+        "ordinal": 6,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "89d7605201ab2e7ccdb6f829befeb919887d2cbaf7a7d558a4728f44b722a5db"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET max_context_tokens = ? WHERE id = ? AND provider_type = 'llama_cpp'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "cdbbbdcfe3d3461d535dea858ee70202d23d0e84650c587c29f2372b62ee5d09"
+}

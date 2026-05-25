@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE session_responses\n                         SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?,\n                             input_tokens = ?, output_tokens = ?, actual_cost_usd = ?, model_id = ?\n                         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "67f40b289c57d05b514386a62ee21026e74c68b8b84af967a753271bc20ce7ba"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*)                              AS n,\n                  SUM(COALESCE(em.token_estimate_in,  0)) AS tok_in,\n                  SUM(COALESCE(em.token_estimate_out, 0)) AS tok_out\n           FROM execution_metrics em\n           LEFT JOIN models m ON m.id = em.model_id\n           WHERE m.provider_type = 'ollama'\n             AND em.start_ts >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "n",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_in",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_out",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8a441f039fb12e8f06b27192955a0ff20e06bca2aafe743fd68c43a9efa1f818"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT max_fan_out, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "max_fan_out",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hardware_tier_at_start",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f99435936ae3ed4b336733d2e6cb133499167f5084a4a466c30d2c4f302f9521"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT role_type FROM conductor_worker_leases\n         WHERE session_id = ? AND worker_model_id = ? AND status = 'active'\n         ORDER BY granted_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "role_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8e1b7ef66a9c5b05fbb98caffef32479c6317a38ea8604c8f1866a7fa6f6166d"
+}

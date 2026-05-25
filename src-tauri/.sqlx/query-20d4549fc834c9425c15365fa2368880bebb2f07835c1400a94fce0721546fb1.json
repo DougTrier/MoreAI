@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT id, peer_id, direction, trust_level, command, target_agent,\n                   execution_intent, status, result, error_message, issued_at, resolved_at\n            FROM   p2p_cli_commands\n            ORDER  BY issued_at DESC\n            LIMIT  ?\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "direction",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "trust_level",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "command",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "target_agent",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "execution_intent",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "result",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "error_message",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "issued_at",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "resolved_at",
+        "ordinal": 11,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "20d4549fc834c9425c15365fa2368880bebb2f07835c1400a94fce0721546fb1"
+}

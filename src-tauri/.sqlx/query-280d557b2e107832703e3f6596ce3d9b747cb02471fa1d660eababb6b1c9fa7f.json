@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable, effective_context_tokens, max_context_tokens, context_safety_margin_pct, input_cost_per_mtok, output_cost_per_mtok\n             FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key_ref",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "shareable",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "effective_context_tokens",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_context_tokens",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "context_safety_margin_pct",
+        "ordinal": 13,
+        "type_info": "Float"
+      },
+      {
+        "name": "input_cost_per_mtok",
+        "ordinal": 14,
+        "type_info": "Float"
+      },
+      {
+        "name": "output_cost_per_mtok",
+        "ordinal": 15,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "280d557b2e107832703e3f6596ce3d9b747cb02471fa1d660eababb6b1c9fa7f"
+}

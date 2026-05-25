@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE p2p_cli_commands\n        SET    status = ?, result = ?, error_message = ?, resolved_at = ?\n        WHERE  id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f807f9ff97f1b62c37a963ce6be1a725f968e9071267205f9f11ae4985010a65"
+}

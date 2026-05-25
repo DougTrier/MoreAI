@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM agent_command_policies WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "85e36ae17a15169a4b83ab8e4f4cdc66e6ccbba4275c72fca65147f0e79f6140"
+}

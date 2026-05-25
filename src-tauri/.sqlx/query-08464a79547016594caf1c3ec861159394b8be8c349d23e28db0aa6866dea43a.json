@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, master_session_id, peer_session_id, master_peer_id, peer_peer_id,\n                status, authority_mode, combined_max_fan_out, combined_max_depth,\n                peer1_hardware_tier, peer2_hardware_tier,\n                peer1_capability_json, peer2_capability_json,\n                peer1_envelope_updated_at, peer2_envelope_updated_at,\n                established_at, disconnected_at, reconciliation_json\n         FROM conductor_p2p_federation WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "master_session_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer_session_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "master_peer_id",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer_peer_id",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "authority_mode",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "combined_max_fan_out",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "combined_max_depth",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "peer1_hardware_tier",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer2_hardware_tier",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer1_capability_json",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer2_capability_json",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer1_envelope_updated_at",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer2_envelope_updated_at",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "established_at",
+        "ordinal": 15,
+        "type_info": "Text"
+      },
+      {
+        "name": "disconnected_at",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "reconciliation_json",
+        "ordinal": 17,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "08464a79547016594caf1c3ec861159394b8be8c349d23e28db0aa6866dea43a"
+}

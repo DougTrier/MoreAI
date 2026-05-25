@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT capability, complexity FROM classification_cache WHERE prompt_hash = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "capability",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "complexity",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5a5eee0f5e23d0e83faddd67a3ceba463fa30b823d7ee380eddab41824e5cf8c"
+}

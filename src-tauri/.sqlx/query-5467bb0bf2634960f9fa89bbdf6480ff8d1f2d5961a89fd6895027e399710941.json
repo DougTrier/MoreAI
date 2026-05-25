@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO chatter_sessions (session_id, user_prompt, policy, started_at, status)\n        VALUES (?1, ?2, ?3, ?4, 'running')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "5467bb0bf2634960f9fa89bbdf6480ff8d1f2d5961a89fd6895027e399710941"
+}

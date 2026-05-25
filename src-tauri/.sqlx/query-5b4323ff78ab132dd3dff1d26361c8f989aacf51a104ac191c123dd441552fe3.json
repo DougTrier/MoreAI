@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conductor_p2p_federation\n             (id, master_session_id, peer_session_id, master_peer_id, peer_peer_id,\n              combined_max_fan_out, combined_max_depth,\n              peer1_hardware_tier, peer2_hardware_tier,\n              peer1_capability_json, peer2_capability_json,\n              peer1_envelope_updated_at, peer2_envelope_updated_at,\n              established_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "5b4323ff78ab132dd3dff1d26361c8f989aacf51a104ac191c123dd441552fe3"
+}

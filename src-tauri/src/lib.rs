@@ -2104,6 +2104,12 @@ pub fn run() {
             commands::agent_tools::grep_workspace,
             commands::agent_tools::execute_agent_loop,
             commands::agent_tools::inject_agent_message,
+            // ARCH-001: Agent command policy CRUD
+            commands::agent_policy::list_agent_policies,
+            commands::agent_policy::add_agent_policy,
+            commands::agent_policy::update_agent_policy,
+            commands::agent_policy::delete_agent_policy,
+            commands::agent_policy::reset_agent_policies_to_defaults,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

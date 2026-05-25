@@ -1,0 +1,104 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, enabled, supports_streaming, cert_fingerprint, source_class, health_status, cost_tier, shareable, input_cost_per_mtok, output_cost_per_mtok \n         FROM models \n         WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key_ref",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "enabled",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "supports_streaming",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "shareable",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "input_cost_per_mtok",
+        "ordinal": 13,
+        "type_info": "Float"
+      },
+      {
+        "name": "output_cost_per_mtok",
+        "ordinal": 14,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "543b721c890330c0ebe47799bbf8cfdd8c0b34c8464a61e1773f06e467ea3487"
+}

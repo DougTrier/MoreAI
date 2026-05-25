@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models\n                     SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?\n                     WHERE model_name = ? OR model_name = ?\n                        OR model_name LIKE '%bitnet%'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a74c37736b7d904f85c2e45cc67e451950c7e8568e6311a4ae611d262a369c7e"
+}

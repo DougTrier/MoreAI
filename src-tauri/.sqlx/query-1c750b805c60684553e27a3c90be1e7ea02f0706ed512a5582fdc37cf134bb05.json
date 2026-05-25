@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO agent_command_policies\n                 (id, command_pattern, action, actor_scope, reason, audit_chain, created_at, updated_at)\n             VALUES (?, ?, ?, 'all', ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "1c750b805c60684553e27a3c90be1e7ea02f0706ed512a5582fdc37cf134bb05"
+}

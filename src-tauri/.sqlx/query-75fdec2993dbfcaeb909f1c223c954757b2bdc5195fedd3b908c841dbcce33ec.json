@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT gpu_lanes, ram_lanes, api_lanes\n         FROM swarm_configurations\n         ORDER BY last_used_at DESC\n         LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "gpu_lanes",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "ram_lanes",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_lanes",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "75fdec2993dbfcaeb909f1c223c954757b2bdc5195fedd3b908c841dbcce33ec"
+}

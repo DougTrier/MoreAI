@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE browser_sessions SET total_steps = total_steps + 1, final_url = COALESCE(?, final_url) WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b27c9c474bf5981adec05c664bd9bc9007e0b2ac09395491b1e0295ceca3a679"
+}

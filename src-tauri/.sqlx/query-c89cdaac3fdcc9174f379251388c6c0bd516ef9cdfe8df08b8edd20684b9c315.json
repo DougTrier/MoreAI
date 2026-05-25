@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT model_name FROM models\n        WHERE  source_class = 'local_ollama'\n        ORDER  BY model_name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c89cdaac3fdcc9174f379251388c6c0bd516ef9cdfe8df08b8edd20684b9c315"
+}

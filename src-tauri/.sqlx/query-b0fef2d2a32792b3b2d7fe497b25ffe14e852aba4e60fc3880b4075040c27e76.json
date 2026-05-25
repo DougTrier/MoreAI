@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO system_profiles\n            (vram_total_mb, vram_available_mb, ram_total_mb,\n             cpu_cores, disk_free_gb, has_gpu, gpu_name, scanned_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "b0fef2d2a32792b3b2d7fe497b25ffe14e852aba4e60fc3880b4075040c27e76"
+}

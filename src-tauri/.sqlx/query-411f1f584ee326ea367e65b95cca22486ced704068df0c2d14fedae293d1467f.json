@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_id, content FROM session_responses WHERE session_id = ? AND status IN ('complete','error') AND content IS NOT NULL AND content != ''",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "content",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "411f1f584ee326ea367e65b95cca22486ced704068df0c2d14fedae293d1467f"
+}

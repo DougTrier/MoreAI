@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM conductor_worker_leases\n         WHERE session_id = ? AND worker_model_id = ? AND status IN ('active', 'stalled')\n         ORDER BY granted_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f803f11a07cdefbf20d8d5cadcaaf85cb04146167a69bbd43feae75dbe1ebdef"
+}

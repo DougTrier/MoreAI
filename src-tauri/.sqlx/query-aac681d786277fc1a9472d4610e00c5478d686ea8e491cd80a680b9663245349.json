@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n                 SET rules_installed = 1, rules_path = ?, detected = 1,\n                     detection_path = ?, updated_at = ?\n                 WHERE app_name = 'cursor'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "aac681d786277fc1a9472d4610e00c5478d686ea8e491cd80a680b9663245349"
+}

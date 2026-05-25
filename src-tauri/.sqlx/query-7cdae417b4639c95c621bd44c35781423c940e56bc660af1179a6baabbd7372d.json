@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO models\n                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,\n                    model_name, enabled, supports_streaming, cost_tier, shareable, created_at, updated_at)\n                 SELECT ?, ?, 'ollama', 'http://127.0.0.1:11434/v1', 'local_llm', '', ?, 1, 1, 'free', 0, ?, ?\n                 WHERE NOT EXISTS (\n                     SELECT 1 FROM models WHERE model_name = ? AND provider_type = 'ollama'\n                 )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "7cdae417b4639c95c621bd44c35781423c940e56bc660af1179a6baabbd7372d"
+}

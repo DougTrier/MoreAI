@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT provider_type, cost_tier, endpoint_url FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "provider_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "329924a100bc613de8b5ad109915316eb13bb17fdf2f7ed15a3c1d4d00717c97"
+}

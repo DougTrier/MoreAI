@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO learned_execution_params (task_type, optimal_branch_count, preferred_model_ids_json, preferred_routing_mode, retry_threshold, compression_ratio_target, avg_confidence_at_these_params, data_point_count, last_updated_at)\n               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n               ON CONFLICT(task_type) DO UPDATE SET\n                   optimal_branch_count = excluded.optimal_branch_count,\n                   preferred_model_ids_json = excluded.preferred_model_ids_json,\n                   preferred_routing_mode = excluded.preferred_routing_mode,\n                   retry_threshold = excluded.retry_threshold,\n                   compression_ratio_target = excluded.compression_ratio_target,\n                   avg_confidence_at_these_params = excluded.avg_confidence_at_these_params,\n                   data_point_count = excluded.data_point_count,\n                   last_updated_at = excluded.last_updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "3e4eae823e9104895faafb5ebe2f9c5056879bfe7e2e02331fe2c13b8d33b519"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_worker_leases\n             SET last_heartbeat_at = ?, lease_expires_at = ?, status = 'active'\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3038b15613939f2208ad34f0fa31638b59e2fdf35b7d7cee5096a31658729f0d"
+}

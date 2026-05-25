@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO cli_commands\n             (id, trace_id, session_id, from_agent, target_agent, trust_domain,\n              intent, command, flags_json, payload, permission_ceiling, status, issued_at)\n         VALUES (?, ?, 'webhook', ?, '@more-ai/scheduler', 'federated',\n                 'webhook_trigger', ?, '{}', ?, 'transactional', 'pending', datetime('now'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f4628f4821ccda2982fee0b8f3d5bcae7851787578bcdca5a792d8ce8a07f978"
+}

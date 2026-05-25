@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT peer_id, display_name, cli_trust_level, cli_enabled,\n               cli_permission_ceiling, cli_governance_scope, cli_trust_set_at\n        FROM   p2p_peers\n        WHERE  peer_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "peer_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "cli_trust_level",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "cli_enabled",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cli_permission_ceiling",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "cli_governance_scope",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "cli_trust_set_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f1d5a00ba68c64dd64b9807c980ca3d3aa1f4005a7544c5020c86e3c34052831"
+}

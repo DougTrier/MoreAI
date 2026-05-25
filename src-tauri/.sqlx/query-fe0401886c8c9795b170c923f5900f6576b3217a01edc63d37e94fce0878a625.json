@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE p2p_cli_approvals\n        SET    status = 'rejected', rejection_reason = ?, reviewed_at = ?\n        WHERE  id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "fe0401886c8c9795b170c923f5900f6576b3217a01edc63d37e94fce0878a625"
+}

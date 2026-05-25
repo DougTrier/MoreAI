@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM models WHERE model_name IN (\n            'bitnet-b1.58-2b', 'bitnet-b1.58-2b:latest',\n            'trilm-3b:latest'\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6eeff479236b5171b6952647d1e4a9be59f937686abdc2fc3cc79ef46d1d2f69"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT output_path FROM skill_compilations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "output_path",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "db9d11dda324b762588c95b66a16cd5e0fd0a7d1a3c65408130c65499acccef2"
+}

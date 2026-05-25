@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT max_token_budget_usd, estimated_total_cost_usd, resource_pressure_mode\n         FROM conductor_sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "max_token_budget_usd",
+        "ordinal": 0,
+        "type_info": "Float"
+      },
+      {
+        "name": "estimated_total_cost_usd",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "resource_pressure_mode",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ec052be5b0f0dd1abdd3f345522496d5b8d4c0ce04ab0964510e0622bdbc8f17"
+}

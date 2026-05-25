@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT a.id, a.p2p_cmd_id, a.peer_id, a.peer_label, a.command,\n               a.target_agent, a.execution_intent, a.permission_ceiling,\n               a.governance_scope, a.audit_hash, a.status\n        FROM   p2p_cli_approvals a\n        WHERE  a.id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "p2p_cmd_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer_label",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "command",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "target_agent",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "execution_intent",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "permission_ceiling",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "governance_scope",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "audit_hash",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 10,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8632e3e9d3a893c0c77c36d79e3aabe5ab6a49db3409224e405a03a1f81d5a88"
+}

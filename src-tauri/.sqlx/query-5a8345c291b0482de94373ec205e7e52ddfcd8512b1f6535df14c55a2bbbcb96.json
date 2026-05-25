@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET health_probe = ?, health_probed_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5a8345c291b0482de94373ec205e7e52ddfcd8512b1f6535df14c55a2bbbcb96"
+}

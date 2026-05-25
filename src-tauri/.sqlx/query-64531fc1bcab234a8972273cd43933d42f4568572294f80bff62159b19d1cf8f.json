@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO models\n                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,\n                    model_name, enabled, supports_streaming, cert_fingerprint,\n                    cost_tier, shareable, max_context_tokens, created_at, updated_at)\n                 VALUES (?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "64531fc1bcab234a8972273cd43933d42f4568572294f80bff62159b19d1cf8f"
+}

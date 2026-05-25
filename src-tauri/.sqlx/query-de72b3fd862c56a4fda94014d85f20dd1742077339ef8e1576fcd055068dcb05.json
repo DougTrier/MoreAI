@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO skill_compilations \n        (id, skill_name, task_description, capability, base_model, teacher_models, samples_target, status, cost_usd, created_at, updated_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0.0, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "de72b3fd862c56a4fda94014d85f20dd1742077339ef8e1576fcd055068dcb05"
+}

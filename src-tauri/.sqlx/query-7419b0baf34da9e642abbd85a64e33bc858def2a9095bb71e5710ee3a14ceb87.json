@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_p2p_federation\n         SET status = ?, authority_mode = ?, reconciliation_json = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7419b0baf34da9e642abbd85a64e33bc858def2a9095bb71e5710ee3a14ceb87"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_p2p_federation\n         SET status = 'degraded',\n             authority_mode = 'split',\n             disconnected_at = ?\n         WHERE (master_peer_id = ? OR peer_peer_id = ?)\n           AND status = 'active'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "88df901ce1eb2cf6e31249883cc8d05c2673e2019f44dcf85d8af45834343028"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO classification_cache (prompt_hash, capability, complexity, classified_at) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "5e4130334d8f6f6bb9821d3af4f5458570a59de07f64b1ed97678b716dab4c2c"
+}

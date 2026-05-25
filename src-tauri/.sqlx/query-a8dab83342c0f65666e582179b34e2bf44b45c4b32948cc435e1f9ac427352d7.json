@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT session_id, user_prompt, policy, started_at, completed_at, status, final_output, total_turns, total_cost_usd, user_rating\n        FROM chatter_sessions\n        WHERE session_id = ?1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_prompt",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "policy",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "completed_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "final_output",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "total_turns",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "total_cost_usd",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "user_rating",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "a8dab83342c0f65666e582179b34e2bf44b45c4b32948cc435e1f9ac427352d7"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chatter_sessions SET status = 'failed', completed_at = ?1 WHERE session_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f2ba33a1df01af87ec29b5a9a9300e2c4ce41ac7fbc37cb96803a1ee64028f2c"
+}

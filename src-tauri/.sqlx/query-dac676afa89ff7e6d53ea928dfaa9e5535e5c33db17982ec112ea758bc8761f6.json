@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO models\n           (id, display_name, provider_type, source_class, endpoint_url,\n            api_key_ref, model_name, enabled, supports_streaming,\n            cost_tier, input_cost_per_mtok, output_cost_per_mtok,\n            max_context_tokens, shareable, created_at, updated_at)\n           VALUES (?, ?, 'custom_openai', 'online_api', ?, 'openrouter_api_key', ?, 1, 1, ?, ?, ?, ?, 0, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "dac676afa89ff7e6d53ea928dfaa9e5535e5c33db17982ec112ea758bc8761f6"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_action_log (id, browser_session_id, step_number, action_type, action_params, result_text, screenshot_path, page_url, page_title, success, error_message, duration_ms)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "eb32f44e914438372a74985c98df172cd3945007931a389d2b34a8d16e938da4"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) as cnt FROM conductor_worker_leases\n         WHERE status IN ('stalled','expired') AND released_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "cnt",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0a1c2a77d3c15106e6ce26d8bf3dad03278bf5dea2c13fc8cb04aecd85e9bcc0"
+}

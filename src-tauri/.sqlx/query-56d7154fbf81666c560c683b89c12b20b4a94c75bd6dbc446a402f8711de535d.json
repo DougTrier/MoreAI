@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM browser_governance_profiles WHERE domain_pattern = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "56d7154fbf81666c560c683b89c12b20b4a94c75bd6dbc446a402f8711de535d"
+}

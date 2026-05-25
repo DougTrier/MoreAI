@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, status, samples_generated, samples_kept, eval_score FROM skill_compilations",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "samples_generated",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "samples_kept",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "eval_score",
+        "ordinal": 4,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b880ed33ca982435d1c17f9111fe7d88fc6284467ada7bc15b3ebe6ade25dba3"
+}

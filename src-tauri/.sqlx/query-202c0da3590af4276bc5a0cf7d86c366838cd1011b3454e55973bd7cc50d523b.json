@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE browser_sessions SET status = 'stopped', completed_at = datetime('now') WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "202c0da3590af4276bc5a0cf7d86c366838cd1011b3454e55973bd7cc50d523b"
+}

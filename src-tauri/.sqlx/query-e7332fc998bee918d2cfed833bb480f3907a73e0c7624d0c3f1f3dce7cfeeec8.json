@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO models (id, display_name, provider_type, endpoint_url, api_key_ref, model_name, enabled, supports_streaming, created_at, updated_at)\n             VALUES (?, ?, 'local_lora', ?, 'none', ?, 1, 1, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e7332fc998bee918d2cfed833bb480f3907a73e0c7624d0c3f1f3dce7cfeeec8"
+}

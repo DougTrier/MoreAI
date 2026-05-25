@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions\n         SET status = 'aborted', completed_at = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "aaf66d9c2e72cb6e6e826f79c4e83c4d8d231738a1b86a1cc9e142f381be1535"
+}

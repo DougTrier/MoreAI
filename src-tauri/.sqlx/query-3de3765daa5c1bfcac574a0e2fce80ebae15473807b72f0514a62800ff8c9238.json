@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(tokens_saved), 0) as s FROM compression_stats WHERE session_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "s",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3de3765daa5c1bfcac574a0e2fce80ebae15473807b72f0514a62800ff8c9238"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT has_gpu, vram_total_mb, ram_total_mb FROM system_profiles ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "has_gpu",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "vram_total_mb",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ram_total_mb",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "577d9f4fe0156824887853c3eb30842ef2f17572ae456b01be9582e572507753"
+}

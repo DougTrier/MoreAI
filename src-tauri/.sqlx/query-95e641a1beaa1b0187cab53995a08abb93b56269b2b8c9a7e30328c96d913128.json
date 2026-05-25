@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_worker_leases SET status = 'released', released_at = ?\n             WHERE session_id = ? AND worker_model_id = ? AND status IN ('active','stalled')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "95e641a1beaa1b0187cab53995a08abb93b56269b2b8c9a7e30328c96d913128"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT peer1_envelope_updated_at FROM conductor_p2p_federation WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "peer1_envelope_updated_at",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8dae1d2d9088369c4ff65faede9b349397394fcca911f0d920bb2d26d1ed0d1a"
+}

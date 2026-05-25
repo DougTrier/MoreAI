@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models\n                 SET provider_type = 'llama_cpp', endpoint_url = ?, updated_at = ?\n                 WHERE (model_name = ? OR model_name = ?) AND provider_type != 'llama_cpp'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ce7b7c0455f735d57b27427de83e1d04c70d6758ff2fb40fa53acba37023f4d9"
+}

@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, domain, url, title, page_type, content_summary, content_json,\n                governance_mode, session_id, visited_at\n         FROM browser_session_memory WHERE session_id = ? ORDER BY visited_at ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "domain",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "url",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "page_type",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "content_summary",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "content_json",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "governance_mode",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "session_id",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "visited_at",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2155bea725f8c75ba5cc576dbbe1f6eee88e1fe1debe50e35a9a2c5432014f38"
+}

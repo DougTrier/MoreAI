@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions SET resource_pressure_mode = 'normal'\n                     WHERE id = ? AND resource_pressure_mode != 'normal'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "92eff1e440f6401fa20511282ce16c1c6903efca24f41161cea46faa1922431c"
+}

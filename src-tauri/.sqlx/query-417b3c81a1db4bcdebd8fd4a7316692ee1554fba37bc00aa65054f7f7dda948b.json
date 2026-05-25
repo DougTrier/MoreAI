@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE routing_decisions SET user_rating = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "417b3c81a1db4bcdebd8fd4a7316692ee1554fba37bc00aa65054f7f7dda948b"
+}

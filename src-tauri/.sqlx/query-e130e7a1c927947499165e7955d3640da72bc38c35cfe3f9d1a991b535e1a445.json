@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_governance_profiles\n             (id, domain_pattern, mode, permission_ceiling, note, created_at)\n         VALUES (?, ?, ?, ?, ?, ?)\n         ON CONFLICT(domain_pattern) DO UPDATE SET\n             mode = excluded.mode, permission_ceiling = excluded.permission_ceiling,\n             note = excluded.note",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e130e7a1c927947499165e7955d3640da72bc38c35cfe3f9d1a991b535e1a445"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_name FROM models WHERE id = ? AND provider_type = 'llama_cpp'",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "26e93e8c351a3c227009e11c51c83de2da79f78d2b7e387288e01f654ed2167a"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET health_status = 'offline' WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d5584e1cdbf44ae820c6a2351f2cbf2945e032e913ac97929e87c348a0ae03d0"
+}
