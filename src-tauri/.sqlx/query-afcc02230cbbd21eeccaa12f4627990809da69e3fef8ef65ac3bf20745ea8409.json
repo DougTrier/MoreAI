@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO compression_stats (id, session_id, model_id, original_tokens, compressed_tokens, estimated_cost_saved, created_at)\n                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "afcc02230cbbd21eeccaa12f4627990809da69e3fef8ef65ac3bf20745ea8409"
+}

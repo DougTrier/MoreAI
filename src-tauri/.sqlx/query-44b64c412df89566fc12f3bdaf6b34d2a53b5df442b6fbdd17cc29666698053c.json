@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions SET status = 'paused' WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "44b64c412df89566fc12f3bdaf6b34d2a53b5df442b6fbdd17cc29666698053c"
+}

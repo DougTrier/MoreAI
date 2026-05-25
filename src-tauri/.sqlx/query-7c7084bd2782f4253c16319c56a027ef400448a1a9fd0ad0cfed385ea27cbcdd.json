@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_session_profiles (id, name, created_at) VALUES (?, ?, datetime('now'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7c7084bd2782f4253c16319c56a027ef400448a1a9fd0ad0cfed385ea27cbcdd"
+}

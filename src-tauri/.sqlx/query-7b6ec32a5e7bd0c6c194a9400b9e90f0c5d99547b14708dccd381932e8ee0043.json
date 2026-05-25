@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT availability_status, auth_status, health_status, runtime_source,\n                model_snapshot_hash, last_verified_at\n         FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "availability_status",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "auth_status",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "runtime_source",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_snapshot_hash",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_verified_at",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7b6ec32a5e7bd0c6c194a9400b9e90f0c5d99547b14708dccd381932e8ee0043"
+}

@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT * FROM learned_execution_params WHERE task_type = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "optimal_branch_count",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "preferred_model_ids_json",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_routing_mode",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "retry_threshold",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "compression_ratio_target",
+        "ordinal": 5,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_confidence_at_these_params",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "data_point_count",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_updated_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6a099f6b86d023c81e14361780bef08239903c12aea00ea5ebc7efa01aa1261e"
+}

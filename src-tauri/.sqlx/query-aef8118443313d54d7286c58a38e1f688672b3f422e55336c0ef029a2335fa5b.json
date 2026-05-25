@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT m.provider_type, m.model_name, s.eval_score \n            FROM models m \n            JOIN skill_compilations s ON m.model_name = s.skill_name \n            WHERE m.provider_type = 'local_lora' AND s.capability = ? AND s.eval_score > 0.7\n            ORDER BY s.eval_score DESC LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "provider_type",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "eval_score",
+        "ordinal": 2,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "aef8118443313d54d7286c58a38e1f688672b3f422e55336c0ef029a2335fa5b"
+}

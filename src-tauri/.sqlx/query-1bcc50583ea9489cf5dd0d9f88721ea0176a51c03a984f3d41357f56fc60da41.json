@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT max_depth, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "max_depth",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hardware_tier_at_start",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1bcc50583ea9489cf5dd0d9f88721ea0176a51c03a984f3d41357f56fc60da41"
+}

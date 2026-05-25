@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT can_orchestrate FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "can_orchestrate",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a1eba0264c15bfad360cd52cc8822390c82e9e66df8ff40d26dbbeedc11c256a"
+}

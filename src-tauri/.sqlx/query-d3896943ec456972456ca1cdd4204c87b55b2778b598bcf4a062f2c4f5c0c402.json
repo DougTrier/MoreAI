@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT SUM(CASE WHEN status IN ('success','completed','done') THEN 1 ELSE 0 END) AS n\n           FROM execution_metrics WHERE start_ts >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "n",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d3896943ec456972456ca1cdd4204c87b55b2778b598bcf4a062f2c4f5c0c402"
+}

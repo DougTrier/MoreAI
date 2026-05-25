@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n                 SET rules_installed = 1, rules_path = ?, detected = 1, updated_at = ?\n                 WHERE app_name = 'open-interpreter'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c8384483e6113f932b15b426a76a7c33c2b1c508edc112455938dfd5ddfbc013"
+}

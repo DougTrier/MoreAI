@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE p2p_cli_commands\n        SET    status = 'rejected', error_message = ?, resolved_at = ?\n        WHERE  id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ee7cf05ddd44e10e9a849270545a488069f803bc414750b4c8662b9c65419f29"
+}

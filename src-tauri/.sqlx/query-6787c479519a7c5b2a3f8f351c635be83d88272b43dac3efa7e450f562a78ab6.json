@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_sessions (id, session_id, model_id, task_prompt, status) VALUES (?, ?, ?, ?, 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6787c479519a7c5b2a3f8f351c635be83d88272b43dac3efa7e450f562a78ab6"
+}

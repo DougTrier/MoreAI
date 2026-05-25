@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, provider_type, api_key_ref FROM models\n         WHERE provider_type NOT IN ('ollama', 'llama_cpp', 'local_diffusion', 'bridge', 'test_adapter')\n         AND enabled = 1\n         ORDER BY provider_type, CASE WHEN api_key_ref != '' THEN 0 ELSE 1 END",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key_ref",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9cf9651910d7b142c9020c48058489775116aefbee403f6d6d3e3dfb4bebb36d"
+}

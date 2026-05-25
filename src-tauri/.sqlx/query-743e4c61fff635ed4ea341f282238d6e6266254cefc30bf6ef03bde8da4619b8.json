@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, model_name, provider_type, can_orchestrate\n         FROM models\n         WHERE source_class IN ('online_api', 'local_ollama', 'local_llamacpp')",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "can_orchestrate",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "743e4c61fff635ed4ea341f282238d6e6266254cefc30bf6ef03bde8da4619b8"
+}

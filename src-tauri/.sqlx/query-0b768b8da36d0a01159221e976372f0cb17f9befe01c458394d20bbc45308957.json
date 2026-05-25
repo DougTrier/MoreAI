@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n                 SET rules_installed = 1, rules_path = ?, detected = 1, updated_at = ?\n                 WHERE app_name = 'aider'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0b768b8da36d0a01159221e976372f0cb17f9befe01c458394d20bbc45308957"
+}

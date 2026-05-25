@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO saved_agents (id, name, description, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "7e94113ee48df6a0f297eec8ef9a4f70dd8c299c8ebe52154d8bbe80f4f8b0ef"
+}

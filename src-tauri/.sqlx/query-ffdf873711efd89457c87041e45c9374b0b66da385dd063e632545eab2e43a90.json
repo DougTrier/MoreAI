@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, name, description, steps_json, domain, step_count, last_run_at, created_at\n         FROM browser_playbooks WHERE name = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "steps_json",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "domain",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "step_count",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_run_at",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "ffdf873711efd89457c87041e45c9374b0b66da385dd063e632545eab2e43a90"
+}

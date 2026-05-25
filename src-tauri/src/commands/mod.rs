@@ -251,3 +251,5 @@ pub mod colosseum_monopoly;
 pub mod colosseum_chess;
 // IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
 pub mod agent_tools;
+// ARCH-001: DB-backed agent command policy engine (CRUD UI layer)
+pub mod agent_policy;

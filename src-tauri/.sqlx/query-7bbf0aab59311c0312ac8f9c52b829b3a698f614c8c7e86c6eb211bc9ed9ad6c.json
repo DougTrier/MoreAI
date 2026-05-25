@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_name, provider_type FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7bbf0aab59311c0312ac8f9c52b829b3a698f614c8c7e86c6eb211bc9ed9ad6c"
+}

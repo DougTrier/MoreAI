@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conductor_events\n             (id, session_id, worker_model_id, role_label, event_type, detail_json, occurred_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "9e731588e7a4a90c2e4761c33c74f17554158134664b6785ffa6bebc98e78d64"
+}

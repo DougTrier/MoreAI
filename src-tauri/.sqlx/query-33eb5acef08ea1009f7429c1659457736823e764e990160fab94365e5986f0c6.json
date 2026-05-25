@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT id, mode, intent, gpu_lanes, ram_lanes, api_lanes, vram_budget_mb, ram_budget_mb\n        FROM swarm_configurations\n        ORDER BY last_used_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "mode",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "intent",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "gpu_lanes",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "ram_lanes",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_lanes",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "vram_budget_mb",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ram_budget_mb",
+        "ordinal": 7,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "33eb5acef08ea1009f7429c1659457736823e764e990160fab94365e5986f0c6"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET input_cost_per_mtok = ?, cost_tier = ?, pricing_url = ?, updated_at = ?\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "3873e0809b8d52ad485a296e0114159de72d88481c1d3553ea9e6e2aeef6aae3"
+}

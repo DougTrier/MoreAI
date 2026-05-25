@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n         SET config_json = ?, auth_ref = ?, updated_at = ?\n         WHERE app_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d425029f793c5f46690fb65c7c6fee99480d83af4d5d5ba667095c0f2df849e2"
+}

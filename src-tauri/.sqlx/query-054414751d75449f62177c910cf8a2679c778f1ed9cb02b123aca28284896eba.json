@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT SUM(CASE WHEN cache_hit != 0 THEN 1 ELSE 0 END)                    AS hits,\n                  COALESCE(AVG(CASE WHEN cache_hit != 0\n                      THEN COALESCE(tokens_in,0) + COALESCE(tokens_out,0)\n                      ELSE NULL END), 0.0)                                             AS avg_tok\n           FROM execution_traces WHERE created_at >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "hits",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_tok",
+        "ordinal": 1,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "054414751d75449f62177c910cf8a2679c778f1ed9cb02b123aca28284896eba"
+}

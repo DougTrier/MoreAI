@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_worker_leases\n         SET status = 'expired', stall_count = stall_count + 1\n         WHERE session_id = ? AND status = 'active' AND lease_expires_at < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dd81b05cd30cc865ca5873442cf760b1430c85f09137d9b055a3982dcb459fa5"
+}

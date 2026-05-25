@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_mesh_agents SET online = 0 WHERE agent_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "158522b2929a43274015beaad1d4b5e305a6fb6dfe9154c6b48ddd119e5a87a0"
+}

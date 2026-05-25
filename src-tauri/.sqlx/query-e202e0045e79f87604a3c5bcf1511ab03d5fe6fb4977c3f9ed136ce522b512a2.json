@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mpp.model_id,\n                  COALESCE(m.display_name, mpp.model_id) AS display_name,\n                  COALESCE(mpp.acceptance_rate, 0.5)     AS acceptance_rate\n           FROM model_performance_profiles mpp\n           LEFT JOIN models m ON m.id = mpp.model_id\n           WHERE mpp.sample_count >= 3\n           ORDER BY mpp.acceptance_rate DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "acceptance_rate",
+        "ordinal": 2,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "e202e0045e79f87604a3c5bcf1511ab03d5fe6fb4977c3f9ed136ce522b512a2"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT webhook_secret FROM cli_integrations WHERE app_name = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "webhook_secret",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "16086b7f785c13922cf5c2a7526971ba4595d2bf34fce8d2ca46d73764c1f9c6"
+}

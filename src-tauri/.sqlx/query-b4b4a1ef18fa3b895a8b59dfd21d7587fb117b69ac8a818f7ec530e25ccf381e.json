@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO models\n                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,\n                    model_name, enabled, supports_streaming, cert_fingerprint,\n                    cost_tier, shareable, max_context_tokens, created_at, updated_at)\n                 SELECT ?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?\n                 WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name = ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "b4b4a1ef18fa3b895a8b59dfd21d7587fb117b69ac8a818f7ec530e25ccf381e"
+}

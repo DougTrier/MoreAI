@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(tokens_saved), 0) as ts, COALESCE(SUM(estimated_cost_saved), 0.0) as cost, COALESCE(AVG(compression_ratio), 0.0) as ratio FROM compression_stats",
+  "describe": {
+    "columns": [
+      {
+        "name": "ts",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cost",
+        "ordinal": 1,
+        "type_info": "Float"
+      },
+      {
+        "name": "ratio",
+        "ordinal": 2,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cf740519b0bb818135b60bd497c063af6c82cfd986983c6c6e264402dc498a52"
+}

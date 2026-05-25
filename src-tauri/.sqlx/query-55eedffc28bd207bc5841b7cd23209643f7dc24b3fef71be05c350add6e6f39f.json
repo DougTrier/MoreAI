@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO swarm_configurations (\n            id, mode, intent, gpu_lanes, ram_lanes, api_lanes, vram_budget_mb, ram_budget_mb, created_at, last_used_at\n        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "55eedffc28bd207bc5841b7cd23209643f7dc24b3fef71be05c350add6e6f39f"
+}

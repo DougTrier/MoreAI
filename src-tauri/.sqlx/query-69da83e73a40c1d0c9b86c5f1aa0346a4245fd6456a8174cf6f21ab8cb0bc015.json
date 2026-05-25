@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(\n               CASE WHEN m.provider_type != 'ollama' THEN\n                   (COALESCE(em.token_estimate_in,  0) / 1000000.0)\n                       * (? - COALESCE(m.input_cost_per_mtok,  ?))\n                 + (COALESCE(em.token_estimate_out, 0) / 1000000.0)\n                       * (? - COALESCE(m.output_cost_per_mtok, ?))\n               ELSE 0 END\n           ), 0.0) AS saved\n           FROM execution_metrics em\n           LEFT JOIN models m ON m.id = em.model_id\n           WHERE em.start_ts >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "saved",
+        "ordinal": 0,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "69da83e73a40c1d0c9b86c5f1aa0346a4245fd6456a8174cf6f21ab8cb0bc015"
+}

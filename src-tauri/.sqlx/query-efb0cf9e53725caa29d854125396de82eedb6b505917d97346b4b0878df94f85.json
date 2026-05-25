@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_approval_log (id, browser_session_id, action_type, action_params, risk_tier, risk_reason, decision) VALUES (?, ?, ?, ?, ?, ?, 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "efb0cf9e53725caa29d854125396de82eedb6b505917d97346b4b0878df94f85"
+}

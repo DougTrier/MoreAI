@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p2p_cmd_id, status FROM p2p_cli_approvals WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "p2p_cmd_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "42c4f95cb4ab40c9ddb7690c1ef3f8acabbd8420671928aebfaaf20a00dd7abb"
+}

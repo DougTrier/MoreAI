@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE models SET\n               input_cost_per_mtok  = ?,\n               output_cost_per_mtok = ?,\n               max_context_tokens   = COALESCE(NULLIF(max_context_tokens, 0), ?),\n               cost_tier            = ?,\n               supports_vision      = ?\n             WHERE id = ? AND input_cost_per_mtok IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "2020955a5766b63cfa89629a8bb4b393c0175ad1b9d2d6d43c977e5e225d95a0"
+}

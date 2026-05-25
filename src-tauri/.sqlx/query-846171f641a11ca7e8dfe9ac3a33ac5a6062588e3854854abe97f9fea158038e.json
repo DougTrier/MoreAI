@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT transport, config_json FROM cli_integrations WHERE app_name = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "transport",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "config_json",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "846171f641a11ca7e8dfe9ac3a33ac5a6062588e3854854abe97f9fea158038e"
+}

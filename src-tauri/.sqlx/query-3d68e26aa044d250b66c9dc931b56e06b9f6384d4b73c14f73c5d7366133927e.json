@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions SET resource_pressure_mode = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3d68e26aa044d250b66c9dc931b56e06b9f6384d4b73c14f73c5d7366133927e"
+}

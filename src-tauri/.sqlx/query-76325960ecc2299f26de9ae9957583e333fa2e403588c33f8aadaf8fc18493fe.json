@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chatter_sessions SET status = 'cancelled' WHERE session_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "76325960ecc2299f26de9ae9957583e333fa2e403588c33f8aadaf8fc18493fe"
+}

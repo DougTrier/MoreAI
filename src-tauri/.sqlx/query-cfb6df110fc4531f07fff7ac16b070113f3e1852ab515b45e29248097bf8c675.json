@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*)                                                                  AS total_runs,\n                  SUM(CASE WHEN status IN ('success','completed','done') THEN 1 ELSE 0 END) AS success_count,\n                  SUM(CASE WHEN status IN ('error','failed')             THEN 1 ELSE 0 END) AS error_count,\n                  SUM(CASE WHEN COALESCE(retry_count,0) > 0             THEN 1 ELSE 0 END) AS rework_count,\n                  SUM(COALESCE(token_estimate_in,  0))                  AS tok_in,\n                  SUM(COALESCE(token_estimate_out, 0))                  AS tok_out,\n                  AVG(COALESCE(CAST(latency_ms AS REAL), 0.0))          AS avg_latency\n           FROM execution_metrics\n           WHERE start_ts >= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "total_runs",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "success_count",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "error_count",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rework_count",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_in",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_out",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "avg_latency",
+        "ordinal": 6,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "cfb6df110fc4531f07fff7ac16b070113f3e1852ab515b45e29248097bf8c675"
+}

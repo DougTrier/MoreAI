@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, model_name, display_name, provider_type, endpoint_url, api_key_ref\n         FROM models\n         WHERE source_class = 'online_api' AND enabled = 1\n           AND api_key_ref != 'openrouter_key'\n         ORDER BY provider_type, endpoint_url",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key_ref",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7ce076fd180a9795958753266cdebd7c538bfa9169a398bc15c7b56a8102c0b6"
+}

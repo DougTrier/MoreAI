@@ -57,6 +57,71 @@
         "name": "created_at",
         "ordinal": 10,
         "type_info": "Text"
+      },
+      {
+        "name": "contract_signature",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "contract_public_key",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "governance_hash",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "contract_version",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "contract_author",
+        "ordinal": 15,
+        "type_info": "Text"
+      },
+      {
+        "name": "scope_json",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "allowed_skills_json",
+        "ordinal": 17,
+        "type_info": "Text"
+      },
+      {
+        "name": "forbidden_skills_json",
+        "ordinal": 18,
+        "type_info": "Text"
+      },
+      {
+        "name": "permission_ceiling",
+        "ordinal": 19,
+        "type_info": "Text"
+      },
+      {
+        "name": "max_duration_s",
+        "ordinal": 20,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_imported",
+        "ordinal": 21,
+        "type_info": "Integer"
+      },
+      {
+        "name": "revoked",
+        "ordinal": 22,
+        "type_info": "Integer"
+      },
+      {
+        "name": "issued_at",
+        "ordinal": 23,
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -72,6 +137,19 @@
       false,
       false,
       true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
       false,
       false
     ]

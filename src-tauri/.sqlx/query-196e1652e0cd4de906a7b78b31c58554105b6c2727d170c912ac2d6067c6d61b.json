@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n                 SET rules_installed = 1, rules_path = ?, detected = 1,\n                     detection_path = ?, updated_at = ?\n                 WHERE app_name = 'continue-dev'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "196e1652e0cd4de906a7b78b31c58554105b6c2727d170c912ac2d6067c6d61b"
+}

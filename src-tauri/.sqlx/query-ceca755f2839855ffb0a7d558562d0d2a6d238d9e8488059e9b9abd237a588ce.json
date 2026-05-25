@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, value FROM semantic_cache\n                       WHERE cache_type = 'exact_prompt' AND key_hash = ?\n                         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')\n                       LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "value",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "ceca755f2839855ffb0a7d558562d0d2a6d238d9e8488059e9b9abd237a588ce"
+}

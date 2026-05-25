@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO semantic_cache\n                                           (id, cache_type, key_hash, value, model_id, expires_at)\n                                       VALUES (?, 'exact_prompt', ?, ?, ?, ?)\n                                       ON CONFLICT(cache_type, key_hash) DO UPDATE SET\n                                           value = excluded.value,\n                                           expires_at = excluded.expires_at,\n                                           last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0a63bf78bb0094d292ceefa0e5cb56f83f0023cace9ca3e482198dc82389d945"
+}

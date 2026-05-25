@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT worker_config_json, task_description,\n                max_depth, max_fan_out, max_token_budget_usd,\n                hardware_tier_at_start, status\n         FROM conductor_sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_config_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "task_description",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "max_depth",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_fan_out",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_token_budget_usd",
+        "ordinal": 4,
+        "type_info": "Float"
+      },
+      {
+        "name": "hardware_tier_at_start",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2ecec7994ba5d11af63a08b3a8ca83455a42deb40dedca909a02026ba0c58762"
+}

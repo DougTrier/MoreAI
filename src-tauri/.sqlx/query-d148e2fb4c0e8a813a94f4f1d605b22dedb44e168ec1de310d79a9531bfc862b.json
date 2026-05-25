@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT input_cost_per_mtok, output_cost_per_mtok FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "input_cost_per_mtok",
+        "ordinal": 0,
+        "type_info": "Float"
+      },
+      {
+        "name": "output_cost_per_mtok",
+        "ordinal": 1,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "d148e2fb4c0e8a813a94f4f1d605b22dedb44e168ec1de310d79a9531bfc862b"
+}

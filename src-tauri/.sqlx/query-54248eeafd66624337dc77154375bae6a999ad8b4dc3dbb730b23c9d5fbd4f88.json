@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO cli_mesh_agents\n                   (id, agent_id, agent_label, transport, capabilities_json,\n                    trust_domain, mode, online, announced_at)\n               VALUES (?, ?, ?, ?, ?, 'external', ?, 0, datetime('now'))\n               ON CONFLICT(agent_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "54248eeafd66624337dc77154375bae6a999ad8b4dc3dbb730b23c9d5fbd4f88"
+}

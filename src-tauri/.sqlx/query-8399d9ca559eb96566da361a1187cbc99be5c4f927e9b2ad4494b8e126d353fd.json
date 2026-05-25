@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE p2p_cli_approvals SET status = 'approved', reviewed_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8399d9ca559eb96566da361a1187cbc99be5c4f927e9b2ad4494b8e126d353fd"
+}

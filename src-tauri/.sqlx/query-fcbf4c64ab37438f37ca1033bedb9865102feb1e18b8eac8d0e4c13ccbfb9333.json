@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations SET last_seen_at = datetime('now') WHERE app_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "fcbf4c64ab37438f37ca1033bedb9865102feb1e18b8eac8d0e4c13ccbfb9333"
+}

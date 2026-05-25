@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_name, provider_type, source_class FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "353a0488084f3bd64573be35ceeeadedc3abc1a10375a44602cb0e848e47e5e5"
+}

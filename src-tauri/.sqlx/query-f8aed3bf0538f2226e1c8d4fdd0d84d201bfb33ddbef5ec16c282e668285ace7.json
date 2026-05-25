@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions\n             SET status = 'aborted', completed_at = ?\n             WHERE id = ? AND status NOT IN ('completed', 'aborted')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f8aed3bf0538f2226e1c8d4fdd0d84d201bfb33ddbef5ec16c282e668285ace7"
+}

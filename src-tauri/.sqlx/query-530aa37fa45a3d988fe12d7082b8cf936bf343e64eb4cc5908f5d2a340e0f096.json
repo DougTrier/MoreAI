@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conductor_sessions SET estimated_total_cost_usd = estimated_total_cost_usd + ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "530aa37fa45a3d988fe12d7082b8cf936bf343e64eb4cc5908f5d2a340e0f096"
+}

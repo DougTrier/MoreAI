@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, worker_model_id FROM conductor_worker_leases\n         WHERE session_id = ? AND status IN ('active','stalled')\n         AND lease_expires_at < ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "worker_model_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "65869f709d3f8e77c3c5e6f1d24c07e6ad551f6ecc61b769a9f832264efad51d"
+}

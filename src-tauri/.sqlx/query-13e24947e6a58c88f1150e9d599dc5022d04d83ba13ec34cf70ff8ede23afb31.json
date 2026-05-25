@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conductor_session_checkpoints\n             (id, session_id, checkpoint_reason, session_snapshot, workers_snapshot,\n              task_description, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "13e24947e6a58c88f1150e9d599dc5022d04d83ba13ec34cf70ff8ede23afb31"
+}

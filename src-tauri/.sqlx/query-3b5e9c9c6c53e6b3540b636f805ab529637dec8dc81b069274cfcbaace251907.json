@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT status, peer1_hardware_tier, peer2_hardware_tier,\n                peer1_capability_json, peer2_capability_json\n         FROM conductor_p2p_federation WHERE master_session_id = ?\n         ORDER BY established_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "status",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer1_hardware_tier",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer2_hardware_tier",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer1_capability_json",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "peer2_capability_json",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3b5e9c9c6c53e6b3540b636f805ab529637dec8dc81b069274cfcbaace251907"
+}

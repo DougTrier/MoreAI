@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                INSERT INTO p2p_cli_commands\n                    (id, peer_id, direction, trust_level, trust_domain, command,\n                     target_agent, execution_intent, permission_ceiling,\n                     provenance_sig, trust_sig, governance_scope, audit_hash,\n                     status, issued_at)\n                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "94c3d7905feb4ccc05a873cfbf28fe576ba3aa01ae0e924af96f45f8e3ac7aec"
+}

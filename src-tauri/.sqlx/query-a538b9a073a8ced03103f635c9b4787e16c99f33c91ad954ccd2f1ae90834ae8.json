@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_bus_messages\n                                               (id, source_system, message_type, content,\n                                                relevance_tags, session_id, ttl_hours, expires_at)\n                                           VALUES (?, 'engine', 'execution_summary', ?, ?, ?, 24, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "a538b9a073a8ced03103f635c9b4787e16c99f33c91ad954ccd2f1ae90834ae8"
+}

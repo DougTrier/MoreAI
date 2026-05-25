@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name FROM models\n                                       WHERE provider_type = ?\n                                         AND endpoint_url = ?\n                                         AND id != ?\n                                         AND enabled = 1\n                                         AND (health_status IS NULL OR health_status != 'offline')\n                                       ORDER BY\n                                         ABS(CASE cost_tier WHEN ? THEN 0 ELSE 1 END),\n                                         COALESCE(input_cost_per_mtok, 0) DESC\n                                       LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "76ff7d8def58b2acdacaaa359b54a24e96acff46ed97270554f02646e049201b"
+}

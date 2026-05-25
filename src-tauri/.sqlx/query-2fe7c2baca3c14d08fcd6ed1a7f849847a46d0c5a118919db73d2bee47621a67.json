@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE file_reservations SET released_at = ?\n         WHERE session_id = ? AND released_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2fe7c2baca3c14d08fcd6ed1a7f849847a46d0c5a118919db73d2bee47621a67"
+}

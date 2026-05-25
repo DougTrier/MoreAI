@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE cli_integrations\n         SET webhook_secret = ?, updated_at = ?\n         WHERE app_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5e52f10005bebce3c6167c9df1813b66c01947f2712e7e89891a4ba7e329a71d"
+}

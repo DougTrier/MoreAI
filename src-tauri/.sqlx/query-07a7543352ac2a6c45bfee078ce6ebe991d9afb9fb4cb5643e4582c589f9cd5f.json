@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT em.id,\n                  COALESCE(em.start_ts, '')                       AS date,\n                  COALESCE(m.display_name, em.model_id)           AS model_name,\n                  COALESCE(m.provider_type, 'unknown')            AS provider_type,\n                  CASE WHEN m.provider_type = 'ollama' THEN 1 ELSE 0 END AS is_local,\n                  COALESCE(em.token_estimate_in,  0)              AS tok_in,\n                  COALESCE(em.token_estimate_out, 0)              AS tok_out,\n                  COALESCE(m.input_cost_per_mtok,  0.0)          AS in_rate,\n                  COALESCE(m.output_cost_per_mtok, 0.0)          AS out_rate,\n                  em.status,\n                  COALESCE(em.latency_ms, 0)                      AS latency_ms\n           FROM execution_metrics em\n           LEFT JOIN models m ON m.id = em.model_id\n           WHERE em.start_ts >= ?\n           ORDER BY em.start_ts DESC\n           LIMIT ? OFFSET ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "date",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "is_local",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_in",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_out",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "in_rate",
+        "ordinal": 7,
+        "type_info": "Float"
+      },
+      {
+        "name": "out_rate",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "status",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "latency_ms",
+        "ordinal": 10,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "07a7543352ac2a6c45bfee078ce6ebe991d9afb9fb4cb5643e4582c589f9cd5f"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, source_class,\n                          model_name, enabled, supports_streaming, cert_fingerprint,\n                          cost_tier, shareable, max_context_tokens, created_at, updated_at\n                   FROM models WHERE model_name = ? AND provider_type = 'ollama' LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "endpoint_url",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "source_class",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "model_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "enabled",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "supports_streaming",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cert_fingerprint",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "cost_tier",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "shareable",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_context_tokens",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 13,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "0607d13b3b979bba11636f43998e6b1845418ddb2bcb5580d96ccca0196df4ea"
+}

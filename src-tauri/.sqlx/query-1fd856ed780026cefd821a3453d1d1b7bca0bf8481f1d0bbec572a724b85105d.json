@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT display_name, provider_type, pricing_url FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "display_name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "pricing_url",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "1fd856ed780026cefd821a3453d1d1b7bca0bf8481f1d0bbec572a724b85105d"
+}

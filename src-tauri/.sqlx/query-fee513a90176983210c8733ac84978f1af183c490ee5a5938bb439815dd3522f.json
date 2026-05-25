@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM models WHERE pricing_url IS NOT NULL AND pricing_url != '' GROUP BY pricing_url",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fee513a90176983210c8733ac84978f1af183c490ee5a5938bb439815dd3522f"
+}

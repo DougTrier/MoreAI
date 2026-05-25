@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT command_pattern, action, actor_scope, reason, audit_chain\n           FROM agent_command_policies WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "command_pattern",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "action",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "actor_scope",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "reason",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "audit_chain",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "45b45330e20b1fe7b3314a17dfb2ab385ecbf645e4879b309812d453eb932ae6"
+}

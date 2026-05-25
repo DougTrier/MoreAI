@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT IFNULL(MAX(step_number), 0) + 1 as next_step FROM browser_action_log WHERE browser_session_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "next_step",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c9f9071894a1a21292cf86b409244daad2e1445b366e50cd4c296c0d73887199"
+}

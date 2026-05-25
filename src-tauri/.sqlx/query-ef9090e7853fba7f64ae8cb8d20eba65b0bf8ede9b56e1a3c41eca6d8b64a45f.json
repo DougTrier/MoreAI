@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE skill_compilations SET status = 'failed', error_message = 'Cancelled by user', updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ef9090e7853fba7f64ae8cb8d20eba65b0bf8ede9b56e1a3c41eca6d8b64a45f"
+}

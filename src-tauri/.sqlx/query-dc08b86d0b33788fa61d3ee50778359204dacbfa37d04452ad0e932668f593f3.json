@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO cli_commands\n            (id, trace_id, session_id, from_agent, target_agent,\n             trust_domain, intent, command, flags_json,\n             permission_ceiling, governance_hash, status, issued_at)\n        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "dc08b86d0b33788fa61d3ee50778359204dacbfa37d04452ad0e932668f593f3"
+}

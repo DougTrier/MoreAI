@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT command_pattern, action, reason, audit_chain FROM agent_command_policies ORDER BY created_at ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "command_pattern",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "action",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "reason",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "audit_chain",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "14877e789bc3ef06d548c0af51a9b356aa0b77b1a54a2440b95b869789face09"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS n\n           FROM sessions\n           WHERE created_at >= ?\n             AND status IN ('complete','partial')",
+  "describe": {
+    "columns": [
+      {
+        "name": "n",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "02da5b7b97e97d5040970336e03c61795c725b2df6ab44bea1dc7db4b04325f5"
+}

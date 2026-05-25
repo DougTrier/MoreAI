@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET rolling_summary = ?, rolling_summary_updated_at = ?, rolling_summary_token_est = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6fda5216893b41a786e8e81638394f2809c332ad486ce86673ba85fd802632d1"
+}

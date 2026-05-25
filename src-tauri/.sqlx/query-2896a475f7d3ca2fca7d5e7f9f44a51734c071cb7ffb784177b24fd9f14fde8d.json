@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE p2p_peers\n        SET    cli_trust_level         = ?,\n               cli_enabled            = ?,\n               cli_permission_ceiling = ?,\n               cli_trust_set_at       = ?\n        WHERE  peer_id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2896a475f7d3ca2fca7d5e7f9f44a51734c071cb7ffb784177b24fd9f14fde8d"
+}

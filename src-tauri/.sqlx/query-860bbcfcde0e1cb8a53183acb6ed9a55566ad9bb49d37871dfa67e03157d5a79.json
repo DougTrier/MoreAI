@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT worker_model_id, role_label, event_type, detail_json, occurred_at\n         FROM conductor_events\n         WHERE session_id = ? AND event_type IN ('task_assigned', 'blocked', 'audit_artifact')\n         ORDER BY occurred_at ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "role_label",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "event_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "detail_json",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "occurred_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "860bbcfcde0e1cb8a53183acb6ed9a55566ad9bb49d37871dfa67e03157d5a79"
+}

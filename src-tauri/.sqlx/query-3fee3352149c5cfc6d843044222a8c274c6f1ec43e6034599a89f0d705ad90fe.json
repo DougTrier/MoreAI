@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CASE WHEN m.provider_type = 'ollama' THEN 1 ELSE 0 END AS is_local,\n                  SUM(COALESCE(em.token_estimate_in,  0)) AS tok_in,\n                  SUM(COALESCE(em.token_estimate_out, 0)) AS tok_out,\n                  COALESCE(m.input_cost_per_mtok,  0.0)  AS in_rate,\n                  COALESCE(m.output_cost_per_mtok, 0.0)  AS out_rate\n           FROM execution_metrics em\n           LEFT JOIN models m ON m.id = em.model_id\n           WHERE em.start_ts >= ?\n           GROUP BY em.model_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_local",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_in",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_out",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "in_rate",
+        "ordinal": 3,
+        "type_info": "Float"
+      },
+      {
+        "name": "out_rate",
+        "ordinal": 4,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3fee3352149c5cfc6d843044222a8c274c6f1ec43e6034599a89f0d705ad90fe"
+}

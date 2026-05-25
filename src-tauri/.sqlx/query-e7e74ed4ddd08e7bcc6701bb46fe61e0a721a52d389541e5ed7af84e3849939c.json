@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO browser_session_memory\n             (id, domain, url, title, page_type, content_summary, content_json,\n              governance_mode, session_id, visited_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "e7e74ed4ddd08e7bcc6701bb46fe61e0a721a52d389541e5ed7af84e3849939c"
+}

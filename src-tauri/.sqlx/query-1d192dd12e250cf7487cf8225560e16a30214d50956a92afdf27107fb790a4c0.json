@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT em.model_id,\n                  COALESCE(m.display_name, em.model_id)          AS display_name,\n                  CASE WHEN m.provider_type = 'ollama' THEN 1 ELSE 0 END AS is_local,\n                  COALESCE(m.provider_type, 'unknown')           AS provider_type,\n                  COUNT(*)                                        AS run_count,\n                  SUM(CASE WHEN em.status IN ('success','completed','done') THEN 1 ELSE 0 END)\n                                                                  AS success_count,\n                  SUM(COALESCE(em.token_estimate_in,  0))        AS tok_in,\n                  SUM(COALESCE(em.token_estimate_out, 0))        AS tok_out,\n                  COALESCE(m.input_cost_per_mtok,  0.0)         AS in_rate,\n                  COALESCE(m.output_cost_per_mtok, 0.0)         AS out_rate,\n                  AVG(COALESCE(CAST(em.latency_ms AS REAL), 0.0)) AS avg_latency,\n                  COALESCE(mpp.acceptance_rate, 0.5)             AS acceptance_rate\n           FROM execution_metrics em\n           LEFT JOIN models m   ON m.id = em.model_id\n           LEFT JOIN model_performance_profiles mpp ON mpp.model_id = em.model_id\n           WHERE em.start_ts >= ?\n           GROUP BY em.model_id\n           ORDER BY run_count DESC\n           LIMIT 20",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "is_local",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "provider_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "run_count",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "success_count",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_in",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tok_out",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "in_rate",
+        "ordinal": 8,
+        "type_info": "Float"
+      },
+      {
+        "name": "out_rate",
+        "ordinal": 9,
+        "type_info": "Float"
+      },
+      {
+        "name": "avg_latency",
+        "ordinal": 10,
+        "type_info": "Float"
+      },
+      {
+        "name": "acceptance_rate",
+        "ordinal": 11,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1d192dd12e250cf7487cf8225560e16a30214d50956a92afdf27107fb790a4c0"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT effective_context_tokens, max_context_tokens, context_safety_margin_pct FROM models WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "effective_context_tokens",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "max_context_tokens",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "context_safety_margin_pct",
+        "ordinal": 2,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "dfc8ea4cabe7a16b4318b680a10116e8be725dac69bfb58fd87b36ebfb102dc8"
+}

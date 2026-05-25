@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conductor_sessions\n             (id, name, orchestrator_model_id, worker_config_json, hierarchy_mode,\n              parent_session_id, status, task_description, created_at)\n         VALUES (?, ?, ?, '[]', ?, ?, 'active', ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "44c555599e25557b24ae725c3be2b3a974b3fb2f50388b6ed7675868584e3aca"
+}

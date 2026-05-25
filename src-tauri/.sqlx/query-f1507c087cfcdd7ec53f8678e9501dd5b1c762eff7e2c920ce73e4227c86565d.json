@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO agent_skill_definitions\n                 (id, category, label, description, boundary_type, icon)\n             VALUES (?, 'browser', ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f1507c087cfcdd7ec53f8678e9501dd5b1c762eff7e2c920ce73e4227c86565d"
+}

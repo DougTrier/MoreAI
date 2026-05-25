@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT heartbeat_interval_secs FROM conductor_sessions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "heartbeat_interval_secs",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "39a6614ae41352da9488b3a0da808a1341623b70612ba7a1104867a716f0710d"
+}

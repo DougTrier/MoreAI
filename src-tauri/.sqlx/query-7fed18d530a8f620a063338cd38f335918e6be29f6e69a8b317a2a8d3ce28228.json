@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT steps_json FROM chatter_policies WHERE policy_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "steps_json",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7fed18d530a8f620a063338cd38f335918e6be29f6e69a8b317a2a8d3ce28228"
+}

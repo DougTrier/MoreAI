@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE agent_command_policies\n            SET command_pattern = ?,\n                action          = ?,\n                actor_scope     = ?,\n                reason          = ?,\n                audit_chain     = ?,\n                updated_at      = ?\n          WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "5712c1dd3983f34f0314c24f39c396d8a4251b9ae4958eb2121ff97423412233"
+}

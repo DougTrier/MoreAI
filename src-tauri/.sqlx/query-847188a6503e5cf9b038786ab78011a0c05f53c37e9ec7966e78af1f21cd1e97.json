@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO openrouter_catalog\n               (id, name, description, context_length, has_vision, has_video,\n                pricing_prompt, pricing_completion, provider, last_synced_at)\n               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n               ON CONFLICT(id) DO UPDATE SET\n                 name = excluded.name, description = excluded.description,\n                 context_length = excluded.context_length,\n                 has_vision = excluded.has_vision, has_video = excluded.has_video,\n                 pricing_prompt = excluded.pricing_prompt,\n                 pricing_completion = excluded.pricing_completion,\n                 provider = excluded.provider,\n                 last_synced_at = excluded.last_synced_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "847188a6503e5cf9b038786ab78011a0c05f53c37e9ec7966e78af1f21cd1e97"
+}

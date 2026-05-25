@@ -158,6 +158,107 @@ struct EvMessagesSnapshot {
     messages_json: String,
 }
 
+/// Emitted when a command matches a `require_approval` policy row.
+/// The frontend must emit back `agent:cmd_approved:<token>` or
+/// `agent:cmd_rejected:<token>` to resume the loop (future work).
+/// For now this fires and the command is blocked — approval gate is surfaced as UI feedback.
+#[derive(Serialize, Clone)]
+struct EvCmdApprovalRequired {
+    session_id:      String,
+    command:         String,
+    reason:          String,
+    approval_token:  String,
+}
+
+// ── ARCH-001: DB-backed agent command policy engine ───────────────────────────
+
+/// Decision returned by `evaluate_command_policy`.
+pub enum PolicyDecision {
+    Allow,
+    Deny   { reason: String },
+    RequireApproval { token: String, reason: String },
+}
+
+/// Evaluate the command against the `agent_command_policies` table in `more_ai.db`.
+/// Matching algorithm:
+///   1. Load all rows from the table.
+///   2. Score each row's `command_pattern` against the command (case-insensitive):
+///        - Exact match (no wildcard) → score 3 (most specific)
+///        - Prefix pattern `prefix *` where command starts with `prefix ` → score 2
+///        - Global wildcard `*` → score 1 (least specific / default)
+///   3. Among all matching rows, the highest-score row wins (ties: first inserted).
+///   4. If no row matches at all → default Deny (fail-safe).
+async fn evaluate_command_policy(
+    pool:    &sqlx::SqlitePool,
+    command: &str,
+) -> PolicyDecision {
+    let cmd_lower = command.trim().to_lowercase();
+
+    let rows = sqlx::query!(
+        "SELECT command_pattern, action, reason, audit_chain FROM agent_command_policies ORDER BY created_at ASC"
+    )
+    .fetch_all(pool)
+    .await;
+
+    let rows = match rows {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[AGENT-POLICY] DB error reading policies — defaulting to Deny: {e}");
+            return PolicyDecision::Deny { reason: "Policy DB unavailable — deny by default".to_string() };
+        }
+    };
+
+    // Score each pattern against the command
+    let mut best_score: i32 = -1;
+    let mut best_action = String::new();
+    let mut best_reason = String::new();
+
+    for row in &rows {
+        let pattern = row.command_pattern.trim().to_lowercase();
+        let score: i32 = if pattern == "*" {
+            // Global wildcard — matches everything, lowest specificity
+            1
+        } else if pattern.ends_with(" *") {
+            // Prefix pattern: "git log *" matches any command starting with "git log "
+            let prefix = pattern.trim_end_matches(" *").trim();
+            if cmd_lower == prefix || cmd_lower.starts_with(&format!("{prefix} ")) {
+                2
+            } else {
+                continue; // no match
+            }
+        } else if pattern.ends_with('*') && !pattern.contains(' ') {
+            // Bare wildcard suffix: "cat*" — prefix without space
+            let prefix = pattern.trim_end_matches('*');
+            if cmd_lower.starts_with(prefix) { 2 } else { continue; }
+        } else {
+            // Exact match
+            if cmd_lower == pattern { 3 } else { continue; }
+        };
+
+        if score > best_score {
+            best_score = score;
+            best_action = row.action.clone();
+            best_reason = row.reason.clone();
+        }
+    }
+
+    if best_score < 0 {
+        // No policy matched at all — fail-safe deny
+        return PolicyDecision::Deny {
+            reason: "No matching policy — deny by default (fail-safe)".to_string(),
+        };
+    }
+
+    match best_action.as_str() {
+        "allow"            => PolicyDecision::Allow,
+        "require_approval" => PolicyDecision::RequireApproval {
+            token:  uuid::Uuid::new_v4().to_string(),
+            reason: best_reason,
+        },
+        _                  => PolicyDecision::Deny { reason: best_reason },
+    }
+}
+
 // ── Public types ──────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -614,14 +715,14 @@ pub async fn execute_agent_loop(
                         content = cached_content
                     ))
                 } else {
-                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid).await;
+                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid, &app).await;
                     if let Ok(ref content) = res {
                         file_cache.insert(rel_path, (content.clone(), turns_made));
                     }
                     res
                 }
             } else {
-                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid).await
+                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid, &app).await
             };
 
             let (result_text, is_error) = match result {
@@ -686,6 +787,7 @@ async fn execute_tool(
     allow_terminal:  bool,
     pool:            &sqlx::SqlitePool,
     session_id:      &str,
+    app:             &AppHandle,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
@@ -866,31 +968,70 @@ async fn execute_tool(
             let command = tool_input["command"].as_str()
                 .ok_or_else(|| "run_command: 'command' required".to_string())?;
 
-            // AUDIT-CRIT-001: Block known-dangerous command patterns even when
-            // allow_terminal is true. These deny patterns catch the most common
-            // credential-exfiltration and destructive-write scenarios.
-            // A full policy engine (governance-gated, per-command approval) is the
-            // long-term fix; this is a practical safety net for the current state.
-            const AGENT_CMD_DENYLIST: &[&str] = &[
-                "curl | sh", "curl|sh", "wget | sh", "wget|sh",
-                "bash <(curl", "bash <(wget",
-                "cat .env", "type .env", "cat ~/.ssh", "cat /etc/shadow", "cat /etc/passwd",
-                "rm -rf /", "rmdir /s /q c:\\", "format c:",
-                "reg delete", "reg add HKLM",
-                "> /etc/", ">> /etc/",
-                "HASHES.json", "keys.db", "more_ai.db",
-            ];
-            let cmd_lower = command.to_lowercase();
-            for denied in AGENT_CMD_DENYLIST {
-                if cmd_lower.contains(&denied.to_lowercase()) {
+            // ARCH-001: DB-backed deny-by-default policy engine.
+            // Replaces the static AGENT_CMD_DENYLIST with a per-command policy
+            // table in more_ai.db.  Default seed is deny-all (*) + allowlist for
+            // safe read-only commands.  Admins can add/modify rows via the UI.
+            match evaluate_command_policy(pool, command).await {
+                PolicyDecision::Deny { reason } => {
                     eprintln!(
-                        "[AGENT-SECURITY] run_command blocked — matched denylist pattern '{}': {}",
-                        denied, command
+                        "[AGENT-POLICY] run_command denied — policy=deny reason='{}' cmd={}",
+                        reason, command
                     );
+                    // ARCH-001-D: audit chain entry for denied command
+                    let _ = append_internal(pool, AppendEntryInput {
+                        session_id:       session_id.to_string(),
+                        entry_type:       "agent_cmd_deny".to_string(),
+                        payload:          format!("cmd={} reason={}", command, reason),
+                        payload_ref:      command.to_string(),
+                        payload_preview:  Some(format!("DENIED: {}", &command.chars().take(150).collect::<String>())),
+                        actor:            "ide-agent".to_string(),
+                        governance_hash:  String::new(),
+                    }).await;
                     return Err(format!(
-                        "run_command denied: command matches security denylist pattern '{}'.",
-                        denied
+                        "run_command denied by security policy: {reason}. \
+                         To allow this command add an allow policy in Settings → IDE → Agent Policies."
                     ));
+                }
+                PolicyDecision::RequireApproval { token, reason } => {
+                    eprintln!(
+                        "[AGENT-POLICY] run_command approval-required — token={} reason='{}' cmd={}",
+                        token, reason, command
+                    );
+                    // ARCH-001-D: audit chain entry for approval-gated command
+                    let _ = append_internal(pool, AppendEntryInput {
+                        session_id:       session_id.to_string(),
+                        entry_type:       "agent_cmd_approval_required".to_string(),
+                        payload:          format!("cmd={} token={} reason={}", command, token, reason),
+                        payload_ref:      command.to_string(),
+                        payload_preview:  Some(format!("APPROVAL_REQUIRED({}): {}", token, &command.chars().take(120).collect::<String>())),
+                        actor:            "ide-agent".to_string(),
+                        governance_hash:  String::new(),
+                    }).await;
+                    // Emit approval-required event so the IDE can surface a confirmation dialog
+                    let _ = app.emit("agent:cmd_approval_required", EvCmdApprovalRequired {
+                        session_id:     session_id.to_string(),
+                        command:        command.to_string(),
+                        reason:         reason.clone(),
+                        approval_token: token.clone(),
+                    });
+                    return Err(format!(
+                        "run_command requires user approval (token={token}): {reason}. \
+                         Approve or deny in the IDE toolbar."
+                    ));
+                }
+                PolicyDecision::Allow => {
+                    // ARCH-001-D: audit chain entry for allowed command (silent — no eprintln spam)
+                    let _ = append_internal(pool, AppendEntryInput {
+                        session_id:       session_id.to_string(),
+                        entry_type:       "agent_cmd_allow".to_string(),
+                        payload:          format!("cmd={}", command),
+                        payload_ref:      command.to_string(),
+                        payload_preview:  Some(format!("ALLOWED: {}", &command.chars().take(150).collect::<String>())),
+                        actor:            "ide-agent".to_string(),
+                        governance_hash:  String::new(),
+                    }).await;
+                    // Fall through to command execution
                 }
             }
 

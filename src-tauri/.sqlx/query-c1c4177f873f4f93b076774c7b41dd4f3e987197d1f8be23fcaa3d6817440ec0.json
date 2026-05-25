@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT agent_id, agent_label, online, last_seen_at, mode\n         FROM cli_mesh_agents\n         WHERE trust_domain = 'external' AND agent_id LIKE '@browser/%'\n         ORDER BY agent_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "agent_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "agent_label",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "online",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "mode",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "c1c4177f873f4f93b076774c7b41dd4f3e987197d1f8be23fcaa3d6817440ec0"
+}

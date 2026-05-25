@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT id, vram_total_mb, vram_available_mb, ram_total_mb,\n               cpu_cores, disk_free_gb, has_gpu, gpu_name, scanned_at\n        FROM system_profiles\n        ORDER BY id DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "vram_total_mb",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "vram_available_mb",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ram_total_mb",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cpu_cores",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "disk_free_gb",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "has_gpu",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "gpu_name",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "scanned_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "6e24d0d3bc2500576a1f0f08c8701492f1aa7a954b91c547f510add6adfb5874"
+}
