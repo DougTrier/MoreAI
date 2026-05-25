@@ -332,7 +332,7 @@ async fn execute_action(
         payload_ref: id.clone(),
         payload_preview: Some(format!("Browser {} -> success: {}", action, success)),
         actor: "browser_agent".to_string(),
-        governance_hash: None,
+        governance_hash: String::new(), // TODO: supply verified governance pack hash (AUDIT-CRIT-009)
     };
     let _ = crate::commands::audit_chain::append_internal(&*pool.pool, audit_input).await;
     
@@ -1166,9 +1166,11 @@ fn launch_server(script: &Path, py: &Path, playwright_browsers: Option<&Path>) -
     if let Some(p) = playwright_browsers {
         cmd.env("PLAYWRIGHT_BROWSERS_PATH", p);
     }
-    let child = cmd.spawn().map_err(|e| format!("Cannot start browser server: {e}"))?;
-    *SERVER_PID.lock().unwrap() = Some(child.id());
-    std::mem::forget(child);
+    let mut child = cmd.spawn().map_err(|e| format!("Cannot start browser server: {e}"))?;
+    let pid = child.id();
+    *SERVER_PID.lock().unwrap() = Some(pid);
+    // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
+    std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 

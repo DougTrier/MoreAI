@@ -24,8 +24,7 @@
 //!   bitnet:install_progress { stage: String, pct: u8 }
 
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use tokio::io::{AsyncBufReadExt, BufReader, AsyncWriteExt};
 use tokio::process::Command as TokioCmd;
 use tauri::{AppHandle, Emitter, Manager};
@@ -39,12 +38,21 @@ const PORT_SEARCH_RANGE: u16 = 10;
 #[cfg(target_os = "windows")] const SERVER_EXE_NAME: &str = "llama-server.exe";
 #[cfg(not(target_os = "windows"))] const SERVER_EXE_NAME: &str = "llama-server";
 
-static ENGINE_PID:    Mutex<Option<u32>> = Mutex::new(None);
-static USER_STOPPED:  AtomicBool         = AtomicBool::new(true);
-static CURRENT_MODEL: Mutex<Option<String>> = Mutex::new(None);
-/// The port the currently running engine is bound to. Set when the server
-/// starts successfully; reset to BITNET_PORT when it stops.
-static ACTUAL_PORT:   Mutex<u16>         = Mutex::new(BITNET_PORT);
+// AUDIT-CRIT-017 fix: replaced std::sync::Mutex statics with lock-free atomics
+// and std::sync::RwLock to eliminate the risk of blocking Tokio worker threads.
+//
+// ENGINE_PID: AtomicU32 — 0 = no engine running, non-zero = OS process ID
+// ACTUAL_PORT: AtomicU16 — current bound port; reset to BITNET_PORT on stop
+// CURRENT_MODEL: RwLock — guards never cross .await; reads take shared lock only
+static ENGINE_PID:    AtomicU32  = AtomicU32::new(0);
+static USER_STOPPED:  AtomicBool = AtomicBool::new(true);
+static ACTUAL_PORT:   AtomicU16  = AtomicU16::new(BITNET_PORT);
+static CURRENT_MODEL: std::sync::OnceLock<std::sync::RwLock<Option<String>>> =
+    std::sync::OnceLock::new();
+
+fn model_lock() -> &'static std::sync::RwLock<Option<String>> {
+    CURRENT_MODEL.get_or_init(|| std::sync::RwLock::new(None))
+}
 
 // ── Path helpers ──────────────────────────────────────────────────────────────
 
@@ -150,7 +158,7 @@ fn find_available_port() -> u16 {
 }
 
 fn actual_port() -> u16 {
-    *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())
+    ACTUAL_PORT.load(Ordering::SeqCst)
 }
 
 fn bitnet_base() -> String {
@@ -246,11 +254,11 @@ pub struct BitNetEngineStatus {
 #[tauri::command]
 pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
     let installed = server_exe().exists() || bundled_engine_path(&app).is_some();
-    let running   = ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let running   = ENGINE_PID.load(Ordering::SeqCst) != 0;
     BitNetEngineStatus {
         installed,
         running,
-        model_path: CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        model_path: model_lock().read().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone(),
         port:       if running { actual_port() } else { BITNET_PORT },
         version:    read_installed_version(),
         has_backup: has_backup_binary(),
@@ -666,12 +674,12 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
     }
 
     // Stop the engine if it is running
-    let pid = *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pid) = pid {
+    let pid = ENGINE_PID.load(Ordering::SeqCst);
+    if pid != 0 {
         kill_pid(pid);
-        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
-        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+        ENGINE_PID.store(0, Ordering::SeqCst);
+        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
         emit_status(&app, false, None);
         emit_log(&app, "[BitNet] Stopped engine before rollback.");
     }
@@ -723,7 +731,7 @@ pub async fn start_bitnet_server(
 ) -> Result<(), String> {
     USER_STOPPED.store(false, Ordering::Relaxed);
 
-    if ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+    if ENGINE_PID.load(Ordering::SeqCst) != 0 {
         emit_log(&app, "[BitNet] Engine is already running.");
         return Ok(());
     }
@@ -763,12 +771,12 @@ pub async fn start_bitnet_server(
     })?;
 
     let model_str = model.to_string_lossy().into_owned();
-    *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(model_str.clone());
+    *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(model_str.clone());
 
     // Pick the first available port in [11435, 11444] to avoid conflicts with
     // any foreign process that happens to be on our preferred port.
     let port = find_available_port();
-    *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner()) = port;
+    ACTUAL_PORT.store(port, Ordering::SeqCst);
 
     if port != BITNET_PORT {
         emit_log(&app, format!(
@@ -797,7 +805,7 @@ pub async fn start_bitnet_server(
         .map_err(|e| format!("Failed to launch BitNet engine: {e}"))?;
 
     let pid = child.id().unwrap_or(0);
-    *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
+    ENGINE_PID.store(pid, Ordering::SeqCst);
     emit_log(&app, format!("[BitNet] Launched PID {pid} — waiting for health…"));
 
     // Stream stderr
@@ -826,9 +834,9 @@ pub async fn start_bitnet_server(
     let app_exit = app.clone();
     tokio::spawn(async move {
         let status = child.wait().await;
-        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
-        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+        ENGINE_PID.store(0, Ordering::SeqCst);
+        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
         match status {
             Ok(s)  => emit_log(&app_exit, format!("[BitNet] Engine exited (code: {s})")),
             Err(e) => emit_log(&app_exit, format!("[BitNet] Engine wait error: {e}")),
@@ -893,12 +901,12 @@ pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
     USER_STOPPED.store(true, Ordering::Relaxed);
     emit_log(&app, "[BitNet] Stopping engine…");
 
-    let pid = *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pid) = pid {
+    let pid = ENGINE_PID.load(Ordering::SeqCst);
+    if pid != 0 {
         kill_pid(pid);
-        *ENGINE_PID.lock().unwrap_or_else(|e| e.into_inner())    = None;
-        *CURRENT_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *ACTUAL_PORT.lock().unwrap_or_else(|e| e.into_inner())   = BITNET_PORT;
+        ENGINE_PID.store(0, Ordering::SeqCst);
+        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
     }
 
     emit_log(&app, "[BitNet] Engine stopped.");

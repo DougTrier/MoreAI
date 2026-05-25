@@ -138,6 +138,12 @@ pub async fn index_repo(root_path: String, state: State<'_, AppState>) -> Result
 }
 
 fn start_watcher(root: String, pool: SqlitePool) {
+    // AUDIT-MED-028: Capture the existing Tauri/Tokio runtime handle BEFORE spawning the OS
+    // thread. The previous code created a new `tokio::runtime::Runtime` inside the thread —
+    // one per `start_watcher` call (audit over-stated it as one per event, but even one new
+    // runtime is wasteful: ~1ms + thread-pool allocation). Using `Handle::current()` reuses
+    // the app's existing runtime and allows DB tasks to run concurrently rather than sequentially.
+    let handle = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut watcher = match notify::recommended_watcher(tx) {
@@ -147,11 +153,7 @@ fn start_watcher(root: String, pool: SqlitePool) {
         if let Err(e) = watcher.watch(Path::new(&root), RecursiveMode::Recursive) {
             eprintln!("[repo_index] Failed to watch path {root}: {e}"); return;
         }
-        let rt = match tokio::runtime::Runtime::new() {
-            Ok(r) => r,
-            Err(e) => { eprintln!("[repo_index] Failed to create runtime: {e}"); return; }
-        };
-        
+
         for res in rx {
             match res {
                 Ok(event) => {
@@ -172,14 +174,16 @@ fn start_watcher(root: String, pool: SqlitePool) {
                             let path_str2 = path_str.clone();
                             if ext == "rs" || ext == "ts" || ext == "tsx" {
                                 if matches!(event.kind, notify::EventKind::Remove(_)) {
-                                    rt.block_on(async move {
+                                    // AUDIT-MED-028: Spawn on the shared runtime (concurrent, non-blocking)
+                                    // instead of rt.block_on() (sequential, blocks the watcher thread).
+                                    let _ = handle.spawn(async move {
                                         let _ = sqlx::query("DELETE FROM repo_symbols WHERE file_path = ?")
                                             .bind(&path_str2).execute(&pool2).await;
                                         let _ = sqlx::query("DELETE FROM repo_files WHERE file_path = ?")
                                             .bind(&path_str2).execute(&pool2).await;
                                     });
                                 } else {
-                                    rt.block_on(async move {
+                                    let _ = handle.spawn(async move {
                                         let _ = sqlx::query("DELETE FROM repo_symbols WHERE file_path = ?")
                                             .bind(&path_str2).execute(&pool2).await;
                                         let file_type = if ext == "rs" { "rust" } else if ext == "tsx" { "tsx" } else { "typescript" };

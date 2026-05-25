@@ -144,13 +144,15 @@ pub async fn validate_agent_token(
     Ok(None)
 }
 
-/// Legacy stubs — kept so existing Tauri handler registration doesn't break
+/// Deprecated — MCP server is managed by the Bridge Agent (Phase 19).
+/// Use the Bridge tab in the UI to start the MCP server.
 #[tauri::command]
-pub fn start_agent_mcp_server(port: u16) -> Result<String, String> {
-    Ok(format!("Bridge Agent on port {} handles MCP (Phase 19). Use Bridge tab to start.", port))
+pub fn start_agent_mcp_server(_port: u16) -> Result<(), String> {
+    Err("MCP server is managed by the Bridge Agent. Use the Bridge tab to start it.".into())
 }
 
+/// Deprecated — use `generate_agent_token` with explicit scopes instead.
 #[tauri::command]
-pub fn generate_headless_api_token(label: String) -> Result<String, String> {
-    Ok(format!("Use generate_agent_token('{}', 'read') instead", label))
+pub fn generate_headless_api_token(_label: String) -> Result<(), String> {
+    Err("Use the generate_agent_token command with a label and scopes parameter instead.".into())
 }

@@ -2,14 +2,15 @@
 
 //! transport.rs — WebRTC DataChannel, audio track, and P2P message routing
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Emitter};
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
@@ -37,10 +38,50 @@ struct PeerInferenceMsg {
     prompt: String,
 }
 
-// Session-level resource grant registry — populated by grant_peer_resource, checked before inference
-fn granted_inference_sessions() -> &'static std::sync::Mutex<HashSet<String>> {
-    static GRANTED: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
-    GRANTED.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+// ─────────────────────────────────────────────────────────────────────────────
+// AUDIT-HIGH-007 — Peer-bound inference grant leases
+//
+// Previously grants were a bare HashSet<session_id> — no expiry, no budget,
+// no model binding.  An attacker knowing any granted session_id could send
+// unlimited inference requests for any model indefinitely.
+//
+// Now each grant is an InferenceGrant that encodes:
+//   • model_id — only the specific model that was requested in the consent
+//     modal may be run; if None (legacy) any model is allowed.
+//   • expires_at — grant is valid for GRANT_TTL_SECS (1 hour) from approval.
+//   • budget_remaining — maximum GRANT_DEFAULT_BUDGET (10) requests per grant;
+//     decremented on every accepted inference, revoked when it reaches zero.
+//
+// Pending model tracking: when a peer sends `peer_inference_request` and the
+// host hasn't granted yet, the requested model_id is cached in PENDING_MODELS.
+// When the host calls grant_peer_resource(), that cached model_id is bound
+// into the grant so the approval is model-specific.
+
+const GRANT_TTL_SECS: u64 = 3600;     // 1-hour lease
+const GRANT_DEFAULT_BUDGET: u32 = 10; // max inference calls per grant
+
+/// A time-bounded, model-specific, budget-limited inference grant.
+struct InferenceGrant {
+    /// Restricts this grant to a single model_id.  `None` = any model (legacy path).
+    model_id: Option<String>,
+    /// Monotonic expiry — grant is rejected after this instant.
+    expires_at: Instant,
+    /// Requests remaining — decremented each time inference is accepted.
+    budget_remaining: u32,
+}
+
+/// Registry of active inference grants — maps session_id → InferenceGrant.
+fn granted_inference_sessions() -> &'static std::sync::Mutex<HashMap<String, InferenceGrant>> {
+    static GRANTED: OnceLock<std::sync::Mutex<HashMap<String, InferenceGrant>>> = OnceLock::new();
+    GRANTED.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Pending model-id requests — session_id → model_id the peer requested.
+/// Populated when a consent-required peer_inference_request arrives;
+/// consumed (and cleared) when the host calls grant_peer_resource().
+fn pending_model_for_session() -> &'static std::sync::Mutex<HashMap<String, String>> {
+    static PENDING: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
+    PENDING.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 fn ping_sent_at() -> &'static std::sync::Mutex<Option<Instant>> {
@@ -48,20 +89,90 @@ fn ping_sent_at() -> &'static std::sync::Mutex<Option<Instant>> {
     PING_TS.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// AUDIT-HIGH-008 — Active ping-loop cancellation token.
+///
+/// At most one ping loop should be running per transport.  When `on_open` fires
+/// on reconnect, the previous token is cancelled before a new loop is spawned.
+/// On `on_close`, the token is cancelled and cleared, and all inference grants
+/// are revoked (the peer connection is gone — no further requests are valid).
+fn active_ping_token() -> &'static std::sync::Mutex<Option<CancellationToken>> {
+    static TOKEN: OnceLock<std::sync::Mutex<Option<CancellationToken>>> = OnceLock::new();
+    TOKEN.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Register a new inference grant for `session_id`.
+/// Binds to the model_id captured when the consent modal was raised (if any).
+/// Grant expires in GRANT_TTL_SECS and allows GRANT_DEFAULT_BUDGET requests.
 pub fn add_granted_session(session_id: &str) {
-    if let Ok(mut s) = granted_inference_sessions().lock() {
-        s.insert(session_id.to_string());
+    // Pop the pending model_id that was cached when the request arrived.
+    let model_id = pending_model_for_session()
+        .lock()
+        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+        .remove(session_id);
+
+    let grant = InferenceGrant {
+        model_id,
+        expires_at: Instant::now() + Duration::from_secs(GRANT_TTL_SECS),
+        budget_remaining: GRANT_DEFAULT_BUDGET,
+    };
+
+    if let Ok(mut map) = granted_inference_sessions().lock() {
+        map.insert(session_id.to_string(), grant);
     }
 }
 
 pub fn remove_granted_session(session_id: &str) {
-    if let Ok(mut s) = granted_inference_sessions().lock() {
-        s.remove(session_id);
+    if let Ok(mut map) = granted_inference_sessions().lock() {
+        map.remove(session_id);
     }
+    // Also clear any cached pending model.
+    let _ = pending_model_for_session()
+        .lock()
+        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+        .remove(session_id);
 }
 
-fn is_inference_granted(session_id: &str) -> bool {
-    granted_inference_sessions().lock().map(|s| s.contains(session_id)).unwrap_or(false)
+/// Check whether `session_id` has an active grant for `model_id`.
+/// Performs expiry and budget checks; decrements budget_remaining on success.
+/// Returns false and revokes the grant if it is expired or exhausted.
+fn is_inference_granted(session_id: &str, model_id: &str) -> bool {
+    let mut map = match granted_inference_sessions().lock() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("[P2P-GRANT] mutex poisoned — recovering");
+            e.into_inner()
+        }
+    };
+
+    if let Some(grant) = map.get_mut(session_id) {
+        // Expiry check.
+        if Instant::now() >= grant.expires_at {
+            map.remove(session_id);
+            eprintln!("[P2P-GRANT] session {} expired — grant revoked", session_id);
+            return false;
+        }
+        // Budget check.
+        if grant.budget_remaining == 0 {
+            map.remove(session_id);
+            eprintln!("[P2P-GRANT] session {} budget exhausted — grant revoked", session_id);
+            return false;
+        }
+        // Model binding check — reject if the request uses a different model than approved.
+        if let Some(ref allowed) = grant.model_id {
+            if allowed != model_id {
+                eprintln!(
+                    "[P2P-GRANT] session {} model mismatch — approved '{}', requested '{}'",
+                    session_id, allowed, model_id
+                );
+                return false;
+            }
+        }
+        // Grant is valid — consume one budget slot.
+        grant.budget_remaining -= 1;
+        true
+    } else {
+        false
+    }
 }
 
 pub struct TransportState {
@@ -178,7 +289,15 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
             "audio_state"            => { let _ = app.emit("p2p:peer_audio_state",     &envelope.payload); }
             "peer_inference_request" => {
                 if let Ok(req) = serde_json::from_str::<PeerInferenceMsg>(&envelope.payload) {
-                    if !is_inference_granted(&req.session_id) {
+                    // AUDIT-HIGH-007: pass model_id to the grant check so the bound model
+                    // restriction and budget/expiry checks are enforced.
+                    if !is_inference_granted(&req.session_id, &req.model_id) {
+                        // Cache the requested model_id so grant_peer_resource() can bind
+                        // the grant to this specific model when the user approves.
+                        pending_model_for_session()
+                            .lock()
+                            .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+                            .insert(req.session_id.clone(), req.model_id.clone());
                         // Surface consent modal on the host's UI
                         let consent_payload = serde_json::json!({
                             "requesting_peer_id": "peer",
@@ -297,20 +416,37 @@ pub async fn webrtc_create_offer(
         let app = app_open.clone();
         Box::pin(async move {
             let _ = app.emit("p2p:connected", ());
-            // Start latency ping loop — 5-second interval, exits when DataChannel closes
+
+            // AUDIT-HIGH-008: Cancel any previous ping loop before starting a new one.
+            // Prevents accumulation of ghost loops on reconnect.
+            let new_token = CancellationToken::new();
+            let ping_token = new_token.clone();
+            {
+                let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                if let Some(old) = guard.take() {
+                    old.cancel();
+                }
+                *guard = Some(new_token);
+            }
+
+            // Start latency ping loop — 5-second interval, exits on cancel or DC close.
             let app_ping = app.clone();
             tokio::spawn(async move {
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    if let Ok(mut guard) = ping_sent_at().lock() {
-                        *guard = Some(Instant::now());
-                    }
-                    let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
-                    if send_control_message(ts.inner(), &P2PEnvelope {
-                        msg_type: "ping".to_string(),
-                        payload: "".to_string(),
-                    }).await.is_err() {
-                        break;
+                    tokio::select! {
+                        _ = ping_token.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
+                            if let Ok(mut guard) = ping_sent_at().lock() {
+                                *guard = Some(Instant::now());
+                            }
+                            let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
+                            if send_control_message(ts.inner(), &P2PEnvelope {
+                                msg_type: "ping".to_string(),
+                                payload: "".to_string(),
+                            }).await.is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             });
@@ -322,6 +458,21 @@ pub async fn webrtc_create_offer(
         let app = app_close.clone();
         Box::pin(async move {
             let _ = app.emit("p2p:disconnected", ());
+
+            // AUDIT-HIGH-008: Cancel ping loop and revoke all inference grants on disconnect.
+            // The peer connection is gone — no further inference requests from this peer
+            // are valid, and the ping loop has no channel to send on.
+            {
+                let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                if let Some(old) = guard.take() {
+                    old.cancel();
+                }
+            }
+            // Revoke all granted sessions — peer disconnected, sessions are stale.
+            if let Ok(mut map) = granted_inference_sessions().lock() {
+                map.clear();
+            }
+
             // G7: Auto-degrade any active federations for the disconnecting peer
             let ts_ref = app.state::<Arc<Mutex<TransportState>>>();
             let peer_id = ts_ref.lock().await.remote_peer_id.clone();
@@ -405,20 +556,36 @@ pub async fn webrtc_create_answer(
                     let app = app_open.clone();
                     Box::pin(async move {
                         let _ = app.emit("p2p:connected", ());
+
+                        // AUDIT-HIGH-008: Cancel any previous ping loop before starting new.
+                        let new_token = CancellationToken::new();
+                        let ping_token = new_token.clone();
+                        {
+                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                            if let Some(old) = guard.take() {
+                                old.cancel();
+                            }
+                            *guard = Some(new_token);
+                        }
+
                         // Start latency ping loop for answerer side
                         let app_ping = app.clone();
                         tokio::spawn(async move {
                             loop {
-                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                                if let Ok(mut guard) = ping_sent_at().lock() {
-                                    *guard = Some(Instant::now());
-                                }
-                                let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
-                                if send_control_message(ts.inner(), &P2PEnvelope {
-                                    msg_type: "ping".to_string(),
-                                    payload: "".to_string(),
-                                }).await.is_err() {
-                                    break;
+                                tokio::select! {
+                                    _ = ping_token.cancelled() => break,
+                                    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
+                                        if let Ok(mut guard) = ping_sent_at().lock() {
+                                            *guard = Some(Instant::now());
+                                        }
+                                        let ts = app_ping.state::<Arc<Mutex<TransportState>>>();
+                                        if send_control_message(ts.inner(), &P2PEnvelope {
+                                            msg_type: "ping".to_string(),
+                                            payload: "".to_string(),
+                                        }).await.is_err() {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                         });
@@ -430,6 +597,18 @@ pub async fn webrtc_create_answer(
                     let app = app_close.clone();
                     Box::pin(async move {
                         let _ = app.emit("p2p:disconnected", ());
+
+                        // AUDIT-HIGH-008: Cancel ping loop and revoke inference grants on disconnect.
+                        {
+                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                            if let Some(old) = guard.take() {
+                                old.cancel();
+                            }
+                        }
+                        if let Ok(mut map) = granted_inference_sessions().lock() {
+                            map.clear();
+                        }
+
                         // G7: Auto-degrade any active federations for the disconnecting peer
                         let ts_ref = app.state::<Arc<Mutex<TransportState>>>();
                         let peer_id = ts_ref.lock().await.remote_peer_id.clone();
@@ -520,11 +699,25 @@ pub async fn webrtc_set_remote_answer(
 
 // Called by route_envelope when the peer asks us to run inference locally.
 // Streams Ollama tokens back over the DataChannel as peer_inference_chunk messages.
+// AUDIT-HIGH-031: Per-chunk timeout (30 s) prevents hanging forever if Ollama stalls.
 async fn handle_peer_inference_inner(
     ts: Arc<Mutex<TransportState>>,
     req: PeerInferenceMsg,
 ) {
-    let client = reqwest::Client::new();
+    const CONNECT_TIMEOUT_SECS: u64 = 10;
+    const CHUNK_TIMEOUT_SECS: u64 = 30;
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("HTTP client build failed: {e}") }).to_string();
+            let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+            return;
+        }
+    };
     let body = serde_json::json!({
         "model": req.model_id,
         "prompt": req.prompt,
@@ -552,8 +745,23 @@ async fn handle_peer_inference_inner(
     }
 
     loop {
-        match response.chunk().await {
-            Ok(Some(bytes)) => {
+        // AUDIT-HIGH-031: Wrap each chunk() call in a 30-second timeout.
+        // If Ollama stalls mid-stream (OOM, scheduler freeze), this unblocks the task.
+        let chunk_result = tokio::time::timeout(
+            std::time::Duration::from_secs(CHUNK_TIMEOUT_SECS),
+            response.chunk(),
+        ).await;
+
+        match chunk_result {
+            Err(_elapsed) => {
+                let payload = serde_json::json!({
+                    "session_id": req.session_id,
+                    "error": format!("Ollama stream timed out after {CHUNK_TIMEOUT_SECS}s — possible OOM or scheduler stall")
+                }).to_string();
+                let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+                return;
+            }
+            Ok(Ok(Some(bytes))) => {
                 let text = String::from_utf8_lossy(&bytes);
                 for line in text.lines() {
                     if line.trim().is_empty() { continue; }
@@ -572,13 +780,13 @@ async fn handle_peer_inference_inner(
                     }
                 }
             }
-            Ok(None) => {
+            Ok(Ok(None)) => {
                 // Stream ended without explicit done flag
                 let payload = serde_json::json!({ "session_id": req.session_id }).to_string();
                 let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_done".to_string(), payload }).await;
                 return;
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("Stream error: {}", e) }).to_string();
                 let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
                 return;

@@ -174,10 +174,10 @@ pub async fn compile_driver(
                  &format!("Running: cargo build --release (template: {template_name})"),
                  None, None);
 
-    *state.process.lock().unwrap_or_else(|e| e.into_inner())    = Some(child);
-    *state.status_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(status_file.clone());
-    *state.cancel_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel_file.clone());
-    *state.current_id.lock().unwrap_or_else(|e| e.into_inner())  = Some(app_id.clone());
+    *state.process.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })    = Some(child);
+    *state.status_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(status_file.clone());
+    *state.cancel_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(cancel_file.clone());
+    *state.current_id.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })  = Some(app_id.clone());
 
     // Update synthesized_apps.status to "compiling"
     let now = chrono::Utc::now().to_rfc3339();
@@ -299,10 +299,10 @@ pub async fn compile_driver(
 pub fn get_driver_compile_status(
     state:  tauri::State<'_, DriverDeployerState>,
 ) -> DriverCompileStatus {
-    let id = state.current_id.lock().unwrap_or_else(|e| e.into_inner())
+    let id = state.current_id.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
         .clone().unwrap_or_default();
 
-    let path = match state.status_file.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    let path = match state.status_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone() {
         Some(p) => p,
         None => return DriverCompileStatus {
             app_id:      id,

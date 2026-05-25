@@ -308,6 +308,8 @@ pub async fn delete_scheduled_job(
 
 // ─── Scheduled Run Recording ─────────────────────────────────────────────────
 
+/// AUDIT-HIGH-002: All steps (insert run, update stats, update next_run_at, clear claim)
+/// are wrapped in a single transaction to prevent partial-state drift on failure.
 #[tauri::command]
 pub async fn record_scheduled_run(
     state: State<'_, AppState>,
@@ -319,13 +321,67 @@ pub async fn record_scheduled_run(
     version_drift_json: Option<String>,
     notes: Option<String>,
 ) -> Result<String, String> {
+    // AUDIT-HIGH-016: Reject internal states — only final/in-progress statuses are
+    // accepted from the caller. 'pending_approval', 'approved', 'dispatching' are
+    // set internally by check_due_jobs / approve_pending_run and must not be faked.
+    const ALLOWED_STATUSES: &[&str] = &["running", "completed", "failed", "skipped"];
+    if !ALLOWED_STATUSES.contains(&status.as_str()) {
+        return Err(format!(
+            "Invalid status '{status}'. Allowed values: running, completed, failed, skipped"
+        ));
+    }
+
     let pool = &*state.pool;
     let run_id = Uuid::new_v4().to_string();
-    let completed = if status == "pending" || status == "running" {
+    let completed = if status == "running" {
         None::<String>
     } else {
         Some(now_rfc3339())
     };
+
+    // Compute rolling confidence avg before the transaction (read-only, outside tx is fine)
+    let confidence_avg = if let Some(score) = confidence_score {
+        use sqlx::Row;
+        let rows = sqlx::query(
+            "SELECT confidence_score FROM scheduled_runs
+             WHERE job_id=? AND confidence_score IS NOT NULL
+             ORDER BY triggered_at DESC LIMIT 10",
+        )
+        .bind(&job_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        let mut sum = score;
+        let mut count = 1usize;
+        for r in &rows {
+            if let Ok(s) = r.try_get::<f64, _>("confidence_score") {
+                sum += s;
+                count += 1;
+            }
+        }
+        Some(sum / count as f64)
+    } else {
+        None
+    };
+
+    // Compute next_run_at before the transaction (pure computation, no IO)
+    let expr_row = sqlx::query("SELECT cron_expr FROM scheduled_jobs WHERE id=?")
+        .bind(&job_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+    let next_run = expr_row.and_then(|r| {
+        use sqlx::Row;
+        let expr: String = r.try_get("cron_expr").unwrap_or_default();
+        next_run_after(&expr, Utc::now())
+    });
+
+    // All mutations in a single transaction — AUDIT-HIGH-002 fix
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let last_run = now_rfc3339();
 
     sqlx::query(
         "INSERT INTO scheduled_runs
@@ -342,73 +398,44 @@ pub async fn record_scheduled_run(
     .bind(confidence_score)
     .bind(&version_drift_json)
     .bind(&notes)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
-    // Update job stats
-    let last_run = now_rfc3339();
+    // Update job stats + clear dispatch claim (AUDIT-HIGH-001)
     sqlx::query(
-        "UPDATE scheduled_jobs SET last_run_at=?, last_status=?,
-         run_count=run_count+1, updated_at=? WHERE id=?",
+        "UPDATE scheduled_jobs
+         SET last_run_at=?, last_status=?, run_count=run_count+1, updated_at=?,
+             dispatching_at=NULL, dispatching_token=NULL
+         WHERE id=?",
     )
     .bind(&last_run)
     .bind(&status)
     .bind(&last_run)
     .bind(&job_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
-    // Recompute rolling confidence avg from last 10 completed runs
-    if let Some(score) = confidence_score {
-        let rows = sqlx::query(
-            "SELECT confidence_score FROM scheduled_runs
-             WHERE job_id=? AND confidence_score IS NOT NULL
-             ORDER BY triggered_at DESC LIMIT 10",
-        )
-        .bind(&job_id)
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
-
-        use sqlx::Row;
-        let mut sum = score;
-        let mut count = 1usize;
-        for r in &rows {
-            if let Ok(s) = r.try_get::<f64, _>("confidence_score") {
-                sum += s;
-                count += 1;
-            }
-        }
-        let avg = sum / count as f64;
+    if let Some(avg) = confidence_avg {
         sqlx::query("UPDATE scheduled_jobs SET confidence_avg=? WHERE id=?")
             .bind(avg)
             .bind(&job_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
-            .ok();
+            .map_err(|e| e.to_string())?;
     }
 
-    // Advance next_run_at
-    let expr_row = sqlx::query("SELECT cron_expr FROM scheduled_jobs WHERE id=?")
-        .bind(&job_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-
-    if let Some(r) = expr_row {
-        use sqlx::Row;
-        let expr: String = r.try_get("cron_expr").unwrap_or_default();
-        let next = next_run_after(&expr, Utc::now());
+    if let Some(next) = next_run {
         sqlx::query("UPDATE scheduled_jobs SET next_run_at=? WHERE id=?")
             .bind(&next)
             .bind(&job_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
-            .ok();
+            .map_err(|e| e.to_string())?;
     }
+
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(run_id)
 }
@@ -453,29 +480,179 @@ pub async fn list_scheduled_runs(
 
 // ─── Due-Job Checker ─────────────────────────────────────────────────────────
 
-/// Called on app startup or from a UI poll — returns job IDs whose next_run_at is due.
-/// Does not fire them; the caller decides how to dispatch.
+/// Called on app startup or from a UI poll — returns job IDs ready for dispatch.
+///
+/// Each candidate job goes through two inline gates before being dispatched:
+///
+/// **AUDIT-HIGH-017 — Circuit breaker (fail-closed):**
+/// If `model_update_policy = 'auto_upgrade'` and ≥10 runs have occurred and
+/// the latest confidence score has dropped >10% below the rolling average,
+/// the job is suspended atomically in the same DB write. The suspension is NOT
+/// advisory: the `UPDATE` failure is propagated as an `Err`, not silenced with `.ok()`.
+///
+/// **AUDIT-HIGH-016 — Approval gate (fail-closed):**
+/// If `approval_required = true`:
+/// - If an `'approved'` `scheduled_runs` record exists for this job: it is consumed
+///   (set to `'dispatching'`) and the job proceeds to dispatch.
+/// - If no approved record exists: a `'pending_approval'` run record is inserted
+///   (idempotent — only if none exists already) and the job is **not** dispatched.
+///
+/// Uses a dispatch token (UUID) + 120-second lease stored in
+/// `dispatching_at` / `dispatching_token` columns (AUDIT-HIGH-001).
 #[tauri::command]
 pub async fn check_due_jobs(
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
     let now = now_rfc3339();
+    let token = Uuid::new_v4().to_string();
     use sqlx::Row;
 
-    let rows = sqlx::query(
-        "SELECT id FROM scheduled_jobs
-         WHERE status='active' AND next_run_at IS NOT NULL AND next_run_at <= ?",
+    // Step 1: Find all due, active, unclaimed (or expired-claim) jobs.
+    let candidates = sqlx::query(
+        "SELECT id, approval_required, model_update_policy, run_count, confidence_avg
+         FROM scheduled_jobs
+         WHERE status = 'active'
+           AND next_run_at IS NOT NULL
+           AND next_run_at <= ?
+           AND (dispatching_at IS NULL
+                OR CAST(strftime('%s', 'now') AS INTEGER)
+                   - CAST(strftime('%s', dispatching_at) AS INTEGER) >= 120)",
     )
     .bind(&now)
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| r.try_get::<String, _>("id").unwrap_or_default())
-        .collect())
+    let mut dispatchable: Vec<String> = Vec::new();
+
+    for row in &candidates {
+        let job_id: String = row.try_get("id").unwrap_or_default();
+        let approval_required: bool = row.try_get::<i64, _>("approval_required").unwrap_or(0) != 0;
+        let policy: String = row.try_get("model_update_policy").unwrap_or_default();
+        let run_count: i64 = row.try_get("run_count").unwrap_or(0);
+        let rolling_avg: Option<f64> = row.try_get("confidence_avg").ok().flatten();
+
+        // ── AUDIT-HIGH-017: Circuit breaker inline, fail-closed ───────────────
+        if policy == "auto_upgrade" && run_count >= 10 {
+            if let Some(avg) = rolling_avg {
+                if avg > 0.0 {
+                    let last_row = sqlx::query(
+                        "SELECT confidence_score FROM scheduled_runs
+                         WHERE job_id=? AND confidence_score IS NOT NULL
+                         ORDER BY triggered_at DESC LIMIT 1",
+                    )
+                    .bind(&job_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+
+                    if let Some(lr) = last_row {
+                        if let Ok(cur) = lr.try_get::<f64, _>("confidence_score") {
+                            let drop = (avg - cur) / avg;
+                            if drop > 0.10 {
+                                // Suspend atomically — NOT .ok(); propagate failure (fail-closed).
+                                let reason = format!(
+                                    "Confidence score {:.2} — rolling average {:.2} (−{:.1}%)",
+                                    cur,
+                                    avg,
+                                    drop * 100.0
+                                );
+                                sqlx::query(
+                                    "UPDATE scheduled_jobs
+                                     SET status='suspended', suspension_reason=?, updated_at=?
+                                     WHERE id=?",
+                                )
+                                .bind(&reason)
+                                .bind(now_rfc3339())
+                                .bind(&job_id)
+                                .execute(pool)
+                                .await
+                                .map_err(|e| {
+                                    format!("Circuit-breaker suspension failed for job {job_id}: {e}")
+                                })?;
+                                // Skip dispatch — job is now suspended.
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── AUDIT-HIGH-016: Approval gate ────────────────────────────────────
+        if approval_required {
+            // Look for an approved run that has not yet been consumed.
+            let approved_row = sqlx::query(
+                "SELECT id FROM scheduled_runs
+                 WHERE job_id=? AND status='approved' LIMIT 1",
+            )
+            .bind(&job_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            if let Some(ar) = approved_row {
+                let approved_run_id: String = ar.try_get("id").unwrap_or_default();
+                // Consume the approval token (idempotent on success, fails if already consumed).
+                sqlx::query(
+                    "UPDATE scheduled_runs SET status='dispatching', notes='Dispatch claimed' WHERE id=?",
+                )
+                .bind(&approved_run_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                // Claim the job slot.
+                sqlx::query(
+                    "UPDATE scheduled_jobs SET dispatching_token=?, dispatching_at=? WHERE id=?",
+                )
+                .bind(&token)
+                .bind(&now)
+                .bind(&job_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                dispatchable.push(job_id);
+            } else {
+                // No approved run — queue a pending_approval record (idempotent).
+                let already_pending = sqlx::query(
+                    "SELECT id FROM scheduled_runs WHERE job_id=? AND status='pending_approval' LIMIT 1",
+                )
+                .bind(&job_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                if already_pending.is_none() {
+                    let pending_id = Uuid::new_v4().to_string();
+                    sqlx::query(
+                        "INSERT INTO scheduled_runs (id, job_id, status)
+                         VALUES (?,?,'pending_approval')",
+                    )
+                    .bind(&pending_id)
+                    .bind(&job_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+                // Intentionally not dispatched — awaiting user approval.
+            }
+        } else {
+            // No approval required — claim and dispatch directly.
+            sqlx::query(
+                "UPDATE scheduled_jobs SET dispatching_token=?, dispatching_at=? WHERE id=?",
+            )
+            .bind(&token)
+            .bind(&now)
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            dispatchable.push(job_id);
+        }
+    }
+
+    Ok(dispatchable)
 }
 
 // ─── Circuit Breaker ─────────────────────────────────────────────────────────
@@ -564,7 +741,7 @@ pub async fn check_circuit_breaker(
                 .bind(&job_id)
                 .execute(pool)
                 .await
-                .ok();
+                .map_err(|e| e.to_string())?;
                 (true, Some(drop * 100.0), suspension)
             } else {
                 (false, Some(drop * 100.0), "Within threshold.".to_string())

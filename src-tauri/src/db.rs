@@ -69,10 +69,6 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
         .await
         .map_err(|e| format!("Failed to open database: {e}"))?;
 
-    // Clean up migration 82 which was modified
-    let _ = sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 82")
-        .execute(&pool).await;
-
     // Run all pending migrations in order — idempotent, safe on every launch
     profile_migrations::migrator()
         .run(&pool)

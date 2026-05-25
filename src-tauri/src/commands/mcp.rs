@@ -281,14 +281,53 @@ pub async fn list_mcp_tools(
     mc.tools_list().await
 }
 
+/// AUDIT-CRIT-003: `call_mcp_tool` now requires a `connection_id` instead of accepting
+/// caller-supplied url/auth. The active connection is fetched from the DB; its
+/// `allowed_tools` list is enforced before dispatching. Callers cannot bypass the
+/// allow-list by supplying a different URL or a different tool name.
 #[tauri::command]
 pub async fn call_mcp_tool(
-    url: String,
-    auth_type: String,
-    auth_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+    connection_id: String,
     tool_name: String,
     arguments: serde_json::Value,
 ) -> Result<McpCallResult, String> {
+    use sqlx::Row;
+    let pool = &*state.pool;
+
+    // 1. Fetch the registered connection — reject if not found or inactive.
+    let row = sqlx::query(
+        "SELECT url, auth_type, auth_token, allowed_tools, active
+         FROM mcp_connections WHERE id = ?"
+    )
+    .bind(&connection_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error fetching MCP connection: {e}"))?
+    .ok_or_else(|| format!("MCP connection '{}' not found.", connection_id))?;
+
+    let active: i64 = row.try_get("active").unwrap_or(0);
+    if active == 0 {
+        return Err(format!("MCP connection '{}' is not active.", connection_id));
+    }
+
+    let url:           String        = row.try_get("url").unwrap_or_default();
+    let auth_type:     String        = row.try_get("auth_type").unwrap_or_default();
+    let auth_token:    Option<String> = row.try_get("auth_token").ok();
+    let allowed_tools: String        = row.try_get("allowed_tools").unwrap_or_default();
+
+    // 2. Enforce allowed_tools — if the list is non-empty, tool_name must be in it.
+    if !allowed_tools.trim().is_empty() {
+        let allowed: Vec<&str> = allowed_tools.split(',').map(|s| s.trim()).collect();
+        if !allowed.iter().any(|t| t.eq_ignore_ascii_case(&tool_name)) {
+            return Err(format!(
+                "Tool '{}' is not in the allow-list for connection '{}'. Allowed: {}",
+                tool_name, connection_id, allowed_tools
+            ));
+        }
+    }
+
+    // 3. Call the tool using the stored credentials — not caller-supplied credentials.
     let mc = McpClient::new(&url, &auth_type, auth_token.as_deref());
     mc.tools_call(&tool_name, arguments).await
 }

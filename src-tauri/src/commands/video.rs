@@ -160,14 +160,16 @@ async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
 }
 
 fn launch_server(script: &Path, py: &Path, model_dir: &str, model_id: &str) -> Result<(), String> {
-    let child = std::process::Command::new(py)
+    let mut child = std::process::Command::new(py)
         .arg(script)
         .arg("--model-dir").arg(model_dir)
         .arg("--model-id").arg(model_id)
         .spawn()
         .map_err(|e| format!("Cannot start video server: {e}"))?;
-    *SERVER_PID.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
-    std::mem::forget(child);
+    let pid = child.id();
+    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
+    // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
+    std::thread::spawn(move || { let _ = child.wait(); });
     Ok(())
 }
 

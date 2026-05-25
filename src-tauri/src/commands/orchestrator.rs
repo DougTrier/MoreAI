@@ -7,7 +7,9 @@
 
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ServiceInfo {
@@ -32,11 +34,67 @@ static REGISTRY: Mutex<Option<HashMap<String, ServiceInfo>>> = Mutex::new(None);
 static BUDGET_GB: Mutex<f32> = Mutex::new(12.0); // Configurable VRAM budget cap
 static JOB_QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
-static LOCAL_CONCURRENCY_LIMIT: Mutex<usize> = Mutex::new(1);
-static CLOUD_CONCURRENCY_LIMIT: Mutex<usize> = Mutex::new(4);
+// ─── Settings persistence (AUDIT-HIGH-018) ────────────────────────────────────
+
+/// Orchestrator settings that must survive app restarts.
+/// JOB_QUEUE is intentionally ephemeral — jobs represent in-flight intent to start
+/// a service and are trivially resubmitted after restart. VRAM budget and concurrency
+/// limits are user preferences that must persist.
+#[derive(Serialize, Deserialize, Clone)]
+struct OrchestratorSettings {
+    vram_budget_gb: f32,
+    concurrency_local: usize,
+    concurrency_cloud: usize,
+}
+
+impl Default for OrchestratorSettings {
+    fn default() -> Self {
+        OrchestratorSettings { vram_budget_gb: 12.0, concurrency_local: 1, concurrency_cloud: 4 }
+    }
+}
+
+fn settings_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".more_ai")
+        .join("orchestrator_settings.json")
+}
+
+fn load_settings_from_disk() -> OrchestratorSettings {
+    let path = settings_path();
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings_to_disk(s: &OrchestratorSettings) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+/// Restore persisted orchestrator settings into the in-memory statics.
+/// Call this at app startup so user-configured VRAM budget and concurrency limits
+/// survive across restarts (AUDIT-HIGH-018).
+#[tauri::command]
+pub fn init_orchestrator_settings() -> Result<(), String> {
+    let s = load_settings_from_disk();
+    *BUDGET_GB.lock().map_err(|_| "BUDGET_GB lock error".to_string())? = s.vram_budget_gb;
+    LOCAL_CONCURRENCY_LIMIT.store(s.concurrency_local, Ordering::Relaxed);
+    CLOUD_CONCURRENCY_LIMIT.store(s.concurrency_cloud, Ordering::Relaxed);
+    Ok(())
+}
+
+// AUDIT-MED-012: Mutex<usize> → AtomicUsize — single numeric value, no composite struct.
+static LOCAL_CONCURRENCY_LIMIT: AtomicUsize = AtomicUsize::new(1);
+static CLOUD_CONCURRENCY_LIMIT: AtomicUsize = AtomicUsize::new(4);
 
 fn get_registry() -> std::sync::MutexGuard<'static, Option<HashMap<String, ServiceInfo>>> {
-    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     if reg.is_none() {
         let mut m = HashMap::new();
         m.insert("music".to_string(), ServiceInfo {
@@ -93,12 +151,18 @@ pub fn get_service_registry() -> Vec<ServiceInfo> {
 
 #[tauri::command]
 pub fn get_vram_budget() -> f32 {
-    *BUDGET_GB.lock().unwrap_or_else(|e| e.into_inner())
+    *BUDGET_GB.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
 }
 
 #[tauri::command]
-pub fn set_vram_budget(gb: f32) {
-    *BUDGET_GB.lock().unwrap_or_else(|e| e.into_inner()) = gb;
+pub fn set_vram_budget(gb: f32) -> Result<(), String> {
+    *BUDGET_GB.lock().map_err(|_| "BUDGET_GB lock error".to_string())? = gb;
+    let s = OrchestratorSettings {
+        vram_budget_gb: gb,
+        concurrency_local: LOCAL_CONCURRENCY_LIMIT.load(Ordering::Relaxed),
+        concurrency_cloud: CLOUD_CONCURRENCY_LIMIT.load(Ordering::Relaxed),
+    };
+    save_settings_to_disk(&s)
 }
 
 #[tauri::command]
@@ -141,7 +205,7 @@ pub fn notify_service_stopped(id: String) {
 #[tauri::command]
 pub fn submit_job(service_id: String, priority: String) -> String {
     let job_id = format!("job-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
-    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     queue.push(Job {
         id: job_id.clone(),
         service_id,
@@ -162,12 +226,12 @@ pub fn submit_job(service_id: String, priority: String) -> String {
 
 #[tauri::command]
 pub fn get_job_queue() -> Vec<Job> {
-    JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    JOB_QUEUE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone()
 }
 
 #[tauri::command]
 pub fn cancel_job(job_id: String) {
-    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queue = JOB_QUEUE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
     queue.retain(|j| j.id != job_id);
 }
 
@@ -180,15 +244,21 @@ pub struct ConcurrencyLimits {
 #[tauri::command]
 pub fn get_concurrency_limits() -> ConcurrencyLimits {
     ConcurrencyLimits {
-        local: *LOCAL_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()),
-        cloud: *CLOUD_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()),
+        local: LOCAL_CONCURRENCY_LIMIT.load(Ordering::Relaxed),
+        cloud: CLOUD_CONCURRENCY_LIMIT.load(Ordering::Relaxed),
     }
 }
 
 #[tauri::command]
-pub fn set_concurrency_limits(local: usize, cloud: usize) {
-    *LOCAL_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) = local;
-    *CLOUD_CONCURRENCY_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) = cloud;
+pub fn set_concurrency_limits(local: usize, cloud: usize) -> Result<(), String> {
+    LOCAL_CONCURRENCY_LIMIT.store(local, Ordering::Relaxed);
+    CLOUD_CONCURRENCY_LIMIT.store(cloud, Ordering::Relaxed);
+    let s = OrchestratorSettings {
+        vram_budget_gb: *BUDGET_GB.lock().map_err(|_| "BUDGET_GB lock error".to_string())?,
+        concurrency_local: local,
+        concurrency_cloud: cloud,
+    };
+    save_settings_to_disk(&s)
 }
 
 #[derive(Serialize)]

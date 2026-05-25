@@ -116,6 +116,10 @@ pub struct MatchDisplayState {
     pub player_b_id: Option<String>,
     /// Human-readable display name for player B, if present.
     pub player_b_name: Option<String>,
+    /// Optional agent role in Human vs Human matches: null | "referee" | "advisor"
+    pub agent_role: Option<String>,
+    /// model_id of the agent filling the role (present when agent_role is Some).
+    pub agent_role_id: Option<String>,
     pub outcome: String,
     pub total_turns: i64,
     pub illegal_moves_a: i64,
@@ -774,9 +778,8 @@ async fn ensure_ollama_for_colosseum() {
     }
 
     // Not healthy — spawn `ollama serve` (or let an existing stale process restart).
-    let parallel = *crate::commands::ollama_server::NUM_PARALLEL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let parallel = crate::commands::ollama_server::NUM_PARALLEL
+        .load(std::sync::atomic::Ordering::Relaxed);
 
     let _ = tokio::process::Command::new("ollama")
         .arg("serve")
@@ -1285,6 +1288,8 @@ async fn build_display_state(
         player_a_id: String,
         player_a_type: String,
         player_b_id: Option<String>,
+        agent_role: Option<String>,
+        agent_role_id: Option<String>,
         outcome: String,
         total_turns: i64,
         illegal_moves_a: i64,
@@ -1297,7 +1302,7 @@ async fn build_display_state(
 
     let m = sqlx::query_as::<_, MatchRow>(
         "SELECT game_type, match_type, player_a_id, player_a_type,
-                player_b_id, outcome, total_turns, illegal_moves_a,
+                player_b_id, agent_role, agent_role_id, outcome, total_turns, illegal_moves_a,
                 rounds_total, rounds_played, rounds_won, rounds_lost, rounds_pushed
          FROM colosseum_matches WHERE id = ?",
     )
@@ -1369,6 +1374,8 @@ async fn build_display_state(
         player_a_name,
         player_b_id: m.player_b_id,
         player_b_name,
+        agent_role: m.agent_role,
+        agent_role_id: m.agent_role_id,
         outcome: m.outcome,
         total_turns: m.total_turns,
         illegal_moves_a: m.illegal_moves_a,
@@ -1406,10 +1413,24 @@ pub async fn start_colosseum_match(
     player_b_id: Option<String>,
     // Number of hands to play in this session. Minimum 1. 50+ required for badge eligibility.
     rounds_total: Option<i64>,
+    // Optional agent role for Human vs Human matches: "referee" | "advisor"
+    agent_role: Option<String>,
+    // model_id of the agent filling the role (required when agent_role is Some).
+    agent_role_id: Option<String>,
 ) -> Result<MatchDisplayState, String> {
     const VALID_GAMES: &[&str] = &["blackjack", "wordle", "mastermind", "battleship", "uno", "monopoly", "chess"];
     if !VALID_GAMES.contains(&game.as_str()) {
         return Err(format!("Unknown game: '{game}'. Valid games: {}", VALID_GAMES.join(", ")));
+    }
+
+    // Validate agent_role if provided.
+    if let Some(ref role) = agent_role {
+        if !["referee", "advisor"].contains(&role.as_str()) {
+            return Err(format!("Invalid agent_role: '{role}'. Must be 'referee' or 'advisor'."));
+        }
+        if agent_role_id.is_none() {
+            return Err("agent_role_id is required when agent_role is set.".to_string());
+        }
     }
 
     let rounds = rounds_total.unwrap_or(1).max(1);
@@ -1443,15 +1464,28 @@ pub async fn start_colosseum_match(
 
     }
 
+    // If an agent role model is specified, validate it exists in the models table.
+    if let Some(ref role_model_id) = agent_role_id {
+        sqlx::query!(
+            "SELECT id FROM models WHERE id = ?",
+            role_model_id
+        )
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Agent role model not found: {role_model_id}"))?;
+    }
+
     // Insert match row (only after successful validation).
     let score_pool = get_score_pool();
     sqlx::query(
         "INSERT INTO colosseum_matches
          (id, game_type, variant, match_type, player_a_type, player_a_id,
-          player_b_type, player_b_id, outcome, total_turns,
+          player_b_type, player_b_id, agent_role, agent_role_id,
+          outcome, total_turns,
           illegal_moves_a, illegal_moves_b, duration_ms, total_cost_usd, played_at,
           rounds_total, rounds_played, rounds_won, rounds_lost, rounds_pushed)
-         VALUES (?, ?, '', ?, ?, ?, ?, ?, 'pending', 0, 0, 0, 0, 0.0, ?, ?, 0, 0, 0, 0)",
+         VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, 0, 0, 0.0, ?, ?, 0, 0, 0, 0)",
     )
     .bind(&match_id)
     .bind(&game)
@@ -1460,6 +1494,8 @@ pub async fn start_colosseum_match(
     .bind(&player_a_id)
     .bind(b_type)
     .bind(&player_b_id)
+    .bind(&agent_role)
+    .bind(&agent_role_id)
     .bind(&now)
     .bind(rounds)
     .execute(score_pool)
@@ -1891,11 +1927,18 @@ pub async fn deal_next_round(
     // save_blackjack_state but before update_match_progress, leaving DB as
     // "pending" even though the game state is complete.  In that case we sync
     // the DB from the game state and proceed rather than returning an error.
-    if meta.outcome == "pending" {
+    //
+    // IMPORTANT: we capture `effective_outcome` from the recovery path so the
+    // tally below uses the real hand outcome rather than "pending".  Previously
+    // the tally read `meta.outcome` (which is still "pending" in the local
+    // struct after the sync), causing all rounds recovered this way to be
+    // tallied as 0 wins / 0 losses / 0 pushes — silently corrupting stats.
+    let effective_outcome: String = if meta.outcome == "pending" {
         if meta.game_type == "blackjack" {
             match load_blackjack_state(&match_id).await {
                 Ok(bj) if bj.phase == "complete" => {
-                    // Game state says complete — sync the DB outcome.
+                    // Game state says complete — sync the DB outcome and keep
+                    // the real outcome for the tally below.
                     let _ = update_match_progress(
                         &match_id,
                         bj.turn_number,
@@ -1904,6 +1947,7 @@ pub async fn deal_next_round(
                         0,
                     )
                     .await;
+                    bj.outcome // ← use the actual outcome, not "pending"
                 }
                 _ => {
                     return Err(
@@ -1917,10 +1961,12 @@ pub async fn deal_next_round(
                 "Cannot advance to next round: current game is not complete.".to_string(),
             );
         }
-    }
+    } else {
+        meta.outcome.clone()
+    };
 
-    // Tally the round result.
-    let (add_won, add_lost, add_pushed) = match meta.outcome.as_str() {
+    // Tally the round result using effective_outcome (never "pending").
+    let (add_won, add_lost, add_pushed) = match effective_outcome.as_str() {
         "player_win" | "player_blackjack" => (1i64, 0i64, 0i64),
         "dealer_win" | "house_win" | "player_loss" => (0i64, 1i64, 0i64),
         "push"                             => (0i64, 0i64, 1i64),
@@ -2030,10 +2076,14 @@ pub async fn deal_next_round(
             };
             let fresh = deal_initial(fresh);
             save_blackjack_state(&match_id, &fresh).await?;
-            // Natural blackjack on the new deal → write outcome to DB immediately
-            // so deal_next_round's guard sees a non-pending outcome on the next call.
+            // Natural blackjack on the new deal — write the outcome to DB
+            // immediately so that the next deal_next_round call sees a non-pending
+            // outcome and uses the correct tally.  Use `?` so a DB failure is
+            // surfaced rather than silently ignored (the recovery path would still
+            // work, but the tally would be correct only with the effective_outcome
+            // fix above; propagating the error is cleaner for diagnostics).
             if fresh.phase == "complete" {
-                let _ = update_match_progress(&match_id, 0, 0, &fresh.outcome, 0).await;
+                update_match_progress(&match_id, 0, 0, &fresh.outcome, 0).await?;
             }
         }
         "wordle" => {
@@ -2682,4 +2732,177 @@ async fn apply_human_chess_turn(
     update_match_progress(match_id, final_turn, illegal_count, &final_st.outcome, duration_ms).await?;
 
     build_display_state(match_id, main_pool).await
+}
+
+// ─── Phase I: Agent Advisor ───────────────────────────────────────────────────
+
+/// Ask the match's advisor agent for a move suggestion during a Human vs Human game.
+///
+/// Returns a plain-text suggestion string. The suggestion is displayed to the
+/// requesting player but is NOT automatically executed — the human decides.
+///
+/// Only valid when the match has `agent_role = 'advisor'` and `agent_role_id` set.
+/// Works for any game type that can be rendered as a game-state prompt.
+#[tauri::command]
+pub async fn get_agent_suggestion(
+    state: State<'_, AppState>,
+    match_id: String,
+    // Which player is asking: "player_a" | "player_b"
+    requesting_player: String,
+) -> Result<String, String> {
+    let score_pool = get_score_pool();
+
+    // Load match metadata.
+    #[derive(sqlx::FromRow)]
+    struct AdvisorRow {
+        game_type: String,
+        player_a_id: String,
+        player_b_id: Option<String>,
+        agent_role: Option<String>,
+        agent_role_id: Option<String>,
+    }
+
+    let m = sqlx::query_as::<_, AdvisorRow>(
+        "SELECT game_type, player_a_id, player_b_id,
+                agent_role, agent_role_id
+         FROM colosseum_matches WHERE id = ?",
+    )
+    .bind(&match_id)
+    .fetch_optional(score_pool)
+    .await
+    .map_err(|e| format!("Match not found: {e}"))?
+    .ok_or_else(|| format!("Match not found: {match_id}"))?;
+
+    // Validate: only advisor role is allowed via this command.
+    let role = m.agent_role.as_deref().unwrap_or("");
+    if role != "advisor" {
+        return Err("No advisor configured for this match.".to_string());
+    }
+    let model_id = m.agent_role_id
+        .as_deref()
+        .ok_or("Advisor model ID not set.")?
+        .to_string();
+
+    // Identify the requesting player's name.
+    let player_name = if requesting_player == "player_a" {
+        m.player_a_id.clone()
+    } else {
+        m.player_b_id.clone().unwrap_or_else(|| "Player 2".to_string())
+    };
+
+    // Build a game-state prompt appropriate for the advisor role.
+    let game_state_summary = build_advisor_prompt(&match_id, &m.game_type, &player_name).await?;
+
+    let system_prompt = format!(
+        "You are an advisor for a two-player {} game. \
+         {} has asked for your move suggestion. \
+         Analyse the current game state and suggest the best move, with a brief explanation. \
+         Keep your answer concise — 2–4 sentences at most.",
+        m.game_type, player_name
+    );
+
+    let full_prompt = format!("{}\n\n{}", system_prompt, game_state_summary);
+
+    let (response, _latency_ms) = call_model_once(&*state.pool, &model_id, &full_prompt).await?;
+    Ok(response)
+}
+
+/// Build a plain-text game state description suitable for an advisor prompt.
+/// Dispatches by game type.
+async fn build_advisor_prompt(
+    match_id: &str,
+    game_type: &str,
+    player_name: &str,
+) -> Result<String, String> {
+    match game_type {
+        "blackjack" => {
+            let bj = load_blackjack_state(match_id).await?;
+            let player_val = hand_value(&bj.player_hand);
+            let dealer_visible = hand_value(
+                &bj.dealer_hand.iter().filter(|c| !c.hidden).cloned().collect::<Vec<_>>(),
+            );
+            let hand_str: Vec<String> = bj.player_hand.iter()
+                .map(|c| format!("{}{}", c.rank, c.suit)).collect();
+            let dealer_str: Vec<String> = bj.dealer_hand.iter()
+                .filter(|c| !c.hidden)
+                .map(|c| format!("{}{}", c.rank, c.suit)).collect();
+            let legal = legal_actions(&bj);
+            Ok(format!(
+                "Current Blackjack state for {}:\n\
+                 - Your hand: {} (value: {})\n\
+                 - Dealer shows: {} (visible value: {})\n\
+                 - Legal actions: {}\n\
+                 What move do you recommend and why?",
+                player_name,
+                hand_str.join(", "), player_val,
+                dealer_str.join(", "), dealer_visible,
+                legal.join(", ")
+            ))
+        }
+        "wordle" => {
+            let st = wordle::load_state(match_id).await?;
+            let guesses_str: Vec<String> = st.guesses.iter()
+                .map(|g| {
+                    let fb: String = g.feedback.iter()
+                        .map(|lf| format!("{}({})", lf.letter, lf.result))
+                        .collect::<Vec<_>>().join(" ");
+                    format!("{}: {}", g.word, fb)
+                }).collect();
+            let remaining = st.max_attempts - st.attempts_used;
+            Ok(format!(
+                "Current Wordle state for {}:\n\
+                 - Guesses so far: {}\n\
+                 - Attempts remaining: {}\n\
+                 What 5-letter word do you recommend guessing next and why?",
+                player_name,
+                if guesses_str.is_empty() { "none".to_string() } else { guesses_str.join("; ") },
+                remaining
+            ))
+        }
+        "mastermind" => {
+            let st = mastermind::load_state(match_id).await?;
+            let guesses_str: Vec<String> = st.guesses.iter()
+                .map(|g| format!("{} → {}B {}W", g.code.join(","), g.black, g.white)).collect();
+            let remaining = st.max_attempts - st.attempts_used;
+            Ok(format!(
+                "Current Mastermind state for {}:\n\
+                 - Guesses so far: {}\n\
+                 - Attempts remaining: {}\n\
+                 What 4-color code do you recommend guessing next?",
+                player_name,
+                if guesses_str.is_empty() { "none".to_string() } else { guesses_str.join("; ") },
+                remaining
+            ))
+        }
+        "battleship" => {
+            let st = battleship::load_state(match_id).await?;
+            let hits: Vec<&str> = st.player_shots.iter()
+                .filter(|(_, result)| result.as_str() == "hit")
+                .map(|(coord, _)| coord.as_str())
+                .collect();
+            let misses: Vec<&str> = st.player_shots.iter()
+                .filter(|(_, result)| result.as_str() == "miss")
+                .map(|(coord, _)| coord.as_str())
+                .collect();
+            Ok(format!(
+                "Current Battleship state for {}:\n\
+                 - Hits: {}\n\
+                 - Misses: {}\n\
+                 - Turn: {}\n\
+                 What coordinate do you recommend firing at next?",
+                player_name,
+                if hits.is_empty() { "none".to_string() } else { hits.join(", ") },
+                if misses.is_empty() { "none".to_string() } else { misses.join(", ") },
+                st.turn_number
+            ))
+        }
+        _ => {
+            // For games without a dedicated advisor prompt, return a generic summary.
+            Ok(format!(
+                "The current {} game state has been requested for player {}. \
+                 Please review and suggest the best available move.",
+                game_type, player_name
+            ))
+        }
+    }
 }

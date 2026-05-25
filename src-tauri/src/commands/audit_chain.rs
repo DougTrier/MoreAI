@@ -26,6 +26,11 @@ pub struct AuditEntry {
     pub timestamp: String,
 }
 
+/// AUDIT-CRIT-009: governance_hash is now a plain String (not Option).
+/// Callers must supply the current governance pack hash. Empty string is
+/// accepted but logged as a warning so existing callers (e.g. browser.rs)
+/// continue to work while governance wiring is completed incrementally.
+/// Every field that was previously stored-but-not-hashed is now hashed (CRIT-010).
 #[derive(Debug, Deserialize)]
 pub struct AppendEntryInput {
     pub session_id: String,
@@ -34,7 +39,7 @@ pub struct AppendEntryInput {
     pub payload_ref: String,
     pub payload_preview: Option<String>,
     pub actor: String,
-    pub governance_hash: Option<String>,
+    pub governance_hash: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,8 +58,24 @@ fn sha256(data: &str) -> String {
     hex::encode(h.finalize())
 }
 
-fn compute_entry_hash(prev: &str, entry_type: &str, payload_hash: &str, ts: &str) -> String {
-    sha256(&format!("{prev}|{entry_type}|{payload_hash}|{ts}"))
+/// AUDIT-CRIT-010: Hash ALL fields that must be immutable — chain_position,
+/// previous_hash, session_id, actor, entry_type, payload_hash, payload_ref,
+/// governance_hash, timestamp. Previously only 4 of 9 were hashed, allowing
+/// actor/session/governance tampering without breaking chain verification.
+fn compute_entry_hash(
+    chain_position: i64,
+    prev: &str,
+    session_id: &str,
+    actor: &str,
+    entry_type: &str,
+    payload_hash: &str,
+    payload_ref: &str,
+    governance_hash: &str,
+    ts: &str,
+) -> String {
+    sha256(&format!(
+        "{chain_position}|{prev}|{session_id}|{actor}|{entry_type}|{payload_hash}|{payload_ref}|{governance_hash}|{ts}"
+    ))
 }
 
 fn map_entry(row: &sqlx::sqlite::SqliteRow) -> AuditEntry {
@@ -91,15 +112,44 @@ pub async fn append_internal(
     let id = uuid::Uuid::new_v4().to_string();
     let timestamp = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let payload_hash = sha256(&input.payload);
-    let governance_hash = input.governance_hash.clone().unwrap_or_default();
+
+    // AUDIT-CRIT-009: governance_hash is now required. Log a warning when missing so the
+    // governance wiring problem is visible without breaking callers during the transition period.
+    if input.governance_hash.is_empty() {
+        eprintln!(
+            "[AUDIT-WARN] append_internal: governance_hash is empty for entry_type='{}' actor='{}'. \
+             Callers should pass the current governance pack hash. Proceeding without it.",
+            input.entry_type, input.actor
+        );
+    }
+
+    // AUDIT-HIGH-010 fix: Wrap head-read + entry-insert + head-update in a single transaction.
+    // SQLite serializes write transactions — the second concurrent caller blocks at BEGIN until
+    // the first commits, then reads the updated head before computing its chain_position.
+    // The UNIQUE INDEX on chain_position (migration 0060) provides a final safety net.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
     let head = sqlx::query(
         "SELECT last_position, last_hash FROM audit_chain_head WHERE chain_id='global'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    ).fetch_one(&mut *tx).await.map_err(|e| e.to_string())?;
 
     let chain_position: i64 = head.get::<i64, _>("last_position") + 1;
     let previous_hash: String = head.get("last_hash");
-    let entry_hash = compute_entry_hash(&previous_hash, &input.entry_type, &payload_hash, &timestamp);
+
+    // AUDIT-CRIT-010: Hash ALL immutable fields — chain_position, previous_hash, session_id,
+    // actor, entry_type, payload_hash, payload_ref, governance_hash, timestamp.
+    // Previously only 4 of 9 were hashed, allowing actor/session/governance tampering.
+    let entry_hash = compute_entry_hash(
+        chain_position,
+        &previous_hash,
+        &input.session_id,
+        &input.actor,
+        &input.entry_type,
+        &payload_hash,
+        &input.payload_ref,
+        &input.governance_hash,
+        &timestamp,
+    );
 
     sqlx::query(
         r#"INSERT INTO audit_entries
@@ -110,20 +160,22 @@ pub async fn append_internal(
     .bind(&id).bind(chain_position).bind(&previous_hash).bind(&entry_hash)
     .bind(&input.session_id).bind(&input.entry_type).bind(&payload_hash)
     .bind(&input.payload_ref).bind(&input.payload_preview).bind(&input.actor)
-    .bind(&governance_hash).bind(&timestamp)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&input.governance_hash).bind(&timestamp)
+    .execute(&mut *tx).await.map_err(|e| e.to_string())?;
 
     sqlx::query(
         "UPDATE audit_chain_head SET last_position=?, last_hash=?, last_updated=datetime('now') WHERE chain_id='global'"
     ).bind(chain_position).bind(&entry_hash)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(AuditEntry {
         id, chain_position, previous_hash, entry_hash,
         session_id: input.session_id, entry_type: input.entry_type,
         payload_hash, payload_ref: input.payload_ref,
         payload_preview: input.payload_preview, actor: input.actor,
-        governance_hash, timestamp,
+        governance_hash: input.governance_hash, timestamp,
     })
 }
 
@@ -265,8 +317,11 @@ pub async fn export_audit_chain(
 // ── Internal ──────────────────────────────────────────────────────────────────
 
 async fn verify_internal(pool: &sqlx::SqlitePool) -> Result<ChainVerificationResult, String> {
+    // AUDIT-CRIT-010: Fetch all fields needed for the expanded hash formula.
     let rows = sqlx::query(
-        "SELECT chain_position, previous_hash, entry_hash, entry_type, payload_hash, timestamp FROM audit_entries ORDER BY chain_position ASC"
+        "SELECT chain_position, previous_hash, entry_hash, session_id, actor, \
+         entry_type, payload_hash, payload_ref, governance_hash, timestamp \
+         FROM audit_entries ORDER BY chain_position ASC"
     ).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
     let total = rows.len() as i64;
@@ -282,11 +337,26 @@ async fn verify_internal(pool: &sqlx::SqlitePool) -> Result<ChainVerificationRes
         let pos: i64 = row.get("chain_position");
         let row_prev: String = row.get("previous_hash");
         let row_hash: String = row.get("entry_hash");
+        let session_id: String = row.get("session_id");
+        let actor: String = row.get("actor");
         let entry_type: String = row.get("entry_type");
         let payload_hash: String = row.get("payload_hash");
+        let payload_ref: String = row.get("payload_ref");
+        let governance_hash: String = row.get("governance_hash");
         let timestamp: String = row.get("timestamp");
 
-        let expected = compute_entry_hash(&row_prev, &entry_type, &payload_hash, &timestamp);
+        // AUDIT-CRIT-010: Recompute with the full expanded hash formula.
+        let expected = compute_entry_hash(
+            pos,
+            &row_prev,
+            &session_id,
+            &actor,
+            &entry_type,
+            &payload_hash,
+            &payload_ref,
+            &governance_hash,
+            &timestamp,
+        );
 
         if row_prev != prev_hash {
             if first_broken.is_none() { first_broken = Some(pos); }

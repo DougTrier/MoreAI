@@ -524,3 +524,16 @@ pub async fn get_human_play_profile(human_id: String) -> Result<Option<HumanPlay
         updated_at: r.updated_at,
     }))
 }
+
+/// Delete all behavior-learning data for a human profile.
+/// Called from Settings → Colosseum → Behavior Learning → Clear Profile.
+#[tauri::command]
+pub async fn clear_human_play_profile(human_id: String) -> Result<(), String> {
+    let pool = get_score_pool();
+    sqlx::query("DELETE FROM human_play_profiles WHERE profile_id = ?")
+        .bind(&human_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("clear_human_play_profile: {e}"))?;
+    Ok(())
+}

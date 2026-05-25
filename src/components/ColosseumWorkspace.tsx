@@ -125,6 +125,11 @@ interface MatchDisplayState {
   /** "none" | "bronze" | "silver" | "gold" | "platinum" */
   badge_tier: string;
   badge_qualified: boolean;
+  // ── Phase I: Agent role in Human vs Human ───────────────────────────────────
+  /** null | "referee" | "advisor" */
+  agent_role: string | null;
+  /** model_id of the agent filling the role */
+  agent_role_id: string | null;
 }
 
 interface ModelOption {
@@ -3296,6 +3301,73 @@ function ChessMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMov
   );
 }
 
+// ── Phase I: Agent Advisor Panel ─────────────────────────────────────────────
+
+interface AgentAdvisorPanelProps {
+  matchState: MatchDisplayState;
+  suggestion: string | null;
+  loading: boolean;
+  error: string | null;
+  onAsk: (player: 'player_a' | 'player_b') => void;
+  onDismiss: () => void;
+}
+
+function AgentAdvisorPanel({
+  matchState,
+  suggestion,
+  loading,
+  error,
+  onAsk,
+  onDismiss,
+}: AgentAdvisorPanelProps) {
+  // Determine whose turn it is based on total_turns parity.
+  const isP1Turn = matchState.total_turns % 2 === 0;
+  const currentPlayer = isP1Turn ? 'player_a' : 'player_b';
+  const currentPlayerName = isP1Turn
+    ? (matchState.player_a_name || 'Player 1')
+    : (matchState.player_b_name || 'Player 2');
+
+  if (matchState.is_session_complete) return null;
+
+  return (
+    <div className="col-advisor-panel">
+      <div className="col-advisor-panel__header">
+        <span className="col-advisor-panel__icon">💡</span>
+        <span className="col-advisor-panel__title">Agent Advisor</span>
+        <span className="col-advisor-panel__player-hint">
+          {currentPlayerName}'s turn — ask the agent for a suggestion
+        </span>
+      </div>
+
+      <div className="col-advisor-panel__actions">
+        <button
+          className="col-advisor-panel__ask-btn"
+          onClick={() => onAsk(currentPlayer as 'player_a' | 'player_b')}
+          disabled={loading || matchState.is_complete}
+        >
+          {loading ? '⏳ Asking…' : `💡 Ask Agent (${currentPlayerName})`}
+        </button>
+        {(suggestion || error) && (
+          <button className="col-advisor-panel__dismiss-btn" onClick={onDismiss}>
+            ✕ Dismiss
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="col-advisor-panel__error">{error}</div>
+      )}
+
+      {suggestion && (
+        <div className="col-advisor-panel__suggestion">
+          <span className="col-advisor-panel__suggestion-label">Agent suggests:</span>
+          <p className="col-advisor-panel__suggestion-text">{suggestion}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Game dispatch viewer ──────────────────────────────────────────────────────
 
 function GameMatchViewer(props: ViewerProps) {
@@ -4742,57 +4814,196 @@ function SettingsTab() {
         </div>
       </div>
 
-      <div className="col-settings__section">
-        <div className="col-section__title">Behavior Learning</div>
-        <div className="col-settings__desc">
-          <strong>OFF by default.</strong> When enabled, agents observe your play style and
-          build a Collaboration Memory that improves future prompting. All data is stored
-          locally and never leaves your device.
-        </div>
-        <BehaviorLearningToggle />
-        <div className="col-settings__behavior-gate">
-          <span className="col-settings__behavior-gate-note" style={{ display: 'none' }}>
-          </span>
-        </div>
-      </div>
+      <BehaviorLearningSettingsPanel />
     </div>
   );
 }
 
-// ── Behavior Learning toggle (Phase F) ────────────────────────────────────────
+// ── Behavior Learning Settings Panel (Phase F) ───────────────────────────────
 
 const BEHAVIOR_LEARNING_KEY = 'colosseum_behavior_learning';
+const BEHAVIOR_LEARNING_HUMAN_ID = 'player';
 
-function BehaviorLearningToggle() {
+interface HumanPlayProfile {
+  profile_id: string;
+  display_name: string;
+  matches_played: number;
+  style_notes_json: string;
+  updated_at: string;
+}
+
+function BehaviorLearningSettingsPanel() {
   const [enabled, setEnabled] = useState<boolean>(() => {
     try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; } catch { return false; }
   });
+  const [profile, setProfile] = useState<HumanPlayProfile | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearConfirm, setClearConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const toggle = () => {
     const next = !enabled;
     setEnabled(next);
     try { localStorage.setItem(BEHAVIOR_LEARNING_KEY, String(next)); } catch {}
+    // Close profile panel when turning off.
+    if (!next) setProfileOpen(false);
   };
 
+  const loadProfile = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const p = await invoke<HumanPlayProfile | null>('get_human_play_profile', {
+        humanId: BEHAVIOR_LEARNING_HUMAN_ID,
+      });
+      setProfile(p);
+      setProfileOpen(true);
+    } catch (e) {
+      setError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClear = async () => {
+    if (!clearConfirm) { setClearConfirm(true); return; }
+    setClearing(true);
+    setError(null);
+    try {
+      await invoke('clear_human_play_profile', { humanId: BEHAVIOR_LEARNING_HUMAN_ID });
+      setProfile(null);
+      setProfileOpen(false);
+      setClearConfirm(false);
+    } catch (e) {
+      setError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  // Parse the style_notes_json into a list of [game, note] pairs.
+  const styleNotes: [string, string][] = (() => {
+    if (!profile?.style_notes_json) return [];
+    try {
+      const obj = JSON.parse(profile.style_notes_json) as Record<string, string>;
+      return Object.entries(obj);
+    } catch { return []; }
+  })();
+
   return (
-    <div className="col-behavior-toggle">
-      <button
-        className={`col-behavior-toggle__btn${enabled ? ' col-behavior-toggle__btn--on' : ''}`}
-        onClick={toggle}
-        role="switch"
-        aria-checked={enabled}
-      >
-        <span className="col-behavior-toggle__track">
-          <span className="col-behavior-toggle__thumb" />
-        </span>
-        <span className="col-behavior-toggle__label">
-          {enabled ? '● Behavior Learning: ON' : '○ Behavior Learning: OFF'}
-        </span>
-      </button>
+    <div className="col-settings__section col-bl-panel">
+      <div className="col-section__title">🧠 Behavior Learning</div>
+
+      <div className="col-settings__desc">
+        <strong>Off by default.</strong> When enabled, agents observe your play style during
+        Human vs Agent matches and build a local Collaboration Memory that improves future
+        prompting and routing. <em>All data stays on your device and is never transmitted.</em>
+      </div>
+
+      {/* ── Main toggle ── */}
+      <div className="col-bl-panel__toggle-row">
+        <button
+          className={`col-behavior-toggle__btn${enabled ? ' col-behavior-toggle__btn--on' : ''}`}
+          onClick={toggle}
+          role="switch"
+          aria-checked={enabled}
+        >
+          <span className="col-behavior-toggle__track">
+            <span className="col-behavior-toggle__thumb" />
+          </span>
+          <span className="col-behavior-toggle__label">
+            {enabled ? '● Behavior Learning: ON' : '○ Behavior Learning: OFF'}
+          </span>
+        </button>
+      </div>
+
       {enabled && (
-        <div className="col-behavior-toggle__notice">
+        <div className="col-bl-panel__enabled-notice">
           ✅ Agents will observe your play style and build a local Collaboration Memory.
-          Your data stays on-device and is never transmitted.
+          A visible indicator appears in every game while learning is active.
+        </div>
+      )}
+
+      {!enabled && (
+        <div className="col-bl-panel__disabled-notice">
+          Agents are not learning from your sessions. Enable above to start building
+          a personalized Collaboration Memory.
+        </div>
+      )}
+
+      {/* ── Profile actions ── */}
+      <div className="col-bl-panel__actions">
+        <button
+          className="col-bl-panel__btn col-bl-panel__btn--view"
+          onClick={profileOpen ? () => setProfileOpen(false) : loadProfile}
+          disabled={loading}
+        >
+          {loading ? '…' : profileOpen ? '▲ Hide Profile' : '▼ View What\'s Been Learned'}
+        </button>
+        {(profile || profileOpen) && (
+          <button
+            className={`col-bl-panel__btn col-bl-panel__btn--clear${clearConfirm ? ' col-bl-panel__btn--confirm' : ''}`}
+            onClick={handleClear}
+            disabled={clearing}
+          >
+            {clearing ? 'Clearing…' : clearConfirm ? '⚠ Confirm Clear' : 'Clear Profile'}
+          </button>
+        )}
+        {clearConfirm && !clearing && (
+          <button
+            className="col-bl-panel__btn col-bl-panel__btn--cancel"
+            onClick={() => setClearConfirm(false)}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+
+      {error && <div className="col-bl-panel__error">{error}</div>}
+
+      {/* ── Profile viewer ── */}
+      {profileOpen && (
+        <div className="col-bl-panel__profile">
+          {!profile || styleNotes.length === 0 ? (
+            <div className="col-bl-panel__profile-empty">
+              No play style data recorded yet. Play a Human vs Agent match with
+              Behavior Learning enabled to start building your profile.
+            </div>
+          ) : (
+            <>
+              <div className="col-bl-panel__profile-header">
+                <span className="col-bl-panel__profile-title">My Play Profile</span>
+                <span className="col-bl-panel__profile-meta">
+                  {profile.matches_played} session{profile.matches_played !== 1 ? 's' : ''} recorded
+                  &nbsp;·&nbsp; Last updated {profile.updated_at.slice(0, 10)}
+                </span>
+              </div>
+              <table className="col-bl-panel__profile-table">
+                <thead>
+                  <tr>
+                    <th>Game</th>
+                    <th>Latest Observation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {styleNotes.map(([game, note]) => (
+                    <tr key={game}>
+                      <td className="col-bl-panel__profile-game">
+                        {game.charAt(0).toUpperCase() + game.slice(1)}
+                      </td>
+                      <td className="col-bl-panel__profile-note">{note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="col-bl-panel__profile-footer">
+                This data is stored locally in <code>model_scores.db</code> and
+                never leaves your device.
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -5093,6 +5304,9 @@ function NewMatchModal({
   const [playerAId, setPlayerAId] = useState('');
   const [playerAName, setPlayerAName] = useState('Player 1');
   const [playerBName, setPlayerBName] = useState('Player 2');
+  // Phase I — Agent role for Human vs Human matches.
+  const [agentRole, setAgentRole] = useState<'none' | 'advisor'>('none');
+  const [agentRoleModelId, setAgentRoleModelId] = useState('');
   const [roundsTotal, setRoundsTotal] = useState<number>(() => {
     const cfg = GAME_SESSION_CONFIG[initialGame ?? 'blackjack'];
     return cfg?.agentDefault ?? 50;
@@ -5126,6 +5340,10 @@ function NewMatchModal({
         } else if (enabled.length > 0) {
           setPlayerAId(enabled[0].id);
         }
+        // Pre-select advisor model to first enabled model if none chosen yet.
+        if (!agentRoleModelId && enabled.length > 0) {
+          setAgentRoleModelId(enabled[0].id);
+        }
       })
       .catch(() => {});
   }, [initialModelId]);
@@ -5134,7 +5352,11 @@ function NewMatchModal({
     if (matchType === 'agent_agent') return playerAId !== '';
     if (matchType === 'agent_cpu')   return playerAId !== '';
     if (matchType === 'human_agent') return true;
-    if (matchType === 'human_human') return true;
+    if (matchType === 'human_human') {
+      // If advisor role selected, a model must be chosen.
+      if (agentRole === 'advisor' && !agentRoleModelId) return false;
+      return true;
+    }
     if (matchType === 'human_cpu')   return true;
     return false;
   };
@@ -5179,6 +5401,9 @@ function NewMatchModal({
         playerAType: aType,
         playerBId: bId,
         roundsTotal,
+        // Phase I: pass agent role only for human_human when advisor is selected.
+        agentRole: (matchType === 'human_human' && agentRole !== 'none') ? agentRole : null,
+        agentRoleId: (matchType === 'human_human' && agentRole !== 'none' && agentRoleModelId) ? agentRoleModelId : null,
       });
 
       onMatchStarted(result);
@@ -5313,7 +5538,7 @@ function NewMatchModal({
           </div>
         )}
 
-        {/* Human vs Human: name inputs + info note */}
+        {/* Human vs Human: name inputs + agent role + info note */}
         {matchType === 'human_human' && (
           <>
             <div className="col-modal__field">
@@ -5336,6 +5561,46 @@ function NewMatchModal({
                 placeholder="Player 2"
               />
             </div>
+
+            {/* Agent Role Selector */}
+            <div className="col-modal__field">
+              <label className="col-modal__label">Agent Role <span className="col-modal__label-optional">(optional)</span></label>
+              <div className="col-hh-role-grid">
+                {([
+                  { id: 'none', icon: '🚫', label: 'None', desc: 'Pure human game' },
+                  { id: 'advisor', icon: '💡', label: 'Advisor', desc: 'Either player can ask for a move suggestion' },
+                ] as const).map(opt => (
+                  <button
+                    key={opt.id}
+                    className={`col-hh-role-btn${agentRole === opt.id ? ' col-hh-role-btn--selected' : ''}`}
+                    onClick={() => setAgentRole(opt.id)}
+                    type="button"
+                  >
+                    <span className="col-hh-role-btn__icon">{opt.icon}</span>
+                    <span className="col-hh-role-btn__label">{opt.label}</span>
+                    <span className="col-hh-role-btn__desc">{opt.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Model picker — shown when advisor role is selected */}
+            {agentRole === 'advisor' && (
+              <div className="col-modal__field">
+                <label className="col-modal__label">Advisor Model</label>
+                <select
+                  className="col-modal__select"
+                  value={agentRoleModelId}
+                  onChange={e => setAgentRoleModelId(e.target.value)}
+                >
+                  <option value="">— Select a model —</option>
+                  {models.map(m => (
+                    <option key={m.id} value={m.id}>{m.display_name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="col-human-human-note">
               👥 Both players take turns on this device — the screen will prompt whose turn it is.
               Pass the keyboard when indicated.
@@ -5642,6 +5907,14 @@ export default function ColosseumWorkspace() {
   const autoRunIdRef = useRef(0);
   // Guards against double-click on Abort while an abort is already in flight.
   const abortingRef = useRef(false);
+  // Synchronous guard against rapid double-click on "Next Hand" / "Next Round".
+  // React state (matchRunning) lags one render; this ref is checked instantly.
+  const nextRoundInFlightRef = useRef(false);
+
+  // ── Phase I: Agent Advisor state ────────────────────────────────────────────
+  const [advisorSuggestion, setAdvisorSuggestion] = useState<string | null>(null);
+  const [advisorLoading, setAdvisorLoading] = useState(false);
+  const [advisorError, setAdvisorError] = useState<string | null>(null);
 
   // ── Behavior Learning: record session when human_agent match completes ─────
   useEffect(() => {
@@ -5844,6 +6117,9 @@ export default function ColosseumWorkspace() {
     if (!activeMatch || matchRunning) return;
     setMatchRunning(true);
     setMatchError(null);
+    // Clear advisor suggestion when a move is played.
+    setAdvisorSuggestion(null);
+    setAdvisorError(null);
     try {
       const updated = await invoke<MatchDisplayState>('submit_human_move', {
         matchId: activeMatch.match_id,
@@ -5857,6 +6133,25 @@ export default function ColosseumWorkspace() {
       setMatchRunning(false);
     }
   };
+
+  // Phase I: Ask the advisor model for a move suggestion.
+  const handleAskAdvisor = useCallback(async (requestingPlayer: 'player_a' | 'player_b') => {
+    if (!activeMatch || advisorLoading) return;
+    setAdvisorLoading(true);
+    setAdvisorSuggestion(null);
+    setAdvisorError(null);
+    try {
+      const suggestion = await invoke<string>('get_agent_suggestion', {
+        matchId: activeMatch.match_id,
+        requestingPlayer,
+      });
+      setAdvisorSuggestion(suggestion);
+    } catch (e: unknown) {
+      setAdvisorError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setAdvisorLoading(false);
+    }
+  }, [activeMatch, advisorLoading]);
 
   const handleAbort = async () => {
     if (!activeMatch || abortingRef.current) return;
@@ -5909,7 +6204,10 @@ export default function ColosseumWorkspace() {
 
   // Advance to the next round/puzzle/game in a multi-session match.
   const handleNextRound = useCallback(async () => {
+    // Synchronous ref check first — prevents double-click race before React re-renders.
+    if (nextRoundInFlightRef.current) return;
     if (!activeMatch || matchRunning) return;
+    nextRoundInFlightRef.current = true;
     setMatchRunning(true);
     setMatchError(null);
     try {
@@ -5926,6 +6224,8 @@ export default function ColosseumWorkspace() {
     } catch (e: unknown) {
       setMatchError(typeof e === 'string' ? e : String(e));
       setMatchRunning(false);
+    } finally {
+      nextRoundInFlightRef.current = false;
     }
   }, [activeMatch, matchRunning, runMatchToCompletion]);
 
@@ -6023,17 +6323,30 @@ export default function ColosseumWorkspace() {
 
       {/* Live match viewer — dispatches to game-specific viewer */}
       {activeMatch && (
-        <GameMatchViewer
-          matchState={activeMatch}
-          onRunTurn={handleRunTurn}
-          onRunToCompletion={handleRunToCompletion}
-          onHumanMove={handleHumanMove}
-          onNextRound={handleNextRound}
-          onAbort={handleAbort}
-          onClose={handleCloseViewer}
-          running={matchRunning}
-          error={matchError}
-        />
+        <>
+          {/* Phase I: Advisor panel — shown for human_human matches with advisor role */}
+          {activeMatch.match_type === 'human_human' && activeMatch.agent_role === 'advisor' && (
+            <AgentAdvisorPanel
+              matchState={activeMatch}
+              suggestion={advisorSuggestion}
+              loading={advisorLoading}
+              error={advisorError}
+              onAsk={handleAskAdvisor}
+              onDismiss={() => { setAdvisorSuggestion(null); setAdvisorError(null); }}
+            />
+          )}
+          <GameMatchViewer
+            matchState={activeMatch}
+            onRunTurn={handleRunTurn}
+            onRunToCompletion={handleRunToCompletion}
+            onHumanMove={handleHumanMove}
+            onNextRound={handleNextRound}
+            onAbort={handleAbort}
+            onClose={handleCloseViewer}
+            running={matchRunning}
+            error={matchError}
+          />
+        </>
       )}
 
       {/* Gauntlet modal — all-5-game calibration runner */}

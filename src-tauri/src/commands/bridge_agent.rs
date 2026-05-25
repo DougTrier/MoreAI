@@ -8,16 +8,24 @@
 //!   Remote nodes — store and probe other machines running more-ai-bridge, so
 //!                  they appear as named models in the Model Registry.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 
 // ── Static process state ──────────────────────────────────────────────────────
+// AUDIT-CRIT-017 fix: std::sync::Mutex statics replaced with lock-free atomics
+// and OnceLock<RwLock> to prevent blocking Tokio worker threads.
+// BRIDGE_PID: 0 = no process, non-zero = OS process ID
+// BRIDGE_PORT: 0 = not running, non-zero = bound port
+static BRIDGE_PID:  AtomicU32 = AtomicU32::new(0);
+static BRIDGE_PORT: AtomicU32 = AtomicU32::new(0);
+static BRIDGE_API_KEY: std::sync::OnceLock<std::sync::RwLock<Option<String>>> =
+    std::sync::OnceLock::new();
 
-static BRIDGE_PID:     Mutex<Option<u32>>    = Mutex::new(None);
-static BRIDGE_PORT:    Mutex<Option<u16>>    = Mutex::new(None);
-static BRIDGE_API_KEY: Mutex<Option<String>> = Mutex::new(None);
+fn bridge_key_lock() -> &'static std::sync::RwLock<Option<String>> {
+    BRIDGE_API_KEY.get_or_init(|| std::sync::RwLock::new(None))
+}
 
 // ── Data structures ───────────────────────────────────────────────────────────
 
@@ -352,12 +360,12 @@ pub async fn start_local_bridge(
         validate_bridge_url(&upstream_url)?;
     }
     // Stop any existing bridge process first
-    let existing = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
-    if let Some(pid) = existing {
-        kill_process(pid);
-        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
-        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
-        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
+    let existing_pid = BRIDGE_PID.load(Ordering::SeqCst);
+    if existing_pid != 0 {
+        kill_process(existing_pid);
+        BRIDGE_PID.store(0, Ordering::SeqCst);
+        BRIDGE_PORT.store(0, Ordering::SeqCst);
+        *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
     }
 
     let effective_key = if api_key.trim().is_empty() {
@@ -372,25 +380,36 @@ pub async fn start_local_bridge(
 
     write_bridge_config(port, &effective_key, &upstream_url, &allowed_models).await?;
 
-    *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = Some(port);
-    *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = Some(effective_key.clone());
+    BRIDGE_PORT.store(port as u32, Ordering::SeqCst);
+    *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(effective_key.clone());
 
-    let child = std::process::Command::new(&binary)
+    // AUDIT-CRIT-012 fix: store Child handle instead of std::mem::forget.
+    // The child is moved into a tokio::spawn watcher that calls wait() and
+    // reaps the process on exit, preventing zombie/orphan process accumulation.
+    let mut child = std::process::Command::new(&binary)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("Failed to launch more-ai-bridge: {e}"))?;
 
     let pid = child.id();
-    *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? = Some(pid);
-    std::mem::forget(child);
+    BRIDGE_PID.store(pid, Ordering::SeqCst);
+
+    // Reap the child process when it exits to prevent zombies.
+    tokio::task::spawn_blocking(move || {
+        let _ = child.wait();
+        // Reset state when bridge exits unexpectedly.
+        BRIDGE_PID.store(0, Ordering::SeqCst);
+        BRIDGE_PORT.store(0, Ordering::SeqCst);
+        *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+    });
 
     let ready = wait_for_bridge(port).await;
     if !ready {
         kill_process(pid);
-        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
-        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
-        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
+        BRIDGE_PID.store(0, Ordering::SeqCst);
+        BRIDGE_PORT.store(0, Ordering::SeqCst);
+        *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
         return Err("Bridge server did not respond within 15 seconds".to_string());
     }
 
@@ -405,34 +424,36 @@ pub async fn start_local_bridge(
 
 #[tauri::command]
 pub async fn stop_local_bridge() -> Result<(), String> {
-    let pid = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
-    if let Some(p) = pid {
-        kill_process(p);
-        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
-        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
-        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
+    let pid = BRIDGE_PID.load(Ordering::SeqCst);
+    if pid != 0 {
+        kill_process(pid);
+        BRIDGE_PID.store(0, Ordering::SeqCst);
+        BRIDGE_PORT.store(0, Ordering::SeqCst);
+        *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn get_local_bridge_status() -> Result<LocalBridgeStatus, String> {
-    let pid_opt  = { *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))? };
-    let port_opt = { *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))? };
-    let key_opt  = { BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))?.clone() };
+    let pid  = BRIDGE_PID.load(Ordering::SeqCst);
+    let port_raw = BRIDGE_PORT.load(Ordering::SeqCst);
+    let port_opt: Option<u16> = if port_raw == 0 { None } else { Some(port_raw as u16) };
+    let key_opt: Option<String> = bridge_key_lock().read()
+        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
 
-    let Some(pid) = pid_opt else {
+    if pid == 0 {
         return Ok(LocalBridgeStatus {
             running: false, port: None, pid: None,
             api_key: key_opt.unwrap_or_default(),
             url: None,
         });
-    };
+    }
 
     if !is_process_alive(pid) {
-        *BRIDGE_PID.lock().map_err(|e| format!("Lock error: {e}"))?     = None;
-        *BRIDGE_PORT.lock().map_err(|e| format!("Lock error: {e}"))?    = None;
-        *BRIDGE_API_KEY.lock().map_err(|e| format!("Lock error: {e}"))? = None;
+        BRIDGE_PID.store(0, Ordering::SeqCst);
+        BRIDGE_PORT.store(0, Ordering::SeqCst);
+        *bridge_key_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
         return Ok(LocalBridgeStatus {
             running: false, port: None, pid: None,
             api_key: key_opt.unwrap_or_default(),

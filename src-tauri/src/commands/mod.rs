@@ -37,7 +37,7 @@ pub mod marketing;
 pub mod voice_changer;
 pub mod driver_deployer;
 pub mod sfx;
-pub mod threed;
+// AUDIT-CRIT-007: pub mod threed removed — permanently deleted feature
 pub mod orchestrator;
 pub mod secrets;
 pub mod workflow;
@@ -56,8 +56,7 @@ pub mod brand_memory;
 pub mod channel_presets;
 pub mod writing_studio;
 pub mod translation;
-pub mod game_studio;
-pub mod avatar_studio;
+// AUDIT-CRIT-007: pub mod game_studio / avatar_studio removed — permanently deleted features
 pub mod bridge_agent;
 pub mod mcp;
 pub mod autonomy;
@@ -84,6 +83,7 @@ pub mod intelligence_feed;
 pub mod learning_pathway;
 pub mod orchestra_mode;
 pub mod swarm;
+pub mod swarm_dispatch;
 pub mod swarm_presets;
 pub mod execution_intelligence;
 pub mod scheduler;
@@ -154,7 +154,7 @@ pub mod translation_layer;
 pub mod code_sprint;
 pub mod provider_matrix;
 pub mod catalog_refresh;
-pub mod threed_pipeline;
+// AUDIT-CRIT-007: pub mod threed_pipeline removed — permanently deleted feature
 pub mod pricing;
 // -- Wiring audit additions --
 pub mod agent_chatter;

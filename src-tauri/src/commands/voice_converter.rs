@@ -159,10 +159,10 @@ pub fn convert_voice(
     let child = cmd.spawn()
         .map_err(|e| format!("Failed to start conversion process: {e}"))?;
 
-    *state.process.lock().unwrap_or_else(|e| e.into_inner())       = Some(child);
-    *state.progress_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress_file);
-    *state.cancel_file.lock().unwrap_or_else(|e| e.into_inner())   = Some(cancel_file);
-    *state.output_path.lock().unwrap_or_else(|e| e.into_inner())   = Some(output_path);
+    *state.process.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })       = Some(child);
+    *state.progress_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(progress_file);
+    *state.cancel_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })   = Some(cancel_file);
+    *state.output_path.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })   = Some(output_path);
 
     Ok(job_id)
 }
@@ -172,7 +172,7 @@ pub fn convert_voice(
 pub fn get_convert_progress(
     state: tauri::State<'_, VoiceConverterState>,
 ) -> ConvertProgress {
-    let path = match state.progress_file.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    let path = match state.progress_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone() {
         Some(p) => p,
         None => return ConvertProgress {
             phase:       "idle".to_string(),

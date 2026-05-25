@@ -43,19 +43,24 @@ export default function BrowserApprovalModal({ browserSessionId, latestScreensho
     };
   }, [browserSessionId]);
 
+  // AUDIT-LOW-002: Use setTimeout (one-shot) instead of setInterval so each countdown
+  // tick creates exactly one timer that fires exactly once, then the next render
+  // creates the next one. Using setInterval caused create-then-immediately-clear
+  // churn on every countdown decrement (one new interval created and cleared per
+  // second instead of one per second firing and expiring naturally).
   useEffect(() => {
     if (!pendingApproval) return;
-    
+
     if (countdown <= 0) {
       handleDecision(false);
       return;
     }
-    
-    const timer = setInterval(() => {
+
+    const timer = setTimeout(() => {
       setCountdown((prev) => prev - 1);
     }, 1000);
-    
-    return () => clearInterval(timer);
+
+    return () => clearTimeout(timer);
   }, [pendingApproval, countdown]);
 
   const handleDecision = async (approved: boolean) => {

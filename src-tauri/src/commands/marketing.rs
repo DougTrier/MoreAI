@@ -322,22 +322,16 @@ fn action_to_worker(action: &JobAction) -> WorkerKind {
     }
 }
 
-// ─── Stub Workers ─────────────────────────────────────────────────────────────
+// ─── Worker Dispatch ──────────────────────────────────────────────────────────
 
-async fn run_stub_worker(job: &ExecutableJob) -> WorkerResult {
-    let delay_ms = match job.worker {
-        WorkerKind::VideoWorker | WorkerKind::Worker3d => 800,
-        WorkerKind::ImageWorker | WorkerKind::AudioWorker => 500,
-        WorkerKind::TextWorker | WorkerKind::SummaryWorker => 300,
-        _ => 150,
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-    WorkerResult {
-        job_id: job.job_id.clone(),
-        status: WorkerStatus::Success,
-        message: format!("[stub] {:?} completed for '{}'", job.worker, job.label),
-        duration_ms: delay_ms,
-    }
+/// Returns an error for any worker kind that is not yet implemented.
+/// Real adapter calls must be wired here when the marketing integration is built.
+async fn dispatch_worker(job: &ExecutableJob) -> Result<WorkerResult, String> {
+    Err(format!(
+        "Campaign worker '{:?}' for job '{}' is not yet implemented. \
+         Wire real adapter calls in marketing.rs before using campaign execution.",
+        job.worker, job.label
+    ))
 }
 
 // ─── Tauri Commands ───────────────────────────────────────────────────────────
@@ -394,10 +388,24 @@ pub async fn execute_campaign_plan(
     .await
     .map_err(|e| format!("db error: {e}"))?;
 
-    // Run stub workers sequentially in topological order
+    // Execute workers sequentially in topological order.
+    // Each worker must return Ok or the campaign is marked failed.
     let mut results: Vec<WorkerResult> = Vec::new();
     for job in &exec.ordered_jobs {
-        let result = run_stub_worker(job).await;
+        let result = dispatch_worker(job).await.map_err(|e| {
+            // Mark campaign as failed before surfacing the error
+            let pool_clone = pool.clone();
+            let id_clone = campaign_id.clone();
+            tokio::spawn(async move {
+                let _ = sqlx::query!(
+                    "UPDATE campaigns SET status = 'failed' WHERE campaign_id = ?",
+                    id_clone,
+                )
+                .execute(&pool_clone)
+                .await;
+            });
+            e
+        })?;
         results.push(result);
     }
 

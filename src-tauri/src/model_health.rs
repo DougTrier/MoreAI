@@ -3,7 +3,16 @@
 use crate::AppState;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 use tauri::{State, Emitter};
+
+// AUDIT-HIGH-032: Deduplication guard — prevents N concurrent background refreshes
+// for the same model_id when UI polls at high frequency.
+fn in_flight_refreshes() -> &'static Mutex<HashSet<String>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 #[derive(Debug, Serialize, Clone)]
 pub struct HealthResult {
@@ -283,11 +292,25 @@ pub async fn get_model_health_status(
                     checked_at: last_at.unwrap_or("").to_string(),
                 };
                 if matches!(needs_refresh(last_at), RefreshPolicy::BackgroundRefresh) {
-                    let pool = state.pool.clone();
-                    let mid = model_id.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = ping_model(mid, &pool).await;
-                    });
+                    // AUDIT-HIGH-032: Only spawn refresh if no refresh is already in-flight
+                    // for this model_id. The guard is held only briefly (insert + check).
+                    let already_refreshing = {
+                        let mut set = in_flight_refreshes()
+                            .lock()
+                            .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                        !set.insert(model_id.clone()) // insert returns false if already present
+                    };
+                    if !already_refreshing {
+                        let pool = state.pool.clone();
+                        let mid = model_id.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = ping_model(mid.clone(), &pool).await;
+                            // Remove from in-flight set when done
+                            if let Ok(mut set) = in_flight_refreshes().lock() {
+                                set.remove(&mid);
+                            }
+                        });
+                    }
                 }
                 return Ok(res);
             }

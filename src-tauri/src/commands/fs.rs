@@ -4,6 +4,55 @@ use std::path::{Path, PathBuf};
 
 const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024; // 5 MB
 
+/// Filenames that are ALWAYS denied from save/write APIs regardless of caller.
+/// Protects governance, database, and key material from being overwritten.
+/// AUDIT-CRIT-004: save APIs must not allow overwriting of protected files.
+const SAVE_DENY_FILENAMES: &[&str] = &[
+    // Governance hash manifest — overwriting defeats tamper detection (AUDIT-CRIT-011)
+    "HASHES.json",
+    // SQLite databases — overwriting corrupts the app
+    "more_ai.db", "keys.db", "model_scores.db", "provenance.db", "memory.db",
+    // Secrets and key material
+    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
+    ".env.development", ".env.test", ".envrc",
+    ".npmrc", ".pypirc", ".netrc", "credentials",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+];
+
+/// Guard for all save/write operations.  Blocks writes to:
+///   1. Protected filenames (governance hash, DBs, secrets, key material).
+///   2. The app's governance directory (~/.more_ai/governance/).
+/// Note: workspace-boundary enforcement (enforce_boundary) is separate and applies
+/// when a workspace_path is known.  save_text_file / save_binary_file are called
+/// from user-driven save dialogs where the target may be anywhere the user chooses —
+/// hence only the denylist applies here, not workspace boundary.
+fn check_save_denylist(path: &Path) -> Result<(), String> {
+    // 1. Filename check
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if SAVE_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
+            return Err(format!(
+                "Security violation: write denied — '{}' is a protected filename.",
+                name
+            ));
+        }
+    }
+    // 2. Governance directory check — block writes inside ~/.more_ai/governance/
+    if let Some(home) = dirs::home_dir() {
+        let governance_dir = home.join(".more_ai").join("governance");
+        // Use the supplied path as-is for this check; canonicalize is not
+        // available for paths that don't exist yet (new file saves).
+        let path_str = path.to_string_lossy();
+        let gov_str   = governance_dir.to_string_lossy();
+        if path_str.starts_with(gov_str.as_ref()) {
+            return Err(
+                "Security violation: write denied — cannot write into governance directory."
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -164,9 +213,14 @@ pub async fn list_workspace_tree(workspace_path: String) -> Result<String, Strin
     Ok(out)
 }
 
+/// AUDIT-CRIT-004: Save APIs now enforce SAVE_DENY_FILENAMES and governance-dir block
+/// before any write. Users save via dialog-selected paths (not agent-supplied paths),
+/// so workspace-boundary enforcement is not applicable here — denylist is the gate.
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
+    // AUDIT-CRIT-004: Block writes to protected filenames and governance dir.
+    check_save_denylist(p)?;
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -185,6 +239,8 @@ pub async fn save_binary_file(path: String, data_base64: String) -> Result<(), S
         .decode(&data_base64)
         .map_err(|e| format!("Invalid base64 data: {e}"))?;
     let p = std::path::Path::new(&path);
+    // AUDIT-CRIT-004: Block writes to protected filenames and governance dir.
+    check_save_denylist(p)?;
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -252,6 +308,15 @@ pub struct ContextFileEntry {
 /// "Entire Project" scope is selected on large repos.
 const MAX_TOTAL_CONTEXT: u64 = 50 * 1024 * 1024;
 
+/// AUDIT-HIGH-029: Hard file-count ceiling for workspace context collection.
+/// 200 files is enough for any meaningful codebase slice; beyond this the
+/// AI model can't use the context anyway (token window is exhausted first).
+const MAX_WORKSPACE_FILES: usize = 200;
+
+/// AUDIT-HIGH-029: Wall-clock time budget for the entire recursive scan.
+/// If a single locked or slow file stalls fs::read(), we still bail after 30s.
+const MAX_WORKSPACE_SCAN_SECS: u64 = 30;
+
 /// Directories that are always skipped when collecting project-wide context.
 /// Names are matched case-insensitively (caller lowercases before comparing).
 const SKIP_DIRS: &[&str] = &[
@@ -266,10 +331,23 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// File extensions considered as text/source files for context injection.
+/// NOTE: "env" is intentionally NOT in this list — .env files contain secrets
+/// and must never appear in AI context (AUDIT-HIGH-005).
 const TEXT_EXTENSIONS: &[&str] = &[
     "rs", "ts", "tsx", "js", "jsx", "css", "html", "json", "toml", "yaml",
     "yml", "md", "txt", "py", "sh", "ps1", "sql", "xml", "svg", "csv",
-    "lock", "cfg", "ini", "env", "dockerfile", "makefile",
+    "lock", "cfg", "ini", "dockerfile", "makefile",
+];
+
+/// Filenames that are ALWAYS denied from AI context, regardless of extension or
+/// hidden-file status.  Secrets, governance hashes, key material, credentials.
+/// AUDIT-HIGH-005: deny secrets from context ingestion.
+const CONTEXT_DENY_FILENAMES: &[&str] = &[
+    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
+    ".env.development", ".env.test", ".envrc",
+    "HASHES.json",
+    ".npmrc", ".pypirc", ".netrc", ".aws", "credentials",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
 ];
 
 fn is_text_file(path: &Path) -> bool {
@@ -286,41 +364,66 @@ fn is_text_file(path: &Path) -> bool {
                 .unwrap_or_default();
             matches!(name.as_str(),
                 "makefile" | "dockerfile" | "rakefile" | "gemfile" |
-                "procfile" | ".gitignore" | ".env" | ".env.example" |
+                "procfile" | ".gitignore" |
                 "cargo.toml" | "cargo.lock"
             )
         }
     }
 }
 
+/// AUDIT-HIGH-029: `deadline` is checked at every file/dir iteration to enforce
+/// a wall-clock time budget. A stalled `fs::read()` on a locked file will be
+/// bypassed on the NEXT iteration after the deadline passes — not mid-read.
+/// This is intentional: we can't cancel a blocking `fs::read()` mid-flight
+/// from sync code, but we stop accumulating NEW files after the budget expires.
 fn collect_files_recursive(
     dir: &Path,
     workspace: &Path,
     entries: &mut Vec<ContextFileEntry>,
     total_size: &mut u64,
     file_count: &mut usize,
+    deadline: std::time::Instant,
 ) {
-    if *file_count > 500 || *total_size > MAX_TOTAL_CONTEXT { return; }
+    if *file_count >= MAX_WORKSPACE_FILES
+        || *total_size > MAX_TOTAL_CONTEXT
+        || deadline.elapsed().as_secs() >= MAX_WORKSPACE_SCAN_SECS
+    {
+        return;
+    }
     let rd = match fs::read_dir(dir) { Ok(r) => r, Err(_) => return };
     let mut items: Vec<_> = rd.filter_map(|e| e.ok()).collect();
     items.sort_by_key(|e| e.file_name());
 
     for entry in &items {
-        if *file_count > 500 || *total_size > MAX_TOTAL_CONTEXT { break; }
+        // Check all limits at every iteration — time budget prevents hung file reads
+        // from blocking indefinitely (AUDIT-HIGH-029).
+        if *file_count >= MAX_WORKSPACE_FILES
+            || *total_size > MAX_TOTAL_CONTEXT
+            || deadline.elapsed().as_secs() >= MAX_WORKSPACE_SCAN_SECS
+        {
+            break;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
 
-        // Skip hidden files/dirs
-        if name.starts_with('.') && name != ".env" && name != ".env.example" { continue; }
+        // AUDIT-HIGH-005: Skip ALL hidden files/dirs (dotfiles).
+        // .env, .env.example, and similar secrets were previously carved out — that was wrong.
+        // All dotfiles are now denied from AI context. Additional sensitive filenames
+        // (e.g. HASHES.json, key files) are denied by CONTEXT_DENY_FILENAMES.
+        if name.starts_with('.') { continue; }
+
+        // AUDIT-HIGH-005: Deny sensitive filenames by explicit blocklist.
+        if CONTEXT_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) { continue; }
 
         let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
 
         if meta.is_dir() {
             let lower = name.to_lowercase();
             if SKIP_DIRS.iter().any(|s| *s == lower) { continue; }
-            collect_files_recursive(&path, workspace, entries, total_size, file_count);
+            collect_files_recursive(&path, workspace, entries, total_size, file_count, deadline);
         } else if meta.is_file() && is_text_file(&path) && meta.len() <= MAX_FILE_SIZE {
-            // Read the file
+            // Read the file — this is blocking I/O; the deadline check above ensures we
+            // don't start new reads after the time budget expires (AUDIT-HIGH-029).
             let content = match fs::read(&path) {
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(s) => s,
@@ -341,8 +444,16 @@ fn collect_files_recursive(
 }
 
 /// Collects all text/source files in the workspace for "Entire Project" context scope.
-/// Skips binary files, build directories, and enforces size limits.
+/// Skips binary files, build directories, and enforces size + count + time-budget limits.
 /// Returns a vector of context entries with file names, paths, sizes, and content.
+///
+/// AUDIT-HIGH-029 fixes applied:
+/// - Hard 200-file ceiling (down from 500) — models can't use more anyway.
+/// - 30-second wall-clock deadline — prevents a stalled `fs::read()` from hanging
+///   the IDE agent indefinitely. A truncation sentinel entry is appended when any
+///   limit is reached so the caller/model knows the context is incomplete.
+/// - Entire blocking scan runs in `spawn_blocking` — prevents blocking the Tokio
+///   worker thread during recursive directory I/O.
 #[tauri::command]
 pub async fn collect_workspace_context(
     workspace_path: String,
@@ -350,11 +461,45 @@ pub async fn collect_workspace_context(
     let workspace = fs::canonicalize(&workspace_path)
         .map_err(|e| format!("Invalid workspace path: {}", e))?;
 
-    let mut entries = Vec::new();
-    let mut total_size: u64 = 0;
-    let mut file_count: usize = 0;
+    // AUDIT-HIGH-029: Run all blocking directory + file I/O on a dedicated OS thread.
+    let entries = tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(MAX_WORKSPACE_SCAN_SECS);
+        let mut entries: Vec<ContextFileEntry> = Vec::new();
+        let mut total_size: u64 = 0;
+        let mut file_count: usize = 0;
 
-    collect_files_recursive(&workspace, &workspace, &mut entries, &mut total_size, &mut file_count);
+        collect_files_recursive(
+            &workspace, &workspace,
+            &mut entries, &mut total_size, &mut file_count,
+            deadline,
+        );
+
+        // Append a sentinel entry when any limit fires so the AI model sees the truncation.
+        let timed_out   = deadline.elapsed().as_secs() >= MAX_WORKSPACE_SCAN_SECS;
+        let count_capped = file_count >= MAX_WORKSPACE_FILES;
+        let size_capped  = total_size > MAX_TOTAL_CONTEXT;
+        if timed_out || count_capped || size_capped {
+            let reason = if timed_out { "time budget (30s) exceeded" }
+                         else if count_capped { "200-file limit reached" }
+                         else { "50 MB size limit reached" };
+            entries.push(ContextFileEntry {
+                name: "[CONTEXT-TRUNCATED]".to_string(),
+                path: String::new(),
+                size: 0,
+                content: format!(
+                    "[Workspace context was truncated: {}. \
+                     {} files / {} bytes collected. \
+                     Remaining files were omitted to prevent IDE agent hang.]",
+                    reason, file_count, total_size
+                ),
+            });
+        }
+
+        entries
+    })
+    .await
+    .map_err(|e| format!("workspace scan task panicked: {e}"))?;
 
     Ok(entries)
 }

@@ -86,10 +86,24 @@ ${bodyHtml}
   document.body.appendChild(iframe);
   const doc = iframe.contentDocument!;
   doc.open(); doc.write(html); doc.close();
+
+  // AUDIT-LOW-001: Use afterprint event for reliable iframe cleanup instead of a
+  // nested setTimeout. The afterprint event fires once the print dialog closes
+  // (whether the user prints or cancels), so the iframe is removed exactly when
+  // printing is done. A 30-second fallback timeout handles the edge case where
+  // afterprint never fires (e.g. some mobile browsers or iframe sandboxing).
   setTimeout(() => {
-    iframe.contentWindow!.focus();
-    iframe.contentWindow!.print();
-    setTimeout(() => iframe.remove(), 1000);
+    const win = iframe.contentWindow!;
+    let removed = false;
+    const cleanup = () => {
+      if (removed) return;
+      removed = true;
+      iframe.remove();
+    };
+    const fallback = setTimeout(cleanup, 30_000);
+    win.addEventListener('afterprint', () => { clearTimeout(fallback); cleanup(); }, { once: true });
+    win.focus();
+    win.print();
   }, 150);
 }
 

@@ -10,6 +10,163 @@ use crate::commands::hardware_scan::SystemProfile;
 use crate::commands::swarm_headroom::calculate_headroom_pure;
 use crate::commands::models::ModelRecord;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+// ─── AUDIT-MED-019: Declarative Swarm Topology Config ────────────────────────
+//
+// Role definitions are loaded from `~/.more_ai/swarm_topology.json` at first
+// use and cached for the process lifetime.  When the file is absent or invalid,
+// `default_topology()` provides the identical behaviour to the old hardcoded
+// constants — so existing deployments are unaffected.
+//
+// To customise roles without recompiling, create/edit the JSON file and restart
+// the app.  The schema mirrors `SwarmTopologyConfig` below.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One strength → role mapping loaded from `swarm_topology.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StrengthRole {
+    /// Strength key from `api_catalog.task_strengths` (e.g. `"reasoning"`).
+    pub strength: String,
+    /// Display name shown in the swarm role chip.
+    pub name: String,
+    /// System-prompt directive injected for this role.
+    pub directive: String,
+}
+
+/// One fallback role cycled when no strength mapping matches.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FallbackRole {
+    pub name: String,
+    pub directive: String,
+}
+
+/// Runtime-loaded swarm topology configuration (MED-019).
+///
+/// Persisted as `~/.more_ai/swarm_topology.json`.  Absent = use defaults.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwarmTopologyConfig {
+    /// Ordered list of strength → role mappings.  First match wins.
+    pub strength_roles: Vec<StrengthRole>,
+    /// Cycled round-robin when no strength matches or for local models.
+    pub fallback_roles: Vec<FallbackRole>,
+}
+
+static TOPOLOGY_CONFIG: OnceLock<SwarmTopologyConfig> = OnceLock::new();
+
+fn default_topology() -> SwarmTopologyConfig {
+    SwarmTopologyConfig {
+        strength_roles: vec![
+            StrengthRole {
+                strength:  "reasoning".into(),
+                name:      "Analytical Reasoner".into(),
+                directive: "Focus on logical decomposition, step-by-step analysis, and critically \
+                            evaluating all claims. Challenge unsupported assumptions.".into(),
+            },
+            StrengthRole {
+                strength:  "code".into(),
+                name:      "Code Specialist".into(),
+                directive: "Focus on implementation quality, architecture decisions, and \
+                            production-ready solutions. Write and critique code with precision.".into(),
+            },
+            StrengthRole {
+                strength:  "creative".into(),
+                name:      "Creative Lead".into(),
+                directive: "Focus on novel approaches, lateral thinking, and expressive output. \
+                            Challenge conventional solutions and offer alternatives.".into(),
+            },
+            StrengthRole {
+                strength:  "factual".into(),
+                name:      "Research Analyst".into(),
+                directive: "Focus on factual accuracy, comprehensive coverage of sources, and \
+                            identifying gaps in knowledge or reasoning.".into(),
+            },
+            StrengthRole {
+                strength:  "math".into(),
+                name:      "Mathematical Reasoner".into(),
+                directive: "Focus on quantitative analysis, formal verification, and precise \
+                            calculation. Challenge any unverified numbers.".into(),
+            },
+            StrengthRole {
+                strength:  "multimodal".into(),
+                name:      "Context Synthesizer".into(),
+                directive: "Focus on integrating multiple streams of information and identifying \
+                            cross-domain patterns.".into(),
+            },
+            StrengthRole {
+                strength:  "summarization".into(),
+                name:      "Synthesis Specialist".into(),
+                directive: "Focus on distilling consensus, identifying key insights, and producing \
+                            actionable summaries from all perspectives.".into(),
+            },
+            StrengthRole {
+                strength:  "classification".into(),
+                name:      "Decision Analyst".into(),
+                directive: "Focus on structured categorization, comparative analysis, and clear \
+                            decision frameworks.".into(),
+            },
+        ],
+        fallback_roles: vec![
+            FallbackRole {
+                name:      "Analytical Reasoner".into(),
+                directive: "Focus on logical decomposition, step-by-step analysis, and critically \
+                            evaluating all claims. Challenge unsupported assumptions.".into(),
+            },
+            FallbackRole {
+                name:      "Code Specialist".into(),
+                directive: "Focus on implementation quality, architecture decisions, and \
+                            production-ready solutions. Write and critique code with precision.".into(),
+            },
+            FallbackRole {
+                name:      "Creative Lead".into(),
+                directive: "Focus on novel approaches, lateral thinking, and expressive output. \
+                            Challenge conventional solutions and offer alternatives.".into(),
+            },
+            FallbackRole {
+                name:      "Research Analyst".into(),
+                directive: "Focus on factual accuracy, comprehensive coverage of sources, and \
+                            identifying gaps in knowledge or reasoning.".into(),
+            },
+            FallbackRole {
+                name:      "Critical Reviewer".into(),
+                directive: "Focus on finding flaws, edge cases, and failure modes in any proposed \
+                            solution. Be the devil's advocate.".into(),
+            },
+        ],
+    }
+}
+
+/// Returns a reference to the process-wide swarm topology configuration.
+///
+/// On first call, attempts to read `~/.more_ai/swarm_topology.json`.
+/// Falls back to built-in defaults if the file is absent or malformed.
+pub fn get_swarm_topology() -> &'static SwarmTopologyConfig {
+    TOPOLOGY_CONFIG.get_or_init(|| {
+        (|| -> Option<SwarmTopologyConfig> {
+            let path = dirs::home_dir()?.join(".more_ai").join("swarm_topology.json");
+            let content = std::fs::read_to_string(&path).ok()?;
+            match serde_json::from_str(&content) {
+                Ok(cfg) => Some(cfg),
+                Err(e) => {
+                    eprintln!("[swarm_builder] swarm_topology.json parse error: {e} — using built-in defaults");
+                    None
+                }
+            }
+        })()
+        .unwrap_or_else(default_topology)
+    })
+}
+
+/// Write the current (default) topology to disk so operators can edit it.
+/// Called once at startup when the file does not yet exist.
+pub fn ensure_topology_file() {
+    let Some(home) = dirs::home_dir() else { return };
+    let path = home.join(".more_ai").join("swarm_topology.json");
+    if path.exists() { return; }
+    if let Ok(json) = serde_json::to_string_pretty(&default_topology()) {
+        let _ = std::fs::write(&path, json);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LaneContextMetadata {
@@ -548,42 +705,20 @@ pub async fn build_swarm_config(
     // Each API model is assigned a distinct role based on its task_strengths
     // from the api_catalog. Models not in the catalog fall back to a cycle of
     // default roles. Multiple instances of the same model get different roles.
+    //
+    // AUDIT-MED-019: Role definitions are now loaded from the declarative
+    // SwarmTopologyConfig (see get_swarm_topology()) rather than compiled-in
+    // constants. Operators can customise roles via ~/.more_ai/swarm_topology.json
+    // without recompiling.
     let role_assignments = {
-        /// Role library: maps primary strength → (name, directive)
-        fn strength_to_role(strength: &str) -> Option<(&'static str, &'static str)> {
-            match strength {
-                "reasoning" => Some(("Analytical Reasoner",
-                    "Focus on logical decomposition, step-by-step analysis, and critically evaluating all claims. Challenge unsupported assumptions.")),
-                "code" => Some(("Code Specialist",
-                    "Focus on implementation quality, architecture decisions, and production-ready solutions. Write and critique code with precision.")),
-                "creative" => Some(("Creative Lead",
-                    "Focus on novel approaches, lateral thinking, and expressive output. Challenge conventional solutions and offer alternatives.")),
-                "factual" => Some(("Research Analyst",
-                    "Focus on factual accuracy, comprehensive coverage of sources, and identifying gaps in knowledge or reasoning.")),
-                "math" => Some(("Mathematical Reasoner",
-                    "Focus on quantitative analysis, formal verification, and precise calculation. Challenge any unverified numbers.")),
-                "multimodal" => Some(("Context Synthesizer",
-                    "Focus on integrating multiple streams of information and identifying cross-domain patterns.")),
-                "summarization" => Some(("Synthesis Specialist",
-                    "Focus on distilling consensus, identifying key insights, and producing actionable summaries from all perspectives.")),
-                "classification" => Some(("Decision Analyst",
-                    "Focus on structured categorization, comparative analysis, and clear decision frameworks.")),
-                _ => None,
-            }
-        }
+        let topology = get_swarm_topology();
 
-        const FALLBACK_ROLES: &[(&str, &str)] = &[
-            ("Analytical Reasoner",
-             "Focus on logical decomposition, step-by-step analysis, and critically evaluating all claims. Challenge unsupported assumptions."),
-            ("Code Specialist",
-             "Focus on implementation quality, architecture decisions, and production-ready solutions. Write and critique code with precision."),
-            ("Creative Lead",
-             "Focus on novel approaches, lateral thinking, and expressive output. Challenge conventional solutions and offer alternatives."),
-            ("Research Analyst",
-             "Focus on factual accuracy, comprehensive coverage of sources, and identifying gaps in knowledge or reasoning."),
-            ("Critical Reviewer",
-             "Focus on finding flaws, edge cases, and failure modes in any proposed solution. Be the devil's advocate."),
-        ];
+        // Map strength string → (name, directive) using the loaded config.
+        let strength_to_role = |strength: &str| -> Option<(String, String)> {
+            topology.strength_roles.iter()
+                .find(|r| r.strength == strength)
+                .map(|r| (r.name.clone(), r.directive.clone()))
+        };
 
         // Build a lookup from model_id → (model_name, provider_type) using all_rows
         let model_info_map: std::collections::HashMap<String, (String, String)> = {
@@ -650,7 +785,7 @@ pub async fn build_swarm_config(
                 .iter()
                 .find_map(|s| {
                     strength_to_role(s).and_then(|(name, directive)| {
-                        if !used_role_names.contains(name) {
+                        if !used_role_names.contains(&name) {
                             Some((name, directive))
                         } else {
                             None
@@ -661,7 +796,7 @@ pub async fn build_swarm_config(
                     // Try all strengths (ignore current_inst skip) for any unused role
                     strengths.iter().find_map(|s| {
                         strength_to_role(s.as_str()).and_then(|(name, directive)| {
-                            if !used_role_names.contains(name) {
+                            if !used_role_names.contains(&name) {
                                 Some((name, directive))
                             } else {
                                 None
@@ -670,21 +805,22 @@ pub async fn build_swarm_config(
                     })
                 });
 
+            let fallback_roles = &topology.fallback_roles;
             let (role_name, role_directive) = if let Some((name, directive)) = assigned {
-                used_role_names.insert(name.to_string());
-                (name.to_string(), directive.to_string())
+                used_role_names.insert(name.clone());
+                (name, directive)
             } else {
                 // All preferred roles used — cycle through fallback list
                 // If all fallback names are also used, reset cycle
-                if used_role_names.len() >= FALLBACK_ROLES.len() {
+                if used_role_names.len() >= fallback_roles.len() {
                     used_role_names.clear();
                 }
                 loop {
-                    let (name, directive) = FALLBACK_ROLES[fallback_cursor % FALLBACK_ROLES.len()];
+                    let role = &fallback_roles[fallback_cursor % fallback_roles.len()];
                     fallback_cursor += 1;
-                    if !used_role_names.contains(name) {
-                        used_role_names.insert(name.to_string());
-                        break (name.to_string(), directive.to_string());
+                    if !used_role_names.contains(&role.name) {
+                        used_role_names.insert(role.name.clone());
+                        break (role.name.clone(), role.directive.clone());
                     }
                 }
             };

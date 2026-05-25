@@ -281,10 +281,10 @@ function ToolExplorer({ conn }: { conn: McpConnection | null }) {
     setCallResult(null);
     setCallIsError(false);
     try {
+      // AUDIT-CRIT-003: Pass connection_id only — backend fetches URL/auth from DB
+      // and enforces the allowed_tools list. Do not send credentials over IPC.
       const r = await invoke<McpCallResult>('call_mcp_tool', {
-        url: conn.url,
-        authType: conn.auth_type,
-        authToken: conn.auth_token,
+        connectionId: conn.id,
         toolName: callingTool,
         arguments: parsed,
       });
