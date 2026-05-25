@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable, effective_context_tokens, max_context_tokens, context_safety_margin_pct, input_cost_per_mtok, output_cost_per_mtok\n             FROM models WHERE id = ?",
+  "query": "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name,\n                    source_class, cert_fingerprint, health_status, cost_tier, shareable,\n                    effective_context_tokens, max_context_tokens, context_safety_margin_pct,\n                    input_cost_per_mtok, output_cost_per_mtok\n               FROM models WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "280d557b2e107832703e3f6596ce3d9b747cb02471fa1d660eababb6b1c9fa7f"
+  "hash": "4d6f2905da558bfb5680f16695517132abaa9ca8c92e769bf18ead1e850dc48f"
 }

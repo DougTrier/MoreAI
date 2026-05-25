@@ -44,11 +44,40 @@ use crate::adapters::test_adapter::TestAdapter;
 use crate::adapters::openai_adapter::OpenAIAdapter;
 use crate::key_store::retrieve_key;
 use tracing::Instrument;
+// ARCH-002: Repository layer — abstracts all DB I/O after the pre-flight gate
+use crate::commands::engine_repository::{
+    SqlitePromptRepository, PromptRepository, ModelRow,
+    CreateSessionInput, MetricsInput,
+    FlushResponseInput, FinalizeResponseInput, FinalizeMetricsInput,
+};
 
 /// AUDIT-MED-022: When an mpsc channel queue exceeds 75% of its capacity, log a warning
 /// so operators can distinguish "system healthy" from "system near-backpressure" in logs.
 /// Channel capacity is 100; threshold is 25 remaining (75% consumed).
 const MPSC_BACKPRESSURE_THRESHOLD: usize = 25;
+
+// ── ARCH-002-D: Execution pipeline state machine ──────────────────────────────
+
+/// Explicit stage labels for the `execute_prompt` pipeline.
+/// Each variant is logged with `tracing::info!` at the transition point so any
+/// hang in production is attributable to a specific stage without adding a debugger.
+#[derive(Debug)]
+pub enum ExecutionStage {
+    /// Pre-flight gates running (governance, trust, antigravity, boundaries).
+    PreFlight,
+    /// Session row committed to DB; user swarm message written.
+    SessionCreated,
+    /// Model rows fetched; `expanded_runs` built; instance count known.
+    ModelsResolved { model_count: usize },
+    /// Cancel tokens registered atomically; ready to spawn adapter + receiver tasks.
+    TokensRegistered,
+    /// Adapter tasks and receiver tasks are spawned; streaming has started.
+    Dispatching { task_count: usize },
+    /// All receiver tasks have reported a terminal state; session being stamped.
+    Completing,
+    /// Session stamped `complete` / `partial` / `error`; function about to return.
+    Done { status: String },
+}
 
 // ── AUDIT-MED-020: Pre-flight middleware ──────────────────────────────────────
 // Extracted from `execute_prompt` so pre-flight validation is independently
@@ -740,6 +769,10 @@ pub async fn execute_prompt(
     antigravity_state: State<'_, crate::antigravity_gate::AntigravityState>,
     input: ExecutePromptInput,
 ) -> Result<String, String> {
+    // ARCH-002-D: stage machine — trace every pipeline transition for production observability.
+    let mut stage = ExecutionStage::PreFlight;
+    tracing::info!(session_id = %input.session_id, stage = ?stage, "execute_prompt: stage transition");
+
     // AUDIT-MED-020: All pre-flight validation runs through the dedicated interceptor.
     // See `run_pre_flight_checks` above for the 9-gate pipeline.
     let pf = run_pre_flight_checks(&app, &state, &antigravity_state, &input).await?;
@@ -754,6 +787,9 @@ pub async fn execute_prompt(
 
     let session_id = input.session_id.clone();
     let now = Utc::now().to_rfc3339();
+
+    // ARCH-002-B: Repository instance — all post-pre-flight DB operations go through this.
+    let repo = Arc::new(SqlitePromptRepository { pool: (*state.pool).clone() });
 
     // 1. Create Session Row — store expanded effective IDs (model#N) so historical view is accurate
     let expanded_model_ids: Vec<String> = if let Some(ref instances) = input.model_instances {
@@ -783,53 +819,34 @@ pub async fn execute_prompt(
 
     let initial_status = if boundary_eval.is_valid { "running" } else { "blocked" };
 
-    sqlx::query(
-        "INSERT INTO sessions (id, prompt, selected_models, context_files, status, created_at, governance_hash, governance_files, boundary_decision, conversation_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    )
-    .bind(&session_id)
-    .bind(&input.prompt)
-    .bind(&selected_models_json)
-    .bind(&context_files_json)
-    .bind(initial_status)
-    .bind(&now)
-    .bind(&governance_hash)
-    .bind(&governance_files_json)
-    .bind(&boundary_decision)
-    .bind(&input.conversation_id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("Failed to create session: {e}"))?;
+    // ARCH-002-B: session INSERT via repository
+    repo.create_session(&CreateSessionInput {
+        session_id:           &session_id,
+        prompt:               &input.prompt,
+        selected_models_json: &selected_models_json,
+        context_files_json:   &context_files_json,
+        initial_status,
+        created_at:           &now,
+        governance_hash:      &governance_hash,
+        governance_files_json:&governance_files_json,
+        boundary_decision:    &boundary_decision,
+        conversation_id:      input.conversation_id.as_deref(),
+    }).await.map_err(|e| format!("Failed to create session: {e}"))?;
 
     // Write user message to swarm_messages for RAM-free context building
     let conv_id_for_swarm = input.conversation_id.clone().unwrap_or_else(|| session_id.clone());
-    let turn_number: i64 = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(MAX(turn), -1) + 1 FROM swarm_messages WHERE conversation_id = ?"
-    )
-    .bind(&conv_id_for_swarm)
-    .fetch_one(&*state.pool)
-    .await
-    .unwrap_or(0);
-    let _ = sqlx::query(
-        "INSERT INTO swarm_messages (conversation_id, turn, model_label, role, content) VALUES (?, ?, 'user', 'user', ?)"
-    )
-    .bind(&conv_id_for_swarm)
-    .bind(turn_number)
-    .bind(&input.prompt)
-    .execute(&*state.pool)
-    .await;
+    // ARCH-002-B: swarm turn number + user message via repository
+    let turn_number: i64 = repo.fetch_swarm_turn_number(&conv_id_for_swarm).await.unwrap_or(0);
+    let _ = repo.write_swarm_user_message(&conv_id_for_swarm, turn_number, &input.prompt).await;
 
-    // 2. Fetch model details
-    let mut models_to_run = Vec::new();
+    stage = ExecutionStage::SessionCreated;
+    tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition");
+
+    // 2. Fetch model details — via repository; bridge validation logic stays inline
+    let mut models_to_run: Vec<ModelRow> = Vec::new();
     for m_id in &input.model_ids {
-        let model = sqlx::query!(
-            "SELECT id, display_name, provider_type, endpoint_url, api_key_ref, model_name, source_class, cert_fingerprint, health_status, cost_tier, shareable, effective_context_tokens, max_context_tokens, context_safety_margin_pct, input_cost_per_mtok, output_cost_per_mtok
-             FROM models WHERE id = ?",
-            m_id
-        )
-        .fetch_optional(&*state.pool)
-        .await
-        .map_err(|e| format!("Database error: {e}"))?;
+        // ARCH-002-B: model SELECT via repository
+        let model = repo.fetch_model(m_id).await.map_err(|e| format!("Database error: {e}"))?;
 
         if let Some(m) = model {
             // Phase 8C Enforcements for P2P/Bridge models
@@ -862,13 +879,23 @@ pub async fn execute_prompt(
         let metric_id = Uuid::new_v4().to_string();
         let source_class = model.source_class.clone();
         let t_dec = trust_decisions.get(&model.id).cloned().unwrap_or_default();
-        let _ = sqlx::query!(
-            "INSERT INTO execution_metrics (id, session_id, model_id, source_class, start_ts, status, input_bytes, context_bytes, token_estimate_in, governance_hash, boundary_decision, cost_tier, shareable, trust_decision)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            metric_id, session_id, model.id, source_class, now, initial_status, input_bytes, context_bytes, token_estimate_in, governance_hash, boundary_decision, model.cost_tier, model.shareable, t_dec
-        )
-        .execute(&*state.pool)
-        .await;
+        // ARCH-002-B: execution_metrics INSERT via repository
+        let _ = repo.write_execution_metrics(&MetricsInput {
+            metric_id:         &metric_id,
+            session_id:        &session_id,
+            model_id:          &model.id,
+            source_class:      &source_class,
+            start_ts:          &now,
+            initial_status,
+            input_bytes,
+            context_bytes,
+            token_estimate_in,
+            governance_hash:   &governance_hash,
+            boundary_decision: &boundary_decision,
+            cost_tier:         &model.cost_tier,
+            shareable:         model.shareable,
+            trust_decision:    &t_dec,
+        }).await;
 
         let _ = app.emit("metrics:start", serde_json::json!({
             "session_id": session_id,
@@ -876,6 +903,9 @@ pub async fn execute_prompt(
             "start_ts": now
         }));
     }
+
+    stage = ExecutionStage::ModelsResolved { model_count: models_to_run.len() };
+    tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition");
 
     if !boundary_eval.is_valid {
         let msg = format!("Execution blocked by Data Boundary Policy:\n{}", boundary_eval.errors.join("\n"));
@@ -970,6 +1000,8 @@ pub async fn execute_prompt(
         }
     }
     let all_instance_labels: Vec<String> = expanded_runs.iter().map(|r| r.instance_label.clone()).collect();
+    // ARCH-002-D: capture count before the for loop consumes expanded_runs
+    let expanded_runs_count = expanded_runs.len();
 
     // AUDIT-HIGH-030: Pre-create ALL per-model child tokens before any lock acquisition,
     // then register session token + all per-model tokens atomically in one lock scope.
@@ -996,6 +1028,9 @@ pub async fn execute_prompt(
             tokens.insert(key.clone(), token.clone());
         }
     }
+
+    stage = ExecutionStage::TokensRegistered;
+    tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition");
 
     // NOTE: Combined-history building was removed in the multi-turn swarm fix.
     // Per-model history (inside the for loop below) now queries swarm_messages
@@ -1645,6 +1680,8 @@ pub async fn execute_prompt(
         let session_id_rx = session_id.clone();
         let m_id_rx = run.effective_id.clone();
         let pool_rx = state.pool.clone();
+        // ARCH-002-C: Repository reference for the receiver task DB writes.
+        let repo_rx: Arc<dyn PromptRepository> = Arc::clone(&repo) as Arc<dyn PromptRepository>;
         let response_id_rx = response_id.clone();
         let conv_id_rx = conv_id_for_swarm.clone();
         let turn_number_rx = turn_number;
@@ -1748,14 +1785,13 @@ pub async fn execute_prompt(
                             }
                         }
 
-                        // Periodically flush to SQLite (every 500ms)
+                        // Periodically flush to SQLite (every 500ms) — ARCH-002-C via repo
                         if last_flush.elapsed() >= std::time::Duration::from_millis(500) {
-                            let _ = sqlx::query!(
-                                "UPDATE session_responses 
-                                 SET content = ?, chunks_received = ? 
-                                 WHERE id = ?",
-                                full_text, chunks_received, response_id_rx
-                            ).execute(&pool_rx).await;
+                            let _ = repo_rx.flush_response(&FlushResponseInput {
+                                response_id:     &response_id_rx,
+                                content:         &full_text,
+                                chunks_received: chunks_received as i64,
+                            }).await;
                             last_flush = std::time::Instant::now();
                         }
                     }
@@ -1791,45 +1827,31 @@ pub async fn execute_prompt(
                             ("complete", full_text.clone())
                         };
 
-                        let _ = sqlx::query!(
-                            "UPDATE session_responses
-                             SET content = ?, chunks_received = ?, status = ?, completed_at = ?,
-                                 input_tokens = ?, output_tokens = ?, actual_cost_usd = ?, model_id = ?
-                             WHERE id = ?",
-                            done_content, chunks_received, done_status, end_ts_str,
-                            final_tokens_in, final_tokens_out,
-                            actual_cost,
-                            m_id_rx,
-                            response_id_rx
-                        ).execute(&pool_rx).await;
+                        // ARCH-002-C: finalize response via repository
+                        let _ = repo_rx.finalize_response(&FinalizeResponseInput {
+                            response_id:     &response_id_rx,
+                            content:         &done_content,
+                            chunks_received: chunks_received as i64,
+                            status:          done_status,
+                            completed_at:    &end_ts_str,
+                            input_tokens:    final_tokens_in,
+                            output_tokens:   final_tokens_out,
+                            actual_cost_usd: actual_cost,
+                            model_id:        &m_id_rx,
+                        }).await;
 
-                        let _ = sqlx::query(
-                            "UPDATE sessions
-                             SET session_cost_usd = (
-                                 SELECT COALESCE(SUM(actual_cost_usd), 0.0)
-                                 FROM session_responses
-                                 WHERE session_id = sessions.id
-                             ),
-                                 last_activity_at = ?
-                             WHERE id = ?"
-                        )
-                        .bind(&end_ts_str)
-                        .bind(&session_id_rx)
-                        .execute(&pool_rx).await;
+                        // ARCH-002-C: session cost aggregate via repository
+                        let _ = repo_rx.update_session_cost(&session_id_rx, &end_ts_str).await;
 
-                        // Persist completed response to swarm_messages for future context building
+                        // Persist completed response to swarm_messages — ARCH-002-C via repository
                         let tok_est = actual_tokens_out.unwrap_or_else(|| (full_text.len() as i64) / 4);
-                        let _ = sqlx::query(
-                            "INSERT INTO swarm_messages (conversation_id, turn, model_label, role, content, token_est)
-                             VALUES (?, ?, ?, 'assistant', ?, ?)"
-                        )
-                        .bind(&conv_id_rx)
-                        .bind(turn_number_rx)
-                        .bind(&instance_label_rx)
-                        .bind(&full_text)
-                        .bind(tok_est)
-                        .execute(&pool_rx)
-                        .await;
+                        let _ = repo_rx.write_swarm_assistant_message(
+                            &conv_id_rx,
+                            turn_number_rx,
+                            &instance_label_rx,
+                            &full_text,
+                            tok_est,
+                        ).await;
 
                         let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
                         let latency_ms = if let Some(r) = start_row {
@@ -1845,31 +1867,23 @@ pub async fn execute_prompt(
                         let final_tokens_in = actual_tokens_in.unwrap_or(0);
                         let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
 
-                        let _ = sqlx::query!(
-                            "UPDATE execution_metrics
-                             SET end_ts = ?, latency_ms = ?, status = 'success', output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
-                             WHERE session_id = ? AND model_id = ?",
-                            end_ts_str, latency_ms, out_bytes, final_tokens_out,
-                            final_tokens_in, final_tokens_in,
-                            session_id_rx, m_id_rx
-                        ).execute(&pool_rx).await;
+                        // ARCH-002-C: finalize execution metrics via repository
+                        let _ = repo_rx.finalize_metrics(&FinalizeMetricsInput {
+                            session_id:  &session_id_rx,
+                            model_id:    &m_id_rx,
+                            end_ts:      &end_ts_str,
+                            latency_ms,
+                            output_bytes: out_bytes,
+                            tokens_out:   final_tokens_out,
+                            tokens_in:    final_tokens_in,
+                        }).await;
 
-                        // Finalize sessions.status when all models have reached a terminal state.
-                        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
-                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
-                        let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
-                            .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
-                        if total > 0 && done >= total {
-                            let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
-                                .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
-                            let final_sess = if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
-                            let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
-                                .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
-                                .execute(&pool_rx).await;
-                                
-                            let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
-                                .bind(&session_id_rx)
-                                .execute(&pool_rx).await;
+                        // Finalize sessions.status — ARCH-002-C via repository
+                        let session_finalized = repo_rx.finalize_session_if_complete(
+                            &session_id_rx, &end_ts_str
+                        ).await.unwrap_or(false);
+                        if session_finalized {
+                            let _ = repo_rx.update_session_first_pass(&session_id_rx).await;
                             // Remove the session-level token and all per-model child tokens.
                             if let Some(eng) = app_handle_for_rx.try_state::<EngineState>() {
                                 let mut tokens = eng.cancel_tokens.lock().await;
@@ -2231,6 +2245,14 @@ pub async fn execute_prompt(
             }
         }.instrument(tracing::info_span!("engine::receiver_task")));
     }
+
+    stage = ExecutionStage::Dispatching { task_count: expanded_runs_count };
+    tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition — tasks spawned, streaming in progress");
+
+    // Session is now executing asynchronously — adapter tasks and receiver tasks are running.
+    // The receiver tasks will stamp session status to 'complete'/'partial'/'error' when done.
+    stage = ExecutionStage::Done { status: "dispatched".to_string() };
+    tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition — returning session_id to frontend");
 
     Ok(session_id)
 }

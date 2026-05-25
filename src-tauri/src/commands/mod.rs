@@ -7,6 +7,7 @@
 //! in React.
 
 pub mod engine;
+pub mod engine_repository;
 pub mod models;
 pub mod sessions;
 pub mod fs;
