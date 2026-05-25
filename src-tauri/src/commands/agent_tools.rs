@@ -32,6 +32,8 @@ use sqlx::Row;
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 use regex::Regex;
+use eventsource_stream::Eventsource;
+use futures_util::StreamExt;
 
 use crate::AppState;
 use crate::key_store::retrieve_key;
@@ -314,8 +316,11 @@ pub async fn execute_agent_loop(
     let base_url = resolve_base_url(&provider_type, &endpoint_url);
 
     // ── Build HTTP client ───────────────────────────────────────────────────
+    // Only a connect timeout — no total timeout.  Streaming responses keep bytes
+    // flowing for as long as the model is generating; a total timeout would abort
+    // mid-stream on long audit / code-generation turns.
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .connect_timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -365,15 +370,17 @@ pub async fn execute_agent_loop(
             return Ok(());
         }
 
-        // ── Call the model ────────────────────────────────────────────────
-        let resp = if is_anthropic {
-            call_anthropic(&client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
+        // ── Call the model (streaming) ────────────────────────────────────
+        // Text chunks are emitted to the frontend as they arrive.
+        // StreamResult carries the accumulated text + tool calls + token counts.
+        let stream_result = if is_anthropic {
+            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
         } else {
-            call_openai_compat(&client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
+            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
         };
 
-        let resp_json = match resp {
-            Ok(v) => v,
+        let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out } = match stream_result {
+            Ok(r) => r,
             Err(e) => {
                 let _ = app.emit("agent:error", EvError { session_id: sid.clone(), message: e });
                 return Ok(());
@@ -381,8 +388,8 @@ pub async fn execute_agent_loop(
         };
 
         // ── Token accounting ─────────────────────────────────────────────
+        // (text was already emitted token-by-token during streaming above)
         turns_made += 1;
-        let (turn_in, turn_out) = extract_usage(&resp_json, is_anthropic);
         total_input  += turn_in;
         total_output += turn_out;
         let _ = app.emit("agent:turn_stats", EvTurnStats {
@@ -393,22 +400,6 @@ pub async fn execute_agent_loop(
             total_input,
             total_output,
         });
-
-        // ── Parse response ────────────────────────────────────────────────
-        let (text_parts, tool_uses) = if is_anthropic {
-            parse_anthropic_response(&resp_json)
-        } else {
-            parse_openai_response(&resp_json)
-        };
-
-        // Emit any inline text first (thinking / preamble)
-        if !text_parts.is_empty() {
-            let combined = text_parts.join("\n\n");
-            let _ = app.emit("agent:text_chunk", EvTextChunk {
-                session_id: sid.clone(),
-                text: combined,
-            });
-        }
 
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
@@ -901,9 +892,23 @@ fn build_tools_openai(allow_write: bool, allow_terminal: bool) -> serde_json::Va
     json!(openai)
 }
 
-// ── API call helpers ──────────────────────────────────────────────────────────
+// ── Streaming API call helpers ────────────────────────────────────────────────
 
-async fn call_anthropic(
+/// Result returned by both streaming call helpers.
+struct StreamResult {
+    /// Accumulated assistant text (may be empty if the model went straight to tools).
+    text_parts:    Vec<String>,
+    /// Tool calls extracted from the stream: (call_id, tool_name, tool_input_json).
+    tool_uses:     Vec<(String, String, serde_json::Value)>,
+    input_tokens:  u64,
+    output_tokens: u64,
+}
+
+/// Call the Anthropic Messages API in streaming (SSE) mode.
+/// Emits `agent:text_chunk` events in real-time as the model generates text.
+async fn call_anthropic_stream(
+    app:        &AppHandle,
+    sid:        &str,
     client:     &reqwest::Client,
     base_url:   &str,
     api_key:    &str,
@@ -911,16 +916,17 @@ async fn call_anthropic(
     system:     &str,
     messages:   &[serde_json::Value],
     tools:      &serde_json::Value,
-) -> Result<serde_json::Value, String> {
+) -> Result<StreamResult, String> {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
     let body = json!({
         "model": model_name,
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "system": system,
         "tools": tools,
         "messages": messages,
-        "stream": false
+        "stream": true
     });
+
     let resp = client
         .post(&url)
         .header("x-api-key", api_key)
@@ -937,12 +943,87 @@ async fn call_anthropic(
         return Err(format!("Anthropic HTTP {status}: {body_text}"));
     }
 
-    resp.json::<serde_json::Value>()
-        .await
-        .map_err(|e| format!("Anthropic response parse error: {e}"))
+    let mut stream = resp.bytes_stream().eventsource();
+
+    let mut input_tokens:  u64 = 0;
+    let mut output_tokens: u64 = 0;
+    let mut text_buf = String::new();
+    // per-block-index: (id, name, partial_json)
+    let mut tool_blocks: std::collections::HashMap<usize, (String, String, String)> =
+        std::collections::HashMap::new();
+    let mut tool_uses: Vec<(String, String, serde_json::Value)> = Vec::new();
+
+    while let Some(event_result) = stream.next().await {
+        let event = event_result.map_err(|e| format!("Anthropic SSE error: {e}"))?;
+        let ev_type = event.event.as_str();
+        if ev_type == "message_stop" || event.data == "[DONE]" { break; }
+
+        let data: serde_json::Value = match serde_json::from_str(&event.data) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        match ev_type {
+            "message_start" => {
+                input_tokens = data["message"]["usage"]["input_tokens"].as_u64().unwrap_or(0);
+            }
+            "content_block_start" => {
+                let idx = data["index"].as_u64().unwrap_or(0) as usize;
+                if data["content_block"]["type"].as_str() == Some("tool_use") {
+                    let id   = data["content_block"]["id"].as_str().unwrap_or("").to_string();
+                    let name = data["content_block"]["name"].as_str().unwrap_or("").to_string();
+                    tool_blocks.insert(idx, (id, name, String::new()));
+                }
+            }
+            "content_block_delta" => {
+                let idx        = data["index"].as_u64().unwrap_or(0) as usize;
+                let delta_type = data["delta"]["type"].as_str().unwrap_or("");
+                match delta_type {
+                    "text_delta" => {
+                        let chunk = data["delta"]["text"].as_str().unwrap_or("");
+                        if !chunk.is_empty() {
+                            let _ = app.emit("agent:text_chunk", EvTextChunk {
+                                session_id: sid.to_string(),
+                                text: chunk.to_string(),
+                            });
+                            text_buf.push_str(chunk);
+                        }
+                    }
+                    "input_json_delta" => {
+                        let partial = data["delta"]["partial_json"].as_str().unwrap_or("");
+                        if let Some(entry) = tool_blocks.get_mut(&idx) {
+                            entry.2.push_str(partial);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let idx = data["index"].as_u64().unwrap_or(0) as usize;
+                if let Some((id, name, json_str)) = tool_blocks.remove(&idx) {
+                    let inp = serde_json::from_str(&json_str).unwrap_or(json!({}));
+                    if !name.is_empty() {
+                        tool_uses.push((id, name, inp));
+                    }
+                }
+            }
+            "message_delta" => {
+                output_tokens = data["usage"]["output_tokens"].as_u64().unwrap_or(0);
+            }
+            _ => {}
+        }
+    }
+
+    let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
+    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens })
 }
 
-async fn call_openai_compat(
+/// Call any OpenAI-compatible API in streaming (SSE) mode.
+/// Handles OpenAI, OpenRouter, Groq, DeepSeek, Ollama, etc.
+/// Emits `agent:text_chunk` events in real-time as the model generates text.
+async fn call_openai_stream(
+    app:        &AppHandle,
+    sid:        &str,
     client:     &reqwest::Client,
     base_url:   &str,
     api_key:    &str,
@@ -950,10 +1031,9 @@ async fn call_openai_compat(
     system:     &str,
     messages:   &[serde_json::Value],
     tools:      &serde_json::Value,
-) -> Result<serde_json::Value, String> {
+) -> Result<StreamResult, String> {
     let url = openai_chat_url(base_url);
 
-    // Prepend system as a system-role message
     let mut full_messages: Vec<serde_json::Value> = vec![
         json!({ "role": "system", "content": system })
     ];
@@ -964,17 +1044,17 @@ async fn call_openai_compat(
         "messages": full_messages,
         "tools": tools,
         "tool_choice": "auto",
-        "stream": false,
-        "max_tokens": 4096
+        "stream": true,
+        // Request usage in last chunk — supported by OpenAI, OpenRouter, Groq
+        "stream_options": { "include_usage": true },
+        "max_tokens": 8192
     });
 
     let mut req = client.post(&url).header("content-type", "application/json");
     if !api_key.is_empty() {
         req = req.bearer_auth(api_key);
     }
-    let resp = req.json(&body)
-        .send()
-        .await
+    let resp = req.json(&body).send().await
         .map_err(|e| format!("API request failed: {e}"))?;
 
     if !resp.status().is_success() {
@@ -983,89 +1063,73 @@ async fn call_openai_compat(
         return Err(format!("API HTTP {status}: {body_text}"));
     }
 
-    resp.json::<serde_json::Value>()
-        .await
-        .map_err(|e| format!("API response parse error: {e}"))
-}
+    let mut stream = resp.bytes_stream().eventsource();
 
-// ── Response parsing ──────────────────────────────────────────────────────────
+    let mut text_buf = String::new();
+    let mut input_tokens:  u64 = 0;
+    let mut output_tokens: u64 = 0;
+    // index → (id, name, args_accumulated)
+    let mut tool_map: std::collections::HashMap<usize, (String, String, String)> =
+        std::collections::HashMap::new();
 
-/// Extract (input_tokens, output_tokens) from either provider's response JSON.
-/// Returns (0, 0) gracefully if the field is absent.
-fn extract_usage(resp: &serde_json::Value, is_anthropic: bool) -> (u64, u64) {
-    if is_anthropic {
-        // {"usage": {"input_tokens": N, "output_tokens": N}}
-        let i = resp["usage"]["input_tokens"].as_u64().unwrap_or(0);
-        let o = resp["usage"]["output_tokens"].as_u64().unwrap_or(0);
-        (i, o)
-    } else {
-        // {"usage": {"prompt_tokens": N, "completion_tokens": N}}
-        let i = resp["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
-        let o = resp["usage"]["completion_tokens"].as_u64().unwrap_or(0);
-        (i, o)
-    }
-}
+    while let Some(event_result) = stream.next().await {
+        let event = event_result.map_err(|e| format!("OpenAI SSE error: {e}"))?;
+        if event.data == "[DONE]" { break; }
 
-/// Returns (text_parts, tool_uses) from an Anthropic /v1/messages response.
-/// tool_uses: Vec<(call_id, tool_name, tool_input)>
-fn parse_anthropic_response(
-    resp: &serde_json::Value,
-) -> (Vec<String>, Vec<(String, String, serde_json::Value)>) {
-    let mut texts: Vec<String> = Vec::new();
-    let mut tools: Vec<(String, String, serde_json::Value)> = Vec::new();
+        let data: serde_json::Value = match serde_json::from_str(&event.data) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
 
-    if let Some(content) = resp["content"].as_array() {
-        for block in content {
-            match block["type"].as_str() {
-                Some("text") => {
-                    if let Some(t) = block["text"].as_str() {
-                        if !t.trim().is_empty() {
-                            texts.push(t.to_string());
-                        }
-                    }
-                }
-                Some("tool_use") => {
-                    let id   = block["id"].as_str().unwrap_or("").to_string();
-                    let name = block["name"].as_str().unwrap_or("").to_string();
-                    let inp  = block["input"].clone();
-                    if !name.is_empty() {
-                        tools.push((id, name, inp));
-                    }
-                }
-                _ => {}
+        // Usage (sent in final chunk by OpenAI/OpenRouter when stream_options.include_usage=true)
+        if let Some(usage) = data.get("usage") {
+            if let Some(v) = usage["prompt_tokens"].as_u64()     { input_tokens  = v; }
+            if let Some(v) = usage["completion_tokens"].as_u64() { output_tokens = v; }
+        }
+
+        let choices = match data["choices"].as_array() {
+            Some(c) if !c.is_empty() => c,
+            _ => continue,
+        };
+        let delta = &choices[0]["delta"];
+
+        // Text tokens
+        if let Some(chunk) = delta["content"].as_str() {
+            if !chunk.is_empty() {
+                let _ = app.emit("agent:text_chunk", EvTextChunk {
+                    session_id: sid.to_string(),
+                    text: chunk.to_string(),
+                });
+                text_buf.push_str(chunk);
+            }
+        }
+
+        // Tool call deltas
+        if let Some(tcs) = delta["tool_calls"].as_array() {
+            for tc in tcs {
+                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                let entry = tool_map.entry(idx).or_insert_with(|| (String::new(), String::new(), String::new()));
+                if let Some(id)   = tc["id"].as_str()                     { entry.0 = id.to_string(); }
+                if let Some(name) = tc["function"]["name"].as_str()        { entry.1 = name.to_string(); }
+                if let Some(args) = tc["function"]["arguments"].as_str()   { entry.2.push_str(args); }
             }
         }
     }
-    (texts, tools)
-}
 
-/// Returns (text_parts, tool_uses) from an OpenAI /v1/chat/completions response.
-fn parse_openai_response(
-    resp: &serde_json::Value,
-) -> (Vec<String>, Vec<(String, String, serde_json::Value)>) {
-    let mut texts: Vec<String> = Vec::new();
-    let mut tools: Vec<(String, String, serde_json::Value)> = Vec::new();
+    // Materialise tool calls in index order
+    let mut sorted: Vec<(usize, (String, String, String))> = tool_map.into_iter().collect();
+    sorted.sort_by_key(|(idx, _)| *idx);
+    let tool_uses: Vec<(String, String, serde_json::Value)> = sorted
+        .into_iter()
+        .filter_map(|(_, (id, name, args))| {
+            if name.is_empty() { return None; }
+            let inp = serde_json::from_str(&args).unwrap_or(json!({}));
+            Some((id, name, inp))
+        })
+        .collect();
 
-    let message = &resp["choices"][0]["message"];
-
-    if let Some(t) = message["content"].as_str() {
-        if !t.trim().is_empty() {
-            texts.push(t.to_string());
-        }
-    }
-
-    if let Some(calls) = message["tool_calls"].as_array() {
-        for call in calls {
-            let id   = call["id"].as_str().unwrap_or("").to_string();
-            let name = call["function"]["name"].as_str().unwrap_or("").to_string();
-            let args = call["function"]["arguments"].as_str().unwrap_or("{}");
-            let inp: serde_json::Value = serde_json::from_str(args).unwrap_or(json!({}));
-            if !name.is_empty() {
-                tools.push((id, name, inp));
-            }
-        }
-    }
-    (texts, tools)
+    let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
+    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens })
 }
 
 /// Build the Anthropic-format assistant content block for a turn that included tool calls.
