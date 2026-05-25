@@ -38,13 +38,22 @@ use crate::key_store::retrieve_key;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const MAX_FILE_READ:     usize = 50_000;  // 50 KB per read_file
-const MAX_GREP_RESULTS:  usize = 50;      // grep result ceiling
-const MAX_CMD_OUTPUT:    usize = 50_000;  // 50 KB terminal output cap
-const MAX_GREP_LINE_LEN: usize = 300;     // truncate long matched lines
-const RESULT_PREVIEW:    usize = 2_000;   // chars sent in tool_result event
-const DEFAULT_MAX_TURNS: u32   = 500;     // default budget per loop run
-const HARD_MAX_TURNS:    u32   = 5_000;   // absolute ceiling — prevents infinite loops
+const MAX_FILE_READ:       usize = 50_000;   // 50 KB per read_file call
+const MAX_GREP_RESULTS:    usize = 50;       // grep result ceiling
+const MAX_CMD_OUTPUT:      usize = 50_000;   // 50 KB terminal output cap
+const MAX_GREP_LINE_LEN:   usize = 300;      // truncate long matched lines
+const RESULT_PREVIEW:      usize = 2_000;    // chars sent in tool_result event
+const DEFAULT_MAX_TURNS:   u32   = 500;      // default budget per loop run
+const HARD_MAX_TURNS:      u32   = 5_000;    // absolute ceiling — prevents infinite loops
+
+// Context management — prevents token explosion on long audit runs
+/// If total serialized message chars exceed this, prune old tool results.
+/// ~200 K chars ≈ ~50 K tokens — well inside every major provider's window.
+const MAX_CONTEXT_CHARS:   usize = 200_000;
+/// After pruning, old tool results are replaced with this many chars of preview.
+const PRUNED_RESULT_KEEP:  usize = 500;
+/// Never prune the most-recent N messages (keep fresh context intact).
+const KEEP_RECENT_MSGS:    usize = 10;
 
 const GREP_SKIP: &[&str] = &[
     "node_modules", "target", ".git", "dist", "__pycache__", ".next",
@@ -203,6 +212,62 @@ pub async fn grep_workspace(
     Ok(matches)
 }
 
+// ── Context management helpers ────────────────────────────────────────────────
+
+/// Rough token estimate: serialised JSON length of the whole message list.
+fn estimate_context_chars(messages: &[serde_json::Value]) -> usize {
+    messages.iter().map(|m| m.to_string().len()).sum()
+}
+
+/// Replace oversized tool results in old messages with a short placeholder.
+/// Keeps `keep_recent` tail messages untouched so current context stays intact.
+/// Handles both OpenAI-compat (`role:"tool"`) and Anthropic (`type:"tool_result"`).
+fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: usize) {
+    let len = messages.len();
+    if len <= keep_recent + 1 { return; }
+    let prune_until = len.saturating_sub(keep_recent);
+
+    for msg in messages[1..prune_until].iter_mut() {
+        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+
+        // OpenAI-compat tool result message
+        if role == "tool" {
+            if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
+                if content.len() > PRUNED_RESULT_KEEP && !content.starts_with("[context-pruned") {
+                    let preview: String = content.chars().take(PRUNED_RESULT_KEEP).collect();
+                    msg["content"] = json!(format!(
+                        "[context-pruned — {original_len} chars, keeping first {keep}]\n{preview}…",
+                        original_len = content.len(),
+                        keep = PRUNED_RESULT_KEEP,
+                        preview = preview
+                    ));
+                }
+            }
+            continue;
+        }
+
+        // Anthropic: user turn whose content is an array of tool_result blocks
+        if role == "user" {
+            if let Some(arr) = msg.get_mut("content").and_then(|c| c.as_array_mut()) {
+                for item in arr.iter_mut() {
+                    if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") { continue; }
+                    if let Some(c) = item.get("content").and_then(|c| c.as_str()) {
+                        if c.len() > PRUNED_RESULT_KEEP && !c.starts_with("[context-pruned") {
+                            let preview: String = c.chars().take(PRUNED_RESULT_KEEP).collect();
+                            item["content"] = json!(format!(
+                                "[context-pruned — {original_len} chars, keeping first {keep}]\n{preview}…",
+                                original_len = c.len(),
+                                keep = PRUNED_RESULT_KEEP,
+                                preview = preview
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── execute_agent_loop ────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -288,6 +353,8 @@ pub async fn execute_agent_loop(
     let mut turns_made:      u32 = 0;
     let mut total_input:     u64 = 0;
     let mut total_output:    u64 = 0;
+    // File-read deduplication: path → (content, turn_first_read)
+    let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
 
     loop {
         if tool_calls_made >= budget {
@@ -392,14 +459,25 @@ pub async fn execute_agent_loop(
                 tool_input_json: tool_input.to_string(),
             });
 
-            // Execute
-            let result = execute_tool(
-                tool_name,
-                tool_input,
-                &ws,
-                allow_write,
-                allow_terminal,
-            ).await;
+            // Execute — with file-read deduplication for read_file
+            let result = if tool_name == "read_file" {
+                let rel_path = tool_input["path"].as_str().unwrap_or("").to_string();
+                if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
+                    // Return cached content with a header — avoids re-tokenising the full file
+                    Ok(format!(
+                        "[Cached read from turn {first_turn} — identical content served to preserve context]\n{content}",
+                        content = cached_content
+                    ))
+                } else {
+                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal).await;
+                    if let Ok(ref content) = res {
+                        file_cache.insert(rel_path, (content.clone(), turns_made));
+                    }
+                    res
+                }
+            } else {
+                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal).await
+            };
 
             let (result_text, is_error) = match result {
                 Ok(s) => (s, false),
@@ -441,6 +519,14 @@ pub async fn execute_agent_loop(
         // In Anthropic mode, all tool results go in one user turn
         if is_anthropic && !anthropic_results.is_empty() {
             messages.push(json!({ "role": "user", "content": anthropic_results }));
+        }
+
+        // ── Context pruning ───────────────────────────────────────────────
+        // If the accumulated message history has grown beyond MAX_CONTEXT_CHARS,
+        // replace oversized old tool results with short placeholders.  This keeps
+        // the model's context window manageable on long audit/exploration runs.
+        if estimate_context_chars(&messages) > MAX_CONTEXT_CHARS {
+            prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
         }
     }
 }
