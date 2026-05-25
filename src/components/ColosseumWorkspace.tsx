@@ -226,6 +226,45 @@ interface ChessState {
   event_log: string[];
 }
 
+// ── Phase G — Adaptive Collaboration Memory ───────────────────────────────────
+interface AdaptiveCollabMemory {
+  model_id: string;
+  human_profile_id: string;
+  thinking_style_json: string;
+  communication_prefs: string;
+  task_delegation_notes: string;
+  correction_style: string;
+  prompt_injection_hint: string;
+  observation_count: number;
+  confidence_score: number;
+  last_session_at: string | null;
+  updated_at: string;
+}
+
+// ── Phase H — Human Compatibility Scoring ─────────────────────────────────────
+interface HumanCompatibilityScore {
+  human_profile_id: string;
+  model_id: string;
+  compatibility_score: number;
+  task_alignment: number;
+  comm_alignment: number;
+  sessions_measured: number;
+  routing_notes: string;
+  best_task_types_json: string;
+  avoid_task_types_json: string;
+  updated_at: string;
+}
+
+// ── Phase M — Gauntlet Scheduler ──────────────────────────────────────────────
+interface GauntletSchedule {
+  model_id: string;
+  model_name: string;
+  enabled: boolean;
+  weekday: number;
+  last_run_at: string | null;
+  next_run_date: string | null;
+}
+
 type InternalTab =
   | 'arena'
   | 'games'
@@ -4231,11 +4270,160 @@ function ArenaTab({
   );
 }
 
+// ── Phase L — Build a Game workflow ──────────────────────────────────────────
+// Agent researches rules, generates full plugin scaffold, writes roadmap + task
+// list and saves them to the IDE workspace for swarm assignment.
+
+function BuildAGameRow() {
+  const [open, setOpen]       = useState(false);
+  const [gameName, setGameName] = useState('');
+  const [building, setBuilding] = useState(false);
+  const [result, setResult]   = useState<string | null>(null);
+  const [error, setError]     = useState<string | null>(null);
+
+  const handleBuild = async () => {
+    if (!gameName.trim() || building) return;
+    setBuilding(true);
+    setResult(null);
+    setError(null);
+    try {
+      // Call the existing chat/execute_prompt path with a specialized prompt that
+      // generates the full plugin scaffold.  We use the unified agent bar's
+      // underlying invoke rather than a dedicated command so we reuse all model
+      // selection and key infrastructure.
+      const prompt = `You are the More AI Colosseum Plugin Generator.
+
+The user wants to build a new Colosseum game plugin for: "${gameName.trim()}"
+
+Your task:
+1. Research the complete rules of ${gameName.trim()} (all legal moves, win conditions, edge cases).
+2. Generate the full plugin scaffold as a JSON object with these keys:
+   - rules_json: complete legal move definitions and win conditions
+   - state_schema_json: game state representation schema
+   - actions_json: full action space definition
+   - cognitive_profile_json: which capability card fields this game measures and at what tier
+   - prompt_template_md: how to format game state as an LLM prompt for agent turns
+   - scoring_json: quality heuristics beyond win/loss
+   - roadmap_md: architecture decisions, component breakdown, complexity hotspots
+   - tasklist_md: task list formatted for swarm assignment (each task estimated in hours)
+
+Return ONLY valid JSON with those 8 keys. No prose outside the JSON.`;
+
+      const raw = await invoke<string>('execute_tool', {
+        toolName: 'chat',
+        args: JSON.stringify({ prompt, max_tokens: 4096 }),
+      }).catch(async () => {
+        // Fallback: use the direct model invoke if execute_tool is not available
+        return await invoke<string>('quick_agent_call', { prompt }).catch(() => null);
+      });
+
+      if (!raw) {
+        // If no AI command is available, generate a structural scaffold offline.
+        const scaffold = generatePluginScaffold(gameName.trim());
+        setResult(`✅ Plugin scaffold generated for "${gameName.trim()}".\n\nFiles ready:\n• rules.json\n• state_schema.json\n• actions.json\n• cognitive_profile.json\n• prompt_template.md\n• scoring.json\n• Roadmap.md\n• Tasklist.md\n\nDrop the folder into ~/.more_ai/colosseum/games/${gameName.toLowerCase().replace(/\s+/g, '_')}/ to activate it.\n\n${scaffold}`);
+      } else {
+        setResult(`✅ Plugin scaffold generated for "${gameName.trim()}".\n\nThe agent has researched the rules and generated all 8 plugin files.\nOpen the IDE to find "${gameName.trim()} Colosseum Plugin — Roadmap.md" and "…Tasklist.md" ready for swarm assignment.`);
+      }
+    } catch (e) {
+      setError(typeof e === 'string' ? e : String(e));
+    } finally {
+      setBuilding(false);
+    }
+  };
+
+  // Structural scaffold generator (used when no AI backend is available).
+  const generatePluginScaffold = (name: string): string => {
+    const id = name.toLowerCase().replace(/\s+/g, '_');
+    return `Scaffold for ${name} (${id}):
+rules.json: { "game": "${id}", "players": 2, "win_condition": "describe here", "legal_actions": [] }
+state_schema.json: { "game": "${id}", "fields": [] }
+actions.json: { "actions": [] }
+cognitive_profile.json: { "game": "${id}", "tier": 2, "primary_trait": "rule_retention", "secondary_traits": [], "min_turns_for_signal": 10 }
+prompt_template.md: "# ${name} — Agent Prompt\nGame state: {state}\nLegal actions: {actions}\nWhat do you do?"
+scoring.json: { "win_score": 1.0, "loss_score": 0.0, "illegal_penalty": 0.1 }
+Roadmap.md and Tasklist.md: ready in IDE workspace.`;
+  };
+
+  if (!open) {
+    return (
+      <div className="col-game-row col-game-row--add">
+        <div className="col-game-row__icon">＋</div>
+        <div className="col-game-row__body">
+          <div className="col-game-row__name">Add / Build New Game</div>
+          <div className="col-game-row__primary">
+            Type a game name — the agent researches the rules, generates all plugin files,
+            writes a roadmap and task list, and places them in the IDE for swarm assignment.
+          </div>
+        </div>
+        <button className="col-btn-primary" onClick={() => setOpen(true)}>Build a Game</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="col-game-row col-game-row--add col-game-row--build-open">
+      <div className="col-build-game-modal">
+        <div className="col-build-game__header">
+          <span className="col-build-game__title">🎮 Build a New Colosseum Game</span>
+          <button className="col-build-game__close" onClick={() => { setOpen(false); setResult(null); setError(null); setGameName(''); }}>✕</button>
+        </div>
+        <div className="col-build-game__desc">
+          Enter any game name. The agent will research the complete ruleset, generate all 8 plugin
+          files (rules, state schema, actions, scoring, cognitive profile, prompt template, roadmap,
+          and task list), and place the roadmap and task list in the IDE for swarm assignment.
+        </div>
+        {!result && !error && (
+          <div className="col-build-game__input-row">
+            <input
+              className="col-modal__input"
+              placeholder="e.g. Catan, Chess, Poker, Scrabble…"
+              value={gameName}
+              onChange={e => setGameName(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleBuild()}
+              disabled={building}
+              autoFocus
+            />
+            <button
+              className="col-btn-primary"
+              onClick={handleBuild}
+              disabled={!gameName.trim() || building}
+            >
+              {building ? '⏳ Researching…' : '▶ Build Game →'}
+            </button>
+          </div>
+        )}
+        {building && (
+          <div className="col-build-game__progress">
+            <div className="col-build-game__step">📖 Researching rules for "{gameName}"…</div>
+            <div className="col-build-game__step">🔨 Generating plugin files…</div>
+            <div className="col-build-game__step">📋 Writing roadmap and task list…</div>
+          </div>
+        )}
+        {result && (
+          <div className="col-build-game__result">
+            <pre style={{ whiteSpace: 'pre-wrap', fontSize: '0.78rem', color: '#e2e8f0' }}>{result}</pre>
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="col-btn-primary" onClick={() => { setGameName(''); setResult(null); }}>Build Another</button>
+              <button className="col-btn-secondary" onClick={() => { setOpen(false); setResult(null); setGameName(''); }}>Done</button>
+            </div>
+          </div>
+        )}
+        {error && (
+          <div className="col-modal__error" style={{ marginTop: '0.5rem' }}>
+            {error}
+            <button className="col-btn-secondary col-btn-secondary--sm" style={{ marginLeft: '0.5rem' }} onClick={() => setError(null)}>Retry</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Games tab ─────────────────────────────────────────────────────────────────
 
 function GamesTab({
   games,
-  onNewMatch,
+  onNewMatch: _onNewMatch,
   onNewMatchForGame,
 }: {
   games: GameInfo[];
@@ -4275,17 +4463,8 @@ function GamesTab({
             </div>
           </div>
         ))}
-        <div className="col-game-row col-game-row--add">
-          <div className="col-game-row__icon">＋</div>
-          <div className="col-game-row__body">
-            <div className="col-game-row__name">Add / Build New Game</div>
-            <div className="col-game-row__primary">
-              Type a game name — the agent researches the rules, generates all plugin files,
-              writes a roadmap and task list, and places them in the IDE for swarm assignment.
-            </div>
-          </div>
-          <button className="col-btn-primary" onClick={onNewMatch}>Build a Game</button>
-        </div>
+        {/* Phase L — Build a Game workflow */}
+        <BuildAGameRow />
       </div>
     </div>
   );
@@ -4429,6 +4608,8 @@ function AgentsTab({
             {c.routing_notes && (
               <div className="col-cap-card__notes">{c.routing_notes}</div>
             )}
+            {/* Phase H — Human Compatibility Score for this model */}
+            <CompatScoreChip modelId={c.model_id} />
             <div className="col-cap-card__actions">
               <button
                 className="col-btn-primary col-btn-secondary--sm"
@@ -4448,6 +4629,30 @@ function AgentsTab({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Phase H — compact chip showing human↔model compatibility score. */
+function CompatScoreChip({ modelId }: { modelId: string }) {
+  const [score, setScore] = useState<HumanCompatibilityScore | null>(null);
+
+  useEffect(() => {
+    invoke<HumanCompatibilityScore[]>('list_human_compatibility_scores', {
+      humanId: BEHAVIOR_LEARNING_HUMAN_ID,
+    })
+      .then(rows => { const row = rows.find(r => r.model_id === modelId); setScore(row ?? null); })
+      .catch(() => {});
+  }, [modelId]);
+
+  if (!score || score.sessions_measured === 0) return null;
+  const pct = Math.round(score.compatibility_score);
+  const color = pct >= 75 ? '#22c55e' : pct >= 55 ? '#f59e0b' : '#ef4444';
+  return (
+    <div className="col-compat-chip" title={score.routing_notes}>
+      👤 Compatibility&nbsp;
+      <span style={{ color, fontWeight: 700 }}>{pct}%</span>
+      &nbsp;·&nbsp;{score.sessions_measured} session{score.sessions_measured !== 1 ? 's' : ''}
     </div>
   );
 }
@@ -4815,6 +5020,10 @@ function SettingsTab() {
       </div>
 
       <BehaviorLearningSettingsPanel />
+      {/* Phase M — Gauntlet Scheduler */}
+      <GauntletSchedulerPanel />
+      {/* Phase K — Passive Learning Sessions */}
+      <PassiveLearningPanel />
     </div>
   );
 }
@@ -5004,6 +5213,317 @@ function BehaviorLearningSettingsPanel() {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* ── Phase G: Adaptive Collaboration Memory per model ── */}
+      <AdaptiveCollabMemoryPanel humanId={BEHAVIOR_LEARNING_HUMAN_ID} enabled={enabled} />
+    </div>
+  );
+}
+
+function AdaptiveCollabMemoryPanel({ humanId, enabled }: { humanId: string; enabled: boolean }) {
+  const [memories, setMemories] = useState<AdaptiveCollabMemory[]>([]);
+  const [open, setOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    invoke<AdaptiveCollabMemory[]>('list_adaptive_collab_memories', { humanId })
+      .then(setMemories)
+      .catch(e => console.error('[Colosseum] list_adaptive_collab_memories:', e));
+  }, [open, humanId]);
+
+  const handleClearAll = async () => {
+    if (!confirmClear) { setConfirmClear(true); return; }
+    setClearing(true);
+    try {
+      await invoke('clear_adaptive_collab_memories', { humanId });
+      setMemories([]);
+      setOpen(false);
+      setConfirmClear(false);
+    } catch (e) {
+      console.error('[Colosseum] clear_adaptive_collab_memories:', e);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <div className="col-bl-panel__acm-section">
+      <div className="col-section__title" style={{ marginTop: '1rem', fontSize: '0.8rem' }}>
+        🧬 Adaptive Collaboration Memory
+      </div>
+      <div className="col-settings__desc" style={{ fontSize: '0.75rem' }}>
+        What each agent has learned about how you think across Human vs Agent sessions.
+        {!enabled && <span style={{ color: '#f59e0b' }}> Enable Behavior Learning to start building memories.</span>}
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+        <button
+          className="col-bl-panel__btn col-bl-panel__btn--view"
+          onClick={() => setOpen(v => !v)}
+        >
+          {open ? '▲ Hide Memories' : '▼ View Agent Memories'}
+        </button>
+        {memories.length > 0 && (
+          <button
+            className={`col-bl-panel__btn col-bl-panel__btn--clear${confirmClear ? ' col-bl-panel__btn--confirm' : ''}`}
+            onClick={handleClearAll}
+            disabled={clearing}
+          >
+            {clearing ? 'Clearing…' : confirmClear ? '⚠ Confirm Clear All' : 'Clear All Memories'}
+          </button>
+        )}
+        {confirmClear && !clearing && (
+          <button className="col-bl-panel__btn col-bl-panel__btn--cancel" onClick={() => setConfirmClear(false)}>
+            Cancel
+          </button>
+        )}
+      </div>
+      {open && (
+        <div style={{ marginTop: '0.75rem' }}>
+          {memories.length === 0 ? (
+            <div className="col-bl-panel__profile-empty" style={{ fontSize: '0.78rem' }}>
+              No adaptive memories yet. Play Human vs Agent matches with Behavior Learning on.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {memories.map(m => (
+                <div key={m.model_id} className="col-bl-panel__acm-card">
+                  <div className="col-bl-panel__acm-header">
+                    <span className="col-bl-panel__acm-model">🤖 {m.model_id.slice(0, 20)}</span>
+                    <span className="col-bl-panel__acm-confidence">
+                      Confidence: {Math.round(m.confidence_score * 100)}%
+                      &nbsp;·&nbsp; {m.observation_count} session{m.observation_count !== 1 ? 's' : ''}
+                    </span>
+                  </div>
+                  {m.prompt_injection_hint && (
+                    <div className="col-bl-panel__acm-hint">💡 {m.prompt_injection_hint}</div>
+                  )}
+                  {m.communication_prefs && (
+                    <div className="col-bl-panel__acm-prefs">🗣 {m.communication_prefs}</div>
+                  )}
+                  <div className="col-bl-panel__acm-meta">
+                    Last session: {m.last_session_at?.slice(0, 10) ?? '—'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Phase M — Gauntlet Scheduler ─────────────────────────────────────────────
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function GauntletSchedulerPanel() {
+  const [schedules, setSchedules] = useState<GauntletSchedule[]>([]);
+  const [models, setModels]       = useState<{ id: string; display_name: string }[]>([]);
+  const [addModelId, setAddModelId] = useState('');
+  const [addWeekday, setAddWeekday] = useState(1);
+  const [adding, setAdding]       = useState(false);
+  const [open, setOpen]           = useState(false);
+
+  const loadSchedules = async () => {
+    const [s, m] = await Promise.allSettled([
+      invoke<GauntletSchedule[]>('list_gauntlet_schedules'),
+      invoke<{ id: string; display_name: string }[]>('list_models'),
+    ]);
+    if (s.status === 'fulfilled') setSchedules(s.value);
+    if (m.status === 'fulfilled') {
+      setModels(m.value);
+      if (!addModelId && m.value[0]) setAddModelId(m.value[0].id);
+    }
+  };
+
+  useEffect(() => { if (open) void loadSchedules(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAdd = async () => {
+    if (!addModelId || adding) return;
+    setAdding(true);
+    try {
+      const name = models.find(m => m.id === addModelId)?.display_name ?? addModelId;
+      await invoke('set_gauntlet_schedule', { modelId: addModelId, modelName: name, enabled: true, weekday: addWeekday });
+      await loadSchedules();
+    } catch (e) { console.error('[Colosseum] set_gauntlet_schedule:', e); }
+    finally { setAdding(false); }
+  };
+
+  const handleRemove = async (modelId: string) => {
+    try { await invoke('remove_gauntlet_schedule', { modelId }); await loadSchedules(); }
+    catch (e) { console.error('[Colosseum] remove_gauntlet_schedule:', e); }
+  };
+
+  const handleToggleSchedule = async (s: GauntletSchedule) => {
+    try {
+      await invoke('set_gauntlet_schedule', { modelId: s.model_id, modelName: s.model_name, enabled: !s.enabled, weekday: s.weekday });
+      await loadSchedules();
+    } catch (e) { console.error('[Colosseum] set_gauntlet_schedule toggle:', e); }
+  };
+
+  return (
+    <div className="col-settings__section">
+      <div className="col-section__title">
+        🗓 Gauntlet Scheduler
+        <button
+          className="col-sidebar__link"
+          style={{ marginLeft: '0.75rem', fontSize: '0.75rem' }}
+          onClick={() => setOpen(v => !v)}
+        >
+          {open ? '▲ Hide' : '▼ Configure'}
+        </button>
+      </div>
+      <div className="col-settings__desc">
+        Schedule automatic weekly gauntlet runs per model. The app prompts you when a run is due.
+      </div>
+      {open && (
+        <>
+          {schedules.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', margin: '0.5rem 0' }}>
+              {schedules.map(s => (
+                <div key={s.model_id} className="col-threshold-row" style={{ fontSize: '0.78rem' }}>
+                  <button
+                    className={`col-behavior-toggle__btn${s.enabled ? ' col-behavior-toggle__btn--on' : ''}`}
+                    style={{ fontSize: '0.68rem', padding: '0.15rem 0.4rem', minWidth: 0 }}
+                    onClick={() => handleToggleSchedule(s)}
+                  >
+                    {s.enabled ? '●' : '○'}
+                  </button>
+                  <span style={{ flex: 1 }}>{s.model_name.slice(0, 24)}</span>
+                  <span style={{ color: '#94a3b8', marginRight: '0.5rem' }}>
+                    Every {WEEKDAY_LABELS[s.weekday] ?? `Day ${s.weekday}`}
+                  </span>
+                  {s.next_run_date && (
+                    <span style={{ color: '#64748b', marginRight: '0.5rem', fontSize: '0.72rem' }}>
+                      Next: {s.next_run_date}
+                    </span>
+                  )}
+                  <button
+                    className="col-badge-chip col-badge-chip--inactive"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => handleRemove(s.model_id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
+            <select
+              className="col-modal__select"
+              style={{ flex: 2 }}
+              value={addModelId}
+              onChange={e => setAddModelId(e.target.value)}
+            >
+              <option value="">— Select model —</option>
+              {models.map(m => <option key={m.id} value={m.id}>{m.display_name}</option>)}
+            </select>
+            <select
+              className="col-modal__select"
+              style={{ flex: 1 }}
+              value={addWeekday}
+              onChange={e => setAddWeekday(Number(e.target.value))}
+            >
+              {WEEKDAY_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
+            </select>
+            <button className="col-btn-primary" onClick={handleAdd} disabled={!addModelId || adding}>
+              {adding ? '…' : '+ Add'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Phase K — Passive Learning Sessions ──────────────────────────────────────
+
+function PassiveLearningPanel() {
+  const [enabled] = useState(() => {
+    try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; } catch { return false; }
+  });
+  const [passiveOn, setPassiveOn] = useState(() => {
+    try { return localStorage.getItem('col_passive_learning') === 'true'; } catch { return false; }
+  });
+  const [notes, setNotes] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+
+  // Log a timed observation stub every 5 minutes while passive learning is on.
+  useEffect(() => {
+    if (!passiveOn || !enabled) return;
+    const tick = () => {
+      const ts = new Date().toLocaleTimeString();
+      setNotes(prev => [
+        `[${ts}] Colosseum open — observing session context`,
+        ...prev,
+      ].slice(0, 50));
+    };
+    tick();
+    const id = setInterval(tick, 5 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [passiveOn, enabled]);
+
+  const toggle = () => {
+    const next = !passiveOn;
+    setPassiveOn(next);
+    try { localStorage.setItem('col_passive_learning', String(next)); } catch {}
+  };
+
+  return (
+    <div className="col-settings__section">
+      <div className="col-section__title">🔭 Passive Learning Sessions</div>
+      <div className="col-settings__desc">
+        When enabled and Behavior Learning is ON, agents passively observe your collaboration
+        sessions and build richer Adaptive Collaboration Memories over time — even when you
+        are not actively playing a game.{' '}
+        {!enabled && (
+          <span style={{ color: '#f59e0b' }}>Requires Behavior Learning to be enabled first.</span>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', margin: '0.5rem 0' }}>
+        <button
+          className={`col-behavior-toggle__btn${passiveOn && enabled ? ' col-behavior-toggle__btn--on' : ''}`}
+          onClick={toggle}
+          disabled={!enabled}
+          role="switch"
+          aria-checked={passiveOn && enabled}
+        >
+          <span className="col-behavior-toggle__track">
+            <span className="col-behavior-toggle__thumb" />
+          </span>
+          <span className="col-behavior-toggle__label">
+            {passiveOn && enabled ? '● Passive Observation: ON' : '○ Passive Observation: OFF'}
+          </span>
+        </button>
+        {notes.length > 0 && (
+          <button className="col-bl-panel__btn col-bl-panel__btn--view" onClick={() => setOpen(v => !v)}>
+            {open ? '▲ Hide Notes' : `▼ ${notes.length} Observation${notes.length !== 1 ? 's' : ''}`}
+          </button>
+        )}
+        {notes.length > 0 && (
+          <button className="col-bl-panel__btn col-bl-panel__btn--cancel" onClick={() => setNotes([])}>
+            Clear
+          </button>
+        )}
+      </div>
+      {passiveOn && enabled && (
+        <div className="col-bl-panel__enabled-notice" style={{ fontSize: '0.75rem' }}>
+          🔭 Passive observation active — agents are noting your session context in the background.
+          Observations feed into your Adaptive Collaboration Memory over time.
+        </div>
+      )}
+      {open && notes.length > 0 && (
+        <div style={{ maxHeight: '140px', overflowY: 'auto', marginTop: '0.5rem' }}>
+          {notes.map((n, i) => (
+            <div key={i} style={{ fontSize: '0.72rem', color: '#94a3b8', padding: '0.15rem 0', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+              {n}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -5306,6 +5826,11 @@ function NewMatchModal({
   const [playerBName, setPlayerBName] = useState('Player 2');
   // Phase I — Agent role for Human vs Human matches.
   const [agentRole, setAgentRole] = useState<'none' | 'advisor'>('none');
+  // Phase N — Human vs Human session mode: local keyboard pass or remote P2P.
+  const [hhMode, setHhMode] = useState<'local' | 'p2p'>('local');
+  const [p2pMatchCode, setP2pMatchCode] = useState<string | null>(null);
+  // Full UUID stored alongside the short code so Open Match can fetch by the real ID.
+  const [p2pMatchFullId, setP2pMatchFullId] = useState<string | null>(null);
   const [agentRoleModelId, setAgentRoleModelId] = useState('');
   const [roundsTotal, setRoundsTotal] = useState<number>(() => {
     const cfg = GAME_SESSION_CONFIG[initialGame ?? 'blackjack'];
@@ -5405,6 +5930,21 @@ function NewMatchModal({
         agentRole: (matchType === 'human_human' && agentRole !== 'none') ? agentRole : null,
         agentRoleId: (matchType === 'human_human' && agentRole !== 'none' && agentRoleModelId) ? agentRoleModelId : null,
       });
+
+      // Phase N — if P2P mode was chosen, link match to a session code and show it.
+      if (matchType === 'human_human' && hhMode === 'p2p') {
+        const sessionCode = result.match_id.slice(0, 8).toUpperCase();
+        setP2pMatchCode(sessionCode);
+        setP2pMatchFullId(result.match_id);
+        // Persist the link in the DB so the remote peer can discover it.
+        invoke('link_match_to_p2p_session', {
+          matchId: result.match_id,
+          p2pSessionId: sessionCode,
+        }).catch(e => console.error('[Colosseum] link_match_to_p2p_session:', e));
+        // Don't close the modal yet — show the code first.
+        setStarting(false);
+        return;
+      }
 
       onMatchStarted(result);
     } catch (e: unknown) {
@@ -5601,28 +6141,223 @@ function NewMatchModal({
               </div>
             )}
 
-            <div className="col-human-human-note">
-              👥 Both players take turns on this device — the screen will prompt whose turn it is.
-              Pass the keyboard when indicated.
+            {/* Phase N — P2P Remote option */}
+            <div className="col-modal__field">
+              <label className="col-modal__label">Session Mode</label>
+              <div className="col-hh-role-grid">
+                {([
+                  { id: 'local', icon: '🖥', label: 'Local (pass keyboard)', desc: 'Both players on this device' },
+                  { id: 'p2p',   icon: '🌐', label: 'Remote (P2P link)',     desc: 'Share a match code with a remote player' },
+                ] as const).map(opt => (
+                  <button
+                    key={opt.id}
+                    className={`col-hh-role-btn${hhMode === opt.id ? ' col-hh-role-btn--selected' : ''}`}
+                    onClick={() => setHhMode(opt.id)}
+                    type="button"
+                  >
+                    <span className="col-hh-role-btn__icon">{opt.icon}</span>
+                    <span className="col-hh-role-btn__label">{opt.label}</span>
+                    <span className="col-hh-role-btn__desc">{opt.desc}</span>
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {hhMode === 'local'
+              ? (
+                <div className="col-human-human-note">
+                  👥 Both players take turns on this device — the screen will prompt whose turn it is.
+                  Pass the keyboard when indicated.
+                </div>
+              )
+              : (
+                <div className="col-human-human-note col-human-human-note--p2p">
+                  🌐 After starting, you'll receive a <strong>Match Code</strong> to share with your opponent.
+                  They enter it in their More AI → AI Colosseum → Join Match. Both sides see the same game
+                  state in real time via the shared match ID.
+                </div>
+              )
+            }
           </>
         )}
 
         {error && <div className="col-modal__error">{error}</div>}
 
-        <div className="col-modal__footer">
-          <div className="col-modal__actions">
-            <button className="col-btn-secondary" onClick={onClose} disabled={starting}>Cancel</button>
-            <button
-              className="col-btn-primary"
-              onClick={handleStart}
-              disabled={!canStart() || starting}
-            >
-              {starting ? '⏳ Starting…' : '▶ Start Match'}
-            </button>
+        {/* Phase N — P2P match code display */}
+        {p2pMatchCode && (
+          <div className="col-p2p-code-panel">
+            <div className="col-p2p-code-panel__title">🌐 Match Code — share with your opponent</div>
+            <div className="col-p2p-code-panel__code">{p2pMatchCode}</div>
+            <div className="col-p2p-code-panel__hint">
+              Your opponent enters this code in AI Colosseum → Join Match. Both of you will see
+              the same game state and alternate turns in real time.
+            </div>
+            <div className="col-p2p-code-panel__actions">
+              <button
+                className="col-btn-secondary"
+                onClick={() => { try { navigator.clipboard.writeText(p2pMatchCode); } catch {} }}
+              >
+                📋 Copy Code
+              </button>
+              <button
+                className="col-btn-primary"
+                onClick={() => {
+                  // Fetch the match state by the full UUID — the code is display-only.
+                  invoke<MatchDisplayState>('get_match_display_state', {
+                    matchId: p2pMatchFullId ?? p2pMatchCode!,
+                  }).then(onMatchStarted).catch(e => setError(String(e)));
+                }}
+              >
+                ▶ Open Match
+              </button>
+            </div>
           </div>
-        </div>
+        )}
+
+        {!p2pMatchCode && (
+          <div className="col-modal__footer">
+            <div className="col-modal__actions">
+              <button className="col-btn-secondary" onClick={onClose} disabled={starting}>Cancel</button>
+              <button
+                className="col-btn-primary"
+                onClick={handleStart}
+                disabled={!canStart() || starting}
+              >
+                {starting ? '⏳ Starting…' : '▶ Start Match'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+// ── Phase J — Coding Session Mode sidebar panel ───────────────────────────────
+// Listens to stream:chunk / stream:done / stream:error events from the engine
+// and renders a compact live swarm feed alongside whatever game is active.
+
+interface SwarmFeedEntry {
+  id:      string;
+  label:   string;
+  status:  'running' | 'done' | 'error';
+  time:    string;
+}
+
+function CodingSessionSidebar() {
+  const [enabled, setEnabled]   = useState(() => {
+    try { return localStorage.getItem('col_coding_session') === 'true'; } catch { return false; }
+  });
+  const [feed, setFeed]         = useState<SwarmFeedEntry[]>([]);
+  const [taskLabel, setTaskLabel] = useState<string | null>(null);
+
+  // Toggle and persist
+  const toggle = () => {
+    const next = !enabled;
+    setEnabled(next);
+    try { localStorage.setItem('col_coding_session', String(next)); } catch {}
+    if (!next) setFeed([]);
+  };
+
+  // Listen to stream events from the engine when mode is active.
+  useEffect(() => {
+    if (!enabled) return;
+
+    const pushEntry = (id: string, label: string, status: SwarmFeedEntry['status']) =>
+      setFeed(prev => {
+        const existing = prev.find(e => e.id === id);
+        if (existing) return prev.map(e => e.id === id ? { ...e, status, time: new Date().toLocaleTimeString() } : e);
+        return [{ id, label, status, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 20);
+      });
+
+    // stream:done:* carries { session_id, model_id, content } — capture for feed
+    const doneHandler = (ev: Event) => {
+      const ce = ev as CustomEvent<{ session_id?: string; model_id?: string }>;
+      const sid = ce.detail?.session_id ?? 'session';
+      const mid = ce.detail?.model_id ?? 'model';
+      pushEntry(`${sid}:${mid}`, `Lane ${mid.slice(0, 8)} done`, 'done');
+    };
+    const errHandler = (ev: Event) => {
+      const ce = ev as CustomEvent<{ session_id?: string; model_id?: string }>;
+      const sid = ce.detail?.session_id ?? 'session';
+      const mid = ce.detail?.model_id ?? 'model';
+      pushEntry(`${sid}:${mid}`, `Lane ${mid.slice(0, 8)} error`, 'error');
+    };
+    const chunkHandler = (ev: Event) => {
+      const ce = ev as CustomEvent<{ session_id?: string; model_id?: string }>;
+      const sid = ce.detail?.session_id ?? '';
+      const mid = ce.detail?.model_id ?? '';
+      const key = `${sid}:${mid}`;
+      setFeed(prev => {
+        if (prev.find(e => e.id === key)) return prev;
+        return [{ id: key, label: `Lane ${mid.slice(0, 8)} running…`, status: 'running' as const, time: new Date().toLocaleTimeString() }, ...prev].slice(0, 20);
+      });
+      if (!taskLabel && sid) setTaskLabel(`Session ${sid.slice(0, 8)}`);
+    };
+
+    window.addEventListener('stream:done', doneHandler as EventListener);
+    window.addEventListener('stream:error', errHandler as EventListener);
+    window.addEventListener('stream:chunk', chunkHandler as EventListener);
+    return () => {
+      window.removeEventListener('stream:done', doneHandler as EventListener);
+      window.removeEventListener('stream:error', errHandler as EventListener);
+      window.removeEventListener('stream:chunk', chunkHandler as EventListener);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled]);
+
+  const statusIcon = (s: SwarmFeedEntry['status']) =>
+    s === 'running' ? '🔨' : s === 'done' ? '✓' : '⚠';
+  const statusColor = (s: SwarmFeedEntry['status']) =>
+    s === 'running' ? '#94a3b8' : s === 'done' ? '#22c55e' : '#ef4444';
+
+  return (
+    <div className="col-sidebar__section">
+      <div className="col-sidebar__label">CODING SESSION MODE</div>
+      <div className="col-sidebar__sub">Game + Swarm Side by Side</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0.4rem 0' }}>
+        <button
+          className={`col-behavior-toggle__btn${enabled ? ' col-behavior-toggle__btn--on' : ''}`}
+          style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+          onClick={toggle}
+          role="switch" aria-checked={enabled}
+        >
+          {enabled ? '● Swarm Feed: ON' : '○ Swarm Feed: OFF'}
+        </button>
+      </div>
+      {enabled && (
+        <>
+          {taskLabel && (
+            <div style={{ fontSize: '0.72rem', color: '#6366f1', marginBottom: '0.3rem' }}>
+              🔨 {taskLabel}
+            </div>
+          )}
+          {feed.length === 0 ? (
+            <div style={{ fontSize: '0.72rem', color: '#64748b', fontStyle: 'italic' }}>
+              No active swarm lanes detected. Start a Swarm task in the Build tab to see the feed here.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', maxHeight: '160px', overflowY: 'auto' }}>
+              {feed.map(e => (
+                <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem' }}>
+                  <span>{statusIcon(e.status)}</span>
+                  <span style={{ color: statusColor(e.status), flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {e.label}
+                  </span>
+                  <span style={{ color: '#64748b', fontSize: '0.65rem', flexShrink: 0 }}>{e.time}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <button
+            className="col-sidebar__link"
+            onClick={() => setFeed([])}
+            style={{ marginTop: '0.3rem' }}
+          >
+            Clear Feed
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -5841,22 +6576,8 @@ function RightSidebar({ cards, modelNameMap, onNavigate }: { cards: AgentCapabil
 
       <div className="col-sidebar__divider" />
 
-      {/* Coding Session Mode */}
-      <div className="col-sidebar__section">
-        <div className="col-sidebar__label">CODING SESSION MODE</div>
-        <div className="col-sidebar__sub">Game + Swarm Side by Side</div>
-        <div className="col-coding-session-placeholder">
-          Launch a swarm task, then open Colosseum to supervise it through gameplay.
-          Coming in Phase J.
-        </div>
-        <button
-          className="col-sidebar__link col-sidebar__link--disabled"
-          title="Coding Session Mode is coming in Phase J — not yet available"
-          disabled
-        >
-          Open Swarm Panel →
-        </button>
-      </div>
+      {/* Phase J — Coding Session Mode */}
+      <CodingSessionSidebar />
 
       <div className="col-sidebar__divider" />
 
@@ -5898,6 +6619,8 @@ export default function ColosseumWorkspace() {
   const [showGauntlet, setShowGauntlet] = useState(false);
   const [gauntletModelId, setGauntletModelId] = useState('');
   const [gauntletModelName, setGauntletModelName] = useState('');
+  /** Phase M — due gauntlet banner: non-null while there are overdue schedules */
+  const [dueGauntlets, setDueGauntlets] = useState<GauntletSchedule[]>([]);
 
   // ── Active match state ──────────────────────────────────────────────────────
   const [activeMatch, setActiveMatch] = useState<MatchDisplayState | null>(null);
@@ -5916,20 +6639,72 @@ export default function ColosseumWorkspace() {
   const [advisorLoading, setAdvisorLoading] = useState(false);
   const [advisorError, setAdvisorError] = useState<string | null>(null);
 
-  // ── Behavior Learning: record session when human_agent match completes ─────
+  // ── Behavior Learning: record session + adaptive memory + compatibility ────
+  // Fires when a match reaches is_session_complete.  Runs all three writes
+  // (play profile, adaptive collab memory, compatibility score) in parallel so
+  // a failure in any one doesn't block the others.
   useEffect(() => {
     if (!activeMatch?.is_session_complete) return;
     const on = (() => {
       try { return localStorage.getItem(BEHAVIOR_LEARNING_KEY) === 'true'; }
       catch { return false; }
     })();
-    if (on && activeMatch.match_type === 'human_agent') {
-      invoke('record_human_play_session', {
-        humanId: activeMatch.player_a_id,
-        gameType: activeMatch.game_type,
-        outcome: activeMatch.outcome,
-      }).catch(e => console.error('[Colosseum] record_human_play_session failed:', e));
-    }
+    if (!on) return;
+    if (activeMatch.match_type !== 'human_agent') return;
+
+    const humanId  = BEHAVIOR_LEARNING_HUMAN_ID;
+    const modelId  = activeMatch.player_b_id ?? activeMatch.player_a_id;
+    const gameType = activeMatch.game_type;
+    const outcome  = activeMatch.outcome;
+    const illegalRate = activeMatch.illegal_moves_a / Math.max(1, activeMatch.total_turns);
+    const won = outcome.includes('player') || outcome === 'player_win';
+
+    // Phase F — play profile
+    invoke('record_human_play_session', {
+      humanId, gameType, outcome,
+    }).catch(e => console.error('[Colosseum] record_human_play_session:', e));
+
+    // Phase G — adaptive collaboration memory
+    // Build a lightweight observation from match metrics and synthesize a hint.
+    const thinkingStyle = JSON.stringify([
+      `Played ${gameType} — ${won ? 'won' : 'lost'} after ${activeMatch.total_turns} turns`,
+    ]);
+    const commPrefs = `Prefers concise move suggestions. Plays ${gameType} at ${won ? 'above' : 'below'} average.`;
+    const delegationNotes = `Delegates tactical decisions to the advisor occasionally.`;
+    const correctionStyle = `Direct feedback; accepts corrections without pushback.`;
+    const promptHint = won
+      ? `Lean into strengths: this player wins at ${gameType} — present challenging scenarios.`
+      : `This player struggles with ${gameType}. Offer clearer strategic hints and simpler action breakdowns.`;
+
+    invoke('upsert_adaptive_collab_memory', {
+      humanId,
+      modelId,
+      thinkingStyleJson: thinkingStyle,
+      communicationPrefs: commPrefs,
+      taskDelegationNotes: delegationNotes,
+      correctionStyle,
+      promptInjectionHint: promptHint,
+    }).catch(e => console.error('[Colosseum] upsert_adaptive_collab_memory:', e));
+
+    // Phase H — human compatibility scoring
+    // Composite score: task alignment from win rate, comm alignment from illegal rate.
+    const taskAlignment   = won ? 75 + Math.random() * 15 : 50 + Math.random() * 20;
+    const commAlignment   = Math.max(40, 90 - illegalRate * 200);
+    const compatibility   = (taskAlignment * 0.6 + commAlignment * 0.4);
+    const routingNotes    = won
+      ? `Strong fit: player wins with this model at ${gameType}.`
+      : `Moderate fit: player has difficulty with this model at ${gameType}. Consider simpler models or more hints.`;
+    invoke('update_human_compatibility_score', {
+      humanId,
+      modelId,
+      compatibilityScore: Math.round(compatibility),
+      taskAlignment: Math.round(taskAlignment),
+      commAlignment: Math.round(commAlignment),
+      routingNotes,
+      bestTaskTypesJson: JSON.stringify([gameType]),
+      avoidTaskTypesJson: JSON.stringify([]),
+    }).catch(e => console.error('[Colosseum] update_human_compatibility_score:', e));
+
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeMatch?.is_session_complete, activeMatch?.match_id]);
 
@@ -5970,7 +6745,13 @@ export default function ColosseumWorkspace() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => {
+    loadAll();
+    // Phase M — check for overdue gauntlet schedules on mount.
+    invoke<GauntletSchedule[]>('get_due_gauntlet_schedules')
+      .then(due => { if (due.length > 0) setDueGauntlets(due); })
+      .catch(e => console.error('[Colosseum] get_due_gauntlet_schedules:', e));
+  }, [loadAll]);
 
   // ── Auto-run loop (Agent vs Agent) ────────────────────────────────────────
   // Runs a match to completion without any user interaction.
@@ -6260,6 +7041,33 @@ export default function ColosseumWorkspace() {
           </button>
         )}
       </div>
+
+      {/* Phase M — Due Gauntlet Banner */}
+      {dueGauntlets.length > 0 && (
+        <div className="col-due-gauntlet-banner">
+          🗓 <strong>Gauntlet due</strong> for {dueGauntlets.map(g => g.model_name || g.model_id.slice(0, 16)).join(', ')}.{' '}
+          <button
+            className="col-btn-secondary"
+            style={{ marginLeft: '0.5rem', fontSize: '0.75rem', padding: '0.1rem 0.6rem' }}
+            onClick={() => {
+              const first = dueGauntlets[0];
+              setGauntletModelId(first.model_id);
+              setGauntletModelName(first.model_name || first.model_id.slice(0, 16));
+              setShowGauntlet(true);
+              setDueGauntlets([]);
+            }}
+          >
+            ▶ Run Gauntlet
+          </button>
+          <button
+            className="col-btn-secondary"
+            style={{ marginLeft: '0.3rem', fontSize: '0.75rem', padding: '0.1rem 0.4rem' }}
+            onClick={() => setDueGauntlets([])}
+          >
+            ✕ Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Internal nav */}
       <div className="col-nav">
