@@ -46,7 +46,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | Phase | Name | Status |
 |---|---|---|
 | D1 | OS Skills + Info Skills | ✅ Complete |
-| D2 | Shell Skill Registry | 🔲 Planned |
+| D2 | Shell Skill Registry | ✅ Complete |
 | D3 | Agent → DugBee Briefing Bus | 🔲 Planned |
 | D4 | Voice Conversation Mode + Wake Word | ✅ Complete |
 | **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
@@ -85,7 +85,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 
 ---
 
-## Phase D2 — Shell Skill Registry 🔲 PLANNED
+## Phase D2 — Shell Skill Registry ✅ COMPLETE
 
 ### Goal
 A structured, governed registry of shell execution templates. DugBee can invoke skills by name — never raw shell text.
@@ -848,10 +848,16 @@ All three interaction models run through the same governance layer:
 - [ ] "ask Claude [question]" — explicit agent routing with 🟣 attribution
 - [ ] Panel Mode — two agents, strict turn order
 
-### Phase D2 (next build milestone)
-- [ ] Shell Skill Registry — Rust CRUD + JSON manifests
-- [ ] Tier 1/2/3 enforcement + approval gate
-- [ ] Wire `diagnose_dns` as first D5 skill
+### Phase D2 ✅ COMPLETE — Shell Skill Registry
+- [x] Shell Skill Registry — `shell_skill_registry.rs` + migration 0287 + 16 default skills JSON
+- [x] Tier 0/1/2/3 enforcement + approval gate (60s pending approval singleton)
+- [x] Hard-blocked pattern list (18 AD/VM/domain/GPO patterns — code-level, not DB)
+- [x] Voice intent triggers in bee.rs (30+ patterns for network/dns/print/disk/services/system)
+- [x] 8 Tauri commands registered in lib.rs
+- [x] VoiceControlCenter.tsx Shell Skills panel (collapsible, tier badges, category filter, quick-run + approve buttons)
+
+### Phase D3 (next build milestone)
+- [ ] Agent → DugBee Briefing Bus — agents push updates to DugBee's briefing queue
 
 ### Phase D5 (Work Assist)
 - [ ] `diagnose_dns()` — gather + AI analyze + approval gate for flush
