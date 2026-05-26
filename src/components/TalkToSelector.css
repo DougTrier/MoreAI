@@ -100,10 +100,14 @@
 .tts-lock  { font-size: 0.75rem; opacity: 0.6; }
 .tts-check { color: #4ade80; font-size: 0.85rem; }
 
+/* ── Footer (Refresh + Edit List) ── */
 .tts-footer {
   padding: 6px 10px 4px;
   border-top: 1px solid rgba(255,255,255,0.07);
   margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .tts-refresh {
   background: none;
@@ -118,3 +122,21 @@
 }
 .tts-refresh:hover:not(:disabled) { background: rgba(255,255,255,0.07); color: #e2e8f0; }
 .tts-refresh:disabled              { opacity: 0.5; cursor: default; }
+
+/* Edit List button */
+.tts-edit-list-btn {
+  background: none;
+  border: 1px solid rgba(249,115,22,0.30);
+  border-radius: 5px;
+  color: #f97316;
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  cursor: pointer;
+  width: 100%;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.tts-edit-list-btn:hover {
+  background: rgba(249,115,22,0.12);
+  border-color: #f97316;
+  color: #fed7aa;
+}
