@@ -234,7 +234,7 @@ def _fix_pronunciation(text: str) -> str:
     """Apply phonetic corrections before sending to the neural voice engine.
 
     Rules:
-      • "Trier"   → "Tryer"    rhymes with dryer/flyer/higher (TRY-er, two syllables)
+      • "Trier"   → "Treer"    rhymes with rear/deer/steer (TREER, one syllable)
       • "Ollama"  → "Oh-lama"  prevent "olla-mah" mispronunciation
       • "Tauri"   → "Tawree"   the Rust desktop framework (TORE-ee)
       • "LLM"     → "L L M"    spell out the acronym
@@ -261,9 +261,9 @@ def _fix_pronunciation(text: str) -> str:
     """
     import re
 
-    # Brand name — "Trier" rhymes with dryer/flyer/higher (TRY-er, two syllables)
-    text = re.sub(r'Trier\s+OS', 'Tryer OS', text, flags=re.IGNORECASE)
-    text = re.sub(r'\bTrier\b',  'Tryer',    text, flags=re.IGNORECASE)
+    # Brand name — "Trier" rhymes with rear/deer/steer (TREER, one syllable)
+    text = re.sub(r'Trier\s+OS', 'Treer OS', text, flags=re.IGNORECASE)
+    text = re.sub(r'\bTrier\b',  'Treer',    text, flags=re.IGNORECASE)
 
     # Compound tech names — do these before single-letter acronym expansion
     text = re.sub(r'\bFastAPI\b',  'Fast A P I',     text, flags=re.IGNORECASE)
