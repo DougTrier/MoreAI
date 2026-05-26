@@ -108,7 +108,7 @@ export default function TalkToSelector() {
     return () => clearTimeout(tid);
   }, [open]);
 
-  // Toggle a catalog API model on/off
+  // Toggle a single catalog API model on/off
   const handleToggleApiModel = useCallback((id: string) => {
     setSelectedApiModelIds(prev => {
       const next = new Set(prev);
@@ -119,8 +119,23 @@ export default function TalkToSelector() {
     });
   }, []);
 
+  // Add every model ID in the catalog to the list
+  const handleSelectAll = useCallback((ids: string[]) => {
+    setSelectedApiModelIds(prev => {
+      const next = new Set([...prev, ...ids]);
+      saveApiModelIds(next);
+      return next;
+    });
+  }, []);
+
+  // Remove all catalog models from the list
+  const handleClearAll = useCallback(() => {
+    const empty = new Set<string>();
+    saveApiModelIds(empty);
+    setSelectedApiModelIds(empty);
+  }, []);
+
   const select = useCallback(async (entry: TalkToEntry) => {
-    if (!entry.available) return;
     setActive(entry.id);
     setOpen(false);
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
@@ -217,10 +232,9 @@ export default function TalkToSelector() {
           {localEntries.map(e => (
             <button
               key={e.id}
-              className={['tts-item', e.id === active ? 'tts-item--active' : '', !e.available ? 'tts-item--dim' : '', e.recommended ? 'tts-item--rec' : ''].join(' ')}
+              className={['tts-item', e.id === active ? 'tts-item--active' : '', e.recommended ? 'tts-item--rec' : ''].join(' ')}
               onClick={() => select(e)}
               title={e.hint}
-              disabled={!e.available}
               role="option"
               aria-selected={e.id === active}
             >
@@ -237,16 +251,14 @@ export default function TalkToSelector() {
           {allCloudEntries.map(e => (
             <button
               key={e.id}
-              className={['tts-item', e.id === active ? 'tts-item--active' : '', !e.available ? 'tts-item--dim' : ''].join(' ')}
+              className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
               onClick={() => select(e)}
-              title={e.available ? e.hint : 'Add API key in Settings'}
-              disabled={!e.available}
+              title={e.hint}
               role="option"
               aria-selected={e.id === active}
             >
               <span className="tts-item-icon">{e.icon}</span>
               <span className="tts-item-label">{e.label}</span>
-              {!e.available && <span className="tts-lock">🔒</span>}
               {e.id === active && <span className="tts-check">✓</span>}
             </button>
           ))}
@@ -271,6 +283,8 @@ export default function TalkToSelector() {
         <TalkToEditModal
           selectedIds={selectedApiModelIds}
           onToggle={handleToggleApiModel}
+          onSelectAll={handleSelectAll}
+          onClearAll={handleClearAll}
           onClose={() => setEditModalOpen(false)}
         />,
         document.body
