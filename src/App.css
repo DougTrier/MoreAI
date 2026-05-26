@@ -225,6 +225,22 @@ body {
   flex-shrink: 0;
 }
 
+/* TalkToSelector — spans full width, row 3 */
+.app-header-support .tts-wrap {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+/* About / Language / Manual link rows — spans full width, rows 4+ */
+.app-header-support__links {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-top: 1px solid rgba(255,255,255,0.07);
+}
+
 /* ── Savings popup modal ────────────────────────────────────────────────── */
 .savings-modal-overlay {
   position: fixed;

@@ -2234,6 +2234,7 @@ pub fn run() {
             // D-B2: Discovery engine + desktop app bridges
             commands::dugbee_brain::dugbee_discover_brains,
             commands::dugbee_brain::dugbee_get_brain_inventory,
+            commands::dugbee_brain::dugbee_get_talk_to_list,
             commands::dugbee_brain::dugbee_bridge_query,
             // D2: Shell Skill Registry — governed tier-based execution
             commands::shell_skill_registry::shell_skill_list,

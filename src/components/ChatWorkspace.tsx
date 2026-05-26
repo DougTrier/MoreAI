@@ -3016,6 +3016,7 @@ export default function ChatWorkspace({
               >
                 ⚡ Swarms{savedSwarms.length > 0 && <span className="model-bar-btn-count">{savedSwarms.length}</span>}
               </button>
+
               {swarmDropdownOpen && createPortal(
                 <div style={{
                   position: 'fixed',
@@ -3055,13 +3056,10 @@ export default function ChatWorkspace({
               )}
             </div>
 
+            {/* ── Clean Mode toggle — inline with model type tabs ── */}
+            <CleanModeToggle />
           </div>
           </div>{/* end model-bar-right */}
-        </div>
-
-        {/* ── Clean Mode toolbar row ── */}
-        <div className="chat-routing-bar">
-          <CleanModeToggle />
         </div>
 
         {/* Active model pills + live stop button */}

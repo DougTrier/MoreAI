@@ -61,6 +61,7 @@ import GoalEntryScreen from './components/GoalEntryScreen';
 import WorkflowPrefsPanel from './components/WorkflowPrefsPanel';
 import DailyBriefingWorkspace from './components/DailyBriefingWorkspace';
 import LiveTokenMeters from './components/LiveTokenMeters';
+import TalkToSelector from './components/TalkToSelector';
 import ThinkingTimeline from './components/ThinkingTimeline';
 import { P2PCollaborateWorkspace } from './components/P2PCollaborateWorkspace';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
@@ -583,37 +584,6 @@ function AppInner() {
               </button>
             )}
           </div>
-          {/* ── Global Language Cycle Button ── */}
-          <button
-            className="btn-about btn-lang-picker"
-            onClick={cycleLang}
-            title={`${t('common.language', 'Language')}: ${LANGUAGES.find(l => l.code === lang)?.label ?? lang} — click to cycle`}
-            aria-label="Cycle language"
-          >
-            {LANGUAGES.find(l => l.code === lang)?.flag ?? '🌐'}{' '}
-            <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>{lang.toUpperCase()}</span>
-          </button>
-
-          <button
-            id="btn-manual"
-            className="btn-about"
-            onClick={() => setActiveTab('manual')}
-            aria-label="Manual"
-            title="Manual — step-by-step feature documentation"
-            style={{ marginRight: '0.5rem' }}
-          >
-            {t('app.manual', 'Manual')}
-          </button>
-          <button
-            id="btn-about"
-            className="btn-about"
-            onClick={() => setAboutOpen(true)}
-            aria-label="About More AI by Trier OS"
-            title="About More AI by Trier OS — version info and credits"
-          >
-            {t('app.about', 'About')}
-          </button>
-          
           <button
             className="btn-about"
             onClick={() => setCoachOpen(prev => !prev)}
@@ -657,6 +627,41 @@ function AppInner() {
           </div>
           {/* Bottom: token meters spanning full width */}
           <LiveTokenMeters />
+          {/* Talk TO: brain selector — directly below token meters */}
+          <TalkToSelector />
+          {/* About — moved from toolbar */}
+          <div className="app-header-support__links">
+            <button
+              id="btn-about"
+              className="btn-about"
+              onClick={() => setAboutOpen(true)}
+              aria-label="About More AI by Trier OS"
+              title="About More AI by Trier OS — version info and credits"
+            >
+              {t('app.about', 'About')}
+            </button>
+          </div>
+          {/* Language + Manual — moved from toolbar */}
+          <div className="app-header-support__links">
+            <button
+              className="btn-about btn-lang-picker"
+              onClick={cycleLang}
+              title={`${t('common.language', 'Language')}: ${LANGUAGES.find(l => l.code === lang)?.label ?? lang} — click to cycle`}
+              aria-label="Cycle language"
+            >
+              {LANGUAGES.find(l => l.code === lang)?.flag ?? '🌐'}{' '}
+              <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>{lang.toUpperCase()}</span>
+            </button>
+            <button
+              id="btn-manual"
+              className="btn-about"
+              onClick={() => setActiveTab('manual')}
+              aria-label="Manual"
+              title="Manual — step-by-step feature documentation"
+            >
+              {t('app.manual', 'Manual')}
+            </button>
+          </div>
         </div>
         </div>{/* end app-header-right */}
       </header>

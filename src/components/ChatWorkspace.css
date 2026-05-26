@@ -890,6 +890,7 @@
 
 /* ── Prompt Bar ── */
 .chat-prompt-bar {
+  flex-shrink: 0;   /* never let the parent flex container squish the input area */
   padding: 12px 16px;
   background: rgba(14, 16, 24, 0.75);
   backdrop-filter: var(--glass-blur, blur(20px));
@@ -1045,8 +1046,10 @@
 
 .chat-prompt-input {
   width: 100%;
-  min-height: 72px;
+  min-height: 80px;
   max-height: 180px;
+  height: 80px;       /* explicit default so flex won't squish below min */
+  flex-shrink: 0;     /* never compress below min-height in a flex container */
   resize: vertical;
   background: var(--color-bg-input);
   border: 1px solid var(--color-border);
