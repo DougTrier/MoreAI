@@ -200,6 +200,57 @@ export default function VoiceControlCenter({
   const [docGenLastDraft, setDocGenLastDraft] = useState<DocDraft | null>(null);
   const [docGenHistory, setDocGenHistory] = useState<DocDraft[]>([]);
 
+  // ── D7: Social Campaign Manager ───────────────────────────────────────────
+  interface SocialCampaign {
+    id: string;
+    name: string;
+    platform: string;
+    topic_seed: string;
+    target_audience: string | null;
+    frequency_hours: number;
+    max_posts: number;
+    trust_level: string;
+    max_words: number;
+    posts_drafted: number;
+    posts_published: number;
+    status: string;
+    created_at: string;
+    next_post_at: string | null;
+    completed_at: string | null;
+  }
+  interface CampaignPost {
+    id: string;
+    campaign_id: string;
+    sequence_num: number;
+    platform: string;
+    topic_used: string;
+    post_text: string;
+    word_count: number | null;
+    char_count: number | null;
+    compliance_ok: boolean;
+    compliance_notes: string | null;
+    status: string;
+    approved_by: string | null;
+    approved_at: string | null;
+    scheduled_for: string | null;
+    posted_at: string | null;
+    rejection_reason: string | null;
+    created_at: string;
+  }
+  const [showCampaigns, setShowCampaigns] = useState(false);
+  const [campaigns, setCampaigns] = useState<SocialCampaign[]>([]);
+  const [selectedCampaign, setSelectedCampaign] = useState<SocialCampaign | null>(null);
+  const [campaignPosts, setCampaignPosts] = useState<CampaignPost[]>([]);
+  const [campaignDrafting, setCampaignDrafting] = useState(false);
+  const [showNewCampaign, setShowNewCampaign] = useState(false);
+  const [newCampName, setNewCampName] = useState('');
+  const [newCampPlatform, setNewCampPlatform] = useState<'linkedin' | 'twitter' | 'reddit'>('linkedin');
+  const [newCampTopic, setNewCampTopic] = useState('');
+  const [newCampFreq, setNewCampFreq] = useState(4);
+  const [newCampMaxPosts, setNewCampMaxPosts] = useState(10);
+  const [newCampTrust, setNewCampTrust] = useState<'draft_only' | 'assisted' | 'trusted' | 'autonomous'>('draft_only');
+  const [newCampMaxWords, setNewCampMaxWords] = useState(50);
+
   // ── D-B2: Brain availability discovery ───────────────────────────────────
   interface BrainAvailability {
     id: string;
@@ -464,6 +515,74 @@ export default function VoiceControlCenter({
       alert(typeof e === 'string' ? e : 'Could not open file');
     });
   }, []);
+
+  // D7: Campaign Manager callbacks
+  const loadCampaigns = useCallback(async () => {
+    try {
+      const list = await invoke<SocialCampaign[]>('campaign_list', { limit: 20 });
+      setCampaigns(list);
+    } catch { /* ignore */ }
+  }, []);
+
+  const loadCampaignPosts = useCallback(async (campaignId: string) => {
+    try {
+      const posts = await invoke<CampaignPost[]>('campaign_post_list', { campaignId, limit: 10 });
+      setCampaignPosts(posts);
+    } catch { /* ignore */ }
+  }, []);
+
+  const createCampaign = useCallback(async () => {
+    if (!newCampName.trim() || !newCampTopic.trim()) {
+      alert('Please enter a campaign name and topic.');
+      return;
+    }
+    try {
+      const camp = await invoke<SocialCampaign>('campaign_create', {
+        input: {
+          name: newCampName.trim(),
+          platform: newCampPlatform,
+          topic_seed: newCampTopic.trim(),
+          frequency_hours: newCampFreq,
+          max_posts: newCampMaxPosts,
+          trust_level: newCampTrust,
+          max_words: newCampMaxWords,
+        },
+      });
+      setCampaigns(prev => [camp, ...prev]);
+      setSelectedCampaign(camp);
+      setShowNewCampaign(false);
+      setNewCampName(''); setNewCampTopic('');
+    } catch (e: unknown) {
+      alert(typeof e === 'string' ? e : 'Create campaign failed');
+    }
+  }, [newCampName, newCampPlatform, newCampTopic, newCampFreq, newCampMaxPosts, newCampTrust, newCampMaxWords]);
+
+  const draftNextPost = useCallback(async (campaignId: string) => {
+    setCampaignDrafting(true);
+    try {
+      await invoke<CampaignPost>('campaign_draft_next', { campaignId });
+      await loadCampaignPosts(campaignId);
+      await loadCampaigns();
+    } catch (e: unknown) {
+      alert(typeof e === 'string' ? e : 'Draft failed');
+    } finally {
+      setCampaignDrafting(false);
+    }
+  }, [loadCampaignPosts, loadCampaigns]);
+
+  const approvePost = useCallback(async (postId: string, campaignId: string) => {
+    try {
+      await invoke('campaign_post_approve', { postId });
+      await loadCampaignPosts(campaignId);
+    } catch (e: unknown) {
+      alert(typeof e === 'string' ? e : 'Approve failed');
+    }
+  }, [loadCampaignPosts]);
+
+  const rejectPost = useCallback(async (postId: string, campaignId: string) => {
+    await invoke('campaign_post_reject', { postId, reason: null }).catch(() => {});
+    await loadCampaignPosts(campaignId);
+  }, [loadCampaignPosts]);
 
   const approveAndRunPending = useCallback(async () => {
     setShellSkillRunning('pending');
@@ -1734,6 +1853,275 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "write a paper" · "draft a document" · "generate a report"<br />
                 Supported sources: .txt, .md files. Output saved to ~/Documents/DugBee_Drafts/
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D7: Campaign Manager panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowCampaigns(v => !v);
+              if (!showCampaigns) loadCampaigns();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>📣 Campaign Manager</span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showCampaigns ? '▲' : '▼'}</span>
+          </div>
+
+          {showCampaigns && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* New campaign toggle */}
+              <button
+                onClick={() => setShowNewCampaign(v => !v)}
+                style={{
+                  padding: '3px 8px', borderRadius: 4, fontSize: 10,
+                  background: showNewCampaign ? '#21262d' : '#1f6feb',
+                  color: showNewCampaign ? '#8b949e' : '#fff',
+                  border: '1px solid #388bfd', cursor: 'pointer', marginBottom: 8,
+                }}
+              >
+                {showNewCampaign ? '✕ Cancel' : '＋ New Campaign'}
+              </button>
+
+              {/* New campaign form */}
+              {showNewCampaign && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '8px',
+                  border: '1px solid #30363d', marginBottom: 8,
+                }}>
+                  <div style={{ display: 'grid', gap: 5 }}>
+                    {[
+                      ['Campaign name', newCampName, (v: string) => setNewCampName(v), 'e.g. More AI Weekly'],
+                      ['Topic seed', newCampTopic, (v: string) => setNewCampTopic(v), 'e.g. More AI productivity features'],
+                    ].map(([label, val, set, ph]) => (
+                      <div key={label as string}>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>{label as string}:</div>
+                        <input
+                          type="text"
+                          value={val as string}
+                          onChange={e => (set as (v: string) => void)(e.target.value)}
+                          placeholder={ph as string}
+                          style={{
+                            width: '100%', boxSizing: 'border-box',
+                            padding: '3px 6px', borderRadius: 4, fontSize: 10,
+                            background: '#0d1117', border: '1px solid #30363d',
+                            color: '#c9d1d9', outline: 'none',
+                          }}
+                        />
+                      </div>
+                    ))}
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>Platform:</div>
+                        <select
+                          value={newCampPlatform}
+                          onChange={e => setNewCampPlatform(e.target.value as 'linkedin' | 'twitter' | 'reddit')}
+                          style={{ width: '100%', padding: '3px 4px', borderRadius: 4, fontSize: 10, background: '#0d1117', border: '1px solid #30363d', color: '#c9d1d9' }}
+                        >
+                          <option value="linkedin">LinkedIn</option>
+                          <option value="twitter">Twitter</option>
+                          <option value="reddit">Reddit</option>
+                        </select>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>Trust level:</div>
+                        <select
+                          value={newCampTrust}
+                          onChange={e => setNewCampTrust(e.target.value as 'draft_only' | 'assisted' | 'trusted' | 'autonomous')}
+                          style={{ width: '100%', padding: '3px 4px', borderRadius: 4, fontSize: 10, background: '#0d1117', border: '1px solid #30363d', color: '#c9d1d9' }}
+                        >
+                          <option value="draft_only">Draft Only</option>
+                          <option value="assisted">Assisted</option>
+                          <option value="trusted">Trusted</option>
+                          <option value="autonomous">Autonomous</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <div>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>Every (hrs):</div>
+                        <input type="number" value={newCampFreq} onChange={e => setNewCampFreq(Number(e.target.value))} min={1} max={168}
+                          style={{ width: 56, padding: '3px 4px', borderRadius: 4, fontSize: 10, background: '#0d1117', border: '1px solid #30363d', color: '#c9d1d9' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>Max posts:</div>
+                        <input type="number" value={newCampMaxPosts} onChange={e => setNewCampMaxPosts(Number(e.target.value))} min={1} max={100}
+                          style={{ width: 56, padding: '3px 4px', borderRadius: 4, fontSize: 10, background: '#0d1117', border: '1px solid #30363d', color: '#c9d1d9' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 1 }}>Max words:</div>
+                        <input type="number" value={newCampMaxWords} onChange={e => setNewCampMaxWords(Number(e.target.value))} min={10} max={500}
+                          style={{ width: 56, padding: '3px 4px', borderRadius: 4, fontSize: 10, background: '#0d1117', border: '1px solid #30363d', color: '#c9d1d9' }} />
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={createCampaign}
+                      style={{
+                        padding: '4px 8px', borderRadius: 4, fontSize: 10,
+                        background: '#1f6feb', color: '#fff', border: '1px solid #388bfd',
+                        cursor: 'pointer', marginTop: 4,
+                      }}
+                    >
+                      📣 Create Campaign
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Campaign list */}
+              {campaigns.length === 0 ? (
+                <div style={{ fontSize: 10, color: '#444' }}>No campaigns yet. Create one above.</div>
+              ) : (
+                campaigns.map(camp => (
+                  <div
+                    key={camp.id}
+                    style={{
+                      borderRadius: 5, padding: '5px 7px', marginBottom: 5,
+                      background: selectedCampaign?.id === camp.id ? '#161b22' : '#0d1117',
+                      border: `1px solid ${
+                        selectedCampaign?.id === camp.id ? '#388bfd'
+                        : camp.status === 'active' ? '#21262d'
+                        : '#21262d'
+                      }`,
+                      cursor: 'pointer',
+                    }}
+                    onClick={async () => {
+                      setSelectedCampaign(camp);
+                      await loadCampaignPosts(camp.id);
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 10, fontWeight: 600, color: '#c9d1d9' }}>
+                        {camp.platform === 'linkedin' ? '💼' : camp.platform === 'twitter' ? '🐦' : '🤖'}
+                        {' '}{camp.name}
+                      </span>
+                      <span style={{
+                        fontSize: 9, padding: '1px 5px', borderRadius: 8,
+                        background: camp.status === 'active' ? '#238636' : camp.status === 'paused' ? '#d29922' : '#da3633',
+                        color: '#fff',
+                      }}>
+                        {camp.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 9, color: '#6e7681', marginTop: 2 }}>
+                      {camp.posts_drafted}/{camp.max_posts || '∞'} posts · every {camp.frequency_hours}h · {camp.trust_level.replace('_', ' ')}
+                    </div>
+
+                    {/* Selected campaign actions + posts */}
+                    {selectedCampaign?.id === camp.id && (
+                      <div style={{ marginTop: 8 }}>
+                        {/* Action buttons */}
+                        <div style={{ display: 'flex', gap: 5, marginBottom: 6, flexWrap: 'wrap' }}>
+                          <button
+                            onClick={e => { e.stopPropagation(); draftNextPost(camp.id); }}
+                            disabled={campaignDrafting || camp.status !== 'active'}
+                            style={{
+                              padding: '2px 7px', borderRadius: 4, fontSize: 9,
+                              background: campaignDrafting ? '#21262d' : '#1f6feb',
+                              color: '#fff', border: '1px solid #388bfd',
+                              cursor: campaignDrafting ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            {campaignDrafting ? '⏳ Drafting…' : '✍️ Draft Next'}
+                          </button>
+                          {camp.status === 'active' && (
+                            <button
+                              onClick={async e => { e.stopPropagation(); await invoke('campaign_pause', { campaignId: camp.id }).catch(() => {}); await loadCampaigns(); }}
+                              style={{ padding: '2px 7px', borderRadius: 4, fontSize: 9, background: '#21262d', color: '#d29922', border: '1px solid #d29922', cursor: 'pointer' }}
+                            >
+                              ⏸ Pause
+                            </button>
+                          )}
+                          {camp.status === 'paused' && (
+                            <button
+                              onClick={async e => { e.stopPropagation(); await invoke('campaign_resume', { campaignId: camp.id }).catch(() => {}); await loadCampaigns(); }}
+                              style={{ padding: '2px 7px', borderRadius: 4, fontSize: 9, background: '#238636', color: '#fff', border: '1px solid #2ea043', cursor: 'pointer' }}
+                            >
+                              ▶ Resume
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Post list */}
+                        {campaignPosts.map(post => (
+                          <div
+                            key={post.id}
+                            onClick={e => e.stopPropagation()}
+                            style={{
+                              background: '#0d1117', borderRadius: 4, padding: '5px 7px',
+                              marginBottom: 4, border: `1px solid ${
+                                post.status === 'pending_approval' ? '#d29922'
+                                : post.status === 'approved' ? '#238636'
+                                : post.status === 'rejected' ? '#da3633'
+                                : '#21262d'
+                              }`,
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                              <span style={{ fontSize: 9, color: '#8b949e' }}>
+                                #{post.sequence_num} · {post.word_count ?? 0}w · {post.compliance_ok ? '✅' : '⚠️'}
+                              </span>
+                              <span style={{ fontSize: 9, color: post.status === 'pending_approval' ? '#d29922' : '#6e7681' }}>
+                                {post.status.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 10, color: '#c9d1d9', lineHeight: 1.4, marginBottom: 4 }}>
+                              {post.post_text.length > 160 ? post.post_text.slice(0, 160) + '…' : post.post_text}
+                            </div>
+                            {!post.compliance_ok && post.compliance_notes && (
+                              <div style={{ fontSize: 9, color: '#f85149', marginBottom: 3 }}>
+                                ⚠️ {post.compliance_notes}
+                              </div>
+                            )}
+                            {post.status === 'pending_approval' && (
+                              <div style={{ display: 'flex', gap: 5 }}>
+                                <button
+                                  onClick={() => approvePost(post.id, camp.id)}
+                                  style={{ padding: '2px 7px', borderRadius: 4, fontSize: 9, background: '#238636', color: '#fff', border: '1px solid #2ea043', cursor: 'pointer' }}
+                                >
+                                  ✅ Approve
+                                </button>
+                                <button
+                                  onClick={() => rejectPost(post.id, camp.id)}
+                                  style={{ padding: '2px 7px', borderRadius: 4, fontSize: 9, background: '#21262d', color: '#f85149', border: '1px solid #da3633', cursor: 'pointer' }}
+                                >
+                                  ✕ Reject
+                                </button>
+                              </div>
+                            )}
+                            {post.status === 'approved' && (
+                              <div style={{ fontSize: 9, color: '#3fb950' }}>
+                                ✅ Approved — {post.approved_by === 'auto' ? 'auto-approved' : 'copy text and post manually'}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                        {campaignPosts.length === 0 && (
+                          <div style={{ fontSize: 9, color: '#444' }}>No posts yet. Click "Draft Next" to generate one.</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+
+              {/* Voice hint */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "post on LinkedIn" · "LinkedIn campaign" · "start a campaign"
               </div>
             </div>
           )}
