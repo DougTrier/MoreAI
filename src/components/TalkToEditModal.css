@@ -1,0 +1,190 @@
+/* TalkToEditModal.css — Full API catalog picker for Talk TO: */
+
+.ttse-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.72);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ttse-modal {
+  background: #0f1117;
+  border: 1px solid rgba(249,115,22,0.35);
+  border-radius: 12px;
+  width: 780px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.85), 0 0 24px rgba(249,115,22,0.12);
+  overflow: hidden;
+}
+
+/* ── Head ── */
+.ttse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+  flex-shrink: 0;
+}
+.ttse-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.ttse-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: background 0.12s, color 0.12s;
+  line-height: 1;
+}
+.ttse-close:hover { background: rgba(255,255,255,0.07); color: #e2e8f0; }
+
+/* ── Tabs ── */
+.ttse-tabs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+  flex-shrink: 0;
+}
+.ttse-tab {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #94a3b8;
+  padding: 4px 0;
+  cursor: default;
+}
+.ttse-tab--active {
+  color: #f97316;
+  border-bottom: 2px solid #f97316;
+}
+.ttse-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(249,115,22,0.18);
+  color: #f97316;
+  font-size: 0.70rem;
+  font-weight: 700;
+  border-radius: 10px;
+  padding: 1px 6px;
+  margin-left: 5px;
+}
+.ttse-active-count {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: #4ade80;
+  font-weight: 600;
+}
+
+/* ── Loading / empty ── */
+.ttse-loading {
+  padding: 40px;
+  text-align: center;
+  color: #6b7280;
+  font-size: 0.85rem;
+}
+
+/* ── Table ── */
+.ttse-table-wrap {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.ttse-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ttse-th {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #6b7280;
+  text-transform: uppercase;
+  padding: 8px 14px;
+  text-align: left;
+  position: sticky;
+  top: 0;
+  background: #0f1117;
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+  white-space: nowrap;
+  user-select: none;
+  z-index: 1;
+}
+.ttse-th--sort   { cursor: pointer; }
+.ttse-th--sort:hover { color: #e2e8f0; }
+.ttse-th--r      { text-align: right; }
+.ttse-th--c      { text-align: center; }
+
+.ttse-row {
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  cursor: pointer;
+  transition: background 0.10s;
+}
+.ttse-row:hover   { background: rgba(249,115,22,0.06); }
+.ttse-row--on     { background: rgba(249,115,22,0.09); }
+.ttse-row--on:hover { background: rgba(249,115,22,0.14); }
+
+.ttse-td {
+  padding: 9px 14px;
+  font-size: 0.81rem;
+  color: #cbd5e1;
+  vertical-align: middle;
+}
+.ttse-td--r { text-align: right; }
+.ttse-td--c { text-align: center; }
+
+.ttse-model-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ttse-model-icon { font-size: 1.05rem; flex-shrink: 0; }
+.ttse-model-name { font-size: 0.83rem; font-weight: 500; color: #e2e8f0; }
+.ttse-model-id   { font-size: 0.70rem; color: #64748b; margin-top: 1px; }
+
+/* Cost badges */
+.ttse-cost {
+  display: inline-block;
+  font-size: 0.73rem;
+  font-weight: 700;
+  border-radius: 5px;
+  padding: 2px 7px;
+  background: rgba(255,255,255,0.06);
+  color: #94a3b8;
+}
+.ttse-cost--free    { background: rgba(74,222,128,0.15);  color: #4ade80; }
+.ttse-cost--cheap   { background: rgba(34,197,94,0.13);   color: #86efac; }
+.ttse-cost--mid     { background: rgba(251,191,36,0.14);  color: #fbbf24; }
+.ttse-cost--premium { background: rgba(239,68,68,0.15);   color: #f87171; }
+
+/* Active toggle pill */
+.ttse-toggle {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 2px 8px;
+  background: rgba(255,255,255,0.07);
+  color: #6b7280;
+  transition: background 0.12s, color 0.12s;
+  min-width: 28px;
+  text-align: center;
+}
+.ttse-toggle--on {
+  background: rgba(74,222,128,0.15);
+  color: #4ade80;
+}

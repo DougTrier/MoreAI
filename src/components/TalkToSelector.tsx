@@ -4,10 +4,16 @@
 // ================================================
 // Standalone component rendered in the app header below the token meters.
 // Manages its own state; calls dugbee_brain_set_default on selection.
+//
+// "Edit List" opens TalkToEditModal — the full API catalog table where the
+// user can toggle any online_api model on/off. Selected models are persisted
+// in localStorage 'bee_talk_to_api_model_ids' and merged into the dropdown.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
+import type { ModelRecord, ProviderType } from '../types/models';
+import TalkToEditModal from './TalkToEditModal';
 import './TalkToSelector.css';
 
 interface TalkToEntry {
@@ -20,14 +26,54 @@ interface TalkToEntry {
   hint: string;
 }
 
+const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
+  anthropic:    '🎭',
+  openai:       '🤖',
+  google:       '🔮',
+  deepseek:     '🌊',
+  groq:         '⚡',
+  mistral:      '🌬️',
+  xai:          '✦',
+  perplexity:   '🔍',
+  together:     '🤝',
+  openrouter:   '🔀',
+  azure_openai: '☁️',
+};
+const providerIcon = (pt: ProviderType) => PROVIDER_ICONS[pt] ?? '🤖';
+
+function loadApiModelIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem('bee_talk_to_api_model_ids');
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch { return new Set(); }
+}
+function saveApiModelIds(ids: Set<string>) {
+  try { localStorage.setItem('bee_talk_to_api_model_ids', JSON.stringify([...ids])); } catch {}
+}
+
 export default function TalkToSelector() {
-  const [list, setList]         = useState<TalkToEntry[]>([]);
-  const [open, setOpen]         = useState(false);
-  const [active, setActive]     = useState<string>('');
-  const [loading, setLoading]   = useState(false);
-  const [menuPos, setMenuPos]   = useState({ top: 0, left: 0 });
+  const [list, setList]               = useState<TalkToEntry[]>([]);
+  const [open, setOpen]               = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [active, setActive]           = useState<string>('');
+  const [loading, setLoading]         = useState(false);
+  const [menuPos, setMenuPos]         = useState({ top: 0, left: 0 });
+
+  // IDs of catalog API models the user added via Edit List
+  const [selectedApiModelIds, setSelectedApiModelIds] = useState<Set<string>>(loadApiModelIds);
+  // Full ModelRecord for selected catalog models (to build TalkToEntry + brain arg)
+  const [catalogModels, setCatalogModels] = useState<ModelRecord[]>([]);
+
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRef  = useRef<HTMLButtonElement>(null);
+
+  // Load catalog models whenever selectedApiModelIds changes
+  useEffect(() => {
+    if (selectedApiModelIds.size === 0) { setCatalogModels([]); return; }
+    invoke<ModelRecord[]>('list_models')
+      .then(all => setCatalogModels(all.filter(m => selectedApiModelIds.has(m.id))))
+      .catch(console.error);
+  }, [selectedApiModelIds]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,7 +90,7 @@ export default function TalkToSelector() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close on outside click
   useEffect(() => {
@@ -62,6 +108,17 @@ export default function TalkToSelector() {
     return () => clearTimeout(tid);
   }, [open]);
 
+  // Toggle a catalog API model on/off
+  const handleToggleApiModel = useCallback((id: string) => {
+    setSelectedApiModelIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      saveApiModelIds(next);
+      return next;
+    });
+  }, []);
+
   const select = useCallback(async (entry: TalkToEntry) => {
     if (!entry.available) return;
     setActive(entry.id);
@@ -69,7 +126,17 @@ export default function TalkToSelector() {
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
 
     let brainArg: Record<string, unknown>;
-    if (entry.id === 'bitnet') {
+
+    // Check if this is a catalog API model selected via Edit List
+    const catalogModel = catalogModels.find(m => m.id === entry.id);
+    if (catalogModel) {
+      if (catalogModel.provider_type === 'anthropic') {
+        brainArg = { Anthropic: { model: catalogModel.model_name } };
+      } else {
+        // OpenAI-compatible: openai, deepseek, groq, mistral, xai, together, openrouter, etc.
+        brainArg = { OpenAI: { model: catalogModel.model_name } };
+      }
+    } else if (entry.id === 'bitnet') {
       brainArg = { BitNet: { model: 'bitnet' } };
     } else if (entry.id.startsWith('ollama_')) {
       const model = entry.id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
@@ -92,12 +159,24 @@ export default function TalkToSelector() {
     } catch (e) {
       console.error('[TalkTo] set brain failed', e);
     }
-  }, []);
+  }, [catalogModels]);
 
-  const activeEntry = list.find(e => e.id === active);
+  // Build TalkToEntry objects from catalog ModelRecord selections
+  const catalogEntries: TalkToEntry[] = catalogModels.map(m => ({
+    id: m.id,
+    label: m.display_name,
+    icon: providerIcon(m.provider_type),
+    group: 'catalog',
+    available: m.enabled,
+    recommended: false,
+    hint: m.model_name,
+  }));
 
-  const localEntries = list.filter(e => e.group === 'local');
-  const apiEntries   = list.filter(e => e.group === 'api');
+  const activeEntry = [...list, ...catalogEntries].find(e => e.id === active);
+  const localEntries  = list.filter(e => e.group === 'local');
+  const bridgeEntries = list.filter(e => e.group === 'api');
+  // Catalog entries go in their own group (or merged into CLOUD)
+  const allCloudEntries = [...bridgeEntries, ...catalogEntries];
 
   return (
     <div className="tts-wrap" ref={wrapRef}>
@@ -108,7 +187,11 @@ export default function TalkToSelector() {
         onClick={() => {
           if (!open) {
             const r = btnRef.current?.getBoundingClientRect();
-            if (r) setMenuPos({ top: r.bottom + 4, left: r.left });
+            if (r) {
+              const menuWidth = 230;
+              const left = Math.max(8, r.right - menuWidth);
+              setMenuPos({ top: r.bottom + 4, left });
+            }
             if (!list.length) load();
           }
           setOpen(v => !v);
@@ -148,10 +231,10 @@ export default function TalkToSelector() {
             </button>
           ))}
 
-          {apiEntries.length > 0 && (
+          {allCloudEntries.length > 0 && (
             <div className="tts-group-label">— CLOUD —</div>
           )}
-          {apiEntries.map(e => (
+          {allCloudEntries.map(e => (
             <button
               key={e.id}
               className={['tts-item', e.id === active ? 'tts-item--active' : '', !e.available ? 'tts-item--dim' : ''].join(' ')}
@@ -172,8 +255,24 @@ export default function TalkToSelector() {
             <button className="tts-refresh" onClick={load} disabled={loading}>
               {loading ? 'Scanning…' : '↻ Refresh'}
             </button>
+            <button
+              className="tts-edit-list-btn"
+              onClick={() => { setOpen(false); setEditModalOpen(true); }}
+            >
+              ✎ Edit List
+            </button>
           </div>
         </div>,
+        document.body
+      )}
+
+      {/* ── Full catalog modal — portaled to body to escape header stacking context ── */}
+      {editModalOpen && createPortal(
+        <TalkToEditModal
+          selectedIds={selectedApiModelIds}
+          onToggle={handleToggleApiModel}
+          onClose={() => setEditModalOpen(false)}
+        />,
         document.body
       )}
     </div>
