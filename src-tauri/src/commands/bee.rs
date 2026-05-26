@@ -582,7 +582,10 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── D10: Ambient Operational Intelligence ────────────────────────────────
-    if matches_any(&lower, &[
+    // Guard: never fire ambient when the user is clearly asking about news.
+    // "what's new in the news?" contains "what's new" → would fire ambient without this.
+    let is_news_query = matches_any(&lower, &["news", "headlines", "top stories", "latest stories"]);
+    if !is_news_query && matches_any(&lower, &[
         // formal
         "catch me up", "where was i", "what's the situation", "whats the situation",
         "what's happening", "whats happening", "summarize my day",
@@ -987,13 +990,14 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── News ─────────────────────────────────────────────────────────────────
-    // "what's in the news" / "tech news" / "latest headlines" / "top stories"
-    // Note: "what's happening" / "what's going on" live in D10 ambient (runs first)
+    // Checked AFTER ambient guard above — "news"/"headlines" skip ambient entirely.
     if matches_any(&lower, &[
         // formal
         "news", "headlines", "top stories", "latest stories", "latest news",
         "what's in the news", "whats in the news", "what is in the news",
+        "what was in the news", "what's new in the news", "whats new in the news",
         "what's the news", "whats the news", "what is the news",
+        "what are the headlines", "what are the top stories",
         // category shortcuts
         "tech news", "technology news", "world news", "sports news",
         "science news", "health news", "us news", "american news",
@@ -1003,6 +1007,8 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         "what's new in the world", "whats new in the world",
         "morning news", "daily news", "current events", "top news",
         "pull up the news", "any news", "news update",
+        "anything in the news", "anything new in the news",
+        "read me the news", "read the news", "brief me on the news",
     ]) {
         let category = if lower.contains("tech") || lower.contains("technolog") {
             "tech"

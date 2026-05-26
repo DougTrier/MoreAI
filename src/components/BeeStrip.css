@@ -750,6 +750,57 @@
   color: #818cf8;
 }
 
+/* ── Push-to-Talk button ── */
+.bee-ptt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(160,174,192,0.25);
+  background: rgba(255,255,255,0.04);
+  color: #a0aec0;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: background 0.13s, border-color 0.13s, color 0.13s, box-shadow 0.13s;
+}
+.bee-ptt-btn:hover { background: rgba(34,197,94,0.12); border-color: rgba(34,197,94,0.35); color: #4ade80; }
+.bee-ptt-btn--active {
+  background: rgba(34,197,94,0.22);
+  border-color: rgba(34,197,94,0.65);
+  color: #22c55e;
+  box-shadow: 0 0 8px rgba(34,197,94,0.4);
+  animation: bee-ptt-pulse 1.2s ease-in-out infinite;
+}
+@keyframes bee-ptt-pulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(34,197,94,0.35); }
+  50%       { box-shadow: 0 0 14px rgba(34,197,94,0.65); }
+}
+
+/* ── Conversation mode button ── */
+.bee-conv-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(160,174,192,0.25);
+  background: rgba(255,255,255,0.04);
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: background 0.13s, border-color 0.13s, color 0.13s, box-shadow 0.13s;
+}
+.bee-conv-btn:hover { background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.35); color: #fbbf24; }
+.bee-conv-btn--active {
+  background: rgba(251,191,36,0.20);
+  border-color: rgba(251,191,36,0.60);
+  color: #f59e0b;
+  box-shadow: 0 0 7px rgba(251,191,36,0.35);
+}
+
 /* ── Agent attribution badge ── */
 .bee-attribution-badge {
   font-size: 0.65rem;

@@ -211,6 +211,52 @@ fn extract_item_titles(xml: &str, limit: usize) -> Vec<String> {
 //
 // Example output: "dallas, texas: 🌤️ +72°F (feels like +76°F), 84% humidity, wind →5mph"
 
+/// Convert raw wttr.in weather text into speech-friendly form.
+///
+/// wttr.in uses Unicode arrows for wind direction (↘ → "arrow" when spoken)
+/// and abbreviations like "mph" → read as "M P H". This normalises both so
+/// Edge TTS / Piper produce natural output.
+///
+/// Examples:
+///   "↘8mph"  → "southeast at 8 miles per hour"
+///   "+79°F"  → "79 degrees Fahrenheit"
+///   "(feels like +78°F)" → "feels like 78 degrees Fahrenheit"
+fn humanize_weather(raw: &str) -> String {
+    let mut s = raw.to_string();
+
+    // ── Wind direction: Unicode arrow immediately precedes speed value ──────
+    // e.g. "↘8mph" → "southeast at 8mph" (then mph expansion below)
+    s = s.replace('↖', "northwest at ");
+    s = s.replace('↑', "north at ");
+    s = s.replace('↗', "northeast at ");
+    s = s.replace('→', "east at ");
+    s = s.replace('↘', "southeast at ");
+    s = s.replace('↓', "south at ");
+    s = s.replace('↙', "southwest at ");
+    s = s.replace('←', "west at ");
+
+    // ── Speed units ─────────────────────────────────────────────────────────
+    // Insert space before "miles / kilometers" so "8miles" reads cleanly
+    s = s.replace("mph",  " miles per hour");
+    s = s.replace("km/h", " kilometers per hour");
+    s = s.replace("kmh",  " kilometers per hour");
+    s = s.replace("kph",  " kilometers per hour");
+
+    // ── Temperature ─────────────────────────────────────────────────────────
+    s = s.replace("°F", " degrees Fahrenheit");
+    s = s.replace("°C", " degrees Celsius");
+
+    // Leading "+" before temperatures is redundant in speech
+    // ("plus 79 degrees Fahrenheit" → "79 degrees Fahrenheit")
+    s = s.replace('+', "");
+
+    // ── Strip parentheses — TTS reads them as pauses or literally ───────────
+    s = s.replace('(', "").replace(')', "");
+
+    // ── Tidy double spaces introduced by insertions ──────────────────────────
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Fetch current weather for `location` from wttr.in.
 /// Pass an empty string to auto-detect the user's location from their IP.
 /// Returns a spoken one-liner DugBee can read aloud.
@@ -253,7 +299,7 @@ pub async fn get_weather(location: &str) -> Result<String, String> {
         || trimmed.starts_with("<!") {
         return Err(format!("I couldn't find weather data for '{location}'."));
     }
-    Ok(trimmed)
+    Ok(humanize_weather(&trimmed))
 }
 
 // ---------------------------------------------------------------------------
