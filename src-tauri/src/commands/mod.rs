@@ -271,3 +271,5 @@ pub mod dugbee_brain;
 pub mod app_bridge;
 // DugBee Shell Skill Registry — governed tier-based shell execution (D2)
 pub mod shell_skill_registry;
+// DugBee Briefing Bus — agent → DugBee persistent briefing queue (D3)
+pub mod dugbee_briefing_bus;

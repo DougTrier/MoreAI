@@ -321,6 +321,14 @@ pub fn run() {
                             }
                         });
 
+                        // D3: Replay unread briefings from DB into conductor queue
+                        let pool_for_briefings = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = commands::dugbee_briefing_bus::load_unread_briefings_to_queue(&pool_for_briefings).await {
+                                eprintln!("[More AI] Briefing bus startup replay failed: {e}");
+                            }
+                        });
+
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
                         
@@ -2206,6 +2214,14 @@ pub fn run() {
             commands::shell_skill_registry::shell_skill_add,
             commands::shell_skill_registry::shell_skill_delete,
             commands::shell_skill_registry::shell_skill_pending_approval,
+            // D3: Briefing Bus — agent → DugBee persistent briefing queue
+            commands::dugbee_briefing_bus::briefing_push,
+            commands::dugbee_briefing_bus::briefing_list,
+            commands::dugbee_briefing_bus::briefing_acknowledge,
+            commands::dugbee_briefing_bus::briefing_mark_spoken,
+            commands::dugbee_briefing_bus::briefing_clear_read,
+            commands::dugbee_briefing_bus::briefing_unread_count,
+            commands::dugbee_briefing_bus::briefing_load_startup,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

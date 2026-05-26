@@ -140,6 +140,24 @@ export default function VoiceControlCenter({
   const [shellSkillLastResult, setShellSkillLastResult] = useState<string | null>(null);
   const [showShellSkills, setShowShellSkills] = useState(false);
 
+  // ── D3: Briefing Bus history ──────────────────────────────────────────────
+  interface BriefingHistoryEntry {
+    id: string;
+    agent_id: string;
+    role: string;
+    summary: string;
+    detail: string | null;
+    priority: string;
+    action_needed: boolean;
+    suggested_replies: string[];
+    read_at: string | null;
+    spoken_at: string | null;
+    created_at: string;
+  }
+  const [briefingHistory, setBriefingHistory] = useState<BriefingHistoryEntry[]>([]);
+  const [briefingUnread, setBriefingUnread] = useState(0);
+  const [showBriefingHistory, setShowBriefingHistory] = useState(false);
+
   // ── D-B2: Brain availability discovery ───────────────────────────────────
   interface BrainAvailability {
     id: string;
@@ -294,6 +312,26 @@ export default function VoiceControlCenter({
       setShellSkillRunning(null);
     }
   }, []);
+
+  // D3: Briefing bus history helpers
+  const loadBriefingHistory = useCallback(async () => {
+    try {
+      const entries = await invoke<BriefingHistoryEntry[]>('briefing_list', { limit: 30 });
+      setBriefingHistory(entries);
+      const count = await invoke<number>('briefing_unread_count');
+      setBriefingUnread(count);
+    } catch { /* ignore */ }
+  }, []);
+
+  const acknowledgeBriefing = useCallback(async (id: string) => {
+    await invoke('briefing_acknowledge', { id }).catch(() => {});
+    loadBriefingHistory();
+  }, [loadBriefingHistory]);
+
+  const clearReadBriefings = useCallback(async () => {
+    await invoke('briefing_clear_read', { days: 7 }).catch(() => {});
+    loadBriefingHistory();
+  }, [loadBriefingHistory]);
 
   const approveAndRunPending = useCallback(async () => {
     setShellSkillRunning('pending');
@@ -729,6 +767,114 @@ export default function VoiceControlCenter({
             )}
           </section>
         )}
+
+        {/* D3: Briefing History — persistent log from DB */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowBriefingHistory(v => !v);
+              if (!showBriefingHistory) loadBriefingHistory();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>
+              📋 Briefing History
+              {briefingUnread > 0 && (
+                <span style={{
+                  marginLeft: 6, padding: '1px 6px', borderRadius: 10,
+                  background: '#dc2626', color: '#fff', fontSize: 9, fontWeight: 700,
+                }}>
+                  {briefingUnread}
+                </span>
+              )}
+            </span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showBriefingHistory ? '▲' : '▼'}</span>
+          </div>
+
+          {showBriefingHistory && (
+            <div style={{ marginTop: 8 }}>
+              {briefingHistory.length === 0 ? (
+                <div style={{ fontSize: 10, color: '#444' }}>No briefings yet</div>
+              ) : (
+                <>
+                  {briefingHistory.map(entry => (
+                    <div
+                      key={entry.id}
+                      style={{
+                        padding: '6px 8px', borderRadius: 6, marginBottom: 4,
+                        border: `1px solid ${entry.read_at ? '#161b22' : '#30363d'}`,
+                        background: entry.read_at ? '#080c10' : '#0d1117',
+                        opacity: entry.read_at ? 0.65 : 1,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+                        <span style={{
+                          fontSize: 8, fontWeight: 700, padding: '1px 4px', borderRadius: 3,
+                          background: entry.priority === 'high' ? '#450a0a' : '#1e293b',
+                          color: entry.priority === 'high' ? '#f87171' : '#60a5fa',
+                        }}>
+                          {entry.priority.toUpperCase()}
+                        </span>
+                        <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600 }}>{entry.role}</span>
+                        {entry.action_needed && (
+                          <span style={{ fontSize: 9, color: '#dc2626', fontWeight: 700 }}>⚠ ACTION</span>
+                        )}
+                        {!entry.read_at && (
+                          <button
+                            onClick={() => acknowledgeBriefing(entry.id)}
+                            style={{
+                              marginLeft: 'auto', padding: '1px 6px', borderRadius: 3,
+                              border: '1px solid #21262d', background: '#161b22',
+                              color: '#8b949e', cursor: 'pointer', fontSize: 9,
+                            }}
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 10, color: '#c9d1d9', lineHeight: 1.4 }}>
+                        {entry.summary}
+                      </div>
+                      {entry.suggested_replies.length > 0 && (
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                          {entry.suggested_replies.map(r => (
+                            <button
+                              key={r}
+                              onClick={() => { onSendText(r); acknowledgeBriefing(entry.id); }}
+                              style={{
+                                padding: '2px 7px', borderRadius: 10, fontSize: 9,
+                                background: '#1f2937', border: '1px solid #374151',
+                                color: '#9ca3af', cursor: 'pointer',
+                              }}
+                            >
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    onClick={clearReadBriefings}
+                    style={{
+                      marginTop: 4, padding: '3px 0', width: '100%', borderRadius: 4,
+                      border: '1px solid #21262d', background: '#080c10',
+                      color: '#6e7681', cursor: 'pointer', fontSize: 10,
+                    }}
+                  >
+                    Clear read (older than 7 days)
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* Handoff Proposal Card — shown when BitNet wants to escalate */}
         {brainState?.handoff_state === 'handoff_pending' && brainState.handoff_proposal && (
