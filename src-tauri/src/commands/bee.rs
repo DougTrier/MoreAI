@@ -1,0 +1,802 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+//
+// bee.rs — The Bee Bot: Phase B1 + OS Skills command layer
+// =========================================================
+// Provides keyword-matching canned response lookup (template tier), conversation
+// logging, and event logging. Phase B1 ships with Web Speech API TTS on the frontend
+// and template-matching in Rust. Phase B3 replaces the matching layer with BitNet —
+// the command signatures and return types here are stable throughout all phases.
+//
+// DugBee OS & Info Skills (Phase D1) run BEFORE template matching:
+//   • App launching  — "open X", "launch X", "start X"
+//   • Time / Date    — "what time is it", "what day is it"
+//   • Weather        — "weather in X", "what's the weather in X"
+//   • Distance       — "how far is X from Y", "distance from X to Y"
+//   • Spelling       — "how do I spell X", "spell X"
+//   • Math           — "what is X + Y", "calculate X times Y"
+//
+// NOTE: Uses sqlx::query() (non-macro) for all DB calls because the bee_conversations
+// and bee_event_log tables are created by migrations 0285/0286, which are not present
+// in the compile-time validation DB snapshot. All queries are simple and correct.
+//
+// Commands exposed to the frontend:
+//   bee_get_response       — match user text against template library; return response
+//   bee_log_turn           — persist one conversation turn to DB
+//   bee_get_history        — fetch recent turns for a session
+//   bee_log_event          — log a proactive alert or interaction event
+//   bee_get_pending_events — fetch unspoken proactive events
+//   bee_dismiss_event      — mark an event as dismissed
+
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool};
+use std::sync::OnceLock;
+use tauri::State;
+
+use crate::AppState;
+use crate::commands::{dugbee_os, dugbee_skills};
+
+// ---------------------------------------------------------------------------
+// Template data structures (loaded once at startup)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, Clone)]
+struct BeeTemplate {
+    id: String,
+    category: String,
+    triggers: Vec<String>,
+    response: String,
+    emoji: Option<String>,
+    navigate_to: Option<String>,
+}
+
+/// Lazy-initialized compiled template set.
+static TEMPLATES: OnceLock<Vec<BeeTemplate>> = OnceLock::new();
+
+fn templates() -> &'static Vec<BeeTemplate> {
+    TEMPLATES.get_or_init(|| {
+        let raw = include_str!("../../resources/bee_templates.json");
+        serde_json::from_str::<Vec<BeeTemplate>>(raw).unwrap_or_else(|e| {
+            tracing::error!("[Bee] Failed to parse bee_templates.json: {e}");
+            vec![]
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Public API types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+pub struct BeeResponse {
+    /// The text the bee should say/display.
+    pub response: String,
+    /// Which tier produced this response: "template" | "fallback"
+    pub source: String,
+    /// Matched intent category (if template matched).
+    pub intent: Option<String>,
+    /// Matching confidence: 1.0 = strong match, 0.0 = fallback.
+    pub confidence: f64,
+    /// ID of the matched template, if any.
+    pub template_id: Option<String>,
+    /// Optional emoji prefix from the matched template.
+    pub emoji: Option<String>,
+    /// Navigation intent — if set, the frontend should offer to navigate there.
+    /// Value is a route key (e.g. "colosseum", "chat", "settings").
+    pub navigate_to: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BeeConversationRow {
+    pub id: i64,
+    pub session_id: String,
+    pub turn: String,
+    pub input_text: String,
+    pub intent: Option<String>,
+    pub intent_confidence: Option<f64>,
+    pub response_text: String,
+    pub response_source: String,
+    pub latency_ms: Option<i64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BeeEventRow {
+    pub id: i64,
+    pub event_type: String,
+    pub event_source: String,
+    pub content: Option<String>,
+    pub acted_on: bool,
+    pub dismissed: bool,
+    pub created_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// Template matching engine (Phase B1 — keyword scoring)
+// ---------------------------------------------------------------------------
+
+/// Score a single template against the lowercased user input.
+/// Score = sum of (trigger word count) for all triggers found in the input.
+/// Longer trigger phrases score higher than single-word triggers.
+fn score_template(template: &BeeTemplate, input_lower: &str) -> f64 {
+    let mut score = 0.0_f64;
+    for trigger in &template.triggers {
+        let tl = trigger.to_lowercase();
+        if input_lower.contains(&tl) {
+            let word_weight = tl.split_whitespace().count() as f64;
+            score += word_weight;
+        }
+    }
+    score
+}
+
+/// Find the best-matching template for the user's input.
+/// Returns a BeeResponse ready to send to the frontend.
+fn match_template(user_text: &str) -> BeeResponse {
+    let input_lower = user_text.to_lowercase();
+    let tmpl_list = templates();
+
+    let mut best_score = 0.0_f64;
+    let mut best: Option<&BeeTemplate> = None;
+
+    for tmpl in tmpl_list {
+        let s = score_template(tmpl, &input_lower);
+        if s > best_score {
+            best_score = s;
+            best = Some(tmpl);
+        }
+    }
+
+    if let Some(t) = best {
+        let confidence = (best_score / 3.0).min(1.0);
+        BeeResponse {
+            response: t.response.clone(),
+            source: "template".to_string(),
+            intent: Some(t.category.clone()),
+            confidence,
+            template_id: Some(t.id.clone()),
+            emoji: t.emoji.clone(),
+            navigate_to: t.navigate_to.clone(),
+        }
+    } else {
+        BeeResponse {
+            response: "I'm DugBee and I'm not sure about that one yet! Try asking about a \
+                       specific feature, workspace, or setting — or say 'take me to manual' \
+                       and I'll open the full documentation for you."
+                .to_string(),
+            source: "fallback".to_string(),
+            intent: None,
+            confidence: 0.0,
+            template_id: None,
+            emoji: Some("🤔".to_string()),
+            navigate_to: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Skill dispatch (Phase D1) — runs before template matching
+// ---------------------------------------------------------------------------
+
+/// Route user input to a live skill (OS action, weather, time, distance,
+/// spelling, math) before falling through to the template library.
+/// Returns `Some(BeeResponse)` when a skill fires; `None` to fall through.
+async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
+    let lower = user_text.to_lowercase();
+
+    // ── Time / Date ───────────────────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "what time", "what's the time", "whats the time", "current time",
+        "tell me the time", "what is the time",
+    ]) {
+        let resp = dugbee_os::get_current_time();
+        return Some(skill_response(resp, "time", "🕐"));
+    }
+
+    if matches_any(&lower, &[
+        "what day", "what's today", "whats today", "today's date", "todays date",
+        "what is today", "what date is it", "current date", "what year is it",
+        "what month is it",
+    ]) {
+        let resp = if lower.contains("year") {
+            dugbee_os::get_current_year()
+        } else {
+            dugbee_os::get_current_date()
+        };
+        return Some(skill_response(resp, "date", "📅"));
+    }
+
+    // ── Global voice commands (always highest priority) ───────────────────────
+    // These work in any mode: "stop", "pause", "next", "clear panel"
+    if matches_any(&lower, &["stop listening", "stop talking", "be quiet", "pause dugbee", "dugbee stop"]) {
+        crate::commands::voice_conductor::vc_stop_all();
+        return Some(skill_response("Stopping.".to_string(), "voice_control", "⏹️"));
+    }
+
+    // ── Agent routing — "ask Claude X", "let me talk to ChatGPT", etc. ────────
+    // Supports: claude, chatgpt, openai, gpt, local, ollama, any model name
+    let agent_trigger = extract_agent_route(&lower);
+    if let Some((agent_id, question)) = agent_trigger {
+        // "let me talk to Claude" / "switch to Claude" — no question, just set agent
+        if question.is_empty() || matches_any(question, &["please", "now", "mode", "ok", "okay"]) {
+            crate::commands::voice_conductor::vc_set_active_agent(Some(agent_id.clone()));
+            let label = agent_display_name(&agent_id);
+            let msg = format!(
+                "Switching to {label}. I'll route your next message there and speak the response. \
+                 Say 'back to DugBee' anytime to return to me directly."
+            );
+            return Some(skill_response(msg, "agent_route", "🔄"));
+        }
+        // "ask Claude [question]" — route immediately
+        crate::commands::voice_conductor::vc_set_active_agent(Some(agent_id.clone()));
+        let label = agent_display_name(&agent_id);
+        match crate::commands::voice_conductor::query_agent_internal(&agent_id, question).await {
+            Ok(resp) => {
+                let msg = format!("{label} says: {resp}");
+                return Some(skill_response(msg, "agent_response", "💬"));
+            }
+            Err(e) => {
+                let msg = format!("I couldn't reach {label} — {e}");
+                return Some(skill_response(msg, "agent_route", "⚠️"));
+            }
+        }
+    }
+
+    // "back to DugBee" / "return to DugBee" — clear active agent
+    if matches_any(&lower, &["back to dugbee", "return to dugbee", "just dugbee", "dugbee mode", "exit agent mode", "clear agent"]) {
+        crate::commands::voice_conductor::vc_set_active_agent(None);
+        return Some(skill_response(
+            "Back to DugBee mode. I'm your direct assistant again.".to_string(),
+            "agent_route", "🐝"
+        ));
+    }
+
+    // "panel with Claude and ChatGPT" — activate panel mode
+    if matches_any(&lower, &["panel with", "open panel", "start panel", "panel mode"]) {
+        let (a, b) = extract_panel_agents(&lower);
+        crate::commands::voice_conductor::vc_set_panel_agents(a.clone(), b.clone());
+        let la = agent_display_name(&a);
+        let lb = agent_display_name(&b);
+        let msg = format!(
+            "Panel mode activated with {la} and {lb}. Ask your question and I'll route it to \
+             both, then present each response in turn. Say 'end panel' to close."
+        );
+        return Some(skill_response(msg, "panel_mode", "🎙️"));
+    }
+
+    if matches_any(&lower, &["end panel", "close panel", "exit panel", "stop panel"]) {
+        crate::commands::voice_conductor::vc_clear_panel();
+        return Some(skill_response(
+            "Panel closed. Back to standard DugBee mode.".to_string(),
+            "panel_mode", "🐝"
+        ));
+    }
+
+    // ── Location detection ────────────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "my location", "where am i", "where are we",
+        "what city am i in", "what city is this", "what city are we in",
+        "detect my location", "what's my location", "whats my location",
+        "where is my computer", "where is this computer",
+    ]) {
+        let msg = match dugbee_skills::get_user_location().await {
+            Some(loc) => format!(
+                "Based on your external IP address, you appear to be in {}, {}, {}. \
+                 Your timezone is {}.",
+                loc.city, loc.region, loc.country, loc.timezone
+            ),
+            None => "I wasn't able to detect your location from the network. \
+                     Try asking about weather in a specific city instead."
+                     .to_string(),
+        };
+        return Some(skill_response(msg, "location", "📍"));
+    }
+
+    // ── App launcher ─────────────────────────────────────────────────────────
+    if let Some(app_name) = extract_after(&lower, &[
+        "open ", "launch ", "start ", "run ",
+    ]) {
+        // Exclude More AI-internal nav phrases handled by templates
+        let skip = ["more ai", "dugbee", "settings panel", "manual", "workspace",
+                    "colosseum", "bee", "chat", "voice studio", "music studio",
+                    "build", "create", "collaborate", "platform"];
+        if !skip.iter().any(|s| app_name.contains(s)) {
+            match dugbee_os::open_application(app_name) {
+                Ok(msg)  => return Some(skill_response(msg, "os_action", "🚀")),
+                Err(err) => return Some(skill_response(err, "os_action", "⚠️")),
+            }
+        }
+    }
+
+    // ── Weather ───────────────────────────────────────────────────────────────
+    // "what's the weather in London" / "weather in Paris" / "is it raining in Tokyo"
+    let weather_location: Option<String> = if let Some(loc) = extract_after(&lower, &[
+        "weather in ", "weather for ", "temperature in ", "how hot is it in ",
+        "how cold is it in ", "is it raining in ", "is it snowing in ",
+        "what's the weather in ", "whats the weather in ",
+        "what is the weather in ", "what's the weather like in ",
+        "what is the weather like in ",
+    ]) {
+        Some(loc.to_string())
+    } else if matches_any(&lower, &[
+        "what's the weather", "whats the weather", "what is the weather",
+        "how's the weather", "weather today", "current weather",
+        "is it raining", "is it snowing", "how hot is it", "how cold is it",
+    ]) {
+        Some(String::new()) // no location — wttr.in will use IP geolocation
+    } else {
+        None
+    };
+
+    if let Some(loc) = weather_location {
+        // When no location was given, resolve user's city from their external IP.
+        // Fall back to "?" (wttr.in auto-detect) if geolocation fails.
+        let query = if loc.is_empty() {
+            match dugbee_skills::get_user_location().await {
+                Some(ul) if !ul.city.is_empty() =>
+                    format!("{}, {}", ul.city, ul.region),
+                _ => "?".to_string(),
+            }
+        } else {
+            loc.clone()
+        };
+        match dugbee_skills::get_weather(&query).await {
+            Ok(msg)  => return Some(skill_response(msg, "weather", "🌤️")),
+            Err(err) => return Some(skill_response(
+                format!("I couldn't get the weather right now — {err}"), "weather", "🌤️"
+            )),
+        }
+    }
+
+    // ── Distance ─────────────────────────────────────────────────────────────
+    // "how far is London from New York" / "distance from Austin to Dallas"
+    let dist_pair = extract_distance_pair(&lower);
+    if let Some((from, to)) = dist_pair {
+        match dugbee_skills::get_distance(&from, &to).await {
+            Ok(msg)  => return Some(skill_response(msg, "distance", "📍")),
+            Err(err) => return Some(skill_response(
+                format!("I couldn't calculate that distance — {err}"), "distance", "📍"
+            )),
+        }
+    }
+
+    // Single-place distance ("how far is Florida") — resolve user's city as origin
+    if let Some(place) = extract_after(&lower, &[
+        "how far is ", "distance to ", "how far to ",
+    ]) {
+        let origin = match dugbee_skills::get_user_location().await {
+            Some(ul) if !ul.city.is_empty() =>
+                format!("{}, {}", ul.city, ul.region),
+            _ => {
+                return Some(skill_response(
+                    format!("I wasn't able to detect your location to measure the distance to {place}. \
+                             Try asking 'how far is {place} from [your city]' instead."),
+                    "distance", "📍"
+                ));
+            }
+        };
+        match dugbee_skills::get_distance(&origin, place).await {
+            Ok(msg)  => return Some(skill_response(msg, "distance", "📍")),
+            Err(err) => return Some(skill_response(
+                format!("I couldn't calculate that distance — {err}"), "distance", "📍"
+            )),
+        }
+    }
+
+    // ── Spelling ─────────────────────────────────────────────────────────────
+    if let Some(word) = extract_after(&lower, &[
+        "how do i spell ", "how do you spell ", "how to spell ",
+        "spell ", "spelling of ", "spelling for ",
+    ]) {
+        // Take only the first word (user may say "spell necessary please")
+        let first_word = word.split_whitespace().next().unwrap_or(word);
+        let resp = dugbee_skills::spell_word(first_word);
+        return Some(skill_response(resp, "spelling", "🔤"));
+    }
+
+    // ── News ─────────────────────────────────────────────────────────────────
+    // "what's in the news" / "tech news" / "latest headlines" / "top stories"
+    if matches_any(&lower, &[
+        "news", "headlines", "top stories", "what's happening",
+        "what is happening", "whats happening", "latest stories",
+        "what's going on", "whats going on",
+    ]) {
+        let category = if lower.contains("tech") || lower.contains("technolog") {
+            "tech"
+        } else if lower.contains("world") || lower.contains("international") {
+            "world"
+        } else if lower.contains("sport") {
+            "sports"
+        } else if lower.contains("science") || lower.contains("health") {
+            "science"
+        } else if lower.contains("us ") || lower.contains("america") || lower.contains("united states") {
+            "us"
+        } else {
+            "top"
+        };
+        match dugbee_skills::get_news(category).await {
+            Ok(msg)  => return Some(skill_response(msg, "news", "📰")),
+            Err(err) => return Some(skill_response(
+                format!("I couldn't fetch the news right now — {err}"), "news", "📰"
+            )),
+        }
+    }
+
+    // ── Math ─────────────────────────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "what is ", "calculate ", "compute ", "how much is ",
+        "what's ", "whats ",
+    ]) && lower.chars().any(|c| c.is_ascii_digit()) {
+        // Strip the prefix and try to eval
+        let expr = strip_any(&lower, &[
+            "what is ", "calculate ", "compute ", "how much is ",
+            "what's ", "whats ",
+        ]);
+        if let Some(result) = dugbee_skills::evaluate_math(expr) {
+            return Some(skill_response(result, "math", "🧮"));
+        }
+    }
+
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Skill dispatch helpers
+// ---------------------------------------------------------------------------
+
+fn skill_response(response: String, intent: &str, emoji: &str) -> BeeResponse {
+    BeeResponse {
+        response,
+        source: "skill".to_string(),
+        intent: Some(intent.to_string()),
+        confidence: 1.0,
+        template_id: None,
+        emoji: Some(emoji.to_string()),
+        navigate_to: None,
+    }
+}
+
+/// Returns true if `input` contains any of the given needles.
+fn matches_any(input: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| input.contains(n))
+}
+
+/// Extracts the substring after the first matching prefix in `prefixes`.
+/// Returns `None` if no prefix matches.
+fn extract_after<'a>(input: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    for prefix in prefixes {
+        if let Some(pos) = input.find(prefix) {
+            let rest = &input[pos + prefix.len()..];
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+/// Strip any matching prefix and return the remainder.
+fn strip_any<'a>(input: &'a str, prefixes: &[&str]) -> &'a str {
+    for prefix in prefixes {
+        if let Some(rest) = input.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    input
+}
+
+/// Extract (from, to) pair from distance queries.
+/// Handles patterns:
+///   "how far is [to] from [from]"
+///   "distance from [from] to [to]"
+///   "how many miles from [from] to [to]"
+fn extract_distance_pair(lower: &str) -> Option<(String, String)> {
+    // "X from Y" pattern
+    if let Some(pos_from) = lower.rfind(" from ") {
+        // Check if there's a "to" or "is" keyword before the "from"
+        if matches_any(&lower[..pos_from], &["far is", "distance", "miles", "km", "kilometers", "kilometres"]) {
+            let to_part = lower[..pos_from].trim();
+            let from_part = lower[pos_from + 6..].trim();
+            let to = strip_any(to_part, &[
+                "how far is ", "how many miles is ", "how many km is ",
+                "how many kilometers is ",
+            ]).to_string();
+            if !to.is_empty() && !from_part.is_empty() {
+                return Some((from_part.to_string(), to));
+            }
+        }
+    }
+
+    // "from X to Y" pattern
+    if let Some(pos_from) = lower.find("from ") {
+        let after_from = &lower[pos_from + 5..];
+        if let Some(pos_to) = after_from.find(" to ") {
+            let from_part = after_from[..pos_to].trim().to_string();
+            let to_part   = after_from[pos_to + 4..].trim().to_string();
+            if !from_part.is_empty() && !to_part.is_empty() {
+                return Some((from_part, to_part));
+            }
+        }
+    }
+
+    None
+}
+
+// ---------------------------------------------------------------------------
+/// Detect "ask Claude [question]", "ask ChatGPT [question]", "switch to Claude" etc.
+/// Returns (agent_id, question) where question may be empty for mode-switch-only intents.
+fn extract_agent_route<'a>(lower: &'a str) -> Option<(String, &'a str)> {
+    for (prefix, agent_key) in &[
+        ("ask claude ", "claude"),
+        ("ask chatgpt ", "chatgpt"),
+        ("ask gpt ", "chatgpt"),
+        ("ask openai ", "chatgpt"),
+        ("ask the local model ", "ollama:llama3"),
+        ("ask local model ", "ollama:llama3"),
+        ("ask local ", "ollama:llama3"),
+        ("ask llama ", "ollama:llama3"),
+    ] {
+        if let Some(rest) = lower.strip_prefix(*prefix) {
+            return Some(((*agent_key).to_string(), rest.trim()));
+        }
+    }
+    for prefix in &["let me talk to ", "switch to ", "connect to ", "talk to "] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let first = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+            let agent_id = normalize_agent_id(&first);
+            if is_known_agent(&agent_id) {
+                return Some((agent_id, ""));
+            }
+        }
+    }
+    None
+}
+
+fn normalize_agent_id(raw: &str) -> String {
+    match raw {
+        "claude" | "anthropic" => "claude".to_string(),
+        "chatgpt" | "gpt" | "openai" | "gpt-4" | "gpt4" => "chatgpt".to_string(),
+        "local" | "ollama" | "llama" | "llama3" | "llm" => "ollama:llama3".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn is_known_agent(id: &str) -> bool {
+    id == "claude" || id == "chatgpt" || id.starts_with("ollama:")
+}
+
+fn agent_display_name(agent_id: &str) -> &'static str {
+    match agent_id {
+        "claude" | "anthropic" => "Claude",
+        "chatgpt" | "gpt" | "openai" => "ChatGPT",
+        _ => "the local model",
+    }
+}
+
+/// Extract two agent IDs from a "panel with X and Y" command.
+fn extract_panel_agents(lower: &str) -> (String, String) {
+    let known: &[(&str, &str)] = &[
+        ("claude", "claude"), ("chatgpt", "chatgpt"), ("gpt", "chatgpt"),
+        ("openai", "chatgpt"), ("local", "ollama:llama3"), ("llama", "ollama:llama3"),
+    ];
+    let mut found: Vec<String> = Vec::new();
+    for (keyword, agent_id) in known {
+        if lower.contains(keyword) && !found.iter().any(|f| f == agent_id) {
+            found.push((*agent_id).to_string());
+            if found.len() == 2 { break; }
+        }
+    }
+    match found.len() {
+        2 => (found[0].clone(), found[1].clone()),
+        1 => {
+            let a = found[0].clone();
+            let b = if a == "claude" { "chatgpt".to_string() } else { "claude".to_string() };
+            (a, b)
+        }
+        _ => ("claude".to_string(), "chatgpt".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
+/// Match user text against the Phase B1 canned response library.
+/// Phase B3 replaces the internal matching logic with BitNet; command signature stable.
+#[tauri::command]
+pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> {
+    if user_text.trim().is_empty() {
+        return Ok(BeeResponse {
+            response: "I'm DugBee — ask me anything! I know every corner of this app.".to_string(),
+            source: "template".to_string(),
+            intent: Some("greeting".to_string()),
+            confidence: 1.0,
+            template_id: Some("empty_input".to_string()),
+            emoji: Some("🐝".to_string()),
+            navigate_to: None,
+        });
+    }
+    // Phase D1: try live skills first, fall through to templates
+    if let Some(skill_resp) = dispatch_skill(&user_text).await {
+        return Ok(skill_resp);
+    }
+    Ok(match_template(&user_text))
+}
+
+/// Log a single conversation turn (user message or bee response) to DB.
+/// Returns the row ID of the inserted record.
+#[tauri::command]
+pub async fn bee_log_turn(
+    state: State<'_, AppState>,
+    session_id: String,
+    turn: String,
+    input_text: String,
+    response_text: String,
+    response_source: String,
+    intent: Option<String>,
+    intent_confidence: Option<f64>,
+    latency_ms: Option<i64>,
+) -> Result<i64, String> {
+    let pool: &SqlitePool = &state.pool;
+    let id = sqlx::query(
+        r#"
+        INSERT INTO bee_conversations
+            (session_id, turn, input_text, response_text, response_source,
+             intent, intent_confidence, latency_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(&session_id)
+    .bind(&turn)
+    .bind(&input_text)
+    .bind(&response_text)
+    .bind(&response_source)
+    .bind(&intent)
+    .bind(intent_confidence)
+    .bind(latency_ms)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("[Bee] bee_log_turn failed: {e}"))?
+    .last_insert_rowid();
+    Ok(id)
+}
+
+/// Fetch the N most recent turns for a session (newest first).
+#[tauri::command]
+pub async fn bee_get_history(
+    state: State<'_, AppState>,
+    session_id: String,
+    limit: i64,
+) -> Result<Vec<BeeConversationRow>, String> {
+    let pool: &SqlitePool = &state.pool;
+    let rows = sqlx::query(
+        r#"
+        SELECT id, session_id, turn, input_text, intent, intent_confidence,
+               response_text, response_source, latency_ms, created_at
+        FROM   bee_conversations
+        WHERE  session_id = ?
+        ORDER  BY created_at DESC
+        LIMIT  ?
+        "#,
+    )
+    .bind(&session_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("[Bee] bee_get_history failed: {e}"))?;
+
+    rows.iter()
+        .map(|r| {
+            Ok(BeeConversationRow {
+                id: r.try_get::<i64, _>("id").map_err(|e| e.to_string())?,
+                session_id: r.try_get::<String, _>("session_id").map_err(|e| e.to_string())?,
+                turn: r.try_get::<String, _>("turn").map_err(|e| e.to_string())?,
+                input_text: r.try_get::<String, _>("input_text").map_err(|e| e.to_string())?,
+                intent: r.try_get::<Option<String>, _>("intent").map_err(|e| e.to_string())?,
+                intent_confidence: r
+                    .try_get::<Option<f64>, _>("intent_confidence")
+                    .map_err(|e| e.to_string())?,
+                response_text: r
+                    .try_get::<String, _>("response_text")
+                    .map_err(|e| e.to_string())?,
+                response_source: r
+                    .try_get::<String, _>("response_source")
+                    .map_err(|e| e.to_string())?,
+                latency_ms: r
+                    .try_get::<Option<i64>, _>("latency_ms")
+                    .map_err(|e| e.to_string())?,
+                created_at: r
+                    .try_get::<String, _>("created_at")
+                    .map_err(|e| e.to_string())?,
+            })
+        })
+        .collect()
+}
+
+/// Log a proactive alert or user-initiated event to bee_event_log.
+/// Returns the row ID.
+#[tauri::command]
+pub async fn bee_log_event(
+    state: State<'_, AppState>,
+    event_type: String,
+    event_source: String,
+    content: Option<String>,
+) -> Result<i64, String> {
+    let pool: &SqlitePool = &state.pool;
+    let id = sqlx::query(
+        "INSERT INTO bee_event_log (event_type, event_source, content) VALUES (?, ?, ?)",
+    )
+    .bind(&event_type)
+    .bind(&event_source)
+    .bind(&content)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("[Bee] bee_log_event failed: {e}"))?
+    .last_insert_rowid();
+    Ok(id)
+}
+
+/// Fetch proactive events that have not been dismissed yet (max 10, oldest first).
+#[tauri::command]
+pub async fn bee_get_pending_events(
+    state: State<'_, AppState>,
+) -> Result<Vec<BeeEventRow>, String> {
+    let pool: &SqlitePool = &state.pool;
+    let rows = sqlx::query(
+        r#"
+        SELECT id, event_type, event_source, content, acted_on, dismissed, created_at
+        FROM   bee_event_log
+        WHERE  dismissed = 0
+          AND  event_source = 'proactive'
+        ORDER  BY created_at ASC
+        LIMIT  10
+        "#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("[Bee] bee_get_pending_events failed: {e}"))?;
+
+    rows.iter()
+        .map(|r| {
+            Ok(BeeEventRow {
+                id: r.try_get::<i64, _>("id").map_err(|e| e.to_string())?,
+                event_type: r
+                    .try_get::<String, _>("event_type")
+                    .map_err(|e| e.to_string())?,
+                event_source: r
+                    .try_get::<String, _>("event_source")
+                    .map_err(|e| e.to_string())?,
+                content: r
+                    .try_get::<Option<String>, _>("content")
+                    .map_err(|e| e.to_string())?,
+                acted_on: r.try_get::<i64, _>("acted_on").unwrap_or(0) != 0,
+                dismissed: r.try_get::<i64, _>("dismissed").unwrap_or(0) != 0,
+                created_at: r
+                    .try_get::<String, _>("created_at")
+                    .map_err(|e| e.to_string())?,
+            })
+        })
+        .collect()
+}
+
+/// Mark a proactive event as dismissed (and optionally acted-on).
+#[tauri::command]
+pub async fn bee_dismiss_event(
+    state: State<'_, AppState>,
+    event_id: i64,
+    acted_on: bool,
+) -> Result<(), String> {
+    let pool: &SqlitePool = &state.pool;
+    let acted = acted_on as i64;
+    sqlx::query("UPDATE bee_event_log SET dismissed = 1, acted_on = ? WHERE id = ?")
+        .bind(acted)
+        .bind(event_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("[Bee] bee_dismiss_event failed: {e}"))?;
+    Ok(())
+}

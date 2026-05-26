@@ -274,7 +274,7 @@ pub fn spawn_server_init(pool: SqlitePool, app: AppHandle) {
             active_commands:   cli_bus.active_commands.clone(),
         });
         let op_running = op_state.running.clone();
-        let op_port    = op_state.port;
+        let op_port    = op_state.port.clone();
         let op_cnt     = op_state.client_count.clone();
         tauri::async_runtime::spawn(async move {
             let op_ref = crate::commands::cli_operator::OperatorTerminalState {
@@ -300,7 +300,7 @@ pub fn spawn_server_init(pool: SqlitePool, app: AppHandle) {
             active_commands:   cli_bus.active_commands.clone(),
         });
         let mcp_running = mcp_state.running.clone();
-        let mcp_port    = mcp_state.port;
+        let mcp_port    = mcp_state.port.clone();
         let mcp_cnt     = mcp_state.request_count.clone();
         tauri::async_runtime::spawn(async move {
             let mcp_ref = crate::commands::mcp_server::McpServerState {

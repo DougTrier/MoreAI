@@ -37,6 +37,7 @@ const APP_PORTS: &[(u16, &str, &str, bool)] = &[
     (7871,  "Bridge Agent",     "More AI Bridge — OpenAI-compatible relay for LAN/distributed compute",                  true),
     (7872,  "Doc Extractor",    "Document-to-Excel extraction server — auto-started when running an extraction job",     true),
     (7873,  "DMARC Server",     "Email Reputation server — local DMARC analysis",                                        true),
+    (7874,  "Bee TTS",           "Bee Bot Piper TTS server — neural voice synthesis for the Bee Bot",                     true),
     (7875,  "MCP Server",       "More AI MCP Server — exposes local models as MCP tools",                                true),
     (7876,  "CLI Operator",     "Operator terminal bridge — WebSocket-based CLI relay",                                   true),
     (11434, "Ollama AI",        "Local AI server — managed via the Start/Stop button in the header",                     false),
@@ -182,7 +183,9 @@ pub fn kill_all_app_ports() -> usize {
             println!("[More AI] Killed PID {pid} on port {port}");
             killed += 1;
         } else {
-            eprintln!("[More AI] Failed to kill PID {pid} on port {port}");
+            // Ghost socket — process is dead but socket is still bound.
+            // Dynamic port fallback handles this automatically; no user action needed.
+            tracing::debug!("[More AI] Port {port}: PID {pid} is a ghost socket (process already gone — port fallback will handle it)");
         }
     }
     killed
@@ -200,10 +203,83 @@ pub fn kill_port_direct(port: u16) -> bool {
             if ok {
                 println!("[More AI] kill_port_direct: killed PID {pid} on port {port}");
             } else {
-                eprintln!("[More AI] kill_port_direct: failed to kill PID {pid} on port {port}");
+                tracing::debug!("[More AI] kill_port_direct: port {port} PID {pid} is a ghost socket — port fallback will handle it");
             }
             ok
         }
+    }
+}
+
+// ── SO_REUSEADDR bind helper ─────────────────────────────────────────────────
+
+/// Attempt to bind 127.0.0.1:{port} **without** SO_REUSEADDR.
+///
+/// Why no SO_REUSEADDR?
+///   On Windows, SO_REUSEADDR allows *any* number of sockets to share a port,
+///   which means two of our own services can accidentally race to the same port
+///   and both "succeed".  Without it:
+///   - Ghost socket (SO_EXCLUSIVEADDRUSE, dead PID) → we get WSAEADDRINUSE/WSAEACCES
+///     → we catch the error and try the next port.
+///   - Our own service already bound there → we get WSAEADDRINUSE → try next port.
+///   - Truly free port → bind succeeds, we own it exclusively.
+fn try_bind_exclusive(port: u16) -> std::io::Result<std::net::TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+    let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    let sock = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    // Explicit false — no shared ownership of this port
+    sock.set_reuse_address(false)?;
+    sock.bind(&addr.into())?;
+    sock.listen(128)?;
+    sock.set_nonblocking(true)?;
+    Ok(sock.into())
+}
+
+/// Check if a port is free WITHOUT holding it open (for the Python launcher).
+/// Returns true when `try_bind_exclusive` succeeds (immediately closes the socket).
+pub fn port_is_free(port: u16) -> bool {
+    try_bind_exclusive(port).is_ok()
+}
+
+/// Async wrapper — converts the std TcpListener into a tokio one (kept for
+/// any callers that still reference `bind_reuseable`; now delegates to the
+/// exclusive variant so behaviour is consistent).
+pub async fn bind_reuseable(port: u16) -> Result<tokio::net::TcpListener, String> {
+    let std_listener = try_bind_exclusive(port)
+        .map_err(|e| format!("Cannot bind 127.0.0.1:{port}: {e}"))?;
+    tokio::net::TcpListener::from_std(std_listener)
+        .map_err(|e| format!("Cannot convert listener for 127.0.0.1:{port}: {e}"))
+}
+
+/// Bind with automatic port fallback — exclusive ownership, no SO_REUSEADDR.
+///
+/// Scans `preferred_port` … `preferred_port+9`, then falls back to an OS-assigned
+/// ephemeral port.  Ghost sockets and already-bound ports all cause `try_bind_exclusive`
+/// to fail, naturally advancing to the next candidate.  Two services can never claim
+/// the same port because the first winner holds it exclusively.
+///
+/// Returns `(listener, actual_port)`.  The caller MUST store `actual_port` in
+/// its service state so the UI and config helpers always show the real address.
+pub async fn bind_with_fallback(preferred_port: u16, label: &str) -> Result<(tokio::net::TcpListener, u16), String> {
+    for offset in 0u16..10 {
+        let candidate = preferred_port.saturating_add(offset);
+        if let Ok(std_l) = try_bind_exclusive(candidate) {
+            if candidate != preferred_port {
+                eprintln!("[{label}] Preferred port {preferred_port} blocked — using {candidate} this session");
+            }
+            let listener = tokio::net::TcpListener::from_std(std_l)
+                .map_err(|e| format!("Cannot convert listener for {candidate}: {e}"))?;
+            return Ok((listener, candidate));
+        }
+    }
+    // Last resort: OS picks any free port
+    match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+        Ok(l) => {
+            let actual = l.local_addr().map(|a| a.port()).unwrap_or(0);
+            eprintln!("[{label}] Ports {preferred_port}..{} all blocked — OS assigned {actual}", preferred_port + 9);
+            Ok((l, actual))
+        }
+        Err(e) => Err(format!("Cannot bind any port for {label}: {e}")),
     }
 }
 

@@ -20,6 +20,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useTranslation } from '../i18n';
 import './WorkLedgerPanel.css';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -237,6 +238,7 @@ function ProofModal({
 // ─── Run Ledger Table ─────────────────────────────────────────────────────────
 
 function RunLedger({ period }: { period: Period }) {
+  const { t } = useTranslation();
   const [rows, setRows]       = useState<LedgerRunRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [offset, setOffset]   = useState(0);
@@ -277,7 +279,7 @@ function RunLedger({ period }: { period: Period }) {
   return (
     <div className="wl-ledger">
       <div className="wl-ledger__header">
-        <span className="wl-ledger__title">Run Ledger</span>
+        <span className="wl-ledger__title">{t('workledger.runLedger', 'Run Ledger')}</span>
         {rows.length > 0 && (
           <span className="wl-ledger__total-savings">
             Showing {rows.length} runs · Total savings: {fmtUsd(totalSavings)}
@@ -289,22 +291,22 @@ function RunLedger({ period }: { period: Period }) {
         <table className="wl-ledger__table">
           <thead>
             <tr>
-              <th>Date</th>
-              <th>Model</th>
-              <th>Tok In</th>
-              <th>Tok Out</th>
-              <th>More AI Cost</th>
-              <th>Platform Equiv</th>
-              <th>Savings</th>
-              <th>Status</th>
-              <th>ms</th>
+              <th>{t('workledger.col.date',    'Date')}</th>
+              <th>{t('workledger.col.model',   'Model')}</th>
+              <th>{t('workledger.col.tokIn',   'Tok In')}</th>
+              <th>{t('workledger.col.tokOut',  'Tok Out')}</th>
+              <th>{t('workledger.col.cost',    'More AI Cost')}</th>
+              <th>{t('workledger.col.equiv',   'Platform Equiv')}</th>
+              <th>{t('workledger.col.savings', 'Savings')}</th>
+              <th>{t('workledger.col.status',  'Status')}</th>
+              <th>{t('workledger.col.ms',      'ms')}</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && !loading && (
               <tr>
                 <td colSpan={9} className="wl-ledger__empty">
-                  No runs recorded yet. Runs appear here after you use More AI.
+                  {t('workledger.empty', 'No runs recorded yet. Runs appear here after you use More AI.')}
                 </td>
               </tr>
             )}
@@ -334,10 +336,10 @@ function RunLedger({ period }: { period: Period }) {
         </table>
       </div>
 
-      {loading && <div className="wl-ledger__loading">Loading…</div>}
+      {loading && <div className="wl-ledger__loading">{t('workledger.loading', 'Loading…')}</div>}
       {!loading && hasMore && rows.length > 0 && (
         <button className="wl-ledger__load-more" onClick={loadMore}>
-          Load more runs
+          {t('workledger.loadMore', 'Load more runs')}
         </button>
       )}
 
@@ -352,6 +354,7 @@ function RunLedger({ period }: { period: Period }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: boolean }) {
+  const { t } = useTranslation();
   const [period, setPeriod]         = useState<Period>('all');
   const [summary, setSummary]       = useState<WorkLedgerSummary | null>(null);
   const [breakdown, setBreakdown]   = useState<SavingsVectorBreakdown | null>(null);
@@ -379,9 +382,9 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
   useEffect(() => { loadSummary(period); }, [period, loadSummary]);
 
   const PERIODS: { id: Period; label: string }[] = [
-    { id: '7d',  label: '7 days' },
-    { id: '30d', label: '30 days' },
-    { id: 'all', label: 'All time' },
+    { id: '7d',  label: t('workledger.period.7days',   '7 days') },
+    { id: '30d', label: t('workledger.period.30days',  '30 days') },
+    { id: 'all', label: t('workledger.period.allTime', 'All time') },
   ];
 
   const totalSaved    = breakdown?.total_saved_usd ?? summary?.roi_estimate_usd ?? 0;
@@ -393,7 +396,7 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
 
       {/* ── Period selector ── */}
       <div className="wl__controls">
-        <span className="wl__controls-label">Period:</span>
+        <span className="wl__controls-label">{t('workledger.period.label', 'Period:')}</span>
         {PERIODS.map(({ id, label }) => (
           <button
             key={id}
@@ -405,7 +408,7 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
         ))}
       </div>
 
-      {loading && <div className="wl__loading">Loading…</div>}
+      {loading && <div className="wl__loading">{t('workledger.loading', 'Loading…')}</div>}
       {error   && <div className="wl__error">⚠ {error}</div>}
 
       {summary && !loading && (
@@ -415,29 +418,29 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
 
             {/* ── LEFT: Run stats ── */}
             <div className="wl__col wl__col--runs">
-              <div className="wl__col-title">Run Stats — {summary.period_label}</div>
+              <div className="wl__col-title">{t('workledger.runStats', 'Run Stats')} — {summary.period_label}</div>
               <div className="wl__run-grid">
-                <RunStat label="Total Runs"  value={fmtK(summary.total_runs)} />
-                <RunStat label="Success"     value={fmtPct(summary.success_rate)} color="green" />
-                <RunStat label="Errors"      value={String(summary.error_count)} color={summary.error_count > 0 ? 'red' : undefined} />
-                <RunStat label="Reworks"     value={String(summary.rework_count)} />
-                <RunStat label="Tokens"      value={fmtK(summary.total_tokens)} />
-                <RunStat label="Cache Hits"  value={fmtPct(summary.cache_hit_rate)} color="green" />
-                <RunStat label="API Spent"   value={fmtUsd(summary.api_cost_usd)} />
-                <RunStat label="Avg Latency" value={`${(summary.avg_latency_ms / 1000).toFixed(1)}s`} />
+                <RunStat label={t('wl.stat.totalRuns',  'Total Runs')}  value={fmtK(summary.total_runs)} />
+                <RunStat label={t('wl.stat.success',    'Success')}     value={fmtPct(summary.success_rate)} color="green" />
+                <RunStat label={t('wl.stat.errors',     'Errors')}      value={String(summary.error_count)} color={summary.error_count > 0 ? 'red' : undefined} />
+                <RunStat label={t('wl.stat.reworks',    'Reworks')}     value={String(summary.rework_count)} />
+                <RunStat label={t('wl.stat.tokens',     'Tokens')}      value={fmtK(summary.total_tokens)} />
+                <RunStat label={t('wl.stat.cacheHits',  'Cache Hits')}  value={fmtPct(summary.cache_hit_rate)} color="green" />
+                <RunStat label={t('wl.stat.apiSpent',   'API Spent')}   value={fmtUsd(summary.api_cost_usd)} />
+                <RunStat label={t('wl.stat.avgLatency', 'Avg Latency')} value={`${(summary.avg_latency_ms / 1000).toFixed(1)}s`} />
               </div>
             </div>
 
             {/* ── CENTER: Total Savings box ── */}
             <div className="wl__col wl__col--savings">
               <div className="wl__savings-box">
-                <div className="wl__savings-box__eyebrow">Total Savings</div>
-                <div className="wl__savings-box__label">More Savings</div>
+                <div className="wl__savings-box__eyebrow">{t('workledger.totalSavings', 'Total Savings')}</div>
+                <div className="wl__savings-box__label">{t('savings.label', 'Total Savings')}</div>
                 <div className="wl__savings-box__amount">{fmtUsd(totalSaved, 0)}</div>
                 <div className="wl__savings-box__roi">
                   {totalSpent > 0
                     ? <>You spent {fmtUsd(totalSpent)} · <strong>{roiRatio.toFixed(0)}× return</strong></>
-                    : 'All-time savings estimate'}
+                    : t('wl.allTimeSavings', 'All-time savings estimate')}
                 </div>
                 <div className="wl__savings-box__basis">
                   {summary.roi_basis}
@@ -446,7 +449,7 @@ export default function WorkLedgerPanel({ showDonate = true }: { showDonate?: bo
                   className="wl__proof-btn"
                   onClick={() => setProofOpen(true)}
                 >
-                  How we calculated this →
+                  {t('workledger.howCalc', 'How we calculated this →')}
                 </button>
               </div>
             </div>

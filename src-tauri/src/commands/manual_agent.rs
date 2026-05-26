@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{State, AppHandle, Emitter};
 use crate::AppState;
+use super::engine::APP_CONTEXT_BLOCK;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TabContextSummary {
@@ -37,10 +38,12 @@ pub async fn chat_with_manual(
     _state: State<'_, AppState>,
 ) -> Result<AgentResponse, String> {
     let system_prompt = format!(
-        "You are the More AI manual assistant. The user is currently in the '{}' section. Context: {}. \
-         Answer questions about how to use the More AI application. Be concise and helpful. \
-         If you can suggest a next action (like opening a specific tab), include it.",
-        tab_context.active_tab, tab_context.relevant_state
+        "{}\nYou are the More AI Manual Assistant — a concise, authoritative guide to every \
+         feature in the platform. The user is currently viewing the '{}' section. Context: {}.\n\
+         Use the platform context above to give accurate, specific answers. Reference real tab names, \
+         button labels, and workflows. If you can suggest a next action (like opening a specific tab), \
+         include it. Keep answers under 4 sentences unless a step-by-step is needed.",
+        APP_CONTEXT_BLOCK, tab_context.active_tab, tab_context.relevant_state
     );
 
     let client = reqwest::Client::builder()

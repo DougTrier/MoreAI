@@ -1,0 +1,761 @@
+/* BeeStrip.css — The Bee Bot Phase B1 (user-resizable edition)
+   ─────────────────────────────────────────────────────────────────────────────
+   Strip height is set via inline style (user-draggable, persisted to LS).
+   Controls panel width is set via inline style (user-draggable, persisted to LS).
+
+   Two drag handles:
+     .bee-resize-h  — bottom edge of strip  → resize HEIGHT  (ns-resize)
+     .bee-resize-w  — left  edge of controls → resize WIDTH   (ew-resize)
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* ── Container ──────────────────────────────────────────────────────────────── */
+.bee-strip {
+  /* Grid placement within app-header-right: col 1 (nav column), row 2 */
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  /* height set by inline style */
+  flex-shrink: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(18, 12, 3, 0.95) 0%,
+    rgba(14, 10, 5, 0.90) 30%,
+    rgba(10, 10, 18, 0.88) 100%
+  );
+  border-top:    1px solid rgba(255, 193, 7, 0.14);
+  border-bottom: 1px solid rgba(255, 193, 7, 0.07);
+  position: relative;
+  overflow: hidden;
+  cursor: default;
+}
+
+/* Ambient glow */
+.bee-strip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 25% 100% at 7%  50%, rgba(255, 193, 7, 0.07) 0%, transparent 70%),
+    radial-gradient(ellipse 20% 80%  at 95% 50%, rgba(99, 102, 241, 0.04) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Height drag handle — bottom edge ────────────────────────────────────────
+   Full-width bar at the very bottom of the strip.
+   Grab and drag down/up to resize the strip height.
+   ─────────────────────────────────────────────────────────────────────────── */
+.bee-resize-h {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 30;
+  background: transparent;
+  transition: background 0.15s;
+}
+.bee-resize-h:hover {
+  background: rgba(255, 193, 7, 0.10);
+}
+/* Grip line indicator */
+.bee-resize-h::after {
+  content: '';
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 48px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 193, 7, 0.22);
+  transition: background 0.15s, width 0.15s;
+}
+.bee-resize-h:hover::after {
+  background: rgba(255, 193, 7, 0.55);
+  width: 64px;
+}
+
+/* ── Floating bee ─────────────────────────────────────────────────────────────
+   position:absolute — lives in strip stacking context.
+   JS RAF drives transform.  overflow:hidden on strip clips it.
+   ─────────────────────────────────────────────────────────────────────────── */
+.bee-floater {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 80px;
+  height: 80px;
+  z-index: 10;
+  pointer-events: none;
+  will-change: transform;
+}
+.bee-floater .bee-avatar-wrap {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* ── Avatar ──────────────────────────────────────────────────────────────────── */
+.bee-avatar-wrap {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  flex-shrink: 0;
+  user-select: none;
+}
+.bee-avatar-img {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 4px 10px rgba(255, 193, 7, 0.50));
+  transition: filter 0.3s ease;
+}
+
+/* ── State animations ──────────────────────────────────────────────────────── */
+.bee-avatar-wrap.bee-state--idle .bee-avatar-img     { animation: beeFloat  3s    ease-in-out infinite; }
+.bee-avatar-wrap.bee-state--thinking .bee-avatar-img { animation: beeThink  0.85s ease-in-out infinite; }
+.bee-avatar-wrap.bee-state--speaking .bee-avatar-img {
+  animation: beeTalk 0.42s ease-in-out infinite;
+  filter: drop-shadow(0 4px 22px rgba(255, 193, 7, 0.85));
+}
+.bee-avatar-wrap.bee-state--alert .bee-avatar-img {
+  animation: beeAlert 0.65s ease-in-out infinite;
+  filter: drop-shadow(0 4px 16px rgba(239, 68, 68, 0.85));
+}
+.bee-avatar-wrap.bee-state--happy .bee-avatar-img {
+  animation: beeHappy 0.32s ease-in-out 5;
+  filter: drop-shadow(0 4px 22px rgba(34, 197, 94, 0.70));
+}
+.bee-avatar-wrap.bee-state--muted .bee-avatar-img {
+  animation: none;
+  filter: grayscale(1) opacity(0.45);
+}
+.bee-avatar-wrap.bee-state--listening .bee-avatar-img {
+  animation: beeListen 1.1s ease-in-out infinite;
+  filter: drop-shadow(0 4px 22px rgba(99, 102, 241, 0.90));
+}
+
+@keyframes beeFloat   { 0%,100% { transform: translateY(0)   rotate(-1.5deg); } 50% { transform: translateY(-8px)  rotate(1.5deg); } }
+@keyframes beeThink   { 0%,100% { transform: rotate(-10deg) translateY(-2px); } 50% { transform: rotate(10deg)  translateY(-6px); } }
+@keyframes beeTalk    { 0%,100% { transform: translateY(0)   scaleY(1);    } 25% { transform: translateY(-7px) scaleY(1.05); } 75% { transform: translateY(3px) scaleY(0.96); } }
+@keyframes beeAlert   { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(5px); } }
+@keyframes beeHappy   { 0%,100% { transform: translateY(0)    scale(1);    } 35% { transform: translateY(-12px) scale(1.12); } 65% { transform: translateY(-4px) scale(1.04); } }
+@keyframes beeListen  { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+
+/* ── Overlay badges / rings ────────────────────────────────────────────────── */
+.bee-think-ring {
+  position: absolute; bottom: 1px; right: 1px;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(99,102,241,0.20); border-top-color: #6366f1;
+  animation: beeSpinRing 0.75s linear infinite; display: none;
+}
+.bee-avatar-wrap.bee-state--thinking .bee-think-ring { display: block; }
+@keyframes beeSpinRing { to { transform: rotate(360deg); } }
+
+.bee-alert-dot {
+  position: absolute; top: 2px; right: 2px;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #ef4444; border: 2px solid #0e1018;
+  display: none; animation: beeDotPulse 1.1s ease-in-out infinite;
+}
+.bee-avatar-wrap.bee-state--alert .bee-alert-dot { display: block; }
+@keyframes beeDotPulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.5); opacity: 0.65; } }
+
+.bee-mute-badge {
+  position: absolute; top: 2px; right: 2px;
+  width: 15px; height: 15px; border-radius: 50%;
+  background: #374151; border: 2px solid #0e1018;
+  display: none; align-items: center; justify-content: center;
+  font-size: 8px; line-height: 1;
+}
+.bee-avatar-wrap.bee-state--muted .bee-mute-badge { display: flex; }
+
+/* ── Response text — fills main area ────────────────────────────────────────── */
+.bee-content {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 12px 0 96px;  /* 96 = BEE_SIZE(80)+gap(16) — clears bee home */
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.bee-response-text {
+  font-size: 0.88rem;
+  color: rgba(255, 235, 180, 0.92);
+  line-height: 1.5;
+  white-space: normal;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  letter-spacing: 0.01em;
+  transition: color 0.3s ease;
+}
+.bee-response-text.bee-response--idle {
+  color: rgba(255, 210, 120, 0.40);
+  font-style: italic;
+  font-size: 0.83rem;
+}
+.bee-response-text.bee-response--alert { color: rgba(252, 165, 165, 0.95); }
+
+.bee-thinking-row    { display: flex; align-items: center; gap: 6px; }
+.bee-thinking-label  { font-size: 0.83rem; color: rgba(165,180,252,0.75); font-style: italic; }
+.bee-thinking-dots   { display: inline-flex; gap: 4px; align-items: center; }
+.bee-thinking-dots span {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: #818cf8; animation: beeDot 1.2s ease-in-out infinite;
+}
+.bee-thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+.bee-thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes beeDot { 0%,80%,100% { transform: scale(0.6); opacity: 0.35; } 40% { transform: scale(1.2); opacity: 1; } }
+
+.bee-intent-badge {
+  font-size: 0.63rem; font-weight: 700; letter-spacing: 0.07em;
+  text-transform: uppercase; color: rgba(255,193,7,0.45); line-height: 1;
+}
+
+/* ── Controls panel — RIGHT side, user-resizable ──────────────────────────────
+   Width set by inline style.  flex-shrink:0 prevents flex from overriding it.
+   z-index:2 keeps the input interactive above the bee floater.
+   ─────────────────────────────────────────────────────────────────────────── */
+.bee-controls {
+  flex-shrink: 0;
+  /* width set by inline style */
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 2;
+  padding: 0 14px 0 0;
+}
+
+/* ── Width drag handle — left edge of controls ───────────────────────────────
+   Thin vertical strip on the LEFT of the controls panel.
+   Drag LEFT = wider panel; drag RIGHT = narrower.
+   ─────────────────────────────────────────────────────────────────────────── */
+.bee-resize-w {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 20;
+  background: transparent;
+  transition: background 0.15s;
+}
+.bee-resize-w:hover {
+  background: rgba(255, 193, 7, 0.10);
+}
+/* Grip line indicator */
+.bee-resize-w::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 40px;
+  border-radius: 2px;
+  background: rgba(255, 193, 7, 0.22);
+  transition: background 0.15s, height 0.15s;
+}
+.bee-resize-w:hover::after {
+  background: rgba(255, 193, 7, 0.55);
+  height: 56px;
+}
+
+/* ── Input row inside controls ───────────────────────────────────────────── */
+.bee-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 10px;  /* clearance from the width drag handle */
+  width: 100%;
+  min-width: 0;
+}
+
+.bee-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.bee-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 36px 0 12px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,193,7,0.18);
+  border-radius: 17px;
+  color: rgba(255,240,200,0.92);
+  font-size: 0.8rem;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.bee-input::placeholder { color: rgba(255,210,120,0.32); }
+.bee-input:focus { border-color: rgba(255,193,7,0.45); background: rgba(255,255,255,0.07); }
+.bee-input:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.bee-send-btn {
+  position: absolute; right: 5px;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: rgba(255,193,7,0.18); border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: 700; color: rgba(255,193,7,0.85);
+  transition: background 0.15s, color 0.15s; padding: 0; line-height: 1;
+}
+.bee-send-btn:hover    { background: rgba(255,193,7,0.32); color: #ffc107; }
+.bee-send-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.bee-mute-btn {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: rgba(255,255,255,0.40);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  padding: 0; line-height: 1;
+}
+.bee-mute-btn:hover { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.20); color: rgba(255,255,255,0.75); }
+.bee-mute-btn--active { background: rgba(55,65,81,0.5); border-color: rgba(107,114,128,0.35); color: rgba(156,163,175,0.65); }
+
+.bee-history-btn {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; color: rgba(255,255,255,0.32);
+  transition: background 0.15s, color 0.15s; padding: 0; line-height: 1;
+}
+.bee-history-btn:hover { background: rgba(255,255,255,0.09); color: rgba(255,255,255,0.60); }
+
+/* ── History drawer — pops UPWARD ────────────────────────────────────────────── */
+.bee-history-drawer {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: 360px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: #0d1020;
+  border: 1px solid rgba(255,193,7,0.20);
+  border-radius: 10px;
+  z-index: 300;
+  padding: 6px 0;
+  box-shadow: 0 -10px 40px rgba(0,0,0,0.75);
+}
+.bee-history-drawer::-webkit-scrollbar       { width: 4px; }
+.bee-history-drawer::-webkit-scrollbar-track { background: transparent; }
+.bee-history-drawer::-webkit-scrollbar-thumb { background: rgba(255,193,7,0.20); border-radius: 2px; }
+
+.bee-history-empty { padding: 20px; text-align: center; font-size: 0.78rem; color: rgba(255,255,255,0.25); font-style: italic; }
+
+.bee-history-item { padding: 7px 14px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.bee-history-item:last-child { border-bottom: none; }
+.bee-history-item:hover { background: rgba(255,255,255,0.03); }
+
+.bee-history-item__role      { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: rgba(255,193,7,0.50); }
+.bee-history-item__role--user { color: rgba(129,140,248,0.60); }
+.bee-history-item__text      { font-size: 0.77rem; color: rgba(255,240,200,0.80); line-height: 1.45; }
+.bee-history-item__meta      { font-size: 0.63rem; color: rgba(255,255,255,0.20); }
+
+/* ── Navigation confirm pill ─────────────────────────────────────────────────── */
+.bee-nav-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 5px 10px 5px 12px;
+  background: rgba(255, 193, 7, 0.08);
+  border: 1px solid rgba(255, 193, 7, 0.35);
+  border-radius: 20px;
+  animation: bee-nav-fadein 0.18s ease;
+}
+@keyframes bee-nav-fadein {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.bee-nav-confirm-label {
+  font-size: 0.78rem;
+  color: rgba(255, 240, 200, 0.90);
+  white-space: nowrap;
+}
+.bee-nav-confirm-label strong {
+  color: #ffc107;
+  font-weight: 700;
+}
+.bee-nav-allow,
+.bee-nav-cancel {
+  padding: 3px 11px;
+  border-radius: 12px;
+  border: none;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+  white-space: nowrap;
+}
+.bee-nav-allow {
+  background: #ffc107;
+  color: #0a0a0a;
+}
+.bee-nav-allow:hover  { opacity: 0.85; }
+.bee-nav-cancel {
+  background: rgba(255,255,255,0.08);
+  color: rgba(255,255,255,0.55);
+}
+.bee-nav-cancel:hover { background: rgba(255,255,255,0.13); color: rgba(255,255,255,0.80); }
+
+/* ── Voice Diagnostics Panel ──────────────────────────────────── */
+.bee-diag-btn {
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.12);
+  background: rgba(255,255,255,0.05);
+  color: rgba(255,255,255,0.6);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.bee-diag-btn:hover,
+.bee-diag-btn--active {
+  background: rgba(99,179,237,0.18);
+  color: rgba(255,255,255,0.90);
+  border-color: rgba(99,179,237,0.35);
+}
+.bee-diag-panel {
+  /* Rendered via React portal into document.body — position/bottom/right come from inline style */
+  position: fixed;
+  width: 330px;
+  max-height: 80vh;
+  overflow-y: auto;
+  background: #0f1117;
+  border: 1px solid rgba(99,179,237,0.35);
+  border-radius: 12px;
+  padding: 12px 14px 14px;
+  z-index: 999999;
+  box-shadow: 0 12px 48px rgba(0,0,0,0.70), 0 0 0 1px rgba(99,179,237,0.10);
+  font-size: 0.76rem;
+  color: rgba(255,255,255,0.82);
+  /* Clamp to keep inside viewport */
+  max-width: calc(100vw - 24px);
+}
+.bee-diag-header {
+  font-weight: 700;
+  font-size: 0.80rem;
+  color: #63b3ed;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.bee-diag-refresh {
+  background: none;
+  border: 1px solid rgba(99,179,237,0.35);
+  border-radius: 6px;
+  color: #63b3ed;
+  cursor: pointer;
+  font-size: 0.80rem;
+  padding: 1px 6px;
+  transition: opacity 0.15s;
+}
+.bee-diag-refresh:hover { opacity: 0.7; }
+.bee-diag-refresh:disabled { opacity: 0.3; cursor: default; }
+.bee-diag-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  line-height: 1.4;
+}
+.bee-diag-row:last-child { border-bottom: none; }
+.bee-diag-key {
+  color: rgba(255,255,255,0.45);
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 110px;
+}
+.bee-diag-val { text-align: right; flex: 1; }
+.bee-diag-val--ok   { color: #68d391; }
+.bee-diag-val--err  { color: #fc8181; }
+.bee-diag-val--warn { color: #f6ad55; }
+.bee-diag-row--error { background: rgba(252,129,129,0.06); border-radius: 4px; padding: 3px 4px; }
+.bee-diag-row--warn  { background: rgba(246,173,85,0.06);  border-radius: 4px; padding: 3px 4px; }
+
+/* ── Diag control buttons ─────────────────────────────────── */
+.bee-diag-controls {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 6px 0 8px;
+}
+.bee-diag-ctrl {
+  flex: 1;
+  min-width: 56px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255,255,255,0.14);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s, background 0.15s;
+  white-space: nowrap;
+}
+.bee-diag-ctrl:disabled { opacity: 0.4; cursor: default; }
+.bee-diag-ctrl--start   { background: rgba(72,187,120,0.18); color: #68d391; border-color: rgba(72,187,120,0.30); }
+.bee-diag-ctrl--start:hover:not(:disabled) { background: rgba(72,187,120,0.30); }
+.bee-diag-ctrl--restart { background: rgba(99,179,237,0.18); color: #63b3ed; border-color: rgba(99,179,237,0.30); }
+.bee-diag-ctrl--restart:hover:not(:disabled) { background: rgba(99,179,237,0.30); }
+.bee-diag-ctrl--kill    { background: rgba(252,129,129,0.18); color: #fc8181; border-color: rgba(252,129,129,0.30); }
+.bee-diag-ctrl--kill:hover:not(:disabled) { background: rgba(252,129,129,0.30); }
+.bee-diag-ctrl--test    { background: rgba(246,173,85,0.18); color: #f6ad55; border-color: rgba(246,173,85,0.30); }
+.bee-diag-ctrl--test:hover:not(:disabled) { background: rgba(246,173,85,0.30); }
+
+/* ── Voice Library ─────────────────────────────────────────── */
+.bee-voicelib-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 8px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 8px;
+  color: rgba(255,255,255,0.75);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+  letter-spacing: 0.01em;
+}
+.bee-voicelib-toggle:hover,
+.bee-voicelib-toggle--open { background: rgba(255,193,7,0.10); border-color: rgba(255,193,7,0.25); color: #fbd38d; }
+
+.bee-voicelib {
+  margin-top: 6px;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* Tabs */
+.bee-voicelib-tabs {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 4px;
+  background: rgba(0,0,0,0.20);
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+}
+.bee-voicelib-tab {
+  flex: 1;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255,255,255,0.45);
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+.bee-voicelib-tab:hover { background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.75); }
+.bee-voicelib-tab--active { background: rgba(255,193,7,0.15); color: #fbd38d; }
+.bee-voicelib-refresh {
+  margin-left: auto;
+  padding: 3px 7px;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255,255,255,0.45);
+  font-size: 0.75rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bee-voicelib-refresh:hover { background: rgba(255,255,255,0.07); }
+
+/* Voice list */
+.bee-voicelib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.bee-voice-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px;
+  border-radius: 6px;
+  transition: background 0.12s;
+}
+.bee-voice-row:hover { background: rgba(255,255,255,0.04); }
+.bee-voice-row--active { background: rgba(255,193,7,0.08); }
+
+.bee-voice-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.bee-voice-name {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: rgba(255,255,255,0.85);
+}
+.bee-voice-meta {
+  font-size: 0.66rem;
+  color: rgba(255,255,255,0.38);
+}
+.bee-voice-desc {
+  font-size: 0.66rem;
+  color: rgba(255,255,255,0.50);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bee-voice-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.bee-voice-active-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #68d391;
+  padding: 2px 6px;
+  background: rgba(72,187,120,0.12);
+  border-radius: 4px;
+}
+.bee-voice-use-btn,
+.bee-voice-dl-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.bee-voice-use-btn {
+  background: rgba(99,179,237,0.14);
+  color: #63b3ed;
+  border-color: rgba(99,179,237,0.30);
+}
+.bee-voice-use-btn:hover:not(:disabled) { background: rgba(99,179,237,0.28); }
+.bee-voice-dl-btn {
+  background: rgba(72,187,120,0.14);
+  color: #68d391;
+  border-color: rgba(72,187,120,0.30);
+}
+.bee-voice-dl-btn:hover:not(:disabled) { background: rgba(72,187,120,0.28); }
+.bee-voice-use-btn:disabled,
+.bee-voice-dl-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Download progress bar */
+.bee-voice-progress-bar {
+  position: relative;
+  height: 6px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+}
+.bee-voice-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #68d391, #4299e1);
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+.bee-voice-progress-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.55rem;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.03em;
+}
+
+/* ── Conversation mode toggle ── */
+.bee-conv-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(160,174,192,0.25);
+  background: rgba(255,255,255,0.04);
+  color: #a0aec0;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: background 0.13s, border-color 0.13s, color 0.13s;
+}
+.bee-conv-btn:hover { background: rgba(160,174,192,0.12); color: #e2e8f0; }
+.bee-conv-btn--active {
+  background: rgba(246,173,85,0.18);
+  border-color: rgba(246,173,85,0.55);
+  color: #f6ad55;
+  animation: bee-pulse-amber 2s infinite;
+}
+@keyframes bee-pulse-amber {
+  0%,100% { box-shadow: 0 0 0 0 rgba(246,173,85,0.30); }
+  50%      { box-shadow: 0 0 0 4px rgba(246,173,85,0.08); }
+}
+
+/* ── Voice Control Center button ── */
+.bee-vcc-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(160,174,192,0.25);
+  background: rgba(255,255,255,0.04);
+  color: #a0aec0;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: background 0.13s, border-color 0.13s, color 0.13s;
+}
+.bee-vcc-btn:hover { background: rgba(160,174,192,0.12); color: #e2e8f0; }
+.bee-vcc-btn--active {
+  background: rgba(129,140,248,0.18);
+  border-color: rgba(129,140,248,0.55);
+  color: #818cf8;
+}
+
+/* ── Agent attribution badge ── */
+.bee-attribution-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #a0aec0;
+  margin-bottom: 2px;
+  text-transform: uppercase;
+}

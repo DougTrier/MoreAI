@@ -10,6 +10,7 @@
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useTranslation } from '../i18n';
 import './SavingsMeter.css';
 
 interface WorkLedgerSummary {
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export default function SavingsMeter({ onDetails }: Props) {
+  const { t } = useTranslation();
   const [data, setData] = useState<WorkLedgerSummary | null>(null);
 
   useEffect(() => {
@@ -41,14 +43,14 @@ export default function SavingsMeter({ onDetails }: Props) {
 
   return (
     <div className="savings-meter">
-      <div className="savings-meter__label">Total Savings</div>
+      <div className="savings-meter__label">{t('savings.label', 'Total Savings')}</div>
       <div className="savings-meter__amount">{fmtUsd(saved)}</div>
       <button
         className="savings-meter__proof-btn"
         onClick={onDetails}
-        title="See how More AI calculated your savings"
+        title={t('savings.title', 'See how More AI calculated your savings')}
       >
-        Proof
+        {t('savings.proof', 'Proof')}
       </button>
     </div>
   );

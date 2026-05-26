@@ -1,0 +1,1452 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+//
+// BeeStrip.tsx — The Bee Bot Phase B1 (user-resizable edition)
+// =============================================================
+// Resizable in two axes:
+//   • Height  — drag handle at the bottom of the strip (min 88 / max 220 px)
+//   • Controls width — drag handle on the left edge of the controls panel
+//                      (min 160 / max 460 px)
+// Both dimensions persist to localStorage.
+//
+// The bee is position:absolute and roams the FULL strip width up to the
+// controls panel's left edge (hard boundary measured live from controlsRef).
+// Spring physics + sinusoidal wander keep motion organic and dreamy.
+//
+// TTS priority:
+//   1. Microsoft Edge Neural TTS via bee_server.py on port 7874 (premium, ~200ms)
+//   2. Piper TTS via bee_server.py on port 7874 (offline neural fallback)
+//   3. Web Speech API (browser fallback if server unreachable)
+//
+// NOTE: tauri.conf.json must have http://127.0.0.1:* in connect-src and
+//       blob: in media-src or the fetch silently fails and falls to Web Speech.
+
+import { useState, useRef, useCallback, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { invoke } from '@tauri-apps/api/core';
+import { useTranslation } from '../i18n';
+import theBeeImg from '../assets/TheBeeBot.png';
+import VoiceControlCenter from './VoiceControlCenter';
+import './BeeStrip.css';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+type BeeState =
+  | 'idle'
+  | 'thinking'
+  | 'speaking'
+  | 'alert'
+  | 'happy'
+  | 'muted'
+  | 'listening';
+
+interface BeeResponse {
+  response: string;
+  source: string;
+  intent: string | null;
+  confidence: number;
+  template_id: string | null;
+  emoji: string | null;
+  navigate_to: string | null;
+}
+
+interface HistoryRow {
+  id: number;
+  session_id: string;
+  turn: string;
+  input_text: string;
+  response_text: string;
+  response_source: string;
+  intent: string | null;
+  created_at: string;
+}
+
+interface PiperVoiceEntry {
+  voice_id: string;
+  name: string;
+  lang: string;
+  gender: string;
+  quality: string;
+  size_mb: number;
+  description: string;
+  downloaded: boolean;
+  active: boolean;
+  download_status: 'idle' | 'downloading' | 'done' | 'error';
+  download_progress: number | null;
+  download_error: string | null;
+}
+
+interface EdgeVoiceEntry {
+  id: string;
+  name: string;
+  lang: string;
+  gender: string;
+  style: string;
+  active: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const BEE_SIZE = 80;   // px — bee image width/height (fixed)
+const HOME_X   = 12;   // px — bee starting X
+
+const STRIP_H_MIN     = 88;
+const STRIP_H_MAX     = 220;
+const STRIP_H_DEFAULT = 100;
+
+const CTRL_W_MIN     = 160;
+const CTRL_W_MAX     = 460;
+const CTRL_W_DEFAULT = 270;
+
+// Spring physics
+const SPRING        = 0.018;
+const DAMPING       = 0.93;
+const WANDER_AMP    = 22;
+const WANDER_PERIOD = 2900;
+
+// Human-readable labels for navigation routes (matches bee_templates navigate_to values)
+const NAV_LABELS: Record<string, string> = {
+  'chat':            'Chat',
+  'ide':             'IDE',
+  'swarm':           'Swarm Mode',
+  'colosseum':       'AI Colosseum',
+  'collaborate':     'Collaborate',
+  'music':           'Music Studio',
+  'voice':           'Voice Studio',
+  'settings':        'Settings',
+  'agents':          'Agents LLM/API',
+  'scheduler':       'Scheduler',
+  'metrics':         'Metrics',
+  'skills':          'Skill Builder',
+  'translation':     'Translation',
+  'browser':         'AI Web Agent',
+  'doc-extractor':   'Document Extractor',
+  'manual':          'Manual',
+  'orchestra':       'Orchestra Mode',
+  'execution-intel': 'Execution Intelligence',
+};
+
+// Maps Bee route keys → App.tsx TabId values (fire 'navigate:tab' to switch)
+const ROUTE_TO_TAB: Record<string, string> = {
+  'chat':            'chat',
+  'ide':             'ide',
+  'swarm':           'swarm',
+  'colosseum':       'colosseum',
+  'collaborate':     'p2p',
+  'music':           'music',
+  'voice':           'voice',
+  'settings':        'settings',
+  'agents':          'agents',
+  'scheduler':       'scheduler',
+  'metrics':         'metrics',
+  'skills':          'skills',
+  'translation':     'translation',
+  'browser':         'webagent',
+  'doc-extractor':   'docextractor',
+  'manual':          'manual',
+  'orchestra':       'orchestra',
+  'execution-intel': 'execution',
+};
+
+/**
+ * Quick-nav shortcut table — maps lowercase abbreviations/aliases to route keys.
+ * These fire BEFORE the template engine so short inputs like "IDE" or "colosseum"
+ * navigate immediately. Matched against the normalized input.
+ * NOTE: Keep entries longer/more specific first to prefer precise matches.
+ */
+const QUICK_NAV: Array<{ words: string[]; route: string }> = [
+  // IDE / Code Editor
+  { words: ['take me to ide', 'go to ide', 'open ide', 'open the ide', 'navigate to ide', 'talk to ide',
+            'ide tab', 'ide please', 'ide page', 'code editor', 'write code', 'coding', 'code workspace',
+            'open code', 'go code', 'ide'], route: 'ide' },
+  // Chat
+  { words: ['take me to chat', 'go to chat', 'open chat', 'chat tab', 'chat page', 'chat please',
+            'back to chat', 'go back to chat', 'multi-model chat', 'chat'], route: 'chat' },
+  // Colosseum / Games
+  { words: ['take me to colosseum', 'go to colosseum', 'open colosseum', 'ai colosseum', 'game arena',
+            'colosseum tab', 'colosseum please', 'games', 'game tab', 'arena', 'colosseum'], route: 'colosseum' },
+  // Music
+  { words: ['take me to music', 'go to music', 'open music', 'music studio', 'music tab',
+            'music please', 'music generation', 'make music', 'music'], route: 'music' },
+  // Voice
+  { words: ['take me to voice', 'go to voice', 'open voice', 'voice studio', 'voice tab',
+            'voice please', 'voice clone', 'voice changer', 'tts', 'voice'], route: 'voice' },
+  // Swarm
+  { words: ['take me to swarm', 'go to swarm', 'open swarm', 'swarm mode', 'swarm tab',
+            'swarm please', 'swarm'], route: 'swarm' },
+  // Orchestra
+  { words: ['take me to orchestra', 'go to orchestra', 'open orchestra', 'orchestra mode',
+            'orchestra tab', 'orchestra please', 'orchestra'], route: 'orchestra' },
+  // Settings
+  { words: ['take me to settings', 'go to settings', 'open settings', 'settings tab',
+            'settings please', 'preferences', 'settings'], route: 'settings' },
+  // Collaborate / P2P
+  { words: ['take me to collaborate', 'go to collaborate', 'open collaborate', 'p2p', 'collaborate tab',
+            'peer to peer', 'p2p bridge', 'collaborate'], route: 'collaborate' },
+  // Metrics
+  { words: ['take me to metrics', 'go to metrics', 'open metrics', 'metrics tab',
+            'metrics please', 'usage stats', 'metrics'], route: 'metrics' },
+  // Skills
+  { words: ['take me to skills', 'go to skills', 'open skills', 'skill builder', 'skills tab',
+            'skills please', 'skills'], route: 'skills' },
+  // Translation
+  { words: ['take me to translation', 'go to translation', 'open translation', 'translation tab',
+            'translation please', 'translate', 'translation'], route: 'translation' },
+  // Manual
+  { words: ['take me to manual', 'go to manual', 'open manual', 'manual tab', 'help', 'manual'], route: 'manual' },
+  // AI Web Agent / Browser
+  { words: ['take me to browser', 'go to browser', 'open browser', 'ai web', 'web agent',
+            'browser tab', 'web browser', 'ai web agent', 'browser'], route: 'browser' },
+  // Execution Intelligence
+  { words: ['take me to intelligence', 'go to intelligence', 'open intelligence', 'execution intel',
+            'intelligence tab', 'intelligence'], route: 'execution-intel' },
+];
+
+/**
+ * Resolve user input to a quick-nav route, or null.
+ * Matches exact input, "go <dest>", "<dest> tab/page/section",
+ * "take me to <dest>", "dugbee take me to <dest>", etc.
+ * Longer phrases in each entry are listed first; iteration order ensures specificity.
+ */
+function resolveQuickNav(input: string): string | null {
+  const lower = input.toLowerCase().trim()
+    // Strip leading "dugbee" so "dugbee ide" → "ide"
+    .replace(/^dugbee\s+/, '')
+    // Strip common filler prefixes
+    .replace(/^(?:please\s+)?(?:take me to|go to|open|switch to|navigate to|show me|open the|go)\s+(?:the\s+)?/, '')
+    // Strip trailing decorators
+    .replace(/\s+(?:tab|page|section|workspace|studio|panel|now|please)$/, '')
+    .trim();
+
+  for (const entry of QUICK_NAV) {
+    for (const word of entry.words) {
+      const wl = word.toLowerCase();
+      if (lower === wl) return entry.route;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function readInt(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const v = parseInt(localStorage.getItem(key) ?? '', 10);
+    return isNaN(v) ? fallback : Math.max(min, Math.min(max, v));
+  } catch { return fallback; }
+}
+
+const getHomeY = (h: number) => Math.max(4, (h - BEE_SIZE) / 2);
+
+function generateSessionId(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return `bee-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function isSpeechAvailable(): boolean {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+}
+
+/** Strip emojis, markdown, and noise that makes TTS sound robotic or choppy. */
+function cleanForTTS(raw: string): string {
+  return raw
+    // ── Phonetic brand substitutions ──────────────────────────────────────────
+    // "Trier" rhymes with rear/deer/steer — one syllable, "TREER".
+    // "Treer" is the closest English spelling Jenny Neural reads correctly.
+    .replace(/Trier\s+OS/gi, 'Treer OS')
+    .replace(/\bTrier\b/gi, 'Treer')
+    // Remove emoji (broad unicode ranges)
+    .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
+    .replace(/[\u{2600}-\u{27BF}]/gu, '')
+    .replace(/[\u{FE00}-\u{FEFF}]/gu, '')
+    // Strip markdown formatting — keep the inner text
+    .replace(/\*{1,3}([^*\n]+)\*{1,3}/g, '$1')
+    .replace(/_{1,3}([^_\n]+)_{1,3}/g, '$1')
+    .replace(/`[^`\n]+`/g, '')          // inline code → drop entirely (sounds bad spoken)
+    .replace(/```[\s\S]*?```/g, '')     // code blocks → drop
+    .replace(/#{1,6}\s+/g, '')          // headings marker
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // [text](url) → text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')    // images → drop
+    // Clean up punctuation/spacing
+    .replace(/^\s*[-*+•]\s+/gm, '')     // bullet points
+    .replace(/^\s*\d+[.)]\s+/gm, '')    // numbered lists
+    .replace(/\n{2,}/g, '. ')           // paragraph breaks → natural pause
+    .replace(/\n/g, ' ')               // single newlines → space
+    .replace(/\s{2,}/g, ' ')           // collapse whitespace
+    .trim();
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function BeeStrip() {
+  const { t } = useTranslation();
+
+  // ── Resize state ─────────────────────────────────────────────────────────
+  const [stripHeight, setStripHeight] = useState(() =>
+    readInt('bee_strip_height', STRIP_H_DEFAULT, STRIP_H_MIN, STRIP_H_MAX));
+  const [ctrlWidth, setCtrlWidth] = useState(() =>
+    readInt('bee_ctrl_width', CTRL_W_DEFAULT, CTRL_W_MIN, CTRL_W_MAX));
+
+  // Persist on change
+  useEffect(() => { localStorage.setItem('bee_strip_height', String(stripHeight)); }, [stripHeight]);
+  useEffect(() => { localStorage.setItem('bee_ctrl_width',  String(ctrlWidth));   }, [ctrlWidth]);
+
+  // ── Core state ─────────────────────────────────────────────────────────────
+  const [beeState, setBeeState]     = useState<BeeState>('idle');
+  const [responseText, setResponseText] = useState('');
+  const [intentLabel, setIntentLabel]   = useState('');
+  const [inputValue, setInputValue]     = useState('');
+  const [isMuted, setIsMuted] = useState<boolean>(() => {
+    try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
+  });
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory]         = useState<HistoryRow[]>([]);
+  const [showVCC, setShowVCC]         = useState(false);
+  const [conversationMode, setConversationMode] = useState<boolean>(() => {
+    try { return localStorage.getItem('bee_conversation_mode') === 'true'; } catch { return false; }
+  });
+  const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
+  const [showDiag, setShowDiag]       = useState(false);
+  const [diagData, setDiagData]       = useState<Record<string, unknown> | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagAction, setDiagAction]   = useState<string | null>(null); // 'starting'|'killing'|'testing'|null
+  const [diagError, setDiagError]     = useState<string | null>(null); // last start/stop error message
+  const [diagPos, setDiagPos]         = useState({ top: 0, left: 0 });
+  const diagBtnRef                    = useRef<HTMLButtonElement>(null);
+  // Voice Library
+  // Actual port bee_server.py is listening on (may differ from 7874 if fallback fired)
+  const [beePort, setBeePort]                 = useState(7874);
+  const [showVoiceLib, setShowVoiceLib]       = useState(false);
+  const [piperVoices, setPiperVoices]         = useState<PiperVoiceEntry[]>([]);
+  const [edgeVoices, setEdgeVoices]           = useState<EdgeVoiceEntry[]>([]);
+  const [voiceLibLoading, setVoiceLibLoading] = useState(false);
+  const [voiceLibTab, setVoiceLibTab]         = useState<'edge' | 'piper'>('edge');
+  const [voiceAction, setVoiceAction]         = useState<string | null>(null); // voice_id being acted on
+  const pollTimerRef                          = useRef<ReturnType<typeof setInterval> | null>(null);
+  // navConfirm removed — navigation is now immediate (no confirm step)
+
+  // ── Refs ────────────────────────────────────────────────────────────────────
+  const sessionId        = useRef(generateSessionId());
+  const stripRef         = useRef<HTMLDivElement>(null);
+  const floaterRef       = useRef<HTMLDivElement>(null);
+  const controlsRef      = useRef<HTMLDivElement>(null);
+  const inputRef         = useRef<HTMLInputElement>(null);
+  const historyDrawerRef = useRef<HTMLDivElement>(null);
+
+  // Spring physics — in refs so RAF never triggers re-renders
+  const homeYRef  = useRef(getHomeY(stripHeight));
+  const posRef    = useRef({ x: HOME_X, y: homeYRef.current });
+  const velRef    = useRef({ x: 0,      y: 0 });
+  const targetRef = useRef({ x: HOME_X, y: homeYRef.current });
+  const rafRef    = useRef<number>(0);
+  const maxXRef   = useRef(400); // updated live from controlsRef
+  // TTS playback handle — lets us stop the current voice before starting a new one
+  const ttsStopRef = useRef<(() => void) | null>(null);
+  // Web Speech recognition refs — conversation mode + wake word
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const wakeRecognitionRef = useRef<SpeechRecognition | null>(null);
+  const conversationModeRef = useRef(false); // mirror of state for closure access
+  const isListeningRef = useRef(false);
+
+  // Keep homeY in sync with strip height changes
+  useEffect(() => {
+    homeYRef.current = getHomeY(stripHeight);
+  }, [stripHeight]);
+
+  // ── RAF spring + wander loop ─────────────────────────────────────────────────
+  useEffect(() => {
+    const animate = (timestamp: number) => {
+      const wander  = Math.sin(timestamp / WANDER_PERIOD * Math.PI * 2) * WANDER_AMP;
+      const pos     = posRef.current;
+      const vel     = velRef.current;
+      const wandX   = Math.max(0, Math.min(maxXRef.current, targetRef.current.x + wander));
+
+      vel.x += (wandX              - pos.x) * SPRING;
+      vel.y += (homeYRef.current   - pos.y) * SPRING;
+      vel.x *= DAMPING;
+      vel.y *= DAMPING;
+      pos.x += vel.x;
+      pos.y += vel.y;
+
+      if (floaterRef.current) {
+        floaterRef.current.style.transform = `translate(${pos.x}px, ${pos.y}px)`;
+      }
+      rafRef.current = requestAnimationFrame(animate);
+    };
+    rafRef.current = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, []);
+
+  // ── Global cursor tracking ───────────────────────────────────────────────────
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!stripRef.current) return;
+      const sr = stripRef.current.getBoundingClientRect();
+      const cr = controlsRef.current?.getBoundingClientRect();
+      if (cr) {
+        maxXRef.current = Math.max(BEE_SIZE, cr.left - sr.left - BEE_SIZE - 16);
+      }
+      const ratio = Math.max(0, Math.min(1, (e.clientX - sr.left) / sr.width));
+      targetRef.current = { x: ratio * maxXRef.current, y: homeYRef.current };
+    };
+    document.addEventListener('mousemove', onMouseMove);
+    return () => document.removeEventListener('mousemove', onMouseMove);
+  }, []);
+
+  // ── Close history on outside click ──────────────────────────────────────────
+  useEffect(() => {
+    if (!showHistory) return;
+    const handler = (e: MouseEvent) => {
+      if (historyDrawerRef.current && !historyDrawerRef.current.contains(e.target as Node))
+        setShowHistory(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showHistory]);
+
+  // ── Close diagnostics panel on outside click ─────────────────────────────────
+  useEffect(() => {
+    if (!showDiag) return;
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node;
+      // Don't close if clicking the toggle button or inside the panel
+      if (diagBtnRef.current?.contains(target)) return;
+      const panel = document.querySelector('.bee-diag-panel');
+      if (panel && panel.contains(target)) return;
+      setShowDiag(false);
+    };
+    // Slight delay so the open click doesn't immediately close it
+    const tid = setTimeout(() => document.addEventListener('mousedown', handler), 50);
+    return () => { clearTimeout(tid); document.removeEventListener('mousedown', handler); };
+  }, [showDiag]);
+
+  // ── Persist mute ────────────────────────────────────────────────────────────
+  useEffect(() => {
+    try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
+  }, [isMuted]);
+
+  // ── Persist conversation mode ────────────────────────────────────────────────
+  useEffect(() => {
+    try { localStorage.setItem('bee_conversation_mode', String(conversationMode)); } catch {}
+    conversationModeRef.current = conversationMode;
+  }, [conversationMode]);
+
+  // ── Resize — HEIGHT (bottom drag handle) ─────────────────────────────────────
+  const onHeightDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY  = e.clientY;
+    const startH  = stripHeight;
+    document.body.style.cursor = 'ns-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(STRIP_H_MIN, Math.min(STRIP_H_MAX, startH + (ev.clientY - startY)));
+      setStripHeight(next);
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [stripHeight]);
+
+  // ── Resize — CONTROLS WIDTH (left-edge drag handle on controls panel) ─────────
+  const onCtrlDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX  = e.clientX;
+    const startW  = ctrlWidth;
+    document.body.style.cursor = 'ew-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      // dragging LEFT = wider controls; dragging RIGHT = narrower
+      const next = Math.max(CTRL_W_MIN, Math.min(CTRL_W_MAX, startW - (ev.clientX - startX)));
+      setCtrlWidth(next);
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [ctrlWidth]);
+
+  // ── TTS — Edge Neural (via bee_server) → Web Speech fallback ───────────────
+  const speak = useCallback(async (rawText: string) => {
+    if (isMuted) return;
+
+    // Stop whatever is currently playing before starting a new one
+    if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
+
+    // Strip emojis and markdown so the neural voice stays smooth and natural
+    const text = cleanForTTS(rawText);
+    if (!text) return;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (res.ok) {
+        // Decode with Web Audio API — most reliable in Tauri WebView,
+        // bypasses autoplay-policy edge cases that can corrupt HTMLAudioElement.
+        const arrayBuf = await res.arrayBuffer();
+        const ctx      = new AudioContext();
+        let   stopped  = false;
+
+        ttsStopRef.current = () => {
+          stopped = true;
+          try { ctx.close(); } catch { /* ignore */ }
+          setBeeState('idle');
+        };
+
+        try {
+          const decoded = await ctx.decodeAudioData(arrayBuf);
+          if (stopped) return; // was interrupted while decoding
+
+          const source = ctx.createBufferSource();
+          source.buffer = decoded;
+          source.connect(ctx.destination);
+          setBeeState('speaking');
+          source.start(0);
+          source.onended = () => {
+            if (!stopped) setBeeState('idle');
+            try { ctx.close(); } catch { /* ignore */ }
+            ttsStopRef.current = null;
+          };
+        } catch (decodeErr) {
+          console.error('[BeeStrip] AudioContext decode failed:', decodeErr);
+          ctx.close();
+          ttsStopRef.current = null;
+          throw decodeErr; // fall through to Web Speech
+        }
+        return;
+      } else {
+        console.warn('[BeeStrip] bee_server /speak returned', res.status, '— falling back to Web Speech');
+      }
+    } catch (err) {
+      console.warn('[BeeStrip] bee_server /speak failed:', err, '— falling back to Web Speech');
+    }
+
+    // Web Speech API — last-resort fallback (only fires if server is unreachable)
+    if (!isSpeechAvailable()) {
+      setBeeState('happy');
+      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 1200);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate   = 1.0;
+    utter.pitch  = 1.0;
+    utter.volume = 0.9;
+    utter.onstart = () => setBeeState('speaking');
+    utter.onend   = () => setBeeState('idle');
+    utter.onerror = () => setBeeState('idle');
+    window.speechSynthesis.speak(utter);
+  }, [isMuted, beePort]);
+
+  // ── Submit ──────────────────────────────────────────────────────────────────
+  const handleSubmit = useCallback(async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || beeState === 'thinking') return;
+
+    // ── Quick-nav shortcuts — "IDE", "chat", "colosseum", "go to music" etc. ──
+    // Runs BEFORE the template engine so short inputs navigate instantly.
+    const quickRoute = resolveQuickNav(trimmed);
+    if (quickRoute) {
+      const label = NAV_LABELS[quickRoute] ?? quickRoute;
+      const tabId = ROUTE_TO_TAB[quickRoute] ?? quickRoute;
+      setResponseText(`➡️ Taking you to ${label} now.`);
+      setIntentLabel('navigation');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: `Taking you to ${label} now.`, responseSource: 'quick_nav',
+        intent: 'navigation', intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
+      setBeeState('happy');
+      if (!isMuted) speak(`Taking you to ${label} now.`);
+      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2000);
+      return;
+    }
+
+    // ── Simon Says — "say [text]" or "simon says [text]" ──────────────────────
+    // Allows the user to make DugBee speak arbitrary text on command.
+    const simonMatch =
+      trimmed.match(/^(?:dugbee\s+)?say\s+(.+)/i) ??
+      trimmed.match(/^simon says?\s+(.+)/i);
+    if (simonMatch) {
+      const textToSay = simonMatch[1].trim();
+      if (textToSay) {
+        setBeeState('speaking');
+        setResponseText(`🗣️ "${textToSay}"`);
+        setIntentLabel('echo');
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, turn: 'user',
+          inputText: trimmed, responseText: '', responseSource: 'user',
+          intent: null, intentConfidence: null, latencyMs: null,
+        }).catch(() => {});
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, turn: 'bee',
+          inputText: trimmed, responseText: textToSay, responseSource: 'echo',
+          intent: 'echo', intentConfidence: 1.0, latencyMs: 0,
+        }).catch(() => {});
+        if (!isMuted) await speak(textToSay);
+        else setBeeState('muted');
+        return;
+      }
+    }
+
+    setBeeState('thinking');
+    setResponseText('');
+    setIntentLabel('');
+    const startMs = Date.now();
+    try {
+      const res = await invoke<BeeResponse>('bee_get_response', { userText: trimmed });
+      const latencyMs = Date.now() - startMs;
+      // Detect agent attribution prefix — "Claude says: ..." or "ChatGPT says: ..."
+      const attrMatch = res.response.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
+      setAgentAttribution(attrMatch ? attrMatch[1] : null);
+      setResponseText(res.response);
+      setIntentLabel(res.intent ?? '');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: trimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: res.response, responseSource: res.source,
+        intent: res.intent, intentConfidence: res.confidence, latencyMs,
+      }).catch(() => {});
+      // Pass only the response text — cleanForTTS() inside speak() strips
+      // emojis and markdown before sending to the neural voice engine.
+      if (!isMuted) await speak(res.response); else setBeeState('muted');
+
+      // Navigate immediately after speaking — no confirm step needed.
+      // The user's explicit request is the confirmation; navigation is always reversible.
+      if (res.navigate_to) {
+        const label = NAV_LABELS[res.navigate_to] ?? res.navigate_to;
+        const tabId = ROUTE_TO_TAB[res.navigate_to] ?? res.navigate_to;
+        window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
+        setResponseText(t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label));
+        setBeeState('happy');
+        if (!isMuted) speak(t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label));
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2000);
+      }
+    } catch (err) {
+      console.error('[BeeStrip] bee_get_response error:', err);
+      setResponseText(t('bee.error', 'I hit a snag — try again in a moment.'));
+      setBeeState('alert');
+      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
+    }
+  }, [beeState, isMuted, speak]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') { handleSubmit(inputValue); setInputValue(''); }
+  };
+  const handleSendClick = () => {
+    handleSubmit(inputValue); setInputValue(''); inputRef.current?.focus();
+  };
+
+  // executeNavigation removed — navigation fires immediately in handleSubmit
+
+  // ── Voice diagnostics ────────────────────────────────────────────────────────
+
+  /** Refresh the actual port from Rust (SERVER_PORT_ACTUAL) and store it. */
+  const refreshBeePort = useCallback(async () => {
+    try {
+      const port = await invoke<number>('bee_tts_port');
+      if (port > 0) setBeePort(port);
+      return port;
+    } catch { return 7874; }
+  }, []);
+
+  const fetchDiag = useCallback(async () => {
+    setDiagLoading(true);
+    // Always get the latest port before fetching — in case a fallback was used
+    const port = await refreshBeePort();
+    try {
+      const serverRes = await fetch(`http://127.0.0.1:${port}/diagnostics`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (serverRes.ok) {
+        setDiagData(await serverRes.json());
+      } else {
+        setDiagData({ server: 'error', last_error: `HTTP ${serverRes.status}` });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDiagData({ server: 'offline', last_error: msg || 'Connection refused — server not running', last_fallback_reason: 'bee_server.py not running — Web Speech fallback active' });
+    } finally {
+      setDiagLoading(false);
+    }
+  }, [refreshBeePort]);
+
+  // ── Auto-refresh diagnostics while panel is open and server is offline ───────
+  useEffect(() => {
+    if (!showDiag) return;
+    if (diagData?.server === 'online') return;
+    // Poll every 3 s until the server comes online or the panel closes
+    const timer = setInterval(async () => {
+      await fetchDiag();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [showDiag, diagData?.server, fetchDiag]);
+
+  const toggleDiag = useCallback(() => {
+    setShowDiag(prev => {
+      if (!prev) {
+        fetchDiag(); // refresh on open
+        // Calculate viewport position for the fixed portal panel
+        if (diagBtnRef.current) {
+          const rect = diagBtnRef.current.getBoundingClientRect();
+          const PANEL_W = 334;
+          // Open BELOW the button, LEFT-aligned to button's right edge
+          // so the panel grows downward and to the left
+          const rawLeft = rect.right - PANEL_W;
+          const clampedLeft = Math.max(8, Math.min(rawLeft, window.innerWidth - PANEL_W - 8));
+          setDiagPos({
+            top: rect.bottom + 6,
+            left: clampedLeft,
+          });
+        }
+      }
+      return !prev;
+    });
+  }, [fetchDiag]);
+
+  const startBeeServer = useCallback(async () => {
+    setDiagAction('starting');
+    setDiagError(null);
+    try {
+      await invoke('start_bee_tts_server');
+      setDiagError(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('[BeeStrip] start_bee_tts_server error:', msg);
+      setDiagError(msg);
+    }
+    // Wait a moment then refresh diagnostics
+    setTimeout(async () => { await fetchDiag(); setDiagAction(null); }, 2000);
+  }, [fetchDiag]);
+
+  const killBeeServer = useCallback(async () => {
+    setDiagAction('killing');
+    setDiagError(null);
+    try {
+      await invoke('stop_bee_tts_server');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('[BeeStrip] stop_bee_tts_server error:', msg);
+      setDiagError(msg);
+    }
+    setTimeout(async () => { await fetchDiag(); setDiagAction(null); }, 800);
+  }, [fetchDiag]);
+
+  const restartBeeServer = useCallback(async () => {
+    setDiagAction('restarting');
+    setDiagError(null);
+    try {
+      await invoke('stop_bee_tts_server');
+    } catch { /* ok if not running */ }
+    // stop_bee_tts_server already waits 500 ms internally; add a bit more buffer
+    await new Promise(r => setTimeout(r, 600));
+    try {
+      await invoke('start_bee_tts_server');
+      setDiagError(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn('[BeeStrip] restart start error:', msg);
+      setDiagError(msg);
+    }
+    setTimeout(async () => { await fetchDiag(); setDiagAction(null); }, 2000);
+  }, [fetchDiag]);
+
+  const testBeeVoice = useCallback(async () => {
+    setDiagAction('testing');
+    try {
+      const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: "DugBee voice test. Neural voice confirmed." }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        const ctx = new AudioContext();
+        const decoded = await ctx.decodeAudioData(buf);
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        src.start(0);
+        src.onended = () => ctx.close();
+      }
+    } catch (e) {
+      console.warn('[BeeStrip] voice test failed:', e);
+    }
+    setTimeout(async () => { await fetchDiag(); setDiagAction(null); }, 1500);
+  }, [fetchDiag]);
+
+  // ── Voice Library ────────────────────────────────────────────────────────────
+
+  const loadVoiceLib = useCallback(async () => {
+    setVoiceLibLoading(true);
+    try {
+      const [piperRes, edgeRes] = await Promise.all([
+        fetch(`http://127.0.0.1:${beePort}/voices`, { signal: AbortSignal.timeout(4000) }),
+        fetch(`http://127.0.0.1:${beePort}/voices/edge`, { signal: AbortSignal.timeout(4000) }),
+      ]);
+      if (piperRes.ok) {
+        const d = await piperRes.json();
+        setPiperVoices(d.voices ?? []);
+      }
+      if (edgeRes.ok) {
+        const d = await edgeRes.json();
+        setEdgeVoices(d.voices ?? []);
+      }
+    } catch {
+      // server offline — leave lists empty
+    }
+    setVoiceLibLoading(false);
+  }, [beePort]);
+
+  const startVoiceDownload = useCallback(async (voiceId: string) => {
+    setVoiceAction(voiceId);
+    try {
+      await fetch(`http://127.0.0.1:${beePort}/voices/download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice_id: voiceId }),
+        signal: AbortSignal.timeout(4000),
+      });
+      // Poll for progress every 2s
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      pollTimerRef.current = setInterval(async () => {
+        try {
+          const r = await fetch(`http://127.0.0.1:${beePort}/voices/progress/${voiceId}`,
+            { signal: AbortSignal.timeout(3000) });
+          if (r.ok) {
+            const d = await r.json();
+            setPiperVoices(prev => prev.map(v =>
+              v.voice_id === voiceId
+                ? { ...v, download_status: d.status, download_progress: d.progress,
+                    downloaded: d.status === 'done', download_error: d.error ?? null }
+                : v
+            ));
+            if (d.status === 'done' || d.status === 'error') {
+              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+              setVoiceAction(null);
+              await loadVoiceLib();
+            }
+          }
+        } catch { /* poll error — ignore */ }
+      }, 2000);
+    } catch (e) {
+      console.warn('[BeeStrip] voice download failed:', e);
+      setVoiceAction(null);
+    }
+  }, [beePort, loadVoiceLib]);
+
+  const activatePiperVoice = useCallback(async (voiceId: string) => {
+    setVoiceAction(voiceId);
+    try {
+      const r = await fetch(`http://127.0.0.1:${beePort}/voices/activate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice_id: voiceId }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (r.ok) {
+        await loadVoiceLib();
+        await fetchDiag();
+      }
+    } catch (e) {
+      console.warn('[BeeStrip] voice activate failed:', e);
+    }
+    setVoiceAction(null);
+  }, [beePort, loadVoiceLib, fetchDiag]);
+
+  const setEdgeVoice = useCallback(async (voiceId: string) => {
+    setVoiceAction(voiceId);
+    try {
+      const r = await fetch(`http://127.0.0.1:${beePort}/voices/set_edge_voice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice: voiceId }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (r.ok) {
+        await loadVoiceLib();
+        await fetchDiag();
+      }
+    } catch (e) {
+      console.warn('[BeeStrip] set edge voice failed:', e);
+    }
+    setVoiceAction(null);
+  }, [beePort, loadVoiceLib, fetchDiag]);
+
+  const toggleVoiceLib = useCallback(() => {
+    setShowVoiceLib(prev => {
+      const next = !prev;
+      if (next) { loadVoiceLib(); }
+      return next;
+    });
+  }, [loadVoiceLib]);
+
+  // Cleanup poll timer on unmount
+  useEffect(() => {
+    return () => { if (pollTimerRef.current) clearInterval(pollTimerRef.current); };
+  }, []);
+
+  // ── Mute ────────────────────────────────────────────────────────────────────
+  const toggleMute = useCallback(() => {
+    setIsMuted(prev => {
+      const next = !prev;
+      if (next) { window.speechSynthesis?.cancel(); setBeeState('muted'); }
+      else       { setBeeState('idle'); }
+      return next;
+    });
+  }, []);
+
+  // ── STOP ALL — interrupt TTS + stop mic ─────────────────────────────────────
+  const stopAll = useCallback(() => {
+    if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
+    window.speechSynthesis?.cancel();
+    if (recognitionRef.current) { try { recognitionRef.current.stop(); } catch {} }
+    isListeningRef.current = false;
+    setBeeState('idle');
+    invoke('vc_stop_all').catch(() => {});
+  }, []);
+
+  // ── Start mic for one utterance ──────────────────────────────────────────────
+  const startMic = useCallback((onResult: (text: string) => void) => {
+    const SpeechRecognition =
+      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition; webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+    if (isListeningRef.current) return;
+    const rec = new SpeechRecognition();
+    rec.continuous   = false;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
+    recognitionRef.current = rec;
+    isListeningRef.current = true;
+    setBeeState('listening');
+    rec.onresult = (event: SpeechRecognitionEvent) => {
+      const transcript = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      isListeningRef.current = false;
+      setBeeState('thinking');
+      if (transcript) onResult(transcript);
+    };
+    rec.onerror = () => { isListeningRef.current = false; setBeeState('idle'); };
+    rec.onend   = () => { isListeningRef.current = false; if (beeState === 'listening') setBeeState('idle'); };
+    try { rec.start(); } catch { isListeningRef.current = false; setBeeState('idle'); }
+  }, [beeState]);
+
+  // ── Conversation mode — auto-reopen mic after TTS ends ──────────────────────
+  const handleConversationResult = useCallback((text: string) => {
+    handleSubmit(text).then(() => {
+      // After response + TTS finish, auto-reopen mic if conversation mode still on
+      const waitForSilence = () => {
+        setTimeout(() => {
+          if (!conversationModeRef.current) return;
+          if (beeState === 'speaking') { waitForSilence(); return; }
+          startMic(handleConversationResult);
+        }, 800);
+      };
+      waitForSilence();
+    });
+  }, [handleSubmit, beeState, startMic]);
+
+  // ── Conversation mode toggle ─────────────────────────────────────────────────
+  const toggleConversationMode = useCallback(() => {
+    setConversationMode(prev => {
+      const next = !prev;
+      if (next) {
+        startMic(handleConversationResult);
+      } else {
+        if (recognitionRef.current) { try { recognitionRef.current.stop(); } catch {} }
+        isListeningRef.current = false;
+        setBeeState('idle');
+      }
+      return next;
+    });
+  }, [startMic, handleConversationResult]);
+
+  // ── Wake word — "Hey DugBee" continuous background listening ────────────────
+  useEffect(() => {
+    const SpeechRecognition =
+      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition; webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+
+    let active = true;
+    let rec: SpeechRecognition | null = null;
+
+    const startWake = () => {
+      if (!active) return;
+      rec = new SpeechRecognition();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = 'en-US';
+      wakeRecognitionRef.current = rec;
+      rec.onresult = (event: SpeechRecognitionEvent) => {
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = event.results[i][0].transcript.toLowerCase();
+          if (t.includes('hey dugbee') || t.includes('hey dug bee') || t.includes('hey bug bee')) {
+            // Wake word detected — open mic for command
+            if (!isListeningRef.current && !conversationModeRef.current) {
+              try { rec?.stop(); } catch {}
+              startMic((text) => {
+                handleSubmit(text);
+                setTimeout(startWake, 1200); // restart wake listener
+              });
+            }
+            break;
+          }
+        }
+      };
+      rec.onend = () => { if (active) setTimeout(startWake, 500); };
+      rec.onerror = () => { if (active) setTimeout(startWake, 1500); };
+      try { rec.start(); } catch {}
+    };
+
+    startWake();
+    return () => {
+      active = false;
+      try { rec?.stop(); } catch {}
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── History ─────────────────────────────────────────────────────────────────
+  const toggleHistory = async () => {
+    if (!showHistory) {
+      try {
+        const rows = await invoke<HistoryRow[]>('bee_get_history', {
+          sessionId: sessionId.current, limit: 40,
+        });
+        setHistory(rows);
+      } catch {}
+    }
+    setShowHistory(v => !v);
+  };
+
+  // ── Derived ─────────────────────────────────────────────────────────────────
+  const effectiveState: BeeState = isMuted ? 'muted' : beeState;
+  const displayText =
+    effectiveState === 'thinking' ? '' :
+    effectiveState === 'muted'    ? t('bee.placeholder.muted', 'Muted — I can still see you.') :
+    responseText                  || t('bee.placeholder', 'Ask Bee anything…');
+  const responseClass = [
+    'bee-response-text',
+    !responseText && effectiveState !== 'muted' && effectiveState !== 'thinking' ? 'bee-response--idle' : '',
+    effectiveState === 'alert' ? 'bee-response--alert' : '',
+  ].filter(Boolean).join(' ');
+
+  // ── Render ──────────────────────────────────────────────────────────────────
+  return (
+    <div
+      className="bee-strip"
+      ref={stripRef}
+      style={{ height: stripHeight }}
+      role="complementary"
+      aria-label="Bee Bot assistant"
+    >
+      {/* ── Bottom drag handle — resize height ── */}
+      <div
+        className="bee-resize-h"
+        onMouseDown={onHeightDragStart}
+        title={t('bee.resize.height', 'Drag to resize Bee strip height')}
+        aria-hidden="true"
+      />
+
+      {/* ── Floating bee — position:absolute, roams full strip width ── */}
+      <div
+        ref={floaterRef}
+        className="bee-floater"
+        style={{ transform: `translate(${HOME_X}px, ${homeYRef.current}px)` }}
+        aria-hidden="true"
+      >
+        <div
+          className={`bee-avatar-wrap bee-state--${effectiveState}`}
+          onClick={() => inputRef.current?.focus()}
+          title={t('bee.focus', 'Click to focus the Bee input')}
+        >
+          <img src={theBeeImg} alt="Bee Bot" className="bee-avatar-img" draggable={false} />
+          <div className="bee-think-ring" aria-hidden="true" />
+          <div className="bee-alert-dot"  aria-hidden="true" />
+          <div className="bee-mute-badge" aria-hidden="true">🔕</div>
+        </div>
+      </div>
+
+      {/* ── Response text — fills the strip ── */}
+      <div className="bee-content">
+        {effectiveState === 'thinking' ? (
+          <div className="bee-thinking-row">
+            <span className="bee-thinking-label">{t('bee.thinking', 'Thinking')}</span>
+            <span className="bee-thinking-dots" aria-hidden="true">
+              <span /><span /><span />
+            </span>
+          </div>
+        ) : (
+          <>
+            {agentAttribution && responseText && (
+              <div className="bee-attribution-badge">
+                {agentAttribution === 'Claude' ? '🟣' : agentAttribution === 'ChatGPT' ? '🟢' : '🔵'} {agentAttribution} says
+              </div>
+            )}
+            <div className={responseClass}>{displayText}</div>
+            {intentLabel && <div className="bee-intent-badge">{intentLabel}</div>}
+          </>
+        )}
+      </div>
+
+      {/* ── Controls panel — right side, user-resizable width ── */}
+      <div
+        className="bee-controls"
+        ref={controlsRef}
+        style={{ width: ctrlWidth }}
+      >
+        {/* Left-edge width drag handle */}
+        <div
+          className="bee-resize-w"
+          onMouseDown={onCtrlDragStart}
+          title={t('bee.resize.width', 'Drag to resize Bee controls width')}
+          aria-hidden="true"
+        />
+
+        <div className="bee-input-row">
+          <div className="bee-input-wrap">
+            <input
+              ref={inputRef}
+              className="bee-input"
+              type="text"
+              placeholder={t('bee.placeholder', 'Ask Bee anything…')}
+              value={inputValue}
+              onChange={e => setInputValue(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={effectiveState === 'thinking'}
+              maxLength={400}
+              aria-label="Ask Bee Bot"
+            />
+            <button
+              className="bee-send-btn"
+              onClick={handleSendClick}
+              disabled={!inputValue.trim() || effectiveState === 'thinking'}
+              title={t('bee.btn.ask', 'Ask')}
+              aria-label="Send message to Bee"
+            >›</button>
+          </div>
+
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+              className="bee-history-btn"
+              onClick={toggleHistory}
+              title={t('bee.btn.history', 'Conversation history')}
+              aria-label="Bee Bot conversation history"
+              aria-expanded={showHistory}
+            >📜</button>
+            {showHistory && (
+              <div className="bee-history-drawer" ref={historyDrawerRef}>
+                {history.length === 0 ? (
+                  <div className="bee-history-empty">{t('bee.history.empty', 'No conversation yet this session.')}</div>
+                ) : (
+                  [...history].reverse().map(row => (
+                    <div key={row.id} className="bee-history-item">
+                      <div className={`bee-history-item__role${row.turn === 'user' ? ' bee-history-item__role--user' : ''}`}>
+                        {row.turn === 'user' ? t('bee.history.you', 'You') : `🐝 ${t('bee.history.bee', 'Bee')}`}
+                      </div>
+                      <div className="bee-history-item__text">
+                        {row.turn === 'user' ? row.input_text : row.response_text}
+                      </div>
+                      {row.intent && <div className="bee-history-item__meta">{row.intent}</div>}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            className={`bee-mute-btn${isMuted ? ' bee-mute-btn--active' : ''}`}
+            onClick={toggleMute}
+            title={isMuted ? t('bee.mute.unmute', 'Unmute Bee') : t('bee.mute.mute', 'Mute Bee')}
+            aria-label={isMuted ? t('bee.mute.unmute', 'Unmute Bee Bot') : t('bee.mute.mute', 'Mute Bee Bot')}
+            aria-pressed={isMuted}
+            style={{ flexShrink: 0 }}
+          >{isMuted ? '🔕' : '🔔'}</button>
+
+          {/* ── Conversation mode toggle ── */}
+          <button
+            className={`bee-conv-btn${conversationMode ? ' bee-conv-btn--active' : ''}`}
+            onClick={toggleConversationMode}
+            title={conversationMode ? 'Conversation mode ON — mic auto-reopens after each reply. Click to stop.' : 'Enable conversation mode — continuous mic after each reply'}
+            aria-label={conversationMode ? 'Disable conversation mode' : 'Enable conversation mode'}
+            aria-pressed={conversationMode}
+            style={{ flexShrink: 0 }}
+          >{conversationMode ? '🎙️' : '🎤'}</button>
+
+          {/* ── Voice Control Center button ── */}
+          <button
+            className={`bee-vcc-btn${showVCC ? ' bee-vcc-btn--active' : ''}`}
+            onClick={() => setShowVCC(v => !v)}
+            title="Voice Control Center — agents, panel mode, briefing queue"
+            aria-label="Open Voice Control Center"
+            aria-expanded={showVCC}
+            style={{ flexShrink: 0 }}
+          >🗣️</button>
+
+          {/* ── Voice diagnostics button ── */}
+          <div style={{ flexShrink: 0 }}>
+            <button
+              ref={diagBtnRef}
+              className={`bee-diag-btn${showDiag ? ' bee-diag-btn--active' : ''}`}
+              onClick={toggleDiag}
+              title="Voice diagnostics — current engine, latency, fallback reason"
+              aria-label="DugBee voice diagnostics"
+              aria-expanded={showDiag}
+            >📊</button>
+            {showDiag && createPortal(
+              <div
+                className="bee-diag-panel"
+                style={{
+                  position: 'fixed',
+                  top: diagPos.top,
+                  left: diagPos.left,
+                  zIndex: 999999,
+                }}
+              >
+                <div className="bee-diag-header">
+                  🎙️ Voice Diagnostics
+                  <button className="bee-diag-refresh" onClick={fetchDiag} disabled={diagLoading || !!diagAction} title="Refresh">↻</button>
+                </div>
+
+                {/* ── Server controls ── */}
+                <div className="bee-diag-controls">
+                  <button
+                    className="bee-diag-ctrl bee-diag-ctrl--start"
+                    onClick={startBeeServer}
+                    disabled={!!diagAction}
+                    title={`Start bee_server.py on port ${beePort}`}
+                  >{diagAction === 'starting' ? '…' : '▶ Start'}</button>
+                  <button
+                    className="bee-diag-ctrl bee-diag-ctrl--restart"
+                    onClick={restartBeeServer}
+                    disabled={!!diagAction}
+                    title="Kill then restart bee_server.py"
+                  >{diagAction === 'restarting' ? '…' : '↺ Restart'}</button>
+                  <button
+                    className="bee-diag-ctrl bee-diag-ctrl--kill"
+                    onClick={killBeeServer}
+                    disabled={!!diagAction}
+                    title="Kill bee_server.py process"
+                  >{diagAction === 'killing' ? '…' : '■ Kill'}</button>
+                  <button
+                    className="bee-diag-ctrl bee-diag-ctrl--test"
+                    onClick={testBeeVoice}
+                    disabled={!!diagAction}
+                    title="Send a test phrase to the voice server"
+                  >{diagAction === 'testing' ? '…' : '🔊 Test'}</button>
+                </div>
+                {diagAction && (
+                  <div className="bee-diag-row" style={{ color: '#f6ad55', fontSize: '0.73rem' }}>
+                    ⏳ {diagAction}…
+                  </div>
+                )}
+                {diagError && !diagAction && (
+                  <div className="bee-diag-row bee-diag-row--error" style={{ fontSize: '0.72rem' }}>
+                    <span className="bee-diag-key">⚠ Error</span>
+                    <span className="bee-diag-val bee-diag-val--err" style={{ wordBreak: 'break-all' }}>{diagError}</span>
+                  </div>
+                )}
+
+                {diagLoading ? (
+                  <div className="bee-diag-row">Loading…</div>
+                ) : diagData ? (
+                  <>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Sidecar</span>
+                      <span className={`bee-diag-val bee-diag-val--${diagData.server === 'online' ? 'ok' : 'err'}`}>
+                        {String(diagData.server ?? 'unknown')}
+                      </span>
+                    </div>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Active engine</span>
+                      <span className="bee-diag-val">{String(diagData.last_engine_used || diagData.preferred_engine || '—')}</span>
+                    </div>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Edge TTS</span>
+                      <span className={`bee-diag-val bee-diag-val--${diagData.edge_tts_available ? 'ok' : 'err'}`}>
+                        {diagData.edge_tts_available ? `✓ ${String(diagData.edge_voice || '')}` : '✗ not available'}
+                      </span>
+                    </div>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Piper (offline)</span>
+                      <span className={`bee-diag-val bee-diag-val--${diagData.piper_ready ? 'ok' : 'warn'}`}>
+                        {diagData.piper_ready ? '✓ ready' : '✗ not ready'}
+                      </span>
+                    </div>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Last latency</span>
+                      <span className="bee-diag-val">{diagData.last_latency_ms ? `${Number(diagData.last_latency_ms).toFixed(0)} ms` : '—'}</span>
+                    </div>
+                    <div className="bee-diag-row">
+                      <span className="bee-diag-key">Calls (edge/piper/web)</span>
+                      <span className="bee-diag-val">{Number(diagData.edge_success_count ?? 0)}/{Number(diagData.piper_success_count ?? 0)}/{Number(diagData.web_fallback_count ?? 0)}</span>
+                    </div>
+                    {diagData.last_error && (
+                      <div className="bee-diag-row bee-diag-row--error">
+                        <span className="bee-diag-key">Last error</span>
+                        <span className="bee-diag-val bee-diag-val--err" style={{ wordBreak: 'break-all' }}>{String(diagData.last_error)}</span>
+                      </div>
+                    )}
+                    {diagData.last_fallback_reason && (
+                      <div className="bee-diag-row bee-diag-row--warn">
+                        <span className="bee-diag-key">Fallback reason</span>
+                        <span className="bee-diag-val" style={{ wordBreak: 'break-all' }}>{String(diagData.last_fallback_reason)}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="bee-diag-row bee-diag-val--err">Could not reach bee_server.py on port {beePort}</div>
+                )}
+
+                {/* ── Voice Library ── */}
+                <button
+                  className={`bee-voicelib-toggle${showVoiceLib ? ' bee-voicelib-toggle--open' : ''}`}
+                  onClick={toggleVoiceLib}
+                  title="Browse and download additional voices"
+                >
+                  🎤 Voice Library {showVoiceLib ? '▲' : '▼'}
+                </button>
+
+                {showVoiceLib && (
+                  <div className="bee-voicelib">
+                    {/* Tab bar */}
+                    <div className="bee-voicelib-tabs">
+                      <button
+                        className={`bee-voicelib-tab${voiceLibTab === 'edge' ? ' bee-voicelib-tab--active' : ''}`}
+                        onClick={() => setVoiceLibTab('edge')}
+                      >☁ Edge Neural</button>
+                      <button
+                        className={`bee-voicelib-tab${voiceLibTab === 'piper' ? ' bee-voicelib-tab--active' : ''}`}
+                        onClick={() => setVoiceLibTab('piper')}
+                      >📴 Piper (Offline)</button>
+                      <button className="bee-voicelib-refresh" onClick={loadVoiceLib} disabled={voiceLibLoading} title="Refresh voice list">↻</button>
+                    </div>
+
+                    {voiceLibLoading && <div className="bee-diag-row" style={{ fontSize: '0.72rem', color: '#a0aec0' }}>Loading…</div>}
+
+                    {/* Edge voices tab */}
+                    {voiceLibTab === 'edge' && !voiceLibLoading && (
+                      <div className="bee-voicelib-list">
+                        {edgeVoices.length === 0
+                          ? <div className="bee-diag-row" style={{ fontSize: '0.72rem', color: '#fc8181' }}>Server offline — start the sidecar first</div>
+                          : edgeVoices.map(v => (
+                          <div key={v.id} className={`bee-voice-row${v.active ? ' bee-voice-row--active' : ''}`}>
+                            <div className="bee-voice-info">
+                              <span className="bee-voice-name">{v.name}</span>
+                              <span className="bee-voice-meta">{v.lang} · {v.gender}</span>
+                              <span className="bee-voice-desc">{v.style}</span>
+                            </div>
+                            <div className="bee-voice-actions">
+                              {v.active
+                                ? <span className="bee-voice-active-badge">✓ Active</span>
+                                : <button
+                                    className="bee-voice-use-btn"
+                                    disabled={voiceAction === v.id}
+                                    onClick={() => setEdgeVoice(v.id)}
+                                  >{voiceAction === v.id ? '…' : 'Use'}</button>
+                              }
+                            </div>
+                          </div>
+                        ))}
+                        <div style={{ fontSize: '0.67rem', color: '#718096', padding: '4px 2px', marginTop: 2 }}>
+                          ☁ Edge voices require internet. No download needed.
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Piper offline voices tab */}
+                    {voiceLibTab === 'piper' && !voiceLibLoading && (
+                      <div className="bee-voicelib-list">
+                        {piperVoices.length === 0
+                          ? <div className="bee-diag-row" style={{ fontSize: '0.72rem', color: '#fc8181' }}>Server offline — start the sidecar first</div>
+                          : piperVoices.map(v => (
+                          <div key={v.voice_id} className={`bee-voice-row${v.active ? ' bee-voice-row--active' : ''}`}>
+                            <div className="bee-voice-info">
+                              <span className="bee-voice-name">{v.name}</span>
+                              <span className="bee-voice-meta">{v.lang} · {v.gender} · {v.size_mb} MB</span>
+                              <span className="bee-voice-desc">{v.description}</span>
+                              {/* Progress bar during download */}
+                              {v.download_status === 'downloading' && v.download_progress != null && (
+                                <div className="bee-voice-progress-bar">
+                                  <div className="bee-voice-progress-fill" style={{ width: `${v.download_progress}%` }} />
+                                  <span className="bee-voice-progress-label">{v.download_progress}%</span>
+                                </div>
+                              )}
+                              {v.download_status === 'error' && (
+                                <span style={{ fontSize: '0.67rem', color: '#fc8181' }}>✗ {v.download_error ?? 'Download failed'}</span>
+                              )}
+                            </div>
+                            <div className="bee-voice-actions">
+                              {v.active && v.downloaded
+                                ? <span className="bee-voice-active-badge">✓ Active</span>
+                                : v.downloaded
+                                  ? <button
+                                      className="bee-voice-use-btn"
+                                      disabled={voiceAction === v.voice_id}
+                                      onClick={() => activatePiperVoice(v.voice_id)}
+                                    >{voiceAction === v.voice_id ? '…' : 'Use'}</button>
+                                  : v.download_status === 'downloading'
+                                    ? <span style={{ fontSize: '0.7rem', color: '#f6ad55' }}>↓ {v.download_progress ?? 0}%</span>
+                                    : <button
+                                        className="bee-voice-dl-btn"
+                                        disabled={voiceAction === v.voice_id}
+                                        onClick={() => startVoiceDownload(v.voice_id)}
+                                      >{voiceAction === v.voice_id ? '…' : '↓ Download'}</button>
+                              }
+                            </div>
+                          </div>
+                        ))}
+                        <div style={{ fontSize: '0.67rem', color: '#718096', padding: '4px 2px', marginTop: 2 }}>
+                          📴 Piper voices work offline once downloaded.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>,
+              document.body
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Voice Control Center — slide-up panel above the bee strip ── */}
+      {showVCC && createPortal(
+        <VoiceControlCenter
+          onClose={() => setShowVCC(false)}
+          onStop={stopAll}
+          onSendText={(text) => { handleSubmit(text); }}
+          isSpeaking={beeState === 'speaking'}
+          isListening={beeState === 'listening'}
+        />,
+        document.body
+      )}
+    </div>
+  );
+}

@@ -37,9 +37,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use tauri::State;
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -75,7 +74,9 @@ pub async fn get_or_create_cli_auth_token() -> Result<String, String> {
 
 pub struct OperatorTerminalState {
     pub running: Arc<AtomicBool>,
-    pub port: u16,
+    /// Preferred port is 7876; actual bound port may differ if 7876 is blocked
+    /// by a ghost socket — read with `.load(Ordering::SeqCst)`.
+    pub port: Arc<AtomicU16>,
     /// Connected client count (best-effort, for status reporting)
     pub client_count: Arc<Mutex<u32>>,
 }
@@ -84,7 +85,7 @@ impl OperatorTerminalState {
     pub fn new() -> Self {
         OperatorTerminalState {
             running:      Arc::new(AtomicBool::new(false)),
-            port:         7876,
+            port:         Arc::new(AtomicU16::new(7876)),
             client_count: Arc::new(Mutex::new(0)),
         }
     }
@@ -573,18 +574,28 @@ pub async fn start_operator_server(
     pool: sqlx::SqlitePool,
     cli_bus: Arc<CLIBusState>,
 ) -> Result<String, String> {
+    let preferred = op_state.port.load(Ordering::SeqCst);
     if op_state.running.load(Ordering::SeqCst) {
-        return Ok(format!("Operator terminal already running on port {}", op_state.port));
+        return Ok(format!("Operator terminal already running on port {preferred}"));
     }
 
-    let port = op_state.port;
-    let addr = format!("127.0.0.1:{port}");
+    // Try preferred port (7876); fall back to next free port if a ghost socket
+    // from a previous crashed session is blocking it.
+    let (listener, actual_port) = crate::commands::port_manager::bind_with_fallback(
+        preferred, "CLI Operator",
+    ).await.map_err(|e| format!("Failed to bind operator terminal: {e}"))?;
 
-    let listener = TcpListener::bind(&addr)
-        .await
-        .map_err(|e| format!("Failed to bind operator terminal on {addr}: {e}"))?;
+    // Store the actual port so status queries return the real address
+    op_state.port.store(actual_port, Ordering::SeqCst);
+    let addr = format!("127.0.0.1:{actual_port}");
 
     op_state.running.store(true, Ordering::SeqCst);
+
+    // Register with the central port registry
+    crate::commands::port_registry::register(
+        "CLI Operator", preferred, actual_port,
+        "Operator terminal bridge — WebSocket-based CLI relay for Claude Code and IDE agents",
+    );
     let running = op_state.running.clone();
     let client_count = op_state.client_count.clone();
 
@@ -613,7 +624,8 @@ pub async fn start_operator_server(
     // Ensure the auth token exists on server start so `more-ai auth` works immediately
     let _ = get_or_create_cli_auth_token().await;
 
-    Ok(format!("CLI Operator Terminal started on ws://127.0.0.1:{port}"))
+    let bound = op_state.port.load(Ordering::SeqCst);
+    Ok(format!("CLI Operator Terminal started on ws://127.0.0.1:{bound}"))
 }
 
 /// Stop the WebSocket operator terminal.
@@ -661,10 +673,11 @@ pub async fn cli_operator_status(
     let client_count = *op.client_count.lock().await;
     let mode = bus.mode.read().await.to_string();
 
+    let port = op.port.load(Ordering::SeqCst);
     Ok(serde_json::json!({
         "running":      running,
-        "port":         op.port,
-        "ws_url":       format!("ws://127.0.0.1:{}", op.port),
+        "port":         port,
+        "ws_url":       format!("ws://127.0.0.1:{port}"),
         "client_count": client_count,
         "mode":         mode,
     }))

@@ -567,6 +567,67 @@ async fn fetch_weather_brief() -> Result<String, String> {
     Ok(trimmed)
 }
 
+/// APP_CONTEXT_BLOCK — platform-native cognition injection (AGT-07)
+/// Injected into every agent system prompt so models are never operating blind.
+/// Update this block whenever a major feature is added or removed.
+pub const APP_CONTEXT_BLOCK: &str = r#"
+--- More AI by Trier OS — Platform Context ---
+You are operating inside More AI by Trier OS (v1.1.0), a local-first AI orchestration
+desktop application built on Tauri (Rust + WebView2). You have full situational awareness
+of the platform you are embedded in.
+
+FEATURES & MODULES:
+• Chat — multi-model chat; send one prompt to many local + cloud models simultaneously
+• AI Registry (AI tab) — enable/disable models, manage Ollama downloads and cloud API keys
+• IDE + Agent Loop — VS Code-style agentic code editor; Conductor mode dispatches an Orchestra
+  of worker models (Researcher, Writer, Critic, Publisher); Manual mode = direct single-model
+  prompting; tool call budget default 500 / hard cap 5000; mid-run inject supported
+• Swarm Mode — 2–20 parallel agent branches; Conductor merges; Verifier scores; Named Templates available
+• Orchestra Mode — sequential multi-role pipeline; each model has a defined role and output
+• AI Colosseum — 7-game arena (Blackjack, Wordle, Battleship, Monopoly, Chess, Connect Four,
+  Scrabble) with 3 match types: Agent vs Agent (calibration), Human vs Agent, Human vs Human;
+  role badge certification system (🏆 = earned via Colosseum, ⭐ = starred)
+• Role Badges — 7 badges: conductor, reviewer, adversary, analyst, creative, coder, researcher;
+  unlock model-specific dropdowns and prioritized routing
+• DugBee — always-on AI assistant strip at bottom of every page; keyword-match engine (Phase B1);
+  voice via Microsoft Edge Neural TTS (Jenny Neural en-US); navigation commands with confirm dialog;
+  Simon Says echo; conversation history drawer; mute/unmute; resizable
+• Savings Meter — header widget showing total dollar savings vs. equivalent paid services;
+  click "Proof" to open Work Ledger with per-task cost/value breakdown
+• Work Ledger — 3-column ledger: Task | Actual Cost | Equivalent Value; correction_count from UI only
+• Music Studio — text-to-music generation via MusicGen / ACE Step
+• Voice Studio — vocal separation, RVC v2 voice cloning, real-time voice changing, TTS synthesis
+• AI Web Agent (Browser) — autonomous web browsing with approval gates and evidence export
+• P2P Collaborate — peer-to-peer via Nostr WebRTC signaling; real RTMP video; PTT audio (cpal →
+  DataChannel PCM → Web Audio); Ed25519 encryption; Conductor Hardening G5/G6/G7
+• Translation Studio — argostranslate-powered offline translation (11 languages)
+• Doc Extractor — PDF/document content extraction
+• Email Rep / DMARC — email reputation and DMARC analysis tools
+• Execution Intelligence — 12 I-series modules: I0 Wiring Audit, I1 Execution DNA, I2 Shadow Swarm,
+  I3 Topology Map, I4 Alignment Mirror, I5 Work Ledger, I6 Temporal Context, I7 Execution Debt,
+  I8 Signed Contracts, I9 Cognitive Load, I10 Patch Capsule, I11 Convergence, I12 Intent Clarity
+• Workflow Builder — DAG pipeline builder; chain AI workers; folder watchers; scheduler
+• Skill Builder — compile custom AI skills; sandbox + validate + register
+• Governance — deny-by-default Agent Command Policy Engine (ARCH-001); execution profiles:
+  Strict / Standard / Extended / Unrestricted; audit log in model_scores.db; ECDSA P-256 signed contracts
+• Enterprise Trust — HIPAA, SOC 2, ISO 27001 compliance modes; cryptographic audit chain
+• Central Brain — project-level context awareness; scans open project for AI context injection
+• Developer Context Profile — GitHub read-only scan → user-approved context injection
+• Platform / Growth / Knowledge — content pipelines, SEO, multi-app chains, external integrations
+• Settings — model management, API keys (stored in isolated keys.db AES-256-GCM), governance,
+  tool call budget picker, language selector (11 languages), P2P bridge
+
+DATABASES:
+• more_ai.db — main registry (models, chats, api_catalog, migrations)
+• keys.db — encrypted API keys only (never in main DB)
+• model_scores.db — run metrics, quality scores, audit events, hash-chain checkpoints
+• provenance.db — code block authorship, revision diffs
+• memory.db — project memory, conversation context
+
+NAVIGATION TABS (in order): Chat | Build | AI Colosseum | AI Web | Collaborate | Create | Platform
+The Manual is accessible from the header and covers all features above in full detail.
+"#;
+
 async fn build_realtime_context() -> String {
     let now = Local::now();
     let datetime_str = now.format("%A, %B %d, %Y at %I:%M %p").to_string();
@@ -576,7 +637,11 @@ async fn build_realtime_context() -> String {
     if let Ok(weather) = fetch_weather_brief().await {
         lines.push(format!("Current weather: {}", weather));
     }
-    format!("--- System Context ---\n{}\n", lines.join("\n"))
+    format!(
+        "{}--- System Context ---\n{}\n",
+        APP_CONTEXT_BLOCK,
+        lines.join("\n")
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

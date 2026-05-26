@@ -367,8 +367,10 @@ pub async fn integration_inject_ide_rules(
     .map_err(|e| format!("DB error: {e}"))?;
     let cli_mode = mode_row.map(|r| r.value).unwrap_or_else(|| "listen".into());
 
-    let mcp_port = 7875u16;
-    let ws_port  = 7876u16;
+    // Use live port registry so injected config stays correct even when ports
+    // fall back (ghost sockets push MCP to 7878, CLI Operator to 7877, etc.)
+    let mcp_port = crate::commands::port_registry::get_port("MCP Server").unwrap_or(7875);
+    let ws_port  = crate::commands::port_registry::get_port("CLI Operator").unwrap_or(7876);
 
     let mut written_paths: Vec<String> = Vec::new();
 
