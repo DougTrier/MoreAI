@@ -257,6 +257,63 @@ pub fn run() {
                 active_swarm_roles: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             });
 
+            // ── WebView2 microphone permission grant ───────────────────────────────
+            // By default WebView2 DENIES all getUserMedia permission requests unless
+            // the app handles the PermissionRequested event. wry only approves clipboard;
+            // we must add our own handler for COREWEBVIEW2_PERMISSION_KIND_MICROPHONE.
+            //
+            // We spawn an async task with a 2-second delay so WebView2 has time to
+            // complete CreateCoreWebView2ControllerAsync before we call with_webview.
+            // (setup() itself must NOT block — it IS the COM STA message loop thread.)
+            #[cfg(target_os = "windows")]
+            {
+                let app_for_mic = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if let Some(wv_win) = app_for_mic.get_webview_window("main") {
+                        let _ = wv_win.with_webview(|wv| {
+                            use webview2_com::{
+                                Microsoft::Web::WebView2::Win32::{
+                                    COREWEBVIEW2_PERMISSION_KIND,
+                                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                                    COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                },
+                                PermissionRequestedEventHandler,
+                            };
+                            let controller = wv.controller();
+                            // SAFETY: WebView2 COM calls — must run on the COM STA
+                            // (Tauri's with_webview dispatches to main thread for us).
+                            unsafe {
+                                if let Ok(webview2) = controller.CoreWebView2() {
+                                    let mut token: i64 = 0;
+                                    let _ = webview2.add_PermissionRequested(
+                                        &PermissionRequestedEventHandler::create(Box::new(
+                                            |_, args| {
+                                                let Some(args) = args else { return Ok(()) };
+                                                let mut kind =
+                                                    COREWEBVIEW2_PERMISSION_KIND::default();
+                                                args.PermissionKind(&mut kind)?;
+                                                if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                                                {
+                                                    args.SetState(
+                                                        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                                    )?;
+                                                }
+                                                Ok(())
+                                            },
+                                        )),
+                                        &mut token,
+                                    );
+                                    tracing::info!(
+                                        "[WebView2] Microphone PermissionRequested handler registered"
+                                    );
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+
             // IMPORTANT: DB init must NOT block the main thread via block_on.
             // setup() runs on the main UI thread, which is also the COM STA message loop
             // that WebView2 needs to complete CreateCoreWebView2ControllerAsync. Blocking

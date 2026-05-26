@@ -74,6 +74,9 @@ socket2            = { version = "0.5", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
+# webview2-com is already in the dep tree (pulled in by tauri-runtime-wry).
+# We declare it explicitly so we can call add_PermissionRequested directly.
+webview2-com = "0.38"
 windows = { version = "0.58", features = [
     "Win32_UI_Accessibility",
     "Win32_Foundation",
