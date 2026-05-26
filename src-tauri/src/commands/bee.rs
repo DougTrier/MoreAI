@@ -33,7 +33,7 @@ use std::sync::OnceLock;
 use tauri::State;
 
 use crate::AppState;
-use crate::commands::{dugbee_os, dugbee_skills};
+use crate::commands::{dugbee_os, dugbee_skills, shell_skill_registry};
 
 // ---------------------------------------------------------------------------
 // Template data structures (loaded once at startup)
@@ -186,6 +186,143 @@ fn match_template(user_text: &str) -> BeeResponse {
 /// Returns `Some(BeeResponse)` when a skill fires; `None` to fall through.
 async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     let lower = user_text.to_lowercase();
+
+    // ── D2: Shell skill approval gate — highest priority ─────────────────────
+    // If the user said "yes" and there's a pending skill approval, execute it now.
+    if shell_skill_registry::input_sounds_like_approval(&lower) {
+        if let Some((pending_id, pending_name)) = shell_skill_registry::take_pending_approval() {
+            return Some(BeeResponse {
+                response: format!(
+                    "Approved. Running {} now — I'll report the result in a moment.",
+                    pending_name
+                ),
+                source: "shell_skill:approved".to_string(),
+                intent: Some("shell_skill_approved".to_string()),
+                confidence: 1.0,
+                template_id: Some(pending_id),
+                emoji: Some("✅".to_string()),
+                navigate_to: None,
+            });
+        }
+    }
+
+    // ── D2: Shell skill intents — tier-1 read-only, fire immediately ─────────
+    // Tier-2 (approve required): flush_dns, release_renew_ip, restart_spooler,
+    //   clear_print_queue, restart_service_by_name
+    // These return APPROVAL_REQUIRED — bee converts to an approval prompt.
+
+    // --- Network diagnostics ---
+    if matches_any(&lower, &[
+        "check my network", "show my ip", "show ip address", "what is my ip",
+        "what's my ip", "whats my ip", "my ip address", "network config",
+        "network configuration", "ipconfig", "show network",
+    ]) {
+        return Some(shell_skill_intent("get_ipconfig", "network"));
+    }
+
+    if matches_any(&lower, &[
+        "test internet", "check internet", "is internet working", "ping google",
+        "am i connected", "internet connection", "check connection",
+        "test connection", "can i reach internet",
+    ]) {
+        return Some(shell_skill_intent("ping_google_dns", "network"));
+    }
+
+    if matches_any(&lower, &[
+        "traceroute", "trace route", "network path", "where are packets dropping",
+        "trace to google", "tracert",
+    ]) {
+        return Some(shell_skill_intent("tracert_google", "network"));
+    }
+
+    // --- DNS diagnostics ---
+    if matches_any(&lower, &[
+        "check dns", "test dns", "dns lookup", "dns resolution", "nslookup",
+        "is dns working", "dns working", "resolve dns",
+    ]) {
+        return Some(shell_skill_intent("nslookup_test", "dns"));
+    }
+
+    if matches_any(&lower, &[
+        "show dns servers", "what dns servers", "my dns servers",
+        "dns server address", "which dns am i using",
+    ]) {
+        return Some(shell_skill_intent("get_dns_servers", "dns"));
+    }
+
+    if matches_any(&lower, &[
+        "flush dns", "clear dns", "clear dns cache", "reset dns cache",
+        "flush the dns", "fix dns cache", "dns cache",
+    ]) {
+        // Tier 2 — requires approval; shell_skill_registry will return APPROVAL_REQUIRED
+        return Some(shell_skill_intent("flush_dns", "dns"));
+    }
+
+    if matches_any(&lower, &[
+        "release and renew", "renew ip", "release ip", "get new ip",
+        "reset ip address", "dhcp renew", "renew dhcp",
+    ]) {
+        return Some(shell_skill_intent("release_renew_ip", "network"));
+    }
+
+    // --- Printer diagnostics ---
+    if matches_any(&lower, &[
+        "list printers", "show printers", "what printers", "my printers",
+        "installed printers", "available printers",
+    ]) {
+        return Some(shell_skill_intent("get_printers", "print"));
+    }
+
+    if matches_any(&lower, &[
+        "check spooler", "print spooler", "is spooler running", "spooler status",
+        "printer service", "print service status",
+    ]) {
+        return Some(shell_skill_intent("get_spooler_status", "print"));
+    }
+
+    if matches_any(&lower, &[
+        "print queue", "check print queue", "print jobs", "pending print",
+        "stuck print", "queued print",
+    ]) {
+        return Some(shell_skill_intent("get_print_jobs", "print"));
+    }
+
+    if matches_any(&lower, &[
+        "restart spooler", "restart print spooler", "restart printer service",
+        "fix printer offline", "printer offline fix",
+    ]) {
+        return Some(shell_skill_intent("restart_spooler", "print"));
+    }
+
+    if matches_any(&lower, &[
+        "clear print queue", "clear print jobs", "cancel all print jobs",
+        "remove print jobs", "delete print queue",
+    ]) {
+        return Some(shell_skill_intent("clear_print_queue", "print"));
+    }
+
+    // --- Disk / storage ---
+    if matches_any(&lower, &[
+        "check disk space", "disk space", "how much space", "storage space",
+        "free space", "how full is my disk", "disk usage",
+    ]) {
+        return Some(shell_skill_intent("get_disk_space", "disk"));
+    }
+
+    // --- System ---
+    if matches_any(&lower, &[
+        "running services", "list services", "what services are running",
+        "active services", "windows services",
+    ]) {
+        return Some(shell_skill_intent("get_services_running", "services"));
+    }
+
+    if matches_any(&lower, &[
+        "system errors", "recent errors", "event log errors", "event log",
+        "windows errors", "check event log", "recent warnings",
+    ]) {
+        return Some(shell_skill_intent("get_recent_errors", "system"));
+    }
 
     // ── Time / Date ───────────────────────────────────────────────────────────
     if matches_any(&lower, &[
@@ -459,6 +596,23 @@ fn skill_response(response: String, intent: &str, emoji: &str) -> BeeResponse {
     }
 }
 
+/// Build a BeeResponse that signals the frontend to invoke a shell skill.
+/// The template_id carries the skill_id so the frontend can call `shell_skill_invoke`.
+/// For tier-1 skills the response text is "SHELL_SKILL:id" which bee_get_response
+/// converts to an actual execution result. For tier-2 the skill registry returns
+/// APPROVAL_REQUIRED and bee_get_response converts that to a spoken approval prompt.
+fn shell_skill_intent(skill_id: &str, category: &str) -> BeeResponse {
+    BeeResponse {
+        response: format!("SHELL_SKILL:{skill_id}"),
+        source: "shell_skill".to_string(),
+        intent: Some(format!("shell_skill:{category}")),
+        confidence: 1.0,
+        template_id: Some(skill_id.to_string()),
+        emoji: Some("🛠️".to_string()),
+        navigate_to: None,
+    }
+}
+
 /// Returns true if `input` contains any of the given needles.
 fn matches_any(input: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| input.contains(n))
@@ -622,7 +776,66 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
     }
     // Phase D1: try live skills first, fall through to templates
     if let Some(skill_resp) = dispatch_skill(&user_text).await {
-        // Skills are deterministic — never escalate to brain, but preserve session
+        // D2: Shell skill execution — sentinel or approval confirmation
+        let is_shell = skill_resp.source == "shell_skill";
+        let is_approved = skill_resp.source == "shell_skill:approved";
+
+        if is_shell || is_approved {
+            // Determine which pool-free path to use
+            let exec_result = if is_approved {
+                // User confirmed — execute the pending skill
+                crate::commands::shell_skill_registry::invoke_pending_no_state().await
+            } else if let Some(ref skill_id) = skill_resp.template_id {
+                // Tier-1 fires immediately; tier-2 returns APPROVAL_REQUIRED
+                crate::commands::shell_skill_registry::invoke_skill_no_state(skill_id, false).await
+            } else {
+                Err("Shell skill intent had no skill_id".to_string())
+            };
+
+            let (spoken, src) = match exec_result {
+                Ok(result) => (result.spoken_summary, "shell_skill:ok".to_string()),
+                Err(e) if e.starts_with("APPROVAL_REQUIRED:") => {
+                    let name = e.trim_start_matches("APPROVAL_REQUIRED:").to_string();
+                    (
+                        format!(
+                            "To run {name}, I need your approval first — it will affect your system. \
+                             Just say 'yes' or 'go ahead' and I'll do it."
+                        ),
+                        "shell_skill:approval_prompt".to_string(),
+                    )
+                }
+                Err(e) if e.starts_with("HARD_GATE_REQUIRED:") => {
+                    let name = e.trim_start_matches("HARD_GATE_REQUIRED:").to_string();
+                    (
+                        format!(
+                            "{name} is a destructive operation. Use the Shell Skills panel to \
+                             confirm manually — I won't run it from voice."
+                        ),
+                        "shell_skill:hard_gate".to_string(),
+                    )
+                }
+                Err(e) if e.starts_with("BLOCKED:") => {
+                    let name = e.trim_start_matches("BLOCKED:").to_string();
+                    (
+                        format!("{name} is permanently blocked for safety and cannot run."),
+                        "shell_skill:blocked".to_string(),
+                    )
+                }
+                Err(e) => (format!("Shell skill error — {e}"), "shell_skill:error".to_string()),
+            };
+
+            return Ok(BeeResponse {
+                response: spoken,
+                source: src,
+                intent: skill_resp.intent,
+                confidence: 1.0,
+                template_id: skill_resp.template_id,
+                emoji: Some("🛠️".to_string()),
+                navigate_to: None,
+            });
+        }
+
+        // Non-shell skills (time, weather, etc.) — return directly
         return Ok(skill_resp);
     }
 
