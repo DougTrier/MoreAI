@@ -955,11 +955,16 @@ export default function VoiceControlCenter({
 
   return (
     <div style={{
+      position: 'fixed',
+      bottom: 130,       // sits above the BeeStrip (~100px) with 30px breathing room
+      right: 16,
+      zIndex: 99999,
       width: 340,
+      maxHeight: '80vh', // never taller than 80% of the viewport
       background: '#161b22',
       border: '1px solid #30363d',
       borderRadius: 12,
-      overflow: 'hidden',
+      overflow: 'hidden', // clips children to rounded corners
       fontFamily: 'system-ui, sans-serif',
       color: '#e6edf3',
       boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
@@ -997,7 +1002,8 @@ export default function VoiceControlCenter({
         </div>
       </div>
 
-      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16,
+        overflowY: 'auto', maxHeight: 'calc(80vh - 54px)' }}>
 
         {/* STOP button — always visible, always works */}
         <button onClick={handleStop} style={{
