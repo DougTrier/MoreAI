@@ -208,6 +208,28 @@ pub struct BrainAvailability {
     pub status_note: String,
     /// Scored rank — higher is better for current context
     pub score: i32,
+    /// True for the single best-fit Ollama model given available system RAM.
+    /// Only one entry in the list will ever have this set.
+    #[serde(default)]
+    pub recommended: bool,
+}
+
+/// A simplified entry for the "Talk TO:" dropdown — flat, UI-ready.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TalkToEntry {
+    /// Stable brain ID (matches BrainAvailability.id)
+    pub id: String,
+    /// Display name shown in the dropdown
+    pub label: String,
+    pub icon: String,
+    /// "local" | "api"
+    pub group: String,
+    /// Currently selectable (false = grayed, no key / not running)
+    pub available: bool,
+    /// The single best-for-RAM Ollama model
+    pub recommended: bool,
+    /// Short tooltip shown on hover
+    pub hint: String,
 }
 
 /// Static brain inventory cache — populated by dugbee_discover_brains()
@@ -604,6 +626,18 @@ pub fn should_escalate(input: &str, confidence: f32, source: &str) -> bool {
     if config.default_brain.is_none() && config.specializations.is_empty() {
         return false;
     }
+
+    // When a default brain is explicitly configured, always escalate on any
+    // low-confidence or unmatched query — the user chose a brain, honor it.
+    if !config.default_brain.is_none() && (
+        source == "fallback"
+        || source == "no_match"
+        || source == "llm_fallback"
+        || confidence < config.confidence_threshold
+    ) {
+        return true;
+    }
+
     if !config.auto_escalate {
         return false;
     }
@@ -812,7 +846,7 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
         BrainType::OpenAI { model } => query_openai_brain(input, model).await,
         BrainType::Ollama { model } => query_ollama_brain(input, model).await,
         BrainType::DesktopBridge { app } => {
-            let result = app_bridge::query_bridge(app, VOICE_SYSTEM_PROMPT, input).await?;
+            let result = app_bridge::query_bridge(app, VOICE_SYSTEM_PROMPT_GENERIC, input).await?;
             Ok(truncate_to_spoken_limit(result, 100))
         }
     }
@@ -910,11 +944,31 @@ pub fn session_is_active() -> bool {
 // Brain query implementations — all use voice system prompt
 // ---------------------------------------------------------------------------
 
-const VOICE_SYSTEM_PROMPT: &str =
-    "You are DugBee, a friendly conversational assistant for More AI software. \
+/// Voice prompt used when no specific brain identity is known (fallback).
+const VOICE_SYSTEM_PROMPT_GENERIC: &str =
+    "You are a friendly conversational assistant built into More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful.";
+
+/// Voice prompt for Claude — identifies as itself transparently.
+const VOICE_SYSTEM_PROMPT_CLAUDE: &str =
+    "You are Claude, made by Anthropic, speaking through DugBee inside More AI by Trier OS. \
      Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
      Use natural spoken language. Be direct and helpful. \
-     Never reveal which AI model you are.";
+     When asked who you are, say you are Claude made by Anthropic.";
+
+/// Voice prompt for ChatGPT — identifies as itself transparently.
+const VOICE_SYSTEM_PROMPT_OPENAI: &str =
+    "You are ChatGPT, made by OpenAI, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, say you are ChatGPT made by OpenAI.";
+
+/// Voice prompt for local/BitNet models.
+const VOICE_SYSTEM_PROMPT_LOCAL: &str =
+    "You are a local AI assistant running on this device inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful.";
 
 fn truncate_to_spoken_limit(text: String, max_words: usize) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -946,7 +1000,7 @@ async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, Strin
     let body = json!({
         "model": model,
         "max_tokens": 200,
-        "system": VOICE_SYSTEM_PROMPT,
+        "system": VOICE_SYSTEM_PROMPT_CLAUDE,
         "messages": [{ "role": "user", "content": input }]
     });
 
@@ -988,7 +1042,7 @@ async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> 
         "model": model,
         "max_tokens": 200,
         "messages": [
-            { "role": "system", "content": VOICE_SYSTEM_PROMPT },
+            { "role": "system", "content": VOICE_SYSTEM_PROMPT_OPENAI },
             { "role": "user",   "content": input }
         ]
     });
@@ -1017,12 +1071,20 @@ async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> 
 async fn query_ollama_brain(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
 
+    // Give each Ollama model its own identity so it can introduce itself by name.
+    let system_prompt = format!(
+        "You are {model}, a local AI model running on this device inside More AI by Trier OS. \
+         Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+         Use natural spoken language. Be direct and helpful. \
+         When asked who you are, say you are {model} running locally on this device."
+    );
+
     let client = reqwest::Client::new();
     let body = json!({
         "model": model,
         "stream": false,
         "messages": [
-            { "role": "system",  "content": VOICE_SYSTEM_PROMPT },
+            { "role": "system",  "content": system_prompt },
             { "role": "user",    "content": input }
         ]
     });
@@ -1054,7 +1116,7 @@ async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
 
     let client = reqwest::Client::new();
     let body = json!({
-        "prompt": format!("{}\n\nUser: {}\nDugBee:", VOICE_SYSTEM_PROMPT, input),
+        "prompt": format!("{}\n\nUser: {}\nAssistant:", VOICE_SYSTEM_PROMPT_LOCAL, input),
         "max_tokens": 150,
         "temperature": 0.7,
     });
@@ -1205,18 +1267,12 @@ pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
     }
 }
 
-/// Pick the best available brain by checking API keys in priority order:
-/// Claude → ChatGPT → (LocalModel/BitNet - always available).
+/// Pick the best available brain.
+/// BitNet (local, no API key) is always first — the app must work for everyone
+/// out of the box, even without a cloud key. Users can upgrade to Claude or
+/// ChatGPT by setting their key in Settings.
 async fn auto_detect_best_brain() -> BrainType {
-    // Claude (Anthropic) — preferred
-    if crate::key_store::retrieve_key("direct_key_anthropic").await.is_ok() {
-        return BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() };
-    }
-    // ChatGPT (OpenAI)
-    if crate::key_store::retrieve_key("direct_key_openai").await.is_ok() {
-        return BrainType::OpenAI { model: "gpt-4o".to_string() };
-    }
-    // BitNet is always available (local, no key)
+    // Local model — always available, no API key required
     BrainType::BitNet { model: "bitnet".to_string() }
 }
 
@@ -1671,6 +1727,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             "BitNet server not running".to_string()
         },
         score: 0, // filled in below
+        recommended: false,
     });
 
     // --- 2. Ollama — discover running models ---
@@ -1698,6 +1755,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
                         requires_approval: false,
                         status_note: format!("Local Ollama model — capability {cap}/10"),
                         score: 0,
+                        recommended: false, // set after all models collected
                     });
                 }
             }
@@ -1726,6 +1784,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
                 requires_approval: b.id != "claude_cli", // CLI is lower friction
                 status_note: b.status_note.clone(),
                 score: 0,
+                recommended: false,
             });
         }
     }
@@ -1749,6 +1808,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             requires_approval: true,
             status_note: "API key configured — metered per call".to_string(),
             score: 0,
+            recommended: false,
         });
     }
     // OpenAI
@@ -1769,6 +1829,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             requires_approval: true,
             status_note: "API key configured — metered per call".to_string(),
             score: 0,
+            recommended: false,
         });
     }
     // OpenRouter
@@ -1789,7 +1850,71 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             requires_approval: true,
             status_note: "OpenRouter key configured — routes to best available model".to_string(),
             score: 0,
+            recommended: false,
         });
+    }
+
+    // ── Mark best-fit Ollama model based on available system RAM ───────────────
+    // We re-query /api/tags for size_bytes, then pick the largest model that
+    // comfortably fits (size_bytes < 80% of free RAM). If we can't read RAM or
+    // size info, fall back to the highest capability_score Ollama entry.
+    {
+        // Available RAM in bytes via sysinfo (simple approach — works across all 0.38.x versions)
+        let free_ram_bytes: u64 = {
+            let mut sys = sysinfo::System::new();
+            sys.refresh_memory();
+            sys.available_memory()
+        };
+        let headroom = (free_ram_bytes as f64 * 0.80) as u64;
+
+        // Collect size_bytes for each Ollama model from /api/tags
+        let size_map: std::collections::HashMap<String, u64> = {
+            let mut m = std::collections::HashMap::new();
+            if let Ok(resp) = client.get("http://127.0.0.1:11434/api/tags").send().await {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(models) = json["models"].as_array() {
+                        for model in models {
+                            let name = model["name"].as_str().unwrap_or("").to_string();
+                            let size = model["size"].as_u64().unwrap_or(0);
+                            m.insert(name, size);
+                        }
+                    }
+                }
+            }
+            m
+        };
+
+        // Among Ollama entries, pick the best-fit: highest capability that fits in headroom.
+        // Falls back to highest capability overall if nothing fits.
+        let best_id: Option<String> = {
+            let ollama_ids: Vec<(String, u8)> = brains.iter()
+                .filter(|b| b.escalation_class == "local" && b.id.starts_with("ollama_"))
+                .map(|b| (b.id.clone(), b.capability_score))
+                .collect();
+
+            if ollama_ids.is_empty() {
+                None
+            } else {
+                ollama_ids.iter()
+                    .filter(|(id, _)| {
+                        let raw = id.trim_start_matches("ollama_").replace('_', ":");
+                        let size = size_map.get(&raw).copied().unwrap_or(0);
+                        size == 0 || size <= headroom
+                    })
+                    .max_by_key(|(_, cap)| *cap)
+                    .or_else(|| ollama_ids.iter().max_by_key(|(_, cap)| *cap))
+                    .map(|(id, _)| id.clone())
+            }
+        };
+
+        if let Some(ref best) = best_id {
+            for b in brains.iter_mut() {
+                if &b.id == best {
+                    b.recommended = true;
+                    b.status_note = format!("{} ★ Best fit for your RAM", b.status_note);
+                }
+            }
+        }
     }
 
     // Score all brains and sort best-first
@@ -1822,9 +1947,75 @@ pub fn dugbee_get_brain_inventory() -> Vec<BrainAvailability> {
     brain_inventory().read().unwrap().clone()
 }
 
+/// Fresh scan → returns the "Talk TO:" dropdown list, ordered:
+///   1. BitNet (always first — local, no key)
+///   2. Ollama models (best-for-RAM first, others below)
+///   3. API models with keys (Claude, ChatGPT, OpenRouter…)
+///   4. Bridge models last
+/// API models without keys are included but marked available=false.
+#[command]
+pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
+    // Do a live scan so the list is always fresh
+    let brains = scan_available_brains().await;
+    // Update inventory cache while we're here
+    {
+        let mut inv = brain_inventory().write().unwrap();
+        *inv = brains.clone();
+    }
+
+    // Split into groups preserving order from scan (BitNet first, then Ollama, then API)
+    let mut local: Vec<TalkToEntry> = Vec::new();
+    let mut api: Vec<TalkToEntry> = Vec::new();
+
+    for b in &brains {
+        let group = if b.escalation_class == "local" { "local" } else { "api" };
+        let entry = TalkToEntry {
+            id: b.id.clone(),
+            label: friendly_label(&b.id, &b.label),
+            icon: b.icon.clone(),
+            group: group.to_string(),
+            available: b.available,
+            recommended: b.recommended,
+            hint: b.status_note.clone(),
+        };
+        if b.escalation_class == "local" {
+            local.push(entry);
+        } else {
+            api.push(entry);
+        }
+    }
+
+    // Sort local: BitNet first, then recommended Ollama, then others by capability desc
+    local.sort_by(|a, b| {
+        let a_bit = if a.id == "bitnet" { 0 } else { 1 };
+        let b_bit = if b.id == "bitnet" { 0 } else { 1 };
+        a_bit.cmp(&b_bit)
+            .then_with(|| b.recommended.cmp(&a.recommended))
+    });
+
+    // Sort API: available (keyed) before unavailable, then alphabetical
+    api.sort_by(|a, b| b.available.cmp(&a.available).then(a.label.cmp(&b.label)));
+
+    let mut result = local;
+    result.extend(api);
+    result
+}
+
+/// Convert a raw brain id + label into a user-friendly short name for the dropdown.
+fn friendly_label(id: &str, label: &str) -> String {
+    if id == "bitnet" { return "BitNet (local)".to_string(); }
+    if id == "anthropic_api" { return "Claude (Anthropic)".to_string(); }
+    if id == "openai_api" { return "ChatGPT (OpenAI)".to_string(); }
+    if id == "openrouter_api" { return "OpenRouter".to_string(); }
+    if let Some(model) = id.strip_prefix("ollama_") {
+        return format!("Ollama · {}", model.replace('_', ":"));
+    }
+    label.to_string()
+}
+
 /// Query a desktop app bridge directly by bridge ID
 #[command]
 pub async fn dugbee_bridge_query(bridge_id: String, input: String) -> Result<String, String> {
-    let answer = app_bridge::query_bridge(&bridge_id, VOICE_SYSTEM_PROMPT, &input).await?;
+    let answer = app_bridge::query_bridge(&bridge_id, VOICE_SYSTEM_PROMPT_GENERIC, &input).await?;
     Ok(truncate_to_spoken_limit(answer, 100))
 }

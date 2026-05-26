@@ -801,6 +801,147 @@
   box-shadow: 0 0 7px rgba(251,191,36,0.35);
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   TALK TO: dropdown
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.bee-talkto-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bee-talkto-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e2e8f0;
+  text-transform: uppercase;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.bee-talkto-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 7px;
+  border: 2px solid #f97316;   /* orange — matches Doug's mockup */
+  border-radius: 6px;
+  background: rgba(249,115,22,0.10);
+  color: #fed7aa;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  white-space: nowrap;
+  min-width: 120px;
+  max-width: 190px;
+}
+.bee-talkto-btn:hover {
+  background: rgba(249,115,22,0.22);
+  border-color: #fb923c;
+  box-shadow: 0 0 8px rgba(249,115,22,0.40);
+}
+.bee-talkto-btn--open {
+  background: rgba(249,115,22,0.25);
+  border-color: #fb923c;
+  box-shadow: 0 0 10px rgba(249,115,22,0.50);
+}
+
+.bee-talkto-icon  { font-size: 1rem; line-height: 1; flex-shrink: 0; }
+.bee-talkto-name  { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.bee-talkto-chevron { font-size: 0.6rem; opacity: 0.8; flex-shrink: 0; }
+
+/* ── Dropdown menu — position/z-index set inline by portal ── */
+.bee-talkto-menu {
+  max-height: 320px;
+  overflow-y: auto;
+  background: #1a1f2e;
+  border: 1px solid rgba(249,115,22,0.50);
+  border-radius: 10px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.70), 0 0 16px rgba(249,115,22,0.22);
+  padding: 6px 0;
+}
+
+.bee-talkto-group-label {
+  font-size: 0.60rem;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: #6b7280;
+  padding: 6px 12px 3px;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.bee-talkto-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 12px;
+  background: none;
+  border: none;
+  color: #cbd5e1;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  text-align: left;
+}
+.bee-talkto-item:hover:not(:disabled) {
+  background: rgba(249,115,22,0.14);
+  color: #fff;
+}
+.bee-talkto-item--active {
+  background: rgba(249,115,22,0.18);
+  color: #fed7aa;
+}
+.bee-talkto-item--dim {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.bee-talkto-item--recommended {
+  color: #fde68a;
+}
+
+.bee-talkto-item-icon  { font-size: 1rem; flex-shrink: 0; }
+.bee-talkto-item-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.bee-talkto-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(251,191,36,0.15);
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+.bee-talkto-lock  { font-size: 0.75rem; opacity: 0.6; flex-shrink: 0; }
+.bee-talkto-check { color: #4ade80; font-size: 0.85rem; flex-shrink: 0; }
+
+/* ── Refresh row ── */
+.bee-talkto-footer {
+  padding: 6px 10px 4px;
+  border-top: 1px solid rgba(255,255,255,0.07);
+  margin-top: 4px;
+}
+.bee-talkto-refresh {
+  background: none;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 5px;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  cursor: pointer;
+  width: 100%;
+  transition: background 0.12s, color 0.12s;
+}
+.bee-talkto-refresh:hover:not(:disabled) {
+  background: rgba(255,255,255,0.07);
+  color: #e2e8f0;
+}
+.bee-talkto-refresh:disabled { opacity: 0.5; cursor: default; }
+
 /* ── Agent attribution badge ── */
 .bee-attribution-badge {
   font-size: 0.65rem;
