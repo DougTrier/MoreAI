@@ -254,3 +254,14 @@ pub mod colosseum_chess;
 pub mod agent_tools;
 // ARCH-001: DB-backed agent command policy engine (CRUD UI layer)
 pub mod agent_policy;
+// The Bee Bot — Phase B1: template matching + conversation/event logging
+pub mod bee;
+// The Bee Bot — Piper TTS sidecar launcher (port 7874)
+pub mod bee_tts;
+// DugBee OS & Info Skills (Phase D1)
+pub mod dugbee_os;
+pub mod dugbee_skills;
+// Centralized Port Management System
+pub mod port_registry;
+// DugBee Voice Bridge — Turn Manager, Briefing Queue, Agent Routing, Panel Mode
+pub mod voice_conductor;

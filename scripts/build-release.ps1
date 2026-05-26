@@ -119,6 +119,7 @@ Write-Host "      Installing audio, ML, translation, and server packages..." -Fo
     transformers accelerate `
     argostranslate langdetect `
     fastapi uvicorn pydantic `
+    edge-tts `
     Pillow pyttsx3 `
     dnspython `
     playwright playwright-stealth requests

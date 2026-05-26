@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useTranslation } from '../i18n';
 import './ColosseumWorkspace.css';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -626,6 +627,7 @@ function BlackjackMatchViewer({
   running: boolean;
   error: string | null;
 }) {
+  const { t } = useTranslation();
   const isAgentTurn  = matchState.player_a_type === 'agent';
   const isDone       = matchState.is_complete;
   const isAutoMode   = matchState.match_type === 'agent_agent';
@@ -1104,6 +1106,8 @@ function BlackjackMatchViewer({
             const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
             const px = b.x + f.xF * b.w;
             const py = b.y + f.yF * b.h;
+            const actionKey = action.replace('_', '') as string;
+            const translatedLabel = t(`colosseum.btn.${actionKey}`, label);
             return (
               <button
                 key={action}
@@ -1111,10 +1115,10 @@ function BlackjackMatchViewer({
                 style={{ position: 'absolute', left: px, top: py, zIndex: 30 }}
                 onClick={() => { if (isLegal && !running) onHumanMove(action); }}
                 disabled={!isLegal || running}
-                title={action.replace(/_/g, ' ').toUpperCase()}
+                title={translatedLabel}
               >
                 <div className="bj2-round-circle">{BJ_BTN_ICONS[action]}</div>
-                <span className="bj2-round-label">{label}</span>
+                <span className="bj2-round-label">{translatedLabel}</span>
               </button>
             );
           });
@@ -1129,6 +1133,8 @@ function BlackjackMatchViewer({
                 const f = btnFracs[action] ?? DEFAULT_BTN_FRACS[action];
                 const px = b.x + f.xF * b.w;
                 const py = b.y + f.yF * b.h;
+                const actionKey = action.replace('_', '') as string;
+                const translatedLabel = t(`colosseum.btn.${actionKey}`, label);
                 return (
                   <div
                     key={action}
@@ -1143,7 +1149,7 @@ function BlackjackMatchViewer({
                     <div className="bj2-round-circle bj2-round-circle--posmode">
                       {BJ_BTN_ICONS[action]}
                     </div>
-                    <span className="bj2-round-label">{label}</span>
+                    <span className="bj2-round-label">{translatedLabel}</span>
                     <div className="bj2-pos-coords">{Math.round(px)}, {Math.round(py)}</div>
                   </div>
                 );
@@ -4430,10 +4436,11 @@ function GamesTab({
   onNewMatch: () => void;
   onNewMatchForGame: (gameId: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="col-games-tab">
       <div className="col-section__header">
-        <span className="col-section__title">Built-in Game Catalog</span>
+        <span className="col-section__title">{t('colosseum.gameCatalog', 'Built-in Game Catalog')}</span>
         <span className="col-games-tab__count">{games.length} games</span>
       </div>
       <div className="col-game-list">
@@ -6602,6 +6609,7 @@ function RightSidebar({ cards, modelNameMap, onNavigate }: { cards: AgentCapabil
 // ── Main workspace ────────────────────────────────────────────────────────────
 
 export default function ColosseumWorkspace() {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<InternalTab>('arena');
   const [matches, setMatches] = useState<ColosseumMatch[]>([]);
   const [cards, setCards] = useState<AgentCapabilityCard[]>([]);
@@ -7071,13 +7079,13 @@ export default function ColosseumWorkspace() {
 
       {/* Internal nav */}
       <div className="col-nav">
-        {INTERNAL_TABS.map(t => (
+        {INTERNAL_TABS.map(tabItem => (
           <button
-            key={t.id}
-            className={`col-nav__tab${tab === t.id ? ' col-nav__tab--active' : ''}`}
-            onClick={() => setTab(t.id)}
+            key={tabItem.id}
+            className={`col-nav__tab${tab === tabItem.id ? ' col-nav__tab--active' : ''}`}
+            onClick={() => setTab(tabItem.id)}
           >
-            {t.label}
+            {t(`colosseum.tab.${tabItem.id}`, tabItem.label)}
           </button>
         ))}
         <div className="col-nav__spacer" />

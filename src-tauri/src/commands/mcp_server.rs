@@ -30,9 +30,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -45,7 +44,9 @@ const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
 pub struct McpServerState {
     pub running:       Arc<AtomicBool>,
-    pub port:          u16,
+    /// Preferred port is MCP_PORT (7875); actual bound port may differ if 7875
+    /// is blocked by a ghost socket — read with `.load(Ordering::SeqCst)`.
+    pub port:          Arc<AtomicU16>,
     pub request_count: Arc<Mutex<u64>>,
 }
 
@@ -53,7 +54,7 @@ impl McpServerState {
     pub fn new() -> Self {
         McpServerState {
             running:       Arc::new(AtomicBool::new(false)),
-            port:          MCP_PORT,
+            port:          Arc::new(AtomicU16::new(MCP_PORT)),
             request_count: Arc::new(Mutex::new(0)),
         }
     }
@@ -805,17 +806,28 @@ pub async fn init_mcp_server(
     cli_bus:    Arc<CLIBusState>,
     mcp_state:  &McpServerState,
 ) {
-    let addr = format!("127.0.0.1:{}", mcp_state.port);
-    let listener = match TcpListener::bind(&addr).await {
-        Ok(l)  => l,
-        Err(e) => {
-            eprintln!("[MCP Server] Failed to bind {addr}: {e}");
+    let preferred = mcp_state.port.load(Ordering::SeqCst);
+    let (listener, actual_port) = match crate::commands::port_manager::bind_with_fallback(
+        preferred, "MCP Server",
+    ).await {
+        Ok(pair) => pair,
+        Err(e)   => {
+            eprintln!("[MCP Server] Failed to bind: {e}");
             return;
         }
     };
+    // Store the actual bound port so status commands return the real URL
+    mcp_state.port.store(actual_port, Ordering::SeqCst);
+    let addr = format!("127.0.0.1:{actual_port}");
 
     mcp_state.running.store(true, Ordering::SeqCst);
     eprintln!("[MCP Server] Listening on http://{addr}/mcp");
+
+    // Register with the central port registry
+    crate::commands::port_registry::register(
+        "MCP Server", MCP_PORT, actual_port,
+        "MCP Server — exposes local models as MCP tools for Claude Desktop, Cursor, etc.",
+    );
 
     let running       = mcp_state.running.clone();
     let request_count = mcp_state.request_count.clone();
@@ -907,7 +919,7 @@ pub async fn mcp_server_start(
 
     let pool    = (*app_state.pool).clone();
     let running = mcp_state.running.clone();
-    let port    = mcp_state.port;
+    let port    = mcp_state.port.clone();
     let cnt     = mcp_state.request_count.clone();
     let bus = Arc::new(CLIBusState {
         mode:              cli_state.mode.clone(),
@@ -937,7 +949,7 @@ pub async fn mcp_server_status(
     mcp_state: tauri::State<'_, McpServerState>,
 ) -> Result<McpServerStatus, String> {
     let running       = mcp_state.running.load(Ordering::SeqCst);
-    let port          = mcp_state.port;
+    let port          = mcp_state.port.load(Ordering::SeqCst);
     let request_count = *mcp_state.request_count.lock().await;
 
     Ok(McpServerStatus {

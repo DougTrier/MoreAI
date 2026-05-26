@@ -171,6 +171,10 @@ body {
      Token meters — spans both columns (row 2)
    ─────────────────────────────────────────────────────────────────── */
 .app-header-support {
+  /* Grid placement within app-header-right: right column, all rows */
+  grid-column: 2;
+  grid-row: 1 / -1;   /* spans all three rows: nav + bee + toolbar */
+  /* Internal layout: SavingsMeter | buttons stacked, token meters below */
   display: grid;
   grid-template-columns: auto auto;
   grid-template-rows: auto auto;
@@ -396,26 +400,33 @@ body {
   vertical-align: baseline;
 }
 
-/* Right column: stacks nav-row above toolbar */
+/* Right column: CSS grid — [nav+bee+toolbar | support-panel]
+   Col 1 (1fr): nav-row, BeeStrip, toolbar — only spans the nav-tab area.
+   Col 2 (auto): support panel (savings meter + buttons + token meters) — spans all rows.
+   This ensures BeeStrip and toolbar never extend into the support panel column. */
 .app-header-right {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: 1fr auto; /* content col | support col */
+  grid-template-rows: auto auto auto; /* nav | bee | toolbar */
+  flex: 1 1 0;   /* still a flex child of app-header */
   min-width: 0;
 }
 
-/* Nav-row: nav tabs + support buttons side by side */
+/* Nav-row: lives in grid col 1, row 1 — only spans nav-tab width */
 .app-header-nav-row {
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  flex: 1;
+  grid-column: 1;
+  grid-row: 1;
   border-bottom: 1px solid rgba(255,255,255,0.05);
   min-height: 0;
 }
 
-/* Toolbar: sits below nav inside the right column */
+/* Toolbar: grid col 1, row 3 — only spans nav-column width */
 .app-header-toolbar {
+  grid-column: 1;
+  grid-row: 3;
   display: flex;
   align-items: center;
   justify-content: flex-start;

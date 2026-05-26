@@ -433,6 +433,16 @@ pub fn run() {
                             }
                         });
 
+                        // Bee TTS server — 6-second delayed start (after browser, low priority).
+                        // Downloads Piper binary + voice model on first run (~100 MB total).
+                        let app_for_bee_tts = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                            if let Err(e) = commands::bee_tts::start_bee_tts_server(app_for_bee_tts).await {
+                                eprintln!("[More AI] Bee TTS server failed to start: {e}");
+                            }
+                        });
+
                         // Phase 3: CLI Bus, Operator Terminal, MCP Server, Mesh Router, Browser CLI.
                         crate::startup::spawn_server_init(pool.clone(), app_handle.clone());
 
@@ -2127,6 +2137,38 @@ pub fn run() {
             commands::agent_policy::update_agent_policy,
             commands::agent_policy::delete_agent_policy,
             commands::agent_policy::reset_agent_policies_to_defaults,
+            // Bee Bot — Phase B1: template matching, conversation log, event log
+            commands::bee::bee_get_response,
+            commands::bee::bee_log_turn,
+            commands::bee::bee_get_history,
+            commands::bee::bee_log_event,
+            commands::bee::bee_get_pending_events,
+            commands::bee::bee_dismiss_event,
+            // Bee Bot — Piper TTS sidecar
+            commands::bee_tts::start_bee_tts_server,
+            commands::bee_tts::stop_bee_tts_server,
+            commands::bee_tts::bee_tts_status,
+            commands::bee_tts::bee_tts_port,
+            // Port Registry — centralized port management
+            commands::port_registry::get_service_ports,
+            commands::port_registry::get_service_port,
+            commands::port_registry::kill_service_port,
+            // Voice Conductor — DugBee Voice Bridge (Turn Manager, Panel Mode, Agent Routing)
+            commands::voice_conductor::vc_get_state,
+            commands::voice_conductor::vc_set_mode,
+            commands::voice_conductor::vc_set_active_agent,
+            commands::voice_conductor::vc_push_briefing,
+            commands::voice_conductor::vc_peek_briefing,
+            commands::voice_conductor::vc_pop_briefing,
+            commands::voice_conductor::vc_dismiss_briefing,
+            commands::voice_conductor::vc_set_speaking,
+            commands::voice_conductor::vc_set_listening,
+            commands::voice_conductor::vc_stop_all,
+            commands::voice_conductor::vc_check_stop,
+            commands::voice_conductor::vc_query_agent,
+            commands::voice_conductor::vc_set_panel_agents,
+            commands::voice_conductor::vc_clear_panel,
+            commands::voice_conductor::vc_panel_turn,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

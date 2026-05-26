@@ -14,6 +14,7 @@
 //! save_artifact on completion. No streaming duplication.
 
 use crate::AppState;
+use crate::commands::engine::APP_CONTEXT_BLOCK;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use sha2::{Sha256, Digest};
@@ -272,11 +273,14 @@ pub async fn get_artifact_prompt(
 
     let (system_prompt, user_prompt) = match step {
         2 => {
-            let sys = "You are a Roadmap Agent. Your job is to read a planning conversation \
-                       and produce a clear, structured ROADMAP.md. The roadmap must have: \
-                       a Goal section, a Why section, and a Phases section listing the \
-                       major implementation phases in order. Be concise. Use markdown. \
-                       Output ONLY the roadmap markdown — no commentary, no preamble.".to_string();
+            let sys = format!(
+                "{}\nYou are a Roadmap Agent operating inside More AI by Trier OS. Your job is to read \
+                 a planning conversation and produce a clear, structured ROADMAP.md. The roadmap must \
+                 have: a Goal section, a Why section, and a Phases section listing the major \
+                 implementation phases in order. Be concise. Use markdown. \
+                 Output ONLY the roadmap markdown — no commentary, no preamble.",
+                APP_CONTEXT_BLOCK
+            );
             let user = format!(
                 "Project title: {title}\n\n\
                  Planning conversation:\n\n{transcript}\n\n\
@@ -289,11 +293,16 @@ pub async fn get_artifact_prompt(
             if roadmap.is_empty() {
                 return Err("Step 2 (ROADMAP.md) must be generated before Step 3.".to_string());
             }
-            let sys = "You are a Task Agent. Your job is to read a roadmap and produce a \
-                       TASK_LIST.md with discrete, executable tasks. Each task must have a \
-                       unique ID (TASK-NNN format), a one-line description, and must be \
-                       ordered by dependency. Be concrete — tasks must be actionable by a \
-                       developer or an AI agent. Output ONLY the task list markdown.".to_string();
+            let sys = format!(
+                "{}\nYou are a Task Agent operating inside More AI by Trier OS. Your job is to read \
+                 a roadmap and produce a TASK_LIST.md with discrete, executable tasks. Each task must \
+                 have a unique ID (TASK-NNN format), a one-line description, and must be ordered by \
+                 dependency. Be concrete — tasks must be actionable by a developer or an AI agent. \
+                 When tasks involve More AI features (IDE, Swarm, Colosseum, etc.), reference the \
+                 correct feature names and workflows from the platform context above. \
+                 Output ONLY the task list markdown.",
+                APP_CONTEXT_BLOCK
+            );
             let user = format!(
                 "Project title: {title}\n\n\
                  ROADMAP.md:\n\n{roadmap}\n\n\
@@ -307,12 +316,17 @@ pub async fn get_artifact_prompt(
             if roadmap.is_empty() || tasklist.is_empty() {
                 return Err("Steps 2 and 3 must be generated before Step 4.".to_string());
             }
-            let sys = "You are a Handoff Agent. Your job is to produce an ORCHESTRATOR_INTAKE.md — \
-                       a complete handoff document that an AI orchestrator can execute directly. \
-                       It must include: Summary, Stack context (files/tables affected), \
-                       Task sequence (ordered task IDs), Acceptance criteria, \
-                       Execution profile (Supervised/Auto), and Rollback plan. \
-                       Output ONLY the handoff markdown.".to_string();
+            let sys = format!(
+                "{}\nYou are a Handoff Agent operating inside More AI by Trier OS. Your job is to \
+                 produce an ORCHESTRATOR_INTAKE.md — a complete handoff document that an AI \
+                 orchestrator can execute directly within More AI's Agent Loop or Swarm Mode. \
+                 It must include: Summary, Stack context (files/tables affected), \
+                 Task sequence (ordered task IDs), Acceptance criteria, \
+                 Execution profile (Supervised/Auto), and Rollback plan. \
+                 Reference More AI features by name where relevant (e.g. 'Run in Agent Loop with \
+                 Standard execution profile'). Output ONLY the handoff markdown.",
+                APP_CONTEXT_BLOCK
+            );
             let user = format!(
                 "Project title: {title}\n\n\
                  ROADMAP.md:\n\n{roadmap}\n\n\

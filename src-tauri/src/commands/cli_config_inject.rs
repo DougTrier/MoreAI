@@ -98,9 +98,13 @@ fn generate_rules_content(app: &str, mode: &str, workspace_hint: Option<&str>) -
              - `@more-ai/translate` — translate text\n\
              - `@more-ai/audit`     — query the audit log",
             "- Do not request code execution or file writes directly",
-            "## Session context\n\
-             More AI is running locally on this machine on port 7876 (WS) and 7875 (MCP).\n\
-             Commands you issue via the `cli-command` block will be governed and audited locally.".to_string(),
+            {
+                let mcp = crate::commands::port_registry::get_port("MCP Server").unwrap_or(7875);
+                let ws  = crate::commands::port_registry::get_port("CLI Operator").unwrap_or(7876);
+                format!("## Session context\n\
+                         More AI is running locally on this machine on port {ws} (WS) and {mcp} (MCP).\n\
+                         Commands you issue via the `cli-command` block will be governed and audited locally.")
+            },
         ),
         "antigravity" => (
             "AntiGravity Desktop",
