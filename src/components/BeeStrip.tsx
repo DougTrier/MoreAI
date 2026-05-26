@@ -1253,7 +1253,7 @@ export default function BeeStrip() {
           {/* ── Voice Control Center button ── */}
           <button
             className={`bee-vcc-btn${showVCC ? ' bee-vcc-btn--active' : ''}`}
-            onClick={() => setShowVCC(v => !v)}
+            onClick={(e) => { e.stopPropagation(); setShowVCC(v => !v); }}
             title="Voice Control Center — agents, panel mode, briefing queue"
             aria-label="Open Voice Control Center"
             aria-expanded={showVCC}
