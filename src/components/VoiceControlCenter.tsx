@@ -158,6 +158,26 @@ export default function VoiceControlCenter({
   const [briefingUnread, setBriefingUnread] = useState(0);
   const [showBriefingHistory, setShowBriefingHistory] = useState(false);
 
+  // ── D5: Work Assist ───────────────────────────────────────────────────────
+  interface WorkAssistSession {
+    id: string;
+    category: string;
+    status: string;
+    gather_skills: string[];
+    gather_output: string | null;
+    analysis: string | null;
+    repair_skill_id: string | null;
+    repair_reasoning: string | null;
+    repair_result: string | null;
+    repair_success: boolean | null;
+    created_at: string;
+    completed_at: string | null;
+  }
+  const [workAssistSessions, setWorkAssistSessions] = useState<WorkAssistSession[]>([]);
+  const [workAssistRunning, setWorkAssistRunning] = useState<string | null>(null); // category being diagnosed
+  const [workAssistLastSession, setWorkAssistLastSession] = useState<WorkAssistSession | null>(null);
+  const [showWorkAssist, setShowWorkAssist] = useState(false);
+
   // ── D-B2: Brain availability discovery ───────────────────────────────────
   interface BrainAvailability {
     id: string;
@@ -332,6 +352,55 @@ export default function VoiceControlCenter({
     await invoke('briefing_clear_read', { days: 7 }).catch(() => {});
     loadBriefingHistory();
   }, [loadBriefingHistory]);
+
+  // D5: Work Assist helpers
+  const loadWorkAssistSessions = useCallback(async () => {
+    try {
+      const sessions = await invoke<WorkAssistSession[]>('work_assist_list', { limit: 10 });
+      setWorkAssistSessions(sessions);
+    } catch { /* ignore */ }
+  }, []);
+
+  const startWorkAssist = useCallback(async (category: string) => {
+    setWorkAssistRunning(category);
+    setWorkAssistLastSession(null);
+    try {
+      const session = await invoke<WorkAssistSession>('work_assist_start', { category });
+      setWorkAssistLastSession(session);
+      setWorkAssistSessions(prev => [session, ...prev.slice(0, 9)]);
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : 'Diagnostic failed';
+      setWorkAssistLastSession({
+        id: 'error', category, status: 'failed',
+        gather_skills: [], gather_output: null,
+        analysis: `Error: ${msg}`,
+        repair_skill_id: null, repair_reasoning: null,
+        repair_result: null, repair_success: null,
+        created_at: new Date().toISOString(), completed_at: null,
+      });
+    } finally {
+      setWorkAssistRunning(null);
+    }
+  }, []);
+
+  const approveWorkAssist = useCallback(async (sessionId: string) => {
+    try {
+      const updated = await invoke<WorkAssistSession>('work_assist_approve', { sessionId });
+      setWorkAssistLastSession(updated);
+      setWorkAssistSessions(prev => prev.map(s => s.id === updated.id ? updated : s));
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : 'Approval failed';
+      alert(`Work Assist approve failed: ${msg}`);
+    }
+  }, []);
+
+  const dismissWorkAssist = useCallback(async (sessionId: string) => {
+    await invoke('work_assist_dismiss', { sessionId }).catch(() => {});
+    setWorkAssistSessions(prev => prev.map(s => s.id === sessionId ? { ...s, status: 'done' } : s));
+    if (workAssistLastSession?.id === sessionId) {
+      setWorkAssistLastSession(prev => prev ? { ...prev, status: 'done' } : prev);
+    }
+  }, [workAssistLastSession]);
 
   const approveAndRunPending = useCallback(async () => {
     setShellSkillRunning('pending');
@@ -1275,6 +1344,152 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "check my network" · "flush DNS" · "check disk space"<br />
                 "list printers" · "restart spooler" · "check print queue"
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D5: Work Assist panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowWorkAssist(v => !v);
+              if (!showWorkAssist) loadWorkAssistSessions();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>🔍 Work Assist</span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showWorkAssist ? '▲' : '▼'}</span>
+          </div>
+
+          {showWorkAssist && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* Diagnostic category buttons */}
+              <div style={{ fontSize: 10, color: '#8b949e', marginBottom: 5 }}>Run a diagnostic:</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 }}>
+                {([
+                  { id: 'dns',      label: '🌐 DNS',      emoji: '🌐' },
+                  { id: 'printer',  label: '🖨️ Printer',  emoji: '🖨️' },
+                  { id: 'disk',     label: '💾 Disk',     emoji: '💾' },
+                  { id: 'network',  label: '📡 Network',  emoji: '📡' },
+                  { id: 'services', label: '⚙️ Services', emoji: '⚙️' },
+                ] as const).map(cat => (
+                  <button
+                    key={cat.id}
+                    disabled={workAssistRunning !== null}
+                    onClick={() => startWorkAssist(cat.id)}
+                    style={{
+                      padding: '3px 8px', borderRadius: 4, border: '1px solid #30363d',
+                      background: workAssistRunning === cat.id ? '#1f6feb' : '#161b22',
+                      color: workAssistRunning === cat.id ? '#fff' : '#c9d1d9',
+                      fontSize: 10, cursor: workAssistRunning !== null ? 'not-allowed' : 'pointer',
+                      opacity: workAssistRunning !== null && workAssistRunning !== cat.id ? 0.5 : 1,
+                    }}
+                  >
+                    {workAssistRunning === cat.id ? '⏳ Running…' : cat.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Last session result */}
+              {workAssistLastSession && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '6px 8px',
+                  border: `1px solid ${
+                    workAssistLastSession.status === 'repair_proposed' ? '#d29922'
+                    : workAssistLastSession.repair_success === true ? '#238636'
+                    : workAssistLastSession.repair_success === false ? '#da3633'
+                    : '#21262d'
+                  }`,
+                  marginBottom: 8,
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: '#8b949e' }}>
+                      {workAssistLastSession.category.toUpperCase()} — {workAssistLastSession.status.replace(/_/g, ' ')}
+                    </span>
+                    {workAssistLastSession.status === 'repair_proposed' && (
+                      <span style={{ fontSize: 9, color: '#d29922' }}>⚠️ Action recommended</span>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: 10, color: '#c9d1d9', lineHeight: 1.5, marginBottom: 4 }}>
+                    {workAssistLastSession.analysis ?? workAssistLastSession.repair_result ?? 'No analysis yet.'}
+                  </div>
+
+                  {workAssistLastSession.repair_skill_id && workAssistLastSession.status === 'repair_proposed' && (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                      <button
+                        onClick={() => approveWorkAssist(workAssistLastSession.id)}
+                        style={{
+                          padding: '3px 10px', borderRadius: 4, fontSize: 10,
+                          background: '#238636', color: '#fff', border: '1px solid #2ea043',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        ✅ Run {workAssistLastSession.repair_skill_id}
+                      </button>
+                      <button
+                        onClick={() => dismissWorkAssist(workAssistLastSession.id)}
+                        style={{
+                          padding: '3px 8px', borderRadius: 4, fontSize: 10,
+                          background: '#21262d', color: '#8b949e', border: '1px solid #30363d',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  {workAssistLastSession.repair_result && (
+                    <div style={{
+                      marginTop: 4, fontSize: 10,
+                      color: workAssistLastSession.repair_success ? '#3fb950' : '#f85149',
+                    }}>
+                      {workAssistLastSession.repair_success ? '✅' : '❌'} {workAssistLastSession.repair_result}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Session history */}
+              {workAssistSessions.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 9, color: '#444', marginBottom: 4 }}>Recent sessions:</div>
+                  {workAssistSessions.slice(0, 5).map(session => (
+                    <div
+                      key={session.id}
+                      onClick={() => setWorkAssistLastSession(session)}
+                      style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                        padding: '2px 6px', borderRadius: 3, marginBottom: 2,
+                        background: '#0d1117', border: '1px solid #21262d',
+                        cursor: 'pointer', fontSize: 9, color: '#6e7681',
+                      }}
+                    >
+                      <span>
+                        {session.category} — {session.status.replace(/_/g, ' ')}
+                      </span>
+                      <span>
+                        {session.repair_success === true ? '✅' : session.repair_success === false ? '❌' : ''}
+                        {' '}{session.created_at.slice(11, 16)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Voice commands hint */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "diagnose DNS" · "why is my printer offline" · "diagnose network"<br />
+                "check my disk health" · "system health check"
               </div>
             </div>
           )}
