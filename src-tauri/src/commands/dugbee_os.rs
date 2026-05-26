@@ -39,6 +39,8 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "settings" | "windows settings"                 => "ms-settings:",
         "display settings"                              => "ms-settings:display",
         "sound settings" | "audio settings"             => "ms-settings:sound",
+        "microphone settings" | "mic settings"
+        | "microphone privacy" | "mic privacy"          => "ms-settings:privacy-microphone",
         "wifi settings" | "wifi" | "network settings"   => "ms-settings:network",
         "bluetooth"                                     => "ms-settings:bluetooth",
         "store" | "microsoft store"                     => "ms-windows-store:",
@@ -169,6 +171,16 @@ fn launch_via_start(target: &str, display_name: &str) -> Result<String, String> 
             Err(format!("Couldn't open {display_name}."))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Settings page shortcut
+// ---------------------------------------------------------------------------
+
+/// Open any `ms-settings:` URI or Windows settings page directly.
+/// Callers pass the full URI, e.g. `"ms-settings:privacy-microphone"`.
+pub fn open_settings_page(uri: &str) -> Result<(), String> {
+    open_uri(uri).map(|_| ())
 }
 
 // ---------------------------------------------------------------------------

@@ -1556,3 +1556,10 @@ pub async fn bee_dismiss_event(
         .map_err(|e| format!("[Bee] bee_dismiss_event failed: {e}"))?;
     Ok(())
 }
+
+/// Open a Windows Settings page by URI (e.g. "ms-settings:privacy-microphone").
+/// Called by the VCC Audio Test panel's "Open Mic Settings" button.
+#[tauri::command]
+pub fn open_win_settings(uri: String) -> Result<(), String> {
+    dugbee_os::open_settings_page(&uri)
+}

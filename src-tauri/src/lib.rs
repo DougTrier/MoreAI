@@ -2171,6 +2171,7 @@ pub fn run() {
             commands::bee::bee_log_event,
             commands::bee::bee_get_pending_events,
             commands::bee::bee_dismiss_event,
+            commands::bee::open_win_settings,
             // Bee Bot — Piper TTS sidecar
             commands::bee_tts::start_bee_tts_server,
             commands::bee_tts::stop_bee_tts_server,
