@@ -622,9 +622,89 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
     }
     // Phase D1: try live skills first, fall through to templates
     if let Some(skill_resp) = dispatch_skill(&user_text).await {
+        // Skills are deterministic — never escalate to brain, but preserve session
         return Ok(skill_resp);
     }
-    Ok(match_template(&user_text))
+
+    // Phase D-B: template matching + optional brain escalation
+    let template_result = match_template(&user_text);
+
+    // Check if brain escalation should take over.
+    // Navigation and OS commands always bypass the brain (already returned above via dispatch_skill).
+    let should_use_brain = crate::commands::dugbee_brain::should_escalate(
+        &user_text,
+        template_result.confidence as f32,
+        &template_result.source,
+    );
+
+    // Check if premium session is already active — route directly there
+    {
+        use crate::commands::dugbee_brain::{HandoffSessionState, dugbee_brain_get_full_state_internal};
+        let full_state = dugbee_brain_get_full_state_internal();
+        if full_state.handoff_state == HandoffSessionState::PremiumActive {
+            match crate::commands::dugbee_brain::query_premium_internal(&user_text).await {
+                Ok(answer) if !answer.is_empty() => {
+                    return Ok(BeeResponse {
+                        response: answer,
+                        source: "brain:premium".to_string(),
+                        intent: template_result.intent,
+                        confidence: 0.95,
+                        template_id: None,
+                        emoji: None,
+                        navigate_to: None,
+                    });
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("[DugBee Premium] query failed: {e}"),
+            }
+        }
+    }
+
+    if should_use_brain {
+        let brain = crate::commands::dugbee_brain::select_brain_for_input(&user_text);
+        if !brain.is_none() {
+            match crate::commands::dugbee_brain::query_brain(&user_text, &brain).await {
+                Ok(answer) if !answer.is_empty() => {
+                    // Record this turn for handoff context
+                    let label = brain.display_name().to_string();
+                    crate::commands::dugbee_brain::record_turn(&user_text, &answer, &label);
+                    // Check if handoff should be triggered
+                    let handoff_proposal = crate::commands::dugbee_brain::check_handoff_triggers(
+                        &user_text, &answer, template_result.confidence as f32, &brain,
+                    );
+                    // Advance or start the brain session
+                    crate::commands::dugbee_brain::advance_or_start_session(&brain, &user_text, false);
+                    // If handoff triggered, return the proposal text for DugBee to speak
+                    if let Some(proposal_text) = handoff_proposal {
+                        return Ok(BeeResponse {
+                            response: proposal_text,
+                            source: "brain:handoff_proposal".to_string(),
+                            intent: Some("handoff_proposal".to_string()),
+                            confidence: 1.0,
+                            template_id: None,
+                            emoji: Some("📡".to_string()),
+                            navigate_to: None,
+                        });
+                    }
+                    return Ok(BeeResponse {
+                        response: answer,
+                        source: "brain".to_string(),
+                        intent: template_result.intent,
+                        confidence: 0.95,
+                        template_id: None,
+                        emoji: None,
+                        navigate_to: None,
+                    });
+                }
+                Ok(_) => { /* empty response — fall through to template */ }
+                Err(e) => {
+                    eprintln!("[DugBee Brain] query failed: {e}");
+                }
+            }
+        }
+    }
+
+    Ok(template_result)
 }
 
 /// Log a single conversation turn (user message or bee response) to DB.

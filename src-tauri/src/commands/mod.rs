@@ -265,3 +265,5 @@ pub mod dugbee_skills;
 pub mod port_registry;
 // DugBee Voice Bridge — Turn Manager, Briefing Queue, Agent Routing, Panel Mode
 pub mod voice_conductor;
+// DugBee Brain — Pluggable intelligence layer + session management
+pub mod dugbee_brain;

@@ -2169,6 +2169,22 @@ pub fn run() {
             commands::voice_conductor::vc_set_panel_agents,
             commands::voice_conductor::vc_clear_panel,
             commands::voice_conductor::vc_panel_turn,
+            // DugBee Brain — intelligence layer + session management
+            commands::dugbee_brain::dugbee_brain_get_state,
+            commands::dugbee_brain::dugbee_brain_set_config,
+            commands::dugbee_brain::dugbee_brain_set_default,
+            commands::dugbee_brain::dugbee_brain_set_auto_escalate,
+            commands::dugbee_brain::dugbee_brain_release_session,
+            commands::dugbee_brain::dugbee_brain_start_session,
+            commands::dugbee_brain::dugbee_brain_get_available,
+            // DugBee Brain — Handoff session commands
+            commands::dugbee_brain::dugbee_brain_get_handoff_proposal,
+            commands::dugbee_brain::dugbee_brain_approve_handoff,
+            commands::dugbee_brain::dugbee_brain_decline_handoff,
+            commands::dugbee_brain::dugbee_brain_end_premium_session,
+            commands::dugbee_brain::dugbee_brain_query_premium,
+            commands::dugbee_brain::dugbee_brain_get_session_cost,
+            commands::dugbee_brain::dugbee_brain_get_full_state,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

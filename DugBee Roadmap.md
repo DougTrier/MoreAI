@@ -49,6 +49,8 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | D2 | Shell Skill Registry | 🔲 Planned |
 | D3 | Agent → DugBee Briefing Bus | 🔲 Planned |
 | D4 | Voice Conversation Mode + Wake Word | ✅ Complete |
+| **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
+| **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | 🔲 Planned |
 | D5 | Work Assist — Diagnostics + Repair | 🔲 Planned |
 | D6 | Document Generation Agent | 🔲 Planned |
 | D7 | Governed Social Campaign Automation | 🔲 Planned |
@@ -195,6 +197,229 @@ Attribution is **not cosmetic** — it is conversational provenance. When agents
 - Spoken word limit: 100 words / ~30 seconds. `truncate_to_spoken_limit()` finds sentence boundary.
 - All voice system prompts: "2–3 sentences max, no markdown, spoken language"
 - Panel Mode: user → agent_a → agent_b → user. `stop_flag` checked between agents so user can interrupt mid-panel.
+
+---
+
+---
+
+## Phase D-B — DugBee Brain: Pluggable Intelligence Layer ✅ COMPLETE
+
+**Shipped:** May 2026
+
+### Core Insight
+> "DugBee is not the intelligence. DugBee is the persistent conversational shell."
+> — ChatGPT architectural review, May 2026
+
+The separation of **shell** from **brain** is the architectural breakthrough. The voice, personality, moderation, routing, and UX remain stable while the underlying intelligence can change dynamically — locally, privately, or via premium cloud models.
+
+### The Six-Layer Pipeline
+
+```
+Layer 1: Bypass (navigation/OS/info skills)   → instant, no AI, session preserved
+Layer 2: Template engine (high-confidence)    → instant, no API call
+Layer 3: Session check (active brain session) → route directly, skip brain selection
+Layer 4: Brain router (specialization)        → select specialist by intent keywords
+Layer 5: Brain query (voice system prompt)    → ≤100 words, no markdown, spoken
+Layer 6: Output (source stripped)             → DugBee owns the answer, always
+```
+
+### Brain Specialization Routing
+
+| Brain | Trigger keywords | Why this brain |
+|---|---|---|
+| **BitNet** | General conversational questions | Fast, local, offline, free — always-on ambient intelligence |
+| **Claude** | "why / explain / analyze / reason" | Deep multi-step reasoning |
+| **ChatGPT / GPT-4** | "plan / organize / orchestrate / strategy" | Task decomposition + planning |
+| **Ollama (code model)** | "code / script / debug / function" | Code-specific training |
+
+### Session Persistence (the missing piece)
+
+Without session persistence DugBee feels like a pinball machine — escalating, de-escalating, re-escalating mid-conversation. With it, conversations are coherent:
+
+| Session type | Created by | Expires |
+|---|---|---|
+| Soft session | Auto-escalation (low confidence) | 5 turns or 5 minutes |
+| Hard session | User explicit ("ask Claude") | Until "back to DugBee" |
+| Navigation bypass | OS/nav commands | Brain session preserved |
+| Topic shift | Detected by keyword overlap | Offer to stay or reroute |
+| Idle timeout | 5 minutes of silence | Silent return to templates |
+
+### The Handoff State Machine (maintenance man escalation model)
+
+Four states manage the transition from local brain to premium and back:
+
+```
+LocalActive → HandoffPending → PremiumActive → ReturningToLocal → LocalActive
+```
+
+| State | What's happening | DugBee says |
+|---|---|---|
+| `local_active` | BitNet answering normally | Nothing, seamless |
+| `handoff_pending` | Proposal shown, 30s countdown | "This is above my pay grade. I can bring in Claude — want me to?" |
+| `premium_active` | Claude/ChatGPT answering, BitNet paused | 🟣 premium banner in VCC, cost meter running |
+| `returning_to_local` | Session ended, summary stored | "Claude session ended. Context saved. Back on local brain." |
+
+Triggers for handoff proposal:
+- User explicitly says "get Claude", "bring in ChatGPT", "need a stronger model"
+- Template confidence < 0.45 (very low confidence)
+- ≥ 2 failure responses ("I don't know", "not confident") in a row
+- ≥ 2 corrections from user
+- Input > 25 words (complexity exceeded)
+
+**Handoff Packet** — the context bridge:
+```rust
+HandoffProposal {
+    handoff_id,        // unique session ID
+    from_brain,        // which local brain is handing off
+    suggested_to,      // Claude default, or ChatGPT
+    reason,            // why escalation was triggered
+    user_question,     // the unanswered question
+    session_summary,   // ≤3 sentences of prior context
+    prior_turns,       // last 5 turns
+    estimated_cost_usd // rough estimate for one premium call
+}
+```
+
+### The Brain/Agent Mode Distinction
+
+| Mode | Who answers | Attribution shown? | User experience |
+|---|---|---|---|
+| **Brain Mode** | BitNet/Claude/GPT behind the scenes | ❌ Hidden | "DugBee helped me" |
+| **Explicit Agent Mode** | User said "ask Claude X" | ✅ 🟣 Claude says: | Deliberate provenance |
+
+In Brain Mode, DugBee **owns** the answer. The model is invisible infrastructure.
+In Explicit Agent Mode, the user summoned a named agent — attribution is the contract.
+
+### Default Voice Change
+- **Guy Neural** (`en-US-GuyNeural`) is now the default DugBee voice
+- Switch any time via Voice Library → Edge tab → Use
+
+### Files
+- `src-tauri/src/commands/dugbee_brain.rs` — Full brain layer: types, session state, handoff state machine, 14 Tauri commands
+- `bee.rs` — Brain escalation + premium session routing wired into `bee_get_response`
+- `VoiceControlCenter.tsx` — Brain Selector UI + Handoff Proposal Card + Premium Session Banner + countdown timer
+
+### Tauri Commands (14 total)
+| Command | Purpose |
+|---|---|
+| `dugbee_brain_get_state` | Full state (config + session) |
+| `dugbee_brain_get_full_state` | Full state including handoff + cost |
+| `dugbee_brain_set_config` | Update full config |
+| `dugbee_brain_set_default` | Set default brain (UI toggle) |
+| `dugbee_brain_set_auto_escalate` | Toggle auto-escalation + threshold |
+| `dugbee_brain_release_session` | End current brain session |
+| `dugbee_brain_start_session` | Start hard session (explicit user choice) |
+| `dugbee_brain_get_available` | List available brain options for UI |
+| `dugbee_brain_get_handoff_proposal` | Get pending handoff proposal |
+| `dugbee_brain_approve_handoff` | Approve and activate premium session |
+| `dugbee_brain_decline_handoff` | Decline and return to local |
+| `dugbee_brain_end_premium_session` | End premium, store return packet |
+| `dugbee_brain_query_premium` | Route turn to premium brain |
+| `dugbee_brain_get_session_cost` | Get current session cost estimate |
+
+---
+
+## Phase D-B2 — Discovery Engine + Scored Escalation Ladder 🔲 PLANNED
+
+### Core Correction
+> "The escalation path should not assume the user has Claude, ChatGPT, Gemini, OpenRouter, and local models all available.
+>  It should be capability-based, not provider-based."
+> — ChatGPT + user review, May 2026
+
+Phase D-B assumed API keys were configured. That is wrong for most users. D-B2 replaces hardcoded provider assumptions with a **runtime discovery engine** that finds what's actually available and picks the best option.
+
+### The Escalation Ladder (capability-first)
+
+```
+1. Template / deterministic skill      (always, no AI, instant)
+2. BitNet local brain                  (if port 7880 responds)
+3. Best available Ollama model         (query /api/tags, pick by capability tier)
+4. Desktop App Bridge                  (detect installed apps, use CLI hooks)
+5. Online API                          (only if key configured + user approves)
+6. OpenRouter                          (if configured, premium fallback)
+```
+
+DugBee proposes what's **actually here** — not what would be ideal in theory:
+> "This is beyond BitNet. I found Llama 3.1 8B running locally. Want me to ask that first?"
+
+Then only if the local model isn't confident:
+> "The local model wasn't sure. I can bring in Claude using your API key, or open the Copilot app."
+
+### The Three Escalation Classes
+
+| Class | Examples | Cost | Reliability | Use case |
+|---|---|---|---|---|
+| **Local model** | BitNet, Ollama (any) | Free | High | Default always |
+| **Desktop App Bridge** | Copilot Store App, Claude Code CLI | Subscription | Medium-High | User already paying |
+| **API** | Anthropic, OpenAI, OpenRouter | Metered | High | Explicit approval + key |
+
+### Desktop App Bridge — realistic capability map
+
+| App | Bridge Method | Reliability | Notes |
+|---|---|---|---|
+| **Claude Code CLI** | `claude -p "prompt"` subprocess | High | Designed for scripting; stdin/stdout clean |
+| **Ollama CLI** | `ollama run model "prompt"` | High | Designed for scripting |
+| **Copilot Store App** | Startup script hook in app dir | Medium-High | User already on Microsoft subscription; script-in-directory mechanism established |
+| **ChatGPT Desktop** | Windows Store app | Medium | No documented CLI; needs investigation |
+| **Gemini** | Browser session | Low | No desktop CLI path currently |
+
+> **Copilot note:** The Microsoft Store Copilot app (standalone, not Windows 11 built-in) supports placing a startup script in its application directory that gives it CLI capability. This elevates it from screen automation to a proper bridge — medium-high reliability.
+
+### Brain Availability Status Object
+
+Each discovered brain gets a status entry:
+```rust
+pub struct BrainAvailability {
+    pub id: String,                           // "bitnet", "ollama_llama3", "copilot_bridge"
+    pub brain_type: BrainType,
+    pub available: bool,                      // live check at discovery time
+    pub cost_class: CostClass,                // Free | Subscription | Metered
+    pub automation_reliability: Reliability,  // High | Medium | Low
+    pub requires_user_session: bool,
+    pub requires_approval: bool,
+    pub latency_class: LatencyClass,          // VeryFast | Fast | Medium | Slow
+    pub capability_score: u8,                 // 1–10 (model quality estimate)
+    pub privacy_class: Privacy,               // Local | Managed | Public
+}
+```
+
+### Scoring Algorithm
+
+```
+score = capability_fit_score     // task keyword → brain match
+      + availability_bonus       // +10 if available right now
+      + local_bonus              // +5 for local models
+      + privacy_bonus            // +3 for on-device processing
+      - cost_penalty             // Free:0 / Subscription:-1 / Metered:-5
+      - latency_penalty          // Fast:0 / Medium:-2 / Slow:-5
+      - reliability_penalty      // High:0 / Medium:-3 / Low:-7
+```
+
+A well-calibrated local Ollama model (Llama 3.1 70B Q4) can outscore a frontier API for routine spoken questions — local+privacy+free stack overwhelms the capability delta.
+
+### The Extended Maintenance Analogy
+
+| Brain | Analogy |
+|---|---|
+| BitNet | Floor tech — always on site, handles 80% |
+| Best Ollama local | Senior tech on site — more capable, still free |
+| Claude Code CLI | Senior manager, phone call (already contracted) |
+| Copilot Store App | Vendor specialist at their desk — you walk over |
+| API (keyed) | Emergency paid expert — metered, needs approval |
+
+### Files to Create / Modify
+
+- `dugbee_brain.rs` — Add `BrainAvailability`, `discover_available_brains()` async, `score_brain_for_task()`, `DesktopBridge` variant in `BrainType`
+- `app_bridge.rs` (new) — CLI subprocess wrapper: Claude Code, Ollama, Copilot hook, ChatGPT (when available)
+- `VoiceControlCenter.tsx` — Replace static 5-button brain picker with dynamic discovered-brain list
+- Escalation proposals now say which discovered brain is being suggested
+
+### New Tauri Commands (planned)
+| Command | Purpose |
+|---|---|
+| `dugbee_discover_brains` | Async scan — returns ranked `BrainAvailability[]` |
+| `dugbee_bridge_query` | Send a prompt to a desktop app bridge |
+| `dugbee_bridge_status` | Check if a specific bridge is responding |
 
 ---
 
@@ -600,22 +825,32 @@ All three interaction models run through the same governance layer:
 
 ## Next Actions
 
-### Immediate (next session)
-- [ ] `cargo build` to verify full compilation
-- [ ] Test CORS fix — Smooth Voice should work for the first time
-- [ ] Test wake word "Hey DugBee" in app
-- [ ] Test "ask Claude [question]" voice routing
-- [ ] Test Panel Mode with two agents
+### Ready to test (restart app)
+- [ ] Smooth Voice (CORS fix) — should work for the first time
+- [ ] Guy Neural as default voice (Voice Library → Edge tab → Use if needed)
+- [ ] Wake word "Hey DugBee" — continuous background detection
+- [ ] Conversation mode (🎙️ button) — mic auto-reopens after reply
+- [ ] Brain Selector in VCC (🗣️ button) — select Off / BitNet / Claude / ChatGPT / Ollama
+- [ ] Auto-escalate toggle — DugBee asks brain when low confidence
+- [ ] Session indicator — shows active brain + turn count + Release button
+- [ ] "ask Claude [question]" — explicit agent routing with 🟣 attribution
+- [ ] Panel Mode — two agents, strict turn order
 
-### Phase D2 (next milestone)
+### Phase D2 (next build milestone)
 - [ ] Shell Skill Registry — Rust CRUD + JSON manifests
 - [ ] Tier 1/2/3 enforcement + approval gate
 - [ ] Wire `diagnose_dns` as first D5 skill
 
-### Phase D5
+### Phase D5 (Work Assist)
 - [ ] `diagnose_dns()` — gather + AI analyze + approval gate for flush
 - [ ] `diagnose_printer()` — spooler check + queue + restart approval
 - [ ] Intent detection in `bee.rs` for diagnostic phrases
+
+### Phase D-B2 (BitNet as default brain)
+- [ ] Confirm BitNet server port (7880) in `port_registry.rs`
+- [ ] Test BitNet HTTP endpoint format with `query_bitnet()` in `dugbee_brain.rs`
+- [ ] Download Phi-4 Mini 1-bit or similar model via EasyButton flow
+- [ ] Set BitNet as default brain, test offline conversational Q&A
 
 ---
 
