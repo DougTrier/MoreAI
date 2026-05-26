@@ -660,6 +660,146 @@ pub fn select_brain_for_input(input: &str) -> BrainType {
     config.default_brain.clone()
 }
 
+/// Query the brain for long-form content (document generation, analysis).
+/// Unlike query_brain(), this does NOT truncate the response to 100 words.
+/// Uses a writing-oriented system prompt instead of the voice prompt.
+pub async fn query_brain_long_form(input: &str, brain: &BrainType) -> Result<String, String> {
+    match brain {
+        BrainType::None => Err("No brain configured — cannot generate document".to_string()),
+        BrainType::BitNet { model } => query_bitnet_long(input, model).await,
+        BrainType::Anthropic { model } => query_anthropic_long(input, model).await,
+        BrainType::OpenAI { model } => query_openai_long(input, model).await,
+        BrainType::Ollama { model } => query_ollama_long(input, model).await,
+        BrainType::DesktopBridge { app } => {
+            // Bridge has no system-prompt override — use as-is, result may be shorter
+            app_bridge::query_bridge(app, "", input).await
+        }
+    }
+}
+
+const WRITING_SYSTEM_PROMPT: &str = "\
+You are a professional document writer. \
+Write in clear, well-structured prose. \
+Use paragraphs (no markdown headers, no bullet points, no numbered lists). \
+Target 400–600 words unless instructed otherwise. \
+Produce the document content only — no preamble, no meta-commentary.";
+
+async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+    let api_key = key_store::retrieve_key("direct_key_anthropic")
+        .await
+        .map_err(|e| format!("Anthropic key not found: {e}"))?;
+    if api_key.is_empty() {
+        return Err("Anthropic API key not configured".to_string());
+    }
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 1500,
+        "system": WRITING_SYSTEM_PROMPT,
+        "messages": [{ "role": "user", "content": input }]
+    });
+    let resp = client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", &api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("Anthropic request failed: {e}"))?;
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Anthropic parse failed: {e}"))?;
+    Ok(json["content"][0]["text"]
+        .as_str()
+        .unwrap_or("Draft unavailable.")
+        .to_string())
+}
+
+async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+    let api_key = key_store::retrieve_key("direct_key_openai")
+        .await
+        .map_err(|e| format!("OpenAI key not found: {e}"))?;
+    if api_key.is_empty() {
+        return Err("OpenAI API key not configured".to_string());
+    }
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 1500,
+        "messages": [
+            { "role": "system", "content": WRITING_SYSTEM_PROMPT },
+            { "role": "user",   "content": input }
+        ]
+    });
+    let resp = client
+        .post("https://api.openai.com/v1/chat/completions")
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("OpenAI request failed: {e}"))?;
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("OpenAI parse failed: {e}"))?;
+    Ok(json["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("Draft unavailable.")
+        .to_string())
+}
+
+async fn query_ollama_long(input: &str, model: &str) -> Result<String, String> {
+    use serde_json::json;
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "prompt": format!("{WRITING_SYSTEM_PROMPT}\n\n{input}"),
+        "stream": false,
+        "options": { "num_predict": 1500 }
+    });
+    let resp = client
+        .post("http://127.0.0.1:11434/api/generate")
+        .json(&body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("Ollama request failed: {e}"))?;
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Ollama parse failed: {e}"))?;
+    Ok(json["response"]
+        .as_str()
+        .unwrap_or("Draft unavailable.")
+        .to_string())
+}
+
+async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> {
+    use serde_json::json;
+    let client = reqwest::Client::new();
+    let body = json!({
+        "prompt": format!("{WRITING_SYSTEM_PROMPT}\n\n{input}"),
+        "max_tokens": 800,
+        "stream": false
+    });
+    let resp = client
+        .post("http://127.0.0.1:7880/completion")
+        .json(&body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("BitNet request failed: {e}"))?;
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("BitNet parse failed: {e}"))?;
+    Ok(json["content"]
+        .as_str()
+        .unwrap_or("Draft unavailable.")
+        .to_string())
+}
+
 /// Query the brain with a voice-optimized prompt.
 /// Returns the spoken response (already truncated to ≤100 words).
 pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, String> {
