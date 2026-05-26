@@ -33,10 +33,12 @@ type SortDir = 'asc' | 'desc';
 interface Props {
   selectedIds: Set<string>;
   onToggle: (id: string) => void;
+  onSelectAll: (ids: string[]) => void;
+  onClearAll: () => void;
   onClose: () => void;
 }
 
-export default function TalkToEditModal({ selectedIds, onToggle, onClose }: Props) {
+export default function TalkToEditModal({ selectedIds, onToggle, onSelectAll, onClearAll, onClose }: Props) {
   const [models, setModels]   = useState<ModelRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortCol, setSortCol] = useState<SortCol>('name');
@@ -79,14 +81,30 @@ export default function TalkToEditModal({ selectedIds, onToggle, onClose }: Prop
           <button className="ttse-close" onClick={onClose} title="Close">✕</button>
         </div>
 
-        {/* ── Tabs / summary ── */}
+        {/* ── Tabs / summary + bulk actions ── */}
         <div className="ttse-tabs">
           <span className="ttse-tab ttse-tab--active">
             APIs <span className="ttse-badge">{models.length}</span>
           </span>
           {activeCount > 0 && (
-            <span className="ttse-active-count">✓ {activeCount} added to Talk To</span>
+            <span className="ttse-active-count">✓ {activeCount} added</span>
           )}
+          <div className="ttse-bulk-btns">
+            <button
+              className="ttse-bulk-btn ttse-bulk-btn--all"
+              onClick={() => onSelectAll(models.map(m => m.id))}
+              title="Add all API models to Talk To"
+            >
+              ＋ Select All
+            </button>
+            <button
+              className="ttse-bulk-btn ttse-bulk-btn--clear"
+              onClick={onClearAll}
+              title="Remove all API models from Talk To"
+            >
+              ✕ Clear All
+            </button>
+          </div>
         </div>
 
         {/* ── Table ── */}
