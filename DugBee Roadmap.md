@@ -52,10 +52,10 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
 | **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | ✅ Complete |
 | D5 | Work Assist — Diagnostics + Repair | ✅ Complete |
-| D6 | Document Generation Agent | 🔲 Planned |
-| D7 | Governed Social Campaign Automation | 🔲 Planned |
-| D8 | "Assemble the Room" — Multi-Agent Meeting Facilitation | 🔲 Planned |
-| D9 | Screen Awareness — Observe-Only Mode | 🔲 Planned |
+| D6 | Document Generation Agent | ✅ Complete |
+| D7 | Governed Social Campaign Automation | ✅ Complete |
+| D8 | "Assemble the Room" — Multi-Agent Meeting Facilitation | ✅ Complete |
+| D9 | Screen Awareness — Observe-Only Mode | ✅ Complete |
 | D10 | Ambient Operational Intelligence | 🔲 Future |
 
 ---
