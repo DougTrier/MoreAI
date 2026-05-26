@@ -200,24 +200,43 @@ fn extract_item_titles(xml: &str, limit: usize) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Weather — wttr.in
+// Weather — wttr.in (free, no API key)
 // ---------------------------------------------------------------------------
+//
+// wttr.in handles its own geocoding — no Nominatim needed.
+// Format string uses %25X because the HTTP server URL-decodes %25 → %,
+// and wttr.in then interprets %X as its own format code.
+//   %l = location name   %c = condition icon   %t = temperature
+//   %f = feels like      %h = humidity         %w = wind speed+direction
+//
+// Example output: "dallas, texas: 🌤️ +72°F (feels like +76°F), 84% humidity, wind →5mph"
 
 /// Fetch current weather for `location` from wttr.in.
-/// Format string returns a compact one-liner DugBee can speak.
-/// Example result: "New York: ⛅️ +68°F feels like +65°F, 58% humidity"
+/// Pass an empty string to auto-detect the user's location from their IP.
+/// Returns a spoken one-liner DugBee can read aloud.
 pub async fn get_weather(location: &str) -> Result<String, String> {
-    let location_enc = urlencoding_simple(location);
-    // Format codes: %l = location, %c = condition icon, %t = temp,
-    //               %f = feels like, %h = humidity, %w = wind
-    let url = format!(
-        "https://wttr.in/{location_enc}?format=%l:+%c+%t+(feels+like+%f),+%h+humidity,+wind+%w"
-    );
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("DugBee/1.0 (More AI by Trier OS)")
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("curl/7.81.0")
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    // When no city is given, use the ip-api.com city (HTTP, cached per session)
+    // for a labelled result. Fall back to "?" for auto-detect if ip-api is unavailable.
+    let location_part = if location.is_empty() || location == "?" {
+        match get_user_location().await {
+            Some(ul) if !ul.city.is_empty() =>
+                urlencoding_simple(&format!("{}, {}", ul.city, ul.region)),
+            _ => "?".to_string(),
+        }
+    } else {
+        urlencoding_simple(location)
+    };
+
+    // %25l, %25c, etc. → server URL-decodes %25→% → wttr.in sees %l, %c, etc.
+    let url = format!(
+        "https://wttr.in/{location_part}?format=%25l:+%25c+%25t+(feels+like+%25f),+%25h+humidity,+wind+%25w"
+    );
 
     let text = client
         .get(&url)
@@ -229,7 +248,9 @@ pub async fn get_weather(location: &str) -> Result<String, String> {
         .map_err(|e| format!("Weather response error: {e}"))?;
 
     let trimmed = text.trim().to_string();
-    if trimmed.is_empty() || trimmed.contains("Unknown location") {
+    if trimmed.is_empty()
+        || trimmed.to_lowercase().contains("unknown location")
+        || trimmed.starts_with("<!") {
         return Err(format!("I couldn't find weather data for '{location}'."));
     }
     Ok(trimmed)
