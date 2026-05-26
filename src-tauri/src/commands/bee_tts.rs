@@ -296,3 +296,21 @@ pub async fn bee_tts_status() -> bool {
 pub fn bee_tts_port() -> u16 {
     SERVER_PORT_ACTUAL.load(Ordering::SeqCst)
 }
+
+/// Watchdog loop — call once at startup (non-blocking, spawned as a background task).
+/// Checks every 30 seconds that bee_server.py is alive; restarts it automatically if not.
+/// This recovers from manual kills, Python crashes, OOM kills, and OS port reaping.
+pub async fn bee_tts_watchdog(app: tauri::AppHandle) {
+    // Initial grace period — give the server time to start before first check
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    loop {
+        if !server_alive().await {
+            tracing::warn!("[BeeTTS] Watchdog: server not responding — restarting...");
+            match start_bee_tts_server(app.clone()).await {
+                Ok(()) => tracing::info!("[BeeTTS] Watchdog: server restarted successfully"),
+                Err(e) => tracing::error!("[BeeTTS] Watchdog: restart failed — {e}"),
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    }
+}

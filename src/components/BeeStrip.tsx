@@ -1004,15 +1004,38 @@ export default function BeeStrip() {
       wakeRecognitionRef.current = rec;
       rec.onresult = (event: SpeechRecognitionEvent) => {
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const t = event.results[i][0].transcript.toLowerCase();
-          if (t.includes('hey dugbee') || t.includes('hey dug bee') || t.includes('hey bug bee')) {
-            // Wake word detected — open mic for command
+          const t = event.results[i][0].transcript.toLowerCase().trim();
+
+          // All recognized wake word variants (mishearings included)
+          const wakeVariants = [
+            'hey dugbee', 'hey dug bee', 'hey bug bee', 'hey dug be',
+            'hey dig bee', 'hey doogbee', 'a dugbee', 'ok dugbee',
+            'okay dugbee', 'dugbee',
+          ];
+          const hitVariant = wakeVariants.find(w => t.includes(w));
+
+          if (hitVariant) {
             if (!isListeningRef.current && !conversationModeRef.current) {
               try { rec?.stop(); } catch {}
-              startMic((text) => {
-                handleSubmit(text);
-                setTimeout(startWake, 1200); // restart wake listener
-              });
+
+              // Extract any command spoken INLINE after the wake word
+              // e.g. "hey dugbee what time is it" → "what time is it"
+              const afterWake = t
+                .slice(t.indexOf(hitVariant) + hitVariant.length)
+                .replace(/^[\s,.'!?]+/, '') // strip leading punctuation
+                .trim();
+
+              if (afterWake.length > 2) {
+                // Command was in the same utterance — submit directly, no extra mic open
+                handleSubmit(afterWake);
+                setTimeout(startWake, 1200);
+              } else {
+                // Just the wake word — open mic and wait for the command
+                startMic((text) => {
+                  handleSubmit(text);
+                  setTimeout(startWake, 1200);
+                });
+              }
             }
             break;
           }
@@ -1024,9 +1047,19 @@ export default function BeeStrip() {
     };
 
     startWake();
+
+    // Restart wake listener when window regains focus — WebView2 pauses
+    // SpeechRecognition when the window loses focus; this ensures it resumes.
+    const onFocus = () => { if (active && !rec) setTimeout(startWake, 300); };
+    const onVisible = () => { if (active && document.visibilityState === 'visible' && !rec) setTimeout(startWake, 300); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       active = false;
       try { rec?.stop(); } catch {}
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

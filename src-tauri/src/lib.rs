@@ -457,12 +457,17 @@ pub fn run() {
 
                         // Bee TTS server — 6-second delayed start (after browser, low priority).
                         // Downloads Piper binary + voice model on first run (~100 MB total).
-                        let app_for_bee_tts = app_handle.clone();
+                        let app_for_bee_tts      = app_handle.clone();
+                        let app_for_bee_watchdog = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(6)).await;
                             if let Err(e) = commands::bee_tts::start_bee_tts_server(app_for_bee_tts).await {
                                 eprintln!("[More AI] Bee TTS server failed to start: {e}");
                             }
+                        });
+                        // Bee TTS watchdog — polls every 30 s; auto-restarts if the server dies.
+                        tauri::async_runtime::spawn(async move {
+                            commands::bee_tts::bee_tts_watchdog(app_for_bee_watchdog).await;
                         });
 
                         // Phase 3: CLI Bus, Operator Terminal, MCP Server, Mesh Router, Browser CLI.
