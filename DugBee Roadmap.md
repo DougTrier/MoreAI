@@ -56,7 +56,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | D7 | Governed Social Campaign Automation | ✅ Complete |
 | D8 | "Assemble the Room" — Multi-Agent Meeting Facilitation | ✅ Complete |
 | D9 | Screen Awareness — Observe-Only Mode | ✅ Complete |
-| D10 | Ambient Operational Intelligence | 🔲 Future |
+| D10 | Ambient Operational Intelligence | ✅ Complete |
 
 ---
 
@@ -746,28 +746,43 @@ These require the user to perform the action themselves, with DugBee only descri
 
 ---
 
-## Phase D10 — Ambient Operational Intelligence 🔲 FUTURE
+## Phase D10 — Ambient Operational Intelligence ✅ COMPLETE
 
-### Vision
-Wake word + AirPods = **carrying an operational intelligence layer with you.**
+**Shipped:** May 2026
 
-This is the point where More AI stops feeling like "using software" and starts feeling like having an always-present expert colleague who understands your environment, your tools, and your workflow.
+### What it does
+Synthesizes context from all D-series modules (D5 Work Assist, D8 Meeting, D9 Screen, D3 Briefings) into a unified situation-awareness layer. One voice command — "catch me up" — and DugBee speaks a 2–3 sentence summary of everything active.
 
-### What becomes natural
+### Key architectural decisions
+- `AmbientContextPacket` aggregates ScreenContextSummary + MeetingContextSummary + WorkAssistContextSummary + Vec<BriefingSummary>
+- `MODULE_POOL` pattern: `static MODULE_POOL: OnceLock<SqlitePool>` + `init_module_pool()` for pool-free access from bee.rs voice intents
+- `gather_context()` is async and checks config flags before querying each source — disabled sources are skipped
+- `build_situation_prompt()` formats all active context into a brain-readable prompt → `query_brain()` → 2–3 sentences, 60 words max
+- `get_situation_summary_no_state()` — pool-free async helper for bee.rs intent dispatch
+- `ambient_config` table (migration 0293) — singleton config row with per-source enable/disable flags
 
-- "Hey DugBee, what's wrong with this server?" (while looking at vSphere alert)
-- "Hey DugBee, write up what we just decided." (after a call)
-- "Hey DugBee, remind me what the ticket said about the DNS issue."
-- "Hey DugBee, run the deployment checklist for me."
-- "Hey DugBee, assemble the room — I need Claude, ChatGPT, and the local model on this architecture question."
+### Commands wired into `bee_get_response`
+- "catch me up" / "where was I?" / "what's the situation?" / "brief me" / "situation report" → ambient situation summary
+- "what's happening" / "what am I working on" / "what did I miss" → same ambient synthesis
 
-### Requirements before this is possible
-- D5 Work Assist complete
-- D8 Meeting Facilitation complete
-- D9 Screen Awareness complete
-- Memory system mature (project_memory.rs + conversation continuity)
-- Reliable offline Piper TTS (AirPod latency < 400ms)
-- Wake word false-positive rate < 1 per hour
+### New files
+| File | Purpose |
+|---|---|
+| `src-tauri/src/commands/ambient_context.rs` | D10 core module — config, packet aggregation, brain synthesis |
+| `src-tauri/migrations/0293_ambient_config.sql` | ambient_config singleton table |
+
+### VCC panel
+Inserted before D9 panel in VoiceControlCenter.tsx:
+- 🎯 "Catch me up" button → spoken situation summary
+- 5 toggle rows (enabled / screen / meeting / work assist / briefings)
+- Active context cards (screen app, active meeting, work assist, briefings)
+- Voice hint: "Say: 'catch me up' · 'where was I?' · 'what's the situation?'"
+
+### Voice
+- "Hey DugBee, catch me up" (while looking at vSphere alert)
+- "Hey DugBee, what's the situation?" (after a call)
+- "Hey DugBee, brief me" (before a meeting)
+- "Hey DugBee, what am I working on?"
 
 ---
 

@@ -332,6 +332,9 @@ pub fn run() {
                         // D5: Wire Work Assist module pool for pool-free voice invocations
                         commands::work_assist::init_module_pool(pool.clone());
 
+                        // D10: Wire Ambient Context module pool for pool-free "catch me up" voice intents
+                        commands::ambient_context::init_module_pool(pool.clone());
+
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
                         
@@ -2256,6 +2259,11 @@ pub fn run() {
             commands::screen_observer::screen_set_mode,
             commands::screen_observer::screen_get_mode,
             commands::screen_observer::screen_ask_about,
+            // D10: Ambient Operational Intelligence — synthesized situation awareness
+            commands::ambient_context::ambient_get_config,
+            commands::ambient_context::ambient_update_config,
+            commands::ambient_context::ambient_get_context_packet,
+            commands::ambient_context::ambient_get_situation,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

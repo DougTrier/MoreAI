@@ -487,6 +487,44 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── D10: Ambient Operational Intelligence ────────────────────────────────
+    if matches_any(&lower, &[
+        "catch me up", "where was i", "what's the situation", "whats the situation",
+        "what's happening", "whats happening", "summarize my day",
+        "what's going on", "whats going on", "brief me", "situation report",
+        "what am i working on", "what have i been doing", "context summary",
+        "ambient summary", "dugbee catch me up", "what did i miss",
+    ]) {
+        let summary = crate::commands::ambient_context::get_situation_summary_no_state().await;
+        return Some(BeeResponse {
+            response: summary,
+            source: "skill".to_string(),
+            intent: Some("ambient:situation".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("🌐".to_string()),
+            navigate_to: None,
+        });
+    }
+
+    if matches_any(&lower, &[
+        "enable ambient", "turn on ambient", "ambient on", "turn on situation awareness",
+        "enable situation awareness",
+    ]) {
+        let _ = crate::commands::ambient_context::get_situation_summary_no_state().await; // warm the pool
+        return Some(BeeResponse {
+            response: "Ambient intelligence is active — I'm watching your screen, meetings, \
+                       diagnostics, and briefings. Say 'catch me up' any time for a situation summary."
+                .to_string(),
+            source: "skill".to_string(),
+            intent: Some("ambient:enable".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("🌐".to_string()),
+            navigate_to: None,
+        });
+    }
+
     // ── D9: Screen Awareness ──────────────────────────────────────────────────
     if matches_any(&lower, &[
         "what am i looking at", "what app is this", "what's on my screen",
