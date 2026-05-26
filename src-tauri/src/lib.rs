@@ -329,6 +329,9 @@ pub fn run() {
                             }
                         });
 
+                        // D5: Wire Work Assist module pool for pool-free voice invocations
+                        commands::work_assist::init_module_pool(pool.clone());
+
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
                         
@@ -2222,6 +2225,12 @@ pub fn run() {
             commands::dugbee_briefing_bus::briefing_clear_read,
             commands::dugbee_briefing_bus::briefing_unread_count,
             commands::dugbee_briefing_bus::briefing_load_startup,
+            // D5: Work Assist — diagnostic-and-repair workflow
+            commands::work_assist::work_assist_start,
+            commands::work_assist::work_assist_approve,
+            commands::work_assist::work_assist_dismiss,
+            commands::work_assist::work_assist_get,
+            commands::work_assist::work_assist_list,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

@@ -324,6 +324,108 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         return Some(shell_skill_intent("get_recent_errors", "system"));
     }
 
+    // ── D5: Work Assist — full diagnostic sessions (gather→analyze→propose) ────
+    // These trigger the complete diagnostic orchestrator, not just a single shell skill.
+
+    if matches_any(&lower, &[
+        "diagnose dns", "dns diagnosis", "dns issues", "having dns problems",
+        "dns problems", "dns not working", "can't resolve", "cant resolve",
+        "names not resolving", "dns failing", "dns failure", "website not loading",
+        "websites not loading", "can't open websites", "cant open websites",
+        "check my dns", "fix my dns",
+    ]) {
+        match crate::commands::work_assist::work_assist_start_no_state("dns").await {
+            Ok(session) => {
+                let spoken = session.analysis.as_deref().unwrap_or("DNS diagnostic complete.")
+                    .chars().take(200).collect::<String>();
+                let detail = session.repair_skill_id.as_ref().map(|_| {
+                    " I recommend running a fix — say 'yes' to approve, or dismiss it from the Work Assist panel.".to_string()
+                }).unwrap_or_default();
+                return Some(skill_response(format!("{spoken}{detail}"), "work_assist:dns", "🔍"));
+            }
+            Err(e) => return Some(skill_response(
+                format!("DNS diagnostic failed to start — {e}"), "work_assist:error", "⚠️"
+            )),
+        }
+    }
+
+    if matches_any(&lower, &[
+        "why is my printer offline", "diagnose printer", "printer diagnosis",
+        "printer problems", "printer not working", "can't print", "cant print",
+        "printer issues", "printer offline", "printer stopped", "fix my printer",
+        "check printer", "printer diagnostic",
+    ]) {
+        match crate::commands::work_assist::work_assist_start_no_state("printer").await {
+            Ok(session) => {
+                let spoken = session.analysis.as_deref().unwrap_or("Printer diagnostic complete.")
+                    .chars().take(200).collect::<String>();
+                let detail = session.repair_skill_id.as_ref().map(|_| {
+                    " I have a repair ready — say 'yes' to approve it.".to_string()
+                }).unwrap_or_default();
+                return Some(skill_response(format!("{spoken}{detail}"), "work_assist:printer", "🖨️"));
+            }
+            Err(e) => return Some(skill_response(
+                format!("Printer diagnostic failed — {e}"), "work_assist:error", "⚠️"
+            )),
+        }
+    }
+
+    if matches_any(&lower, &[
+        "diagnose disk", "check my disk health", "disk health", "disk issues",
+        "disk diagnostic", "hard drive health", "ssd health", "storage health",
+        "is my disk okay", "check storage",
+    ]) {
+        match crate::commands::work_assist::work_assist_start_no_state("disk").await {
+            Ok(session) => {
+                let spoken = session.analysis.as_deref().unwrap_or("Disk diagnostic complete.")
+                    .chars().take(200).collect::<String>();
+                return Some(skill_response(spoken, "work_assist:disk", "💾"));
+            }
+            Err(e) => return Some(skill_response(
+                format!("Disk diagnostic failed — {e}"), "work_assist:error", "⚠️"
+            )),
+        }
+    }
+
+    if matches_any(&lower, &[
+        "diagnose network", "network problems", "network issues", "connectivity issues",
+        "connectivity problems", "no network", "network not working", "network diagnostic",
+        "internet not working", "fix my network", "network broken",
+        "internet problems", "check my connection",
+    ]) {
+        match crate::commands::work_assist::work_assist_start_no_state("network").await {
+            Ok(session) => {
+                let spoken = session.analysis.as_deref().unwrap_or("Network diagnostic complete.")
+                    .chars().take(200).collect::<String>();
+                let detail = session.repair_skill_id.as_ref().map(|_| {
+                    " I have a repair ready — say 'yes' to approve it.".to_string()
+                }).unwrap_or_default();
+                return Some(skill_response(format!("{spoken}{detail}"), "work_assist:network", "🌐"));
+            }
+            Err(e) => return Some(skill_response(
+                format!("Network diagnostic failed — {e}"), "work_assist:error", "⚠️"
+            )),
+        }
+    }
+
+    if matches_any(&lower, &[
+        "system health check", "check system services", "system health",
+        "services health", "is everything running", "service issues",
+        "services diagnostic", "windows health check", "check my system",
+        "health check", "system diagnostic",
+    ]) {
+        match crate::commands::work_assist::work_assist_start_no_state("services").await {
+            Ok(session) => {
+                let spoken = session.analysis.as_deref().unwrap_or("System health check complete.")
+                    .chars().take(200).collect::<String>();
+                return Some(skill_response(spoken, "work_assist:services", "⚙️"));
+            }
+            Err(e) => return Some(skill_response(
+                format!("System health check failed — {e}"), "work_assist:error", "⚠️"
+            )),
+        }
+    }
+
     // ── Time / Date ───────────────────────────────────────────────────────────
     if matches_any(&lower, &[
         "what time", "what's the time", "whats the time", "current time",
