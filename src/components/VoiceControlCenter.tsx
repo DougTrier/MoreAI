@@ -286,6 +286,32 @@ export default function VoiceControlCenter({
   const [screenAnswer, setScreenAnswer] = useState('');
   const [screenAsking, setScreenAsking] = useState(false);
 
+  // ── D10: Ambient Operational Intelligence ────────────────────────────────
+  interface AmbientConfig {
+    enabled: boolean;
+    inject_screen: boolean;
+    inject_meeting: boolean;
+    inject_work_assist: boolean;
+    inject_briefings: boolean;
+  }
+  interface ScreenContextSummary { app_name: string; window_title: string; playbook_id: string | null; observe_mode: string; }
+  interface MeetingContextSummary { id: string; objective: string; agents: string[]; turn_count: number; status: string; }
+  interface WorkAssistSummary { id: string; category: string; status: string; analysis: string | null; repair_success: boolean | null; created_at: string; }
+  interface BriefingSummary { agent_id: string; role: string; summary: string; priority: string; action_needed: boolean; }
+  interface AmbientContextPacket {
+    config: AmbientConfig;
+    screen: ScreenContextSummary | null;
+    active_meeting: MeetingContextSummary | null;
+    last_work_assist: WorkAssistSummary | null;
+    unread_briefings: BriefingSummary[];
+    unread_count: number;
+  }
+  const [showAmbient, setShowAmbient] = useState(false);
+  const [ambientPacket, setAmbientPacket] = useState<AmbientContextPacket | null>(null);
+  const [ambientSituation, setAmbientSituation] = useState('');
+  const [ambientSituationLoading, setAmbientSituationLoading] = useState(false);
+  const [ambientConfigLoading, setAmbientConfigLoading] = useState(false);
+
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [campaigns, setCampaigns] = useState<SocialCampaign[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState<SocialCampaign | null>(null);
@@ -610,6 +636,38 @@ export default function VoiceControlCenter({
       setMeetingEnding(false);
     }
   }, []);
+
+  // D10: Ambient Context callbacks
+  const loadAmbientPacket = useCallback(async () => {
+    try {
+      const pkt = await invoke<AmbientContextPacket>('ambient_get_context_packet');
+      setAmbientPacket(pkt);
+    } catch { /* ignore */ }
+  }, []);
+
+  const toggleAmbientFlag = useCallback(async (field: keyof AmbientConfig, value: boolean) => {
+    setAmbientConfigLoading(true);
+    try {
+      await invoke<AmbientConfig>('ambient_update_config', { input: { [field]: value } });
+      await loadAmbientPacket();
+    } catch { /* ignore */ }
+    finally { setAmbientConfigLoading(false); }
+  }, [loadAmbientPacket]);
+
+  const catchMeUp = useCallback(async () => {
+    setAmbientSituationLoading(true);
+    setAmbientSituation('');
+    try {
+      const summary = await invoke<string>('ambient_get_situation');
+      setAmbientSituation(summary);
+      // Refresh the packet too so context cards update
+      await loadAmbientPacket();
+    } catch (e: unknown) {
+      setAmbientSituation(typeof e === 'string' ? e : 'Could not get situation summary');
+    } finally {
+      setAmbientSituationLoading(false);
+    }
+  }, [loadAmbientPacket]);
 
   // D9: Screen Observer callbacks
   const refreshScreenContext = useCallback(async () => {
@@ -2136,6 +2194,205 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "assemble the room" · "start a meeting with Claude and ChatGPT"<br />
                 Say "end meeting" when done — DugBee generates a summary doc
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D10: Ambient Operational Intelligence panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowAmbient(v => !v);
+              if (!showAmbient) loadAmbientPacket();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>
+              🌐 Ambient Intelligence
+              {ambientPacket?.config.enabled && (
+                <span style={{ color: '#3fb950', fontSize: 9, marginLeft: 5, fontWeight: 400 }}>● active</span>
+              )}
+              {(ambientPacket?.unread_count ?? 0) > 0 && (
+                <span style={{
+                  marginLeft: 5, background: '#f85149', color: '#fff',
+                  borderRadius: 8, padding: '0px 5px', fontSize: 9, fontWeight: 700,
+                }}>
+                  {ambientPacket!.unread_count}
+                </span>
+              )}
+            </span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showAmbient ? '▲' : '▼'}</span>
+          </div>
+
+          {showAmbient && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* Catch me up button */}
+              <button
+                onClick={catchMeUp}
+                disabled={ambientSituationLoading}
+                style={{
+                  width: '100%', padding: '5px 8px', borderRadius: 4, fontSize: 11,
+                  background: ambientSituationLoading ? '#21262d' : '#1f6feb',
+                  color: '#fff', border: '1px solid #388bfd',
+                  cursor: ambientSituationLoading ? 'default' : 'pointer',
+                  fontWeight: 600, marginBottom: 8,
+                }}
+              >
+                {ambientSituationLoading ? '🌐 Synthesizing situation…' : '🎯 Catch me up'}
+              </button>
+
+              {/* Situation summary */}
+              {ambientSituation && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '7px 9px',
+                  border: '1px solid #388bfd', fontSize: 11, color: '#e6edf3',
+                  lineHeight: 1.6, marginBottom: 8, whiteSpace: 'pre-wrap',
+                }}>
+                  🌐 {ambientSituation}
+                </div>
+              )}
+
+              {/* Config toggles */}
+              {ambientPacket && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 9, color: '#6e7681', marginBottom: 4, fontWeight: 600 }}>
+                    CONTEXT SOURCES {ambientConfigLoading ? '(saving…)' : ''}
+                  </div>
+                  {([
+                    ['enabled',          '🌐 Ambient intelligence', 'Master switch'],
+                    ['inject_screen',    '🖥️ Screen context (D9)',  'Current app awareness'],
+                    ['inject_meeting',   '🏛️ Active meeting (D8)',  'Meeting objective + turns'],
+                    ['inject_work_assist','🔧 Work assist (D5)',     'Last diagnostic session'],
+                    ['inject_briefings', '📬 Briefings (D3)',       'Unread agent briefings'],
+                  ] as [keyof AmbientConfig, string, string][]).map(([field, label, desc]) => (
+                    <div
+                      key={field}
+                      style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        padding: '2px 0', borderBottom: '1px solid #161b22',
+                      }}
+                    >
+                      <div>
+                        <span style={{ fontSize: 10, color: '#8b949e' }}>{label}</span>
+                        <span style={{ fontSize: 9, color: '#444', marginLeft: 4 }}>{desc}</span>
+                      </div>
+                      <button
+                        onClick={() => toggleAmbientFlag(field, !ambientPacket.config[field])}
+                        disabled={ambientConfigLoading}
+                        style={{
+                          padding: '1px 6px', borderRadius: 8, fontSize: 9,
+                          background: ambientPacket.config[field] ? '#238636' : '#21262d',
+                          color: ambientPacket.config[field] ? '#fff' : '#6e7681',
+                          border: `1px solid ${ambientPacket.config[field] ? '#2ea043' : '#30363d'}`,
+                          cursor: 'pointer', minWidth: 34,
+                        }}
+                      >
+                        {ambientPacket.config[field] ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Active context cards */}
+              {ambientPacket && (
+                <div style={{ display: 'grid', gap: 4 }}>
+                  {/* Screen */}
+                  {ambientPacket.screen && (
+                    <div style={{
+                      background: '#161b22', borderRadius: 4, padding: '4px 6px',
+                      border: '1px solid #21262d', fontSize: 9,
+                    }}>
+                      <span style={{ color: '#58a6ff' }}>🖥️ {ambientPacket.screen.app_name}</span>
+                      {ambientPacket.screen.playbook_id && (
+                        <span style={{ color: '#3fb950', marginLeft: 4 }}>✓ playbook</span>
+                      )}
+                      {ambientPacket.screen.window_title && (
+                        <div style={{ color: '#6e7681', marginTop: 1 }}>
+                          {ambientPacket.screen.window_title.length > 50
+                            ? ambientPacket.screen.window_title.slice(0, 50) + '…'
+                            : ambientPacket.screen.window_title}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Meeting */}
+                  {ambientPacket.active_meeting && (
+                    <div style={{
+                      background: '#161b22', borderRadius: 4, padding: '4px 6px',
+                      border: '1px solid #21262d', fontSize: 9,
+                    }}>
+                      <span style={{ color: '#f59e0b' }}>🏛️ Meeting active</span>
+                      <span style={{ color: '#6e7681', marginLeft: 4 }}>
+                        {ambientPacket.active_meeting.turn_count} turns
+                      </span>
+                      <div style={{ color: '#8b949e', marginTop: 1 }}>
+                        {ambientPacket.active_meeting.objective.length > 60
+                          ? ambientPacket.active_meeting.objective.slice(0, 60) + '…'
+                          : ambientPacket.active_meeting.objective}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Work Assist */}
+                  {ambientPacket.last_work_assist && (
+                    <div style={{
+                      background: '#161b22', borderRadius: 4, padding: '4px 6px',
+                      border: '1px solid #21262d', fontSize: 9,
+                    }}>
+                      <span style={{ color: '#d29922' }}>🔧 {ambientPacket.last_work_assist.category}</span>
+                      <span style={{
+                        marginLeft: 4, color: ambientPacket.last_work_assist.repair_success === true
+                          ? '#3fb950' : ambientPacket.last_work_assist.repair_success === false
+                          ? '#f85149' : '#6e7681',
+                      }}>
+                        {ambientPacket.last_work_assist.repair_success === true ? '✓ fixed'
+                          : ambientPacket.last_work_assist.repair_success === false ? '✗ failed'
+                          : ambientPacket.last_work_assist.status}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Briefings */}
+                  {ambientPacket.unread_count > 0 && (
+                    <div style={{
+                      background: '#161b22', borderRadius: 4, padding: '4px 6px',
+                      border: '1px solid #21262d', fontSize: 9,
+                    }}>
+                      <span style={{ color: '#f85149', fontWeight: 600 }}>
+                        📬 {ambientPacket.unread_count} unread briefing{ambientPacket.unread_count !== 1 ? 's' : ''}
+                      </span>
+                      {ambientPacket.unread_briefings.slice(0, 2).map((b, i) => (
+                        <div key={i} style={{ color: '#8b949e', marginTop: 1 }}>
+                          {b.action_needed ? '⚡ ' : '· '}{b.summary.length > 60 ? b.summary.slice(0, 60) + '…' : b.summary}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Empty state */}
+                  {!ambientPacket.screen && !ambientPacket.active_meeting
+                    && !ambientPacket.last_work_assist && ambientPacket.unread_count === 0 && (
+                    <div style={{ color: '#444', fontSize: 9, textAlign: 'center', padding: '6px 0' }}>
+                      No active context detected — start a meeting, run a diagnostic, or open a known app.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Voice hint */}
+              <div style={{ marginTop: 7, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "catch me up" · "where was I?" · "what's the situation?"<br />
+                DugBee synthesizes screen + meeting + diagnostic + briefings into one spoken summary
               </div>
             </div>
           )}

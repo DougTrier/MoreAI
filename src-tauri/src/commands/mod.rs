@@ -283,3 +283,5 @@ pub mod social_campaign;
 pub mod meeting_conductor;
 // DugBee Screen Observer — context-aware observe-only screen awareness (D9)
 pub mod screen_observer;
+// DugBee Ambient Context — situation-awareness synthesis from all D-series modules (D10)
+pub mod ambient_context;
