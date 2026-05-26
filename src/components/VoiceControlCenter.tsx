@@ -1076,8 +1076,19 @@ export default function VoiceControlCenter({
                 {audioTestMicStatus === 'denied' && (
                   <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 6, lineHeight: 1.5 }}>
                     ⚠️ Microphone permission denied by WebView2.<br/>
-                    Go to <b>Windows Settings → Privacy → Microphone</b> and make sure<br/>
-                    <b>Desktop apps</b> access is On. Then click Retry above.
+                    Enable <b>Desktop apps mic access</b> in Windows Privacy settings,
+                    then click Retry above.
+                    <button
+                      onClick={() => invoke('open_win_settings', { uri: 'ms-settings:privacy-microphone' }).catch(() => {})}
+                      style={{
+                        display: 'block', marginTop: 8, width: '100%',
+                        padding: '6px 0', borderRadius: 6, border: 'none',
+                        background: '#374151', color: '#f59e0b',
+                        cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                      }}
+                    >
+                      🔗 Open Windows Mic Privacy Settings
+                    </button>
                   </div>
                 )}
               </div>
