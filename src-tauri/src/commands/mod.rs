@@ -273,3 +273,7 @@ pub mod app_bridge;
 pub mod shell_skill_registry;
 // DugBee Briefing Bus — agent → DugBee persistent briefing queue (D3)
 pub mod dugbee_briefing_bus;
+// DugBee Work Assist — diagnostic-and-repair workflow orchestrator (D5)
+pub mod work_assist;
+// DugBee Document Generation Agent — read files → AI draft → open in Word (D6)
+pub mod dugbee_doc_gen;

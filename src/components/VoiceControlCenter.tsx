@@ -178,6 +178,28 @@ export default function VoiceControlCenter({
   const [workAssistLastSession, setWorkAssistLastSession] = useState<WorkAssistSession | null>(null);
   const [showWorkAssist, setShowWorkAssist] = useState(false);
 
+  // ── D6: Document Generation ───────────────────────────────────────────────
+  interface DocDraft {
+    id: string;
+    topic: string;
+    source_dir: string;
+    files_read: string[];
+    format: string;
+    output_path: string | null;
+    word_count: number | null;
+    status: string;
+    error_message: string | null;
+    created_at: string;
+    completed_at: string | null;
+  }
+  const [showDocGen, setShowDocGen] = useState(false);
+  const [docGenTopic, setDocGenTopic] = useState('');
+  const [docGenDir, setDocGenDir] = useState('');
+  const [docGenFormat, setDocGenFormat] = useState<'md' | 'txt'>('md');
+  const [docGenRunning, setDocGenRunning] = useState(false);
+  const [docGenLastDraft, setDocGenLastDraft] = useState<DocDraft | null>(null);
+  const [docGenHistory, setDocGenHistory] = useState<DocDraft[]>([]);
+
   // ── D-B2: Brain availability discovery ───────────────────────────────────
   interface BrainAvailability {
     id: string;
@@ -401,6 +423,47 @@ export default function VoiceControlCenter({
       setWorkAssistLastSession(prev => prev ? { ...prev, status: 'done' } : prev);
     }
   }, [workAssistLastSession]);
+
+  // D6: Document Generation callbacks
+  const loadDocGenHistory = useCallback(async () => {
+    try {
+      const drafts = await invoke<DocDraft[]>('doc_gen_list', { limit: 10 });
+      setDocGenHistory(drafts);
+    } catch { /* ignore */ }
+  }, []);
+
+  const runDocGen = useCallback(async () => {
+    if (!docGenTopic.trim()) { alert('Please enter a topic.'); return; }
+    if (!docGenDir.trim()) { alert('Please enter a source directory.'); return; }
+    setDocGenRunning(true);
+    setDocGenLastDraft(null);
+    try {
+      const draft = await invoke<DocDraft>('doc_gen_start', {
+        topic: docGenTopic.trim(),
+        sourceDir: docGenDir.trim(),
+        format: docGenFormat,
+      });
+      setDocGenLastDraft(draft);
+      setDocGenHistory(prev => [draft, ...prev.slice(0, 9)]);
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : 'Document generation failed';
+      setDocGenLastDraft({
+        id: 'error', topic: docGenTopic, source_dir: docGenDir,
+        files_read: [], format: docGenFormat,
+        output_path: null, word_count: null,
+        status: 'failed', error_message: msg,
+        created_at: new Date().toISOString(), completed_at: null,
+      });
+    } finally {
+      setDocGenRunning(false);
+    }
+  }, [docGenTopic, docGenDir, docGenFormat]);
+
+  const openDraft = useCallback(async (draftId: string) => {
+    await invoke('doc_gen_open', { draftId }).catch((e: unknown) => {
+      alert(typeof e === 'string' ? e : 'Could not open file');
+    });
+  }, []);
 
   const approveAndRunPending = useCallback(async () => {
     setShellSkillRunning('pending');
@@ -1490,6 +1553,187 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "diagnose DNS" · "why is my printer offline" · "diagnose network"<br />
                 "check my disk health" · "system health check"
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D6: Document Generator panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowDocGen(v => !v);
+              if (!showDocGen) loadDocGenHistory();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>📝 Document Generator</span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showDocGen ? '▲' : '▼'}</span>
+          </div>
+
+          {showDocGen && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* Topic input */}
+              <div style={{ marginBottom: 6 }}>
+                <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 2 }}>Topic / title:</div>
+                <input
+                  type="text"
+                  value={docGenTopic}
+                  onChange={e => setDocGenTopic(e.target.value)}
+                  placeholder="e.g. Summary of dairy industry trends"
+                  style={{
+                    width: '100%', boxSizing: 'border-box',
+                    padding: '4px 6px', borderRadius: 4, fontSize: 10,
+                    background: '#161b22', border: '1px solid #30363d',
+                    color: '#c9d1d9', outline: 'none',
+                  }}
+                />
+              </div>
+
+              {/* Source directory */}
+              <div style={{ marginBottom: 6 }}>
+                <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 2 }}>
+                  Source directory (path to folder with .txt / .md files):
+                </div>
+                <input
+                  type="text"
+                  value={docGenDir}
+                  onChange={e => setDocGenDir(e.target.value)}
+                  placeholder="e.g. C:\Users\Doug\Documents\Research"
+                  style={{
+                    width: '100%', boxSizing: 'border-box',
+                    padding: '4px 6px', borderRadius: 4, fontSize: 10,
+                    background: '#161b22', border: '1px solid #30363d',
+                    color: '#c9d1d9', outline: 'none',
+                  }}
+                />
+              </div>
+
+              {/* Format + Generate button */}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
+                <select
+                  value={docGenFormat}
+                  onChange={e => setDocGenFormat(e.target.value as 'md' | 'txt')}
+                  style={{
+                    padding: '3px 6px', borderRadius: 4, fontSize: 10,
+                    background: '#161b22', border: '1px solid #30363d',
+                    color: '#c9d1d9',
+                  }}
+                >
+                  <option value="md">Markdown (.md)</option>
+                  <option value="txt">Plain Text (.txt)</option>
+                </select>
+                <button
+                  onClick={runDocGen}
+                  disabled={docGenRunning}
+                  style={{
+                    flex: 1, padding: '4px 8px', borderRadius: 4, fontSize: 10,
+                    background: docGenRunning ? '#21262d' : '#1f6feb',
+                    color: docGenRunning ? '#6e7681' : '#fff',
+                    border: '1px solid #388bfd',
+                    cursor: docGenRunning ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {docGenRunning ? '⏳ Generating…' : '✍️ Generate Document'}
+                </button>
+              </div>
+
+              {/* Last draft result */}
+              {docGenLastDraft && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '6px 8px',
+                  border: `1px solid ${
+                    docGenLastDraft.status === 'done' ? '#238636'
+                    : docGenLastDraft.status === 'failed' ? '#da3633'
+                    : '#21262d'
+                  }`,
+                  marginBottom: 8,
+                }}>
+                  <div style={{ fontSize: 10, fontWeight: 600, color: '#8b949e', marginBottom: 4 }}>
+                    {docGenLastDraft.status === 'done' ? '✅' : docGenLastDraft.status === 'failed' ? '❌' : '⏳'}
+                    {' '}{docGenLastDraft.topic}
+                  </div>
+
+                  {docGenLastDraft.status === 'done' && (
+                    <>
+                      <div style={{ fontSize: 9, color: '#6e7681', marginBottom: 4 }}>
+                        {docGenLastDraft.word_count ?? 0} words · {docGenLastDraft.files_read.length} file{docGenLastDraft.files_read.length !== 1 ? 's' : ''} read
+                      </div>
+                      {docGenLastDraft.output_path && (
+                        <div style={{ fontSize: 9, color: '#3fb950', marginBottom: 4, wordBreak: 'break-all' }}>
+                          📁 {docGenLastDraft.output_path}
+                        </div>
+                      )}
+                      <button
+                        onClick={() => openDraft(docGenLastDraft.id)}
+                        style={{
+                          padding: '3px 8px', borderRadius: 4, fontSize: 10,
+                          background: '#238636', color: '#fff', border: '1px solid #2ea043',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        📂 Open File
+                      </button>
+                    </>
+                  )}
+
+                  {docGenLastDraft.status === 'failed' && docGenLastDraft.error_message && (
+                    <div style={{ fontSize: 9, color: '#f85149' }}>
+                      {docGenLastDraft.error_message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Draft history */}
+              {docGenHistory.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 9, color: '#444', marginBottom: 4 }}>Recent drafts:</div>
+                  {docGenHistory.slice(0, 5).map(draft => (
+                    <div
+                      key={draft.id}
+                      style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                        padding: '2px 6px', borderRadius: 3, marginBottom: 2,
+                        background: '#0d1117', border: '1px solid #21262d',
+                        fontSize: 9, color: '#6e7681',
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                        {draft.status === 'done' ? '✅' : draft.status === 'failed' ? '❌' : '⏳'}{' '}
+                        {draft.topic}
+                      </span>
+                      <span style={{ marginLeft: 6, flexShrink: 0 }}>
+                        {draft.word_count ? `${draft.word_count}w` : ''}{' '}
+                        {draft.status === 'done' && (
+                          <button
+                            onClick={() => openDraft(draft.id)}
+                            style={{
+                              padding: '1px 5px', borderRadius: 3, fontSize: 9,
+                              background: '#161b22', color: '#8b949e',
+                              border: '1px solid #30363d', cursor: 'pointer',
+                            }}
+                          >
+                            Open
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Voice hint */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "write a paper" · "draft a document" · "generate a report"<br />
+                Supported sources: .txt, .md files. Output saved to ~/Documents/DugBee_Drafts/
               </div>
             </div>
           )}

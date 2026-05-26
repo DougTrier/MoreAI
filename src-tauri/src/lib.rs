@@ -2231,6 +2231,10 @@ pub fn run() {
             commands::work_assist::work_assist_dismiss,
             commands::work_assist::work_assist_get,
             commands::work_assist::work_assist_list,
+            // D6: Document Generation Agent
+            commands::dugbee_doc_gen::doc_gen_start,
+            commands::dugbee_doc_gen::doc_gen_list,
+            commands::dugbee_doc_gen::doc_gen_open,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

@@ -426,6 +426,31 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         }
     }
 
+    // ── D6: Document Generation — route to the VCC panel ────────────────────
+    // Full generation needs a directory path which speech can't cleanly supply.
+    // These intents return navigate_to "voice_control_center" so the user opens
+    // the Document Generator panel, selects a folder, and hits Generate.
+
+    if matches_any(&lower, &[
+        "write a paper", "write a document", "write a report", "draft a paper",
+        "draft a document", "draft a report", "generate a document",
+        "generate a report", "summarize files", "summarize my files",
+        "summarize books", "create a document", "document generation",
+    ]) {
+        return Some(BeeResponse {
+            response: "I can draft a document from your files! Open the Document Generator \
+                       in the DugBee panel — pick your source folder, enter the topic, \
+                       and I'll write it for you."
+                .to_string(),
+            source: "skill".to_string(),
+            intent: Some("doc_gen:navigate".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("📝".to_string()),
+            navigate_to: None,
+        });
+    }
+
     // ── Time / Date ───────────────────────────────────────────────────────────
     if matches_any(&lower, &[
         "what time", "what's the time", "whats the time", "current time",
