@@ -306,6 +306,83 @@ export default function VoiceControlCenter({
     unread_briefings: BriefingSummary[];
     unread_count: number;
   }
+  // ── Audio Test Panel ─────────────────────────────────────────────────────
+  const [showAudioTest, setShowAudioTest] = useState(false);
+  const [audioTestMicStatus, setAudioTestMicStatus] = useState<'idle'|'testing'|'granted'|'denied'|'unavailable'>('idle');
+  const [audioTestMicLevel, setAudioTestMicLevel] = useState(0);
+  const [audioTestSpeakerStatus, setAudioTestSpeakerStatus] = useState<'idle'|'testing'|'ok'|'error'>('idle');
+  const [audioTestMicDevice, setAudioTestMicDevice] = useState('');
+  const [audioTestOutputDevice, setAudioTestOutputDevice] = useState('');
+  const audioTestStreamRef = useRef<MediaStream | null>(null);
+  const audioTestAnalyserRef = useRef<AnalyserNode | null>(null);
+  const audioTestRafRef = useRef<number | null>(null);
+
+  const stopMicTest = () => {
+    if (audioTestRafRef.current) { cancelAnimationFrame(audioTestRafRef.current); audioTestRafRef.current = null; }
+    if (audioTestStreamRef.current) { audioTestStreamRef.current.getTracks().forEach(t => t.stop()); audioTestStreamRef.current = null; }
+    audioTestAnalyserRef.current = null;
+    setAudioTestMicLevel(0);
+    setAudioTestMicStatus('idle');
+  };
+
+  const runMicTest = async () => {
+    stopMicTest();
+    setAudioTestMicStatus('testing');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioTestStreamRef.current = stream;
+      setAudioTestMicStatus('granted');
+      // Get device label
+      const track = stream.getAudioTracks()[0];
+      setAudioTestMicDevice(track?.label || 'Default microphone');
+      // Enumerate outputs
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const out = devices.find(d => d.kind === 'audiooutput');
+      setAudioTestOutputDevice(out?.label || 'Default speaker');
+      // Live level meter
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      audioTestAnalyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!audioTestAnalyserRef.current) return;
+        audioTestAnalyserRef.current.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        setAudioTestMicLevel(Math.min(100, avg * 2.5));
+        audioTestRafRef.current = requestAnimationFrame(tick);
+      };
+      audioTestRafRef.current = requestAnimationFrame(tick);
+      // Auto-stop after 8 seconds
+      setTimeout(stopMicTest, 8000);
+    } catch {
+      setAudioTestMicStatus('denied');
+    }
+  };
+
+  const runSpeakerTest = async () => {
+    setAudioTestSpeakerStatus('testing');
+    try {
+      const port = await invoke<number>('bee_tts_port');
+      const resp = await fetch(`http://127.0.0.1:${port}/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'DugBee speaker test. If you can hear this, your audio output is working.' }),
+      });
+      if (!resp.ok) throw new Error('speak failed');
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => { URL.revokeObjectURL(url); setAudioTestSpeakerStatus('ok'); };
+      audio.onerror = () => { setAudioTestSpeakerStatus('error'); };
+      await audio.play();
+    } catch {
+      setAudioTestSpeakerStatus('error');
+    }
+  };
+
   const [showAmbient, setShowAmbient] = useState(false);
   const [ambientPacket, setAmbientPacket] = useState<AmbientContextPacket | null>(null);
   const [ambientSituation, setAmbientSituation] = useState('');
@@ -935,6 +1012,100 @@ export default function VoiceControlCenter({
         >
           ⏹ STOP (Stop Speaking / Stop Listening)
         </button>
+
+        {/* ── 🎧 Audio Test Panel ─────────────────────────────────────── */}
+        <section>
+          <button onClick={() => { setShowAudioTest(v => !v); if (showAudioTest) stopMicTest(); }}
+            style={{ width: '100%', background: 'none', border: '1px solid #30363d', borderRadius: 8,
+              color: '#e6edf3', fontSize: 13, fontWeight: 600, padding: '8px 12px',
+              cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>🎧 Audio Test</span>
+            <span style={{ fontSize: 11, color: '#8b949e' }}>{showAudioTest ? '▲' : '▼'}</span>
+          </button>
+          {showAudioTest && (
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10,
+              background: '#0d1117', borderRadius: 8, padding: 12, border: '1px solid #21262d' }}>
+
+              {/* Device info */}
+              {audioTestMicDevice && (
+                <div style={{ fontSize: 11, color: '#8b949e', lineHeight: 1.6 }}>
+                  🎤 <b style={{ color: '#e6edf3' }}>Mic:</b> {audioTestMicDevice}<br/>
+                  🔊 <b style={{ color: '#e6edf3' }}>Output:</b> {audioTestOutputDevice || 'Default'}
+                </div>
+              )}
+
+              {/* Mic test */}
+              <div>
+                <div style={{ fontSize: 11, color: '#8b949e', marginBottom: 6, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Microphone Test</div>
+                <button onClick={audioTestMicStatus === 'testing' ? stopMicTest : runMicTest}
+                  style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: 'none',
+                    background: audioTestMicStatus === 'testing' ? '#dc2626' : '#1f6feb',
+                    color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+                  {audioTestMicStatus === 'testing' ? '⏹ Stop Test' :
+                   audioTestMicStatus === 'granted' ? '✅ Mic Working — Test Again' :
+                   audioTestMicStatus === 'denied' ? '⚠️ Permission Denied — Retry' :
+                   audioTestMicStatus === 'unavailable' ? '🚫 Not Available' :
+                   '🎤 Test Microphone'}
+                </button>
+
+                {/* Live level bar */}
+                {audioTestMicStatus === 'testing' && (
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontSize: 10, color: '#8b949e', marginBottom: 4 }}>
+                      Speak now — level: {Math.round(audioTestMicLevel)}%
+                      {audioTestMicLevel < 5 ? ' (silent — no audio detected)' :
+                       audioTestMicLevel < 30 ? ' (low)' :
+                       audioTestMicLevel < 70 ? ' ✅ good' : ' 🔥 hot'}
+                    </div>
+                    <div style={{ height: 12, background: '#21262d', borderRadius: 6, overflow: 'hidden' }}>
+                      <div style={{
+                        height: '100%', borderRadius: 6, transition: 'width 0.08s',
+                        width: `${audioTestMicLevel}%`,
+                        background: audioTestMicLevel < 30 ? '#f59e0b' : audioTestMicLevel < 80 ? '#22c55e' : '#ef4444',
+                      }}/>
+                    </div>
+                  </div>
+                )}
+
+                {audioTestMicStatus === 'denied' && (
+                  <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 6, lineHeight: 1.5 }}>
+                    ⚠️ Microphone permission denied by WebView2.<br/>
+                    Go to <b>Windows Settings → Privacy → Microphone</b> and make sure<br/>
+                    <b>Desktop apps</b> access is On. Then click Retry above.
+                  </div>
+                )}
+              </div>
+
+              {/* Speaker test */}
+              <div>
+                <div style={{ fontSize: 11, color: '#8b949e', marginBottom: 6, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Speaker / Headphone Test</div>
+                <button onClick={runSpeakerTest} disabled={audioTestSpeakerStatus === 'testing'}
+                  style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: 'none',
+                    background: audioTestSpeakerStatus === 'testing' ? '#374151' :
+                                audioTestSpeakerStatus === 'ok' ? '#059669' :
+                                audioTestSpeakerStatus === 'error' ? '#dc2626' : '#1f6feb',
+                    color: '#fff', fontWeight: 600, fontSize: 13,
+                    cursor: audioTestSpeakerStatus === 'testing' ? 'not-allowed' : 'pointer' }}>
+                  {audioTestSpeakerStatus === 'testing' ? '🔊 Playing…' :
+                   audioTestSpeakerStatus === 'ok' ? '✅ Heard it — Test Again' :
+                   audioTestSpeakerStatus === 'error' ? '❌ Failed — Retry' :
+                   '🔊 Test Speaker / Headphones'}
+                </button>
+                {audioTestSpeakerStatus === 'error' && (
+                  <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 6, lineHeight: 1.5 }}>
+                    DugBee TTS server may be down. Try restarting the app.
+                  </div>
+                )}
+              </div>
+
+              {/* Bluetooth note */}
+              <div style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.6, borderTop: '1px solid #21262d', paddingTop: 8 }}>
+                <b style={{ color: '#8b949e' }}>🔵 Bluetooth AirPods note:</b><br/>
+                Windows switches between A2DP (high-quality audio out) and HFP (mic-enabled, lower quality) profiles. While DugBee is speaking, the mic may be inactive. Wait ~1s after audio stops before speaking for best results.
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Voice Mode */}
         <section>
