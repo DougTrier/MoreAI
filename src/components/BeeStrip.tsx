@@ -1231,24 +1231,6 @@ export default function BeeStrip() {
             )}
           </div>
 
-          {/* ── Mic status badge — shown when permission is missing ── */}
-          {(micStatus === 'denied' || micStatus === 'unavailable') && (
-            <span
-              title={micStatus === 'unavailable'
-                ? 'Speech Recognition is not available in this browser/WebView. Voice input disabled.'
-                : 'Microphone permission was denied. Click to retry — allow mic access when prompted.'}
-              onClick={() => {
-                navigator.mediaDevices?.getUserMedia({ audio: true })
-                  .then(s => { s.getTracks().forEach(t => t.stop()); setMicStatus('granted'); })
-                  .catch(() => {});
-              }}
-              style={{ cursor: micStatus === 'denied' ? 'pointer' : 'default',
-                       fontSize: 18, flexShrink: 0, userSelect: 'none' }}
-            >
-              {micStatus === 'unavailable' ? '🎤🚫' : '🎤⚠️'}
-            </span>
-          )}
-
           <button
             className={`bee-mute-btn${isMuted ? ' bee-mute-btn--active' : ''}`}
             onClick={toggleMute}
