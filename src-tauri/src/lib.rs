@@ -2185,6 +2185,10 @@ pub fn run() {
             commands::dugbee_brain::dugbee_brain_query_premium,
             commands::dugbee_brain::dugbee_brain_get_session_cost,
             commands::dugbee_brain::dugbee_brain_get_full_state,
+            // D-B2: Discovery engine + desktop app bridges
+            commands::dugbee_brain::dugbee_discover_brains,
+            commands::dugbee_brain::dugbee_get_brain_inventory,
+            commands::dugbee_brain::dugbee_bridge_query,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

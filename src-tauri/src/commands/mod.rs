@@ -267,3 +267,5 @@ pub mod port_registry;
 pub mod voice_conductor;
 // DugBee Brain — Pluggable intelligence layer + session management
 pub mod dugbee_brain;
+// DugBee App Bridge — Desktop AI app CLI bridges (D-B2)
+pub mod app_bridge;
