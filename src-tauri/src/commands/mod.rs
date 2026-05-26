@@ -277,3 +277,5 @@ pub mod dugbee_briefing_bus;
 pub mod work_assist;
 // DugBee Document Generation Agent — read files → AI draft → open in Word (D6)
 pub mod dugbee_doc_gen;
+// DugBee Social Campaign Automation — governed post drafting + campaign memory (D7)
+pub mod social_campaign;

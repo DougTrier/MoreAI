@@ -2235,6 +2235,16 @@ pub fn run() {
             commands::dugbee_doc_gen::doc_gen_start,
             commands::dugbee_doc_gen::doc_gen_list,
             commands::dugbee_doc_gen::doc_gen_open,
+            // D7: Governed Social Campaign Automation
+            commands::social_campaign::campaign_create,
+            commands::social_campaign::campaign_list,
+            commands::social_campaign::campaign_pause,
+            commands::social_campaign::campaign_resume,
+            commands::social_campaign::campaign_cancel,
+            commands::social_campaign::campaign_draft_next,
+            commands::social_campaign::campaign_post_list,
+            commands::social_campaign::campaign_post_approve,
+            commands::social_campaign::campaign_post_reject,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

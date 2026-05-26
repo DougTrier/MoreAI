@@ -451,6 +451,28 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── D7: Social Campaign Automation ────────────────────────────────────────
+    if matches_any(&lower, &[
+        "post on linkedin", "make a linkedin post", "linkedin campaign",
+        "post on twitter", "make a tweet", "twitter campaign",
+        "post on reddit", "reddit campaign",
+        "social media campaign", "start a campaign", "create a campaign",
+        "automated posting", "schedule posts", "content campaign",
+    ]) {
+        return Some(BeeResponse {
+            response: "I can manage a governed social media campaign! Open the Campaign Manager \
+                       in the DugBee panel — set your topic, platform, frequency, and trust level. \
+                       I'll draft posts and send them to your review queue."
+                .to_string(),
+            source: "skill".to_string(),
+            intent: Some("social_campaign:navigate".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("📣".to_string()),
+            navigate_to: None,
+        });
+    }
+
     // ── Time / Date ───────────────────────────────────────────────────────────
     if matches_any(&lower, &[
         "what time", "what's the time", "whats the time", "current time",
