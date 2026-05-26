@@ -50,7 +50,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | D3 | Agent → DugBee Briefing Bus | 🔲 Planned |
 | D4 | Voice Conversation Mode + Wake Word | ✅ Complete |
 | **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
-| **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | 🔲 Planned |
+| **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | ✅ Complete |
 | D5 | Work Assist — Diagnostics + Repair | 🔲 Planned |
 | D6 | Document Generation Agent | 🔲 Planned |
 | D7 | Governed Social Campaign Automation | 🔲 Planned |
@@ -407,19 +407,31 @@ A well-calibrated local Ollama model (Llama 3.1 70B Q4) can outscore a frontier 
 | Copilot Store App | Vendor specialist at their desk — you walk over |
 | API (keyed) | Emergency paid expert — metered, needs approval |
 
-### Files to Create / Modify
+### Exact Desktop App Paths (this machine)
 
-- `dugbee_brain.rs` — Add `BrainAvailability`, `discover_available_brains()` async, `score_brain_for_task()`, `DesktopBridge` variant in `BrainType`
-- `app_bridge.rs` (new) — CLI subprocess wrapper: Claude Code, Ollama, Copilot hook, ChatGPT (when available)
-- `VoiceControlCenter.tsx` — Replace static 5-button brain picker with dynamic discovered-brain list
-- Escalation proposals now say which discovered brain is being suggested
+| App | Path | Bridge status |
+|---|---|---|
+| Claude Code CLI | `%USERPROFILE%\.local\bin\claude.exe` (in PATH) | ✅ Full CLI subprocess (`claude --print`) |
+| Cursor IDE | `%LOCALAPPDATA%\Programs\cursor\Cursor.exe` + CLI bin | Detected — code context only, no chat CLI |
+| Google AntiGravity | `%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe` | Detected — `language_server.exe` present; API under investigation |
+| Copilot (Store) | AppX package `Microsoft.Copilot` | Detected — sandboxed, no CLI bridge possible |
+| Gemini Desktop | Not installed | — |
 
-### New Tauri Commands (planned)
+### Copilot clarification
+The **Microsoft Store Copilot app** is a sandboxed UWP/WinUI container. No startup script, no external filesystem bridge, no CLI injection possible. The "startup script in the Copilot directory" pattern applies to the **OS-level Windows Copilot** (deprecated) or custom Copilot-embedded environments — NOT the Store app. The Store app can only be used via Microsoft's official Copilot APIs.
+
+### Files Shipped
+
+- `src-tauri/src/commands/app_bridge.rs` (new) — `detect_all()`, `query_bridge()`, `detect_claude_cli()`, exact Windows path detection
+- `src-tauri/src/commands/dugbee_brain.rs` — `DesktopBridge` variant, `BrainAvailability` struct, `CostClass/Reliability/Privacy/LatencyClass` enums, `scan_available_brains()`, `score_brain_entry()`, `ollama_model_capability()`, `BRAIN_INVENTORY` cache, `check_handoff_triggers()` now reads cache for `suggested_to`
+- `VoiceControlCenter.tsx` — Dynamic discovered-brain list (grouped by local/bridge/api), ⟳ refresh button, status_note per brain, `discoverBrains()` called on open
+
+### Tauri Commands (3 new)
 | Command | Purpose |
 |---|---|
-| `dugbee_discover_brains` | Async scan — returns ranked `BrainAvailability[]` |
-| `dugbee_bridge_query` | Send a prompt to a desktop app bridge |
-| `dugbee_bridge_status` | Check if a specific bridge is responding |
+| `dugbee_discover_brains` | Async scan — ports + filesystem + API keys — returns ranked `BrainAvailability[]`, updates cache |
+| `dugbee_get_brain_inventory` | Returns cached inventory without re-scan |
+| `dugbee_bridge_query` | Send a prompt to a desktop app bridge (currently: claude_cli only) |
 
 ---
 

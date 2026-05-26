@@ -25,6 +25,7 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::command;
+use crate::commands::app_bridge;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,16 +44,19 @@ pub enum BrainType {
     OpenAI { model: String },
     /// Any Ollama local model
     Ollama { model: String },
+    /// Desktop app CLI bridge (Claude Code CLI, etc.)
+    DesktopBridge { app: String },
 }
 
 impl BrainType {
     pub fn display_name(&self) -> &'static str {
         match self {
-            BrainType::None         => "Off",
-            BrainType::BitNet { .. }    => "BitNet",
-            BrainType::Anthropic { .. } => "Claude",
-            BrainType::OpenAI { .. }    => "ChatGPT",
-            BrainType::Ollama { .. }    => "Local Model",
+            BrainType::None                 => "Off",
+            BrainType::BitNet { .. }        => "BitNet",
+            BrainType::Anthropic { .. }     => "Claude",
+            BrainType::OpenAI { .. }        => "ChatGPT",
+            BrainType::Ollama { .. }        => "Local Model",
+            BrainType::DesktopBridge { .. } => "Desktop Bridge",
         }
     }
 
@@ -137,6 +141,80 @@ pub struct BrainState {
     pub premium_cost_estimate: f64,
     /// Elapsed seconds since premium session started (0 if not in premium session)
     pub premium_session_elapsed_secs: u64,
+}
+
+// ---------------------------------------------------------------------------
+// D-B2: Brain availability discovery types
+// ---------------------------------------------------------------------------
+
+/// Cost category for a brain
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum CostClass {
+    Free,
+    Subscription,
+    Metered,
+}
+
+/// Reliability of the brain's response pipeline
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Reliability {
+    High,
+    MediumHigh,
+    Medium,
+    Low,
+}
+
+/// Privacy class — where does the data go?
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Privacy {
+    Local,
+    Managed,   // user's own subscription — not shared with third parties for training
+    Public,
+}
+
+/// Approximate latency class
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum LatencyClass {
+    VeryFast,  // <200ms
+    Fast,      // 200–800ms
+    Medium,    // 800–3000ms
+    Slow,      // >3000ms
+}
+
+/// A discovered brain with all status metadata — returned to the UI
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainAvailability {
+    /// Stable ID used to reference this brain (e.g. "bitnet", "ollama_llama3:8b")
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    /// Whether this brain can answer right now (live check)
+    pub available: bool,
+    /// Escalation class grouping: "local" | "bridge" | "api"
+    pub escalation_class: String,
+    pub cost_class: CostClass,
+    pub reliability: Reliability,
+    pub privacy: Privacy,
+    pub latency: LatencyClass,
+    /// Capability 1–10 (rough model quality estimate)
+    pub capability_score: u8,
+    /// Requires explicit user approval before use
+    pub requires_approval: bool,
+    /// Short note for the UI (e.g. "needs API key", "offline capable")
+    pub status_note: String,
+    /// Scored rank — higher is better for current context
+    pub score: i32,
+}
+
+/// Static brain inventory cache — populated by dugbee_discover_brains()
+static BRAIN_INVENTORY: OnceLock<RwLock<Vec<BrainAvailability>>> = OnceLock::new();
+
+fn brain_inventory() -> &'static RwLock<Vec<BrainAvailability>> {
+    BRAIN_INVENTORY.get_or_init(|| RwLock::new(Vec::new()))
 }
 
 // ---------------------------------------------------------------------------
@@ -347,11 +425,32 @@ pub fn check_handoff_triggers(
     let summary = build_session_summary(&state.turn_history);
     let prior_turns = state.turn_history.clone();
 
-    // Choose suggested premium brain from config specializations, fallback to Anthropic
-    let suggested_to = state.config.specializations.iter()
-        .find(|s| matches!(&s.brain, BrainType::Anthropic { .. }))
-        .map(|s| s.brain.clone())
-        .unwrap_or_else(|| BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() });
+    // Choose suggested premium brain from discovered inventory (best available escalation),
+    // fallback to config specializations, fallback to Anthropic API
+    let suggested_to = {
+        let inventory = brain_inventory().read().unwrap();
+        inventory.iter()
+            .filter(|b| b.available && b.escalation_class != "local" && b.requires_approval)
+            .max_by_key(|b| b.score)
+            .map(|b| {
+                if b.escalation_class == "bridge" {
+                    BrainType::DesktopBridge { app: b.id.clone() }
+                } else if b.id.contains("claude") {
+                    BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() }
+                } else if b.id.contains("chatgpt") || b.id.contains("openai") {
+                    BrainType::OpenAI { model: "gpt-4o".to_string() }
+                } else {
+                    BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() }
+                }
+            })
+            .unwrap_or_else(|| {
+                // Fallback: check config specializations
+                state.config.specializations.iter()
+                    .find(|s| matches!(&s.brain, BrainType::Anthropic { .. }))
+                    .map(|s| s.brain.clone())
+                    .unwrap_or_else(|| BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() })
+            })
+    };
 
     let proposal = HandoffProposal {
         handoff_id: generate_session_id(),
@@ -570,6 +669,10 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
         BrainType::Anthropic { model } => query_anthropic_brain(input, model).await,
         BrainType::OpenAI { model } => query_openai_brain(input, model).await,
         BrainType::Ollama { model } => query_ollama_brain(input, model).await,
+        BrainType::DesktopBridge { app } => {
+            let result = app_bridge::query_bridge(app, VOICE_SYSTEM_PROMPT, input).await?;
+            Ok(truncate_to_spoken_limit(result, 100))
+        }
     }
 }
 
@@ -1208,4 +1311,260 @@ pub fn dugbee_brain_get_full_state() -> BrainState {
         premium_cost_estimate: premium_cost,
         premium_session_elapsed_secs: premium_elapsed,
     }
+}
+
+// ---------------------------------------------------------------------------
+// D-B2: Discovery engine + scoring
+// ---------------------------------------------------------------------------
+
+/// Compute escalation score for a brain.
+/// Higher score = better choice for this context.
+/// formula: capability + availability + local + privacy - cost - latency - reliability_penalty
+fn score_brain_entry(b: &BrainAvailability) -> i32 {
+    let mut score = b.capability_score as i32;
+    if b.available { score += 10; }
+    if b.escalation_class == "local" { score += 5 + 3; } // local + privacy bonus combined
+    score -= match b.cost_class {
+        CostClass::Free         => 0,
+        CostClass::Subscription => 1,
+        CostClass::Metered      => 5,
+    };
+    score -= match b.latency {
+        LatencyClass::VeryFast | LatencyClass::Fast => 0,
+        LatencyClass::Medium => 2,
+        LatencyClass::Slow   => 5,
+    };
+    score -= match b.reliability {
+        Reliability::High       => 0,
+        Reliability::MediumHigh => 1,
+        Reliability::Medium     => 3,
+        Reliability::Low        => 7,
+    };
+    if b.requires_approval { score -= 2; } // approval adds friction
+    score
+}
+
+/// Estimate capability score for an Ollama model from its name
+fn ollama_model_capability(name: &str) -> u8 {
+    let lower = name.to_lowercase();
+    // Extract parameter count from name (e.g. "llama3:70b" → 70)
+    let params: u64 = {
+        let mut p = 0u64;
+        for part in lower.split([':', '-', '_', '.']) {
+            if let Some(stripped) = part.strip_suffix('b') {
+                if let Ok(n) = stripped.parse::<u64>() {
+                    p = n;
+                    break;
+                }
+            }
+        }
+        p
+    };
+    // Family bonus: newer families tend to be more capable per parameter
+    let family_bonus: u8 = if lower.contains("llama3.1") || lower.contains("qwen2.5")
+        || lower.contains("gemma3") || lower.contains("mistral-large") { 1 }
+    else { 0 };
+
+    let base: u8 = match params {
+        0..=3   => 3,
+        4..=7   => 5,
+        8..=13  => 6,
+        14..=29 => 7,
+        30..=69 => 8,
+        _       => 9,   // 70+
+    };
+    (base + family_bonus).min(10)
+}
+
+/// Scan all available brains. Checks ports + filesystem + API keys.
+/// This is called by the Tauri command and updates the inventory cache.
+pub async fn scan_available_brains() -> Vec<BrainAvailability> {
+    use crate::key_store;
+    let mut brains: Vec<BrainAvailability> = Vec::new();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    // --- 1. BitNet local brain ---
+    let bitnet_port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+    let bitnet_available = client
+        .get(format!("http://127.0.0.1:{bitnet_port}/health"))
+        .send().await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    brains.push(BrainAvailability {
+        id: "bitnet".to_string(),
+        label: "BitNet (local CPU)".to_string(),
+        icon: "⚡".to_string(),
+        available: bitnet_available,
+        escalation_class: "local".to_string(),
+        cost_class: CostClass::Free,
+        reliability: Reliability::High,
+        privacy: Privacy::Local,
+        latency: LatencyClass::Fast,
+        capability_score: 4,
+        requires_approval: false,
+        status_note: if bitnet_available {
+            "Offline · always-on ambient intelligence".to_string()
+        } else {
+            "BitNet server not running".to_string()
+        },
+        score: 0, // filled in below
+    });
+
+    // --- 2. Ollama — discover running models ---
+    if let Ok(resp) = client
+        .get("http://127.0.0.1:11434/api/tags")
+        .send().await
+    {
+        if let Ok(json) = resp.json::<serde_json::Value>().await {
+            if let Some(models) = json["models"].as_array() {
+                for model in models {
+                    let name = model["name"].as_str().unwrap_or("unknown").to_string();
+                    let cap = ollama_model_capability(&name);
+                    let label = format!("Ollama — {name}");
+                    brains.push(BrainAvailability {
+                        id: format!("ollama_{}", name.replace(':', "_")),
+                        label,
+                        icon: "🦙".to_string(),
+                        available: true,
+                        escalation_class: "local".to_string(),
+                        cost_class: CostClass::Free,
+                        reliability: Reliability::High,
+                        privacy: Privacy::Local,
+                        latency: if cap >= 8 { LatencyClass::Slow } else { LatencyClass::Medium },
+                        capability_score: cap,
+                        requires_approval: false,
+                        status_note: format!("Local Ollama model — capability {cap}/10"),
+                        score: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    // --- 3. Desktop App Bridges ---
+    let bridge_statuses = app_bridge::detect_all();
+    for b in &bridge_statuses {
+        if b.detected {
+            brains.push(BrainAvailability {
+                id: b.id.clone(),
+                label: b.label.clone(),
+                icon: b.icon.clone(),
+                available: b.queryable,
+                escalation_class: "bridge".to_string(),
+                cost_class: CostClass::Subscription,
+                reliability: if b.queryable {
+                    Reliability::MediumHigh
+                } else {
+                    Reliability::Medium
+                },
+                privacy: Privacy::Managed,
+                latency: LatencyClass::Fast,
+                capability_score: if b.id == "claude_cli" { 9 } else { 7 },
+                requires_approval: b.id != "claude_cli", // CLI is lower friction
+                status_note: b.status_note.clone(),
+                score: 0,
+            });
+        }
+    }
+
+    // --- 4. API keys in keys.db ---
+    // Anthropic
+    let anthropic_key = key_store::retrieve_key("direct_key_anthropic").await
+        .unwrap_or_default();
+    if !anthropic_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "anthropic_api".to_string(),
+            label: "Claude API (Anthropic)".to_string(),
+            icon: "🟣".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::High,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Fast,
+            capability_score: 9,
+            requires_approval: true,
+            status_note: "API key configured — metered per call".to_string(),
+            score: 0,
+        });
+    }
+    // OpenAI
+    let openai_key = key_store::retrieve_key("direct_key_openai").await
+        .unwrap_or_default();
+    if !openai_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "openai_api".to_string(),
+            label: "ChatGPT API (OpenAI)".to_string(),
+            icon: "🟢".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::High,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Fast,
+            capability_score: 9,
+            requires_approval: true,
+            status_note: "API key configured — metered per call".to_string(),
+            score: 0,
+        });
+    }
+    // OpenRouter
+    let openrouter_key = key_store::retrieve_key("direct_key_openrouter").await
+        .unwrap_or_default();
+    if !openrouter_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "openrouter_api".to_string(),
+            label: "OpenRouter (multi-model)".to_string(),
+            icon: "🔀".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::High,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Medium,
+            capability_score: 8,
+            requires_approval: true,
+            status_note: "OpenRouter key configured — routes to best available model".to_string(),
+            score: 0,
+        });
+    }
+
+    // Score all brains and sort best-first
+    for b in brains.iter_mut() {
+        b.score = score_brain_entry(b);
+    }
+    brains.sort_by(|a, b| b.score.cmp(&a.score));
+
+    brains
+}
+
+// ---------------------------------------------------------------------------
+// D-B2: Discovery Tauri commands
+// ---------------------------------------------------------------------------
+
+/// Discover all available brains — scans ports, filesystem, and API keys.
+/// Updates the internal inventory cache. Returns the ranked list.
+#[command]
+pub async fn dugbee_discover_brains() -> Vec<BrainAvailability> {
+    let brains = scan_available_brains().await;
+    // Update cache
+    let mut inv = brain_inventory().write().unwrap();
+    *inv = brains.clone();
+    brains
+}
+
+/// Get the current inventory from cache (no re-scan)
+#[command]
+pub fn dugbee_get_brain_inventory() -> Vec<BrainAvailability> {
+    brain_inventory().read().unwrap().clone()
+}
+
+/// Query a desktop app bridge directly by bridge ID
+#[command]
+pub async fn dugbee_bridge_query(bridge_id: String, input: String) -> Result<String, String> {
+    let answer = app_bridge::query_bridge(&bridge_id, VOICE_SYSTEM_PROMPT, &input).await?;
+    Ok(truncate_to_spoken_limit(answer, 100))
 }
