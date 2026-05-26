@@ -234,7 +234,7 @@ def _fix_pronunciation(text: str) -> str:
     """Apply phonetic corrections before sending to the neural voice engine.
 
     Rules:
-      • "Trier"   → "Treer"    rhymes with rear/deer/steer (TREER, one syllable)
+      • "Trier"   → "Tryer"    rhymes with dryer/flyer/higher (TRY-er, two syllables)
       • "Ollama"  → "Oh-lama"  prevent "olla-mah" mispronunciation
       • "Tauri"   → "Tawree"   the Rust desktop framework (TORE-ee)
       • "LLM"     → "L L M"    spell out the acronym
@@ -261,9 +261,9 @@ def _fix_pronunciation(text: str) -> str:
     """
     import re
 
-    # Brand name
-    text = re.sub(r'Trier\s+OS', 'Treer OS', text, flags=re.IGNORECASE)
-    text = re.sub(r'\bTrier\b',  'Treer',    text, flags=re.IGNORECASE)
+    # Brand name — "Trier" rhymes with dryer/flyer/higher (TRY-er, two syllables)
+    text = re.sub(r'Trier\s+OS', 'Tryer OS', text, flags=re.IGNORECASE)
+    text = re.sub(r'\bTrier\b',  'Tryer',    text, flags=re.IGNORECASE)
 
     # Compound tech names — do these before single-letter acronym expansion
     text = re.sub(r'\bFastAPI\b',  'Fast A P I',     text, flags=re.IGNORECASE)
@@ -298,10 +298,11 @@ def _fix_pronunciation(text: str) -> str:
 
 
 async def _synthesize_edge(text: str) -> bytes:
-    """Call Microsoft Edge Neural TTS.  Returns raw MP3 bytes."""
+    """Call Microsoft Edge Neural TTS.  Returns raw MP3 bytes.
+    NOTE: pronunciation fixes are applied before this call at the /speak endpoint."""
     import edge_tts
     communicate = edge_tts.Communicate(
-        text=_fix_pronunciation(text),
+        text=text,
         voice=EDGE_VOICE,
         rate=EDGE_RATE,
         pitch=EDGE_PITCH,
@@ -711,6 +712,9 @@ async def speak(req: SpeakRequest):
     text = req.text.strip()
     if not text:
         raise HTTPException(400, "text is empty")
+
+    # Apply phonetic corrections once here — covers ALL engines (Edge, Piper, future)
+    text = _fix_pronunciation(text)
 
     _total_speak_calls += 1
     _t0 = _time.monotonic()
