@@ -451,6 +451,42 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── D8: Assemble the Room — Meeting Facilitation ─────────────────────────
+    if matches_any(&lower, &[
+        "assemble the room", "start a meeting", "open a meeting",
+        "meeting with claude", "meeting with chatgpt", "start meeting",
+        "facilitate a meeting", "bring in the agents", "multi-agent meeting",
+        "open copilot and claude", "i need a meeting",
+    ]) {
+        return Some(BeeResponse {
+            response: "I'll assemble the room! Open the Meeting Conductor panel — \
+                       set your objective, choose the agents, and I'll activate \
+                       Panel Mode with strict turn order. Say 'end meeting' when done \
+                       and I'll generate a summary document."
+                .to_string(),
+            source: "skill".to_string(),
+            intent: Some("meeting:navigate".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("🏛️".to_string()),
+            navigate_to: None,
+        });
+    }
+
+    if matches_any(&lower, &["end meeting", "end the meeting", "close meeting", "meeting over", "meeting done"]) {
+        return Some(BeeResponse {
+            response: "Got it — use the End Meeting button in the Meeting Conductor panel \
+                       and I'll generate a summary document from the transcript."
+                .to_string(),
+            source: "skill".to_string(),
+            intent: Some("meeting:end_hint".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("🏁".to_string()),
+            navigate_to: None,
+        });
+    }
+
     // ── D7: Social Campaign Automation ────────────────────────────────────────
     if matches_any(&lower, &[
         "post on linkedin", "make a linkedin post", "linkedin campaign",

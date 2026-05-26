@@ -2245,6 +2245,12 @@ pub fn run() {
             commands::social_campaign::campaign_post_list,
             commands::social_campaign::campaign_post_approve,
             commands::social_campaign::campaign_post_reject,
+            // D8: "Assemble the Room" — Multi-Agent Meeting Facilitation
+            commands::meeting_conductor::meeting_start,
+            commands::meeting_conductor::meeting_add_turn,
+            commands::meeting_conductor::meeting_end,
+            commands::meeting_conductor::meeting_get,
+            commands::meeting_conductor::meeting_list,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

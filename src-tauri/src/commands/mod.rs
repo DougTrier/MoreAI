@@ -279,3 +279,5 @@ pub mod work_assist;
 pub mod dugbee_doc_gen;
 // DugBee Social Campaign Automation — governed post drafting + campaign memory (D7)
 pub mod social_campaign;
+// DugBee Meeting Conductor — "Assemble the Room" multi-agent facilitation (D8)
+pub mod meeting_conductor;

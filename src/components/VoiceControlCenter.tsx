@@ -237,6 +237,34 @@ export default function VoiceControlCenter({
     rejection_reason: string | null;
     created_at: string;
   }
+  // ── D8: Meeting Conductor ─────────────────────────────────────────────────
+  interface MeetingTurn {
+    speaker: string;
+    role: string;
+    content: string;
+    ts: string;
+  }
+  interface MeetingSession {
+    id: string;
+    objective: string;
+    agents: string[];
+    roles: Record<string, string>;
+    transcript: MeetingTurn[];
+    status: string;
+    summary: string | null;
+    summary_doc_path: string | null;
+    turn_count: number;
+    created_at: string;
+    ended_at: string | null;
+  }
+  const [showMeeting, setShowMeeting] = useState(false);
+  const [meetings, setMeetings] = useState<MeetingSession[]>([]);
+  const [activeMeeting, setActiveMeeting] = useState<MeetingSession | null>(null);
+  const [meetingObjective, setMeetingObjective] = useState('');
+  const [meetingAgents, setMeetingAgents] = useState<string[]>(['claude', 'chatgpt']);
+  const [meetingStarting, setMeetingStarting] = useState(false);
+  const [meetingEnding, setMeetingEnding] = useState(false);
+
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [campaigns, setCampaigns] = useState<SocialCampaign[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState<SocialCampaign | null>(null);
@@ -514,6 +542,52 @@ export default function VoiceControlCenter({
     await invoke('doc_gen_open', { draftId }).catch((e: unknown) => {
       alert(typeof e === 'string' ? e : 'Could not open file');
     });
+  }, []);
+
+  // D8: Meeting Conductor callbacks
+  const loadMeetings = useCallback(async () => {
+    try {
+      const list = await invoke<MeetingSession[]>('meeting_list', { limit: 10 });
+      setMeetings(list);
+      const active = list.find(m => m.status === 'active');
+      if (active) setActiveMeeting(active);
+    } catch { /* ignore */ }
+  }, []);
+
+  const startMeeting = useCallback(async () => {
+    if (!meetingObjective.trim()) { alert('Please enter a meeting objective.'); return; }
+    if (meetingAgents.length === 0) { alert('Please select at least one agent.'); return; }
+    setMeetingStarting(true);
+    try {
+      const session = await invoke<MeetingSession>('meeting_start', {
+        input: {
+          objective: meetingObjective.trim(),
+          agents: meetingAgents,
+          roles: null,
+          open_apps: null,
+        },
+      });
+      setActiveMeeting(session);
+      setMeetings(prev => [session, ...prev]);
+      setMeetingObjective('');
+    } catch (e: unknown) {
+      alert(typeof e === 'string' ? e : 'Failed to start meeting');
+    } finally {
+      setMeetingStarting(false);
+    }
+  }, [meetingObjective, meetingAgents]);
+
+  const endMeeting = useCallback(async (sessionId: string) => {
+    setMeetingEnding(true);
+    try {
+      const ended = await invoke<MeetingSession>('meeting_end', { sessionId });
+      setActiveMeeting(null);
+      setMeetings(prev => prev.map(m => m.id === ended.id ? ended : m));
+    } catch (e: unknown) {
+      alert(typeof e === 'string' ? e : 'Failed to end meeting');
+    } finally {
+      setMeetingEnding(false);
+    }
   }, []);
 
   // D7: Campaign Manager callbacks
@@ -1853,6 +1927,160 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "write a paper" · "draft a document" · "generate a report"<br />
                 Supported sources: .txt, .md files. Output saved to ~/Documents/DugBee_Drafts/
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D8: Meeting Conductor panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowMeeting(v => !v);
+              if (!showMeeting) loadMeetings();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>
+              🏛️ Meeting Conductor
+              {activeMeeting && <span style={{ marginLeft: 6, fontSize: 9, color: '#3fb950' }}>● LIVE</span>}
+            </span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showMeeting ? '▲' : '▼'}</span>
+          </div>
+
+          {showMeeting && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* Active meeting banner */}
+              {activeMeeting && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '6px 8px',
+                  border: '1px solid #3fb950', marginBottom: 8,
+                }}>
+                  <div style={{ fontSize: 10, fontWeight: 600, color: '#3fb950', marginBottom: 3 }}>
+                    ● Active — {activeMeeting.objective}
+                  </div>
+                  <div style={{ fontSize: 9, color: '#6e7681', marginBottom: 6 }}>
+                    {activeMeeting.agents.join(' + ')} · {activeMeeting.turn_count} turns
+                  </div>
+                  {/* Transcript preview */}
+                  {activeMeeting.transcript.slice(-3).map((turn, i) => (
+                    <div key={i} style={{ fontSize: 9, color: '#c9d1d9', marginBottom: 2 }}>
+                      <span style={{ color: '#8b949e' }}>{turn.speaker}: </span>
+                      {turn.content.length > 80 ? turn.content.slice(0, 80) + '…' : turn.content}
+                    </div>
+                  ))}
+                  <button
+                    onClick={() => endMeeting(activeMeeting.id)}
+                    disabled={meetingEnding}
+                    style={{
+                      marginTop: 6, padding: '3px 10px', borderRadius: 4, fontSize: 10,
+                      background: meetingEnding ? '#21262d' : '#da3633',
+                      color: '#fff', border: '1px solid #f85149',
+                      cursor: meetingEnding ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {meetingEnding ? '⏳ Generating summary…' : '🏁 End Meeting'}
+                  </button>
+                </div>
+              )}
+
+              {/* Start new meeting form (only when no active meeting) */}
+              {!activeMeeting && (
+                <div>
+                  <div style={{ marginBottom: 5 }}>
+                    <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 2 }}>Meeting objective:</div>
+                    <input
+                      type="text"
+                      value={meetingObjective}
+                      onChange={e => setMeetingObjective(e.target.value)}
+                      placeholder="e.g. Design the More AI deployment architecture"
+                      style={{
+                        width: '100%', boxSizing: 'border-box',
+                        padding: '4px 6px', borderRadius: 4, fontSize: 10,
+                        background: '#161b22', border: '1px solid #30363d',
+                        color: '#c9d1d9', outline: 'none',
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ marginBottom: 6 }}>
+                    <div style={{ fontSize: 9, color: '#8b949e', marginBottom: 2 }}>Agents:</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {(['claude', 'chatgpt', 'ollama:llama3'] as const).map(agentId => {
+                        const label = agentId === 'claude' ? '🟣 Claude' : agentId === 'chatgpt' ? '🟢 ChatGPT' : '🔵 Local';
+                        const selected = meetingAgents.includes(agentId);
+                        return (
+                          <button
+                            key={agentId}
+                            onClick={() => setMeetingAgents(prev =>
+                              selected ? prev.filter(a => a !== agentId) : [...prev, agentId]
+                            )}
+                            style={{
+                              padding: '2px 7px', borderRadius: 4, fontSize: 9,
+                              background: selected ? '#1f6feb' : '#161b22',
+                              color: selected ? '#fff' : '#6e7681',
+                              border: `1px solid ${selected ? '#388bfd' : '#30363d'}`,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={startMeeting}
+                    disabled={meetingStarting}
+                    style={{
+                      width: '100%', padding: '4px 8px', borderRadius: 4, fontSize: 10,
+                      background: meetingStarting ? '#21262d' : '#1f6feb',
+                      color: meetingStarting ? '#6e7681' : '#fff',
+                      border: '1px solid #388bfd',
+                      cursor: meetingStarting ? 'not-allowed' : 'pointer',
+                      marginBottom: 8,
+                    }}
+                  >
+                    {meetingStarting ? '⏳ Assembling…' : '🏛️ Assemble the Room'}
+                  </button>
+                </div>
+              )}
+
+              {/* Recent meetings */}
+              {meetings.filter(m => m.status === 'ended').slice(0, 3).map(m => (
+                <div
+                  key={m.id}
+                  style={{
+                    background: '#0d1117', borderRadius: 4, padding: '4px 6px',
+                    border: '1px solid #21262d', marginBottom: 3, fontSize: 9, color: '#6e7681',
+                  }}
+                >
+                  <div style={{ color: '#8b949e', marginBottom: 2 }}>
+                    🏁 {m.objective.length > 40 ? m.objective.slice(0, 40) + '…' : m.objective}
+                  </div>
+                  {m.summary && (
+                    <div style={{ color: '#6e7681' }}>
+                      {m.summary.length > 100 ? m.summary.slice(0, 100) + '…' : m.summary}
+                    </div>
+                  )}
+                  {m.summary_doc_path && (
+                    <div style={{ color: '#3fb950', marginTop: 2 }}>📁 Summary saved</div>
+                  )}
+                </div>
+              ))}
+
+              {/* Voice hint */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "assemble the room" · "start a meeting with Claude and ChatGPT"<br />
+                Say "end meeting" when done — DugBee generates a summary doc
               </div>
             </div>
           )}
