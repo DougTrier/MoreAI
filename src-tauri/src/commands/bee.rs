@@ -213,46 +213,63 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // --- Network diagnostics ---
     if matches_any(&lower, &[
+        // formal
         "check my network", "show my ip", "show ip address", "what is my ip",
         "what's my ip", "whats my ip", "my ip address", "network config",
         "network configuration", "ipconfig", "show network",
+        // simplified / slang
+        "my ip", "ip address", "ip", "what ip", "network info", "network status",
+        "show me my ip", "what's my ip address", "get my ip",
     ]) {
         return Some(shell_skill_intent("get_ipconfig", "network"));
     }
 
     if matches_any(&lower, &[
+        // formal
         "test internet", "check internet", "is internet working", "ping google",
         "am i connected", "internet connection", "check connection",
         "test connection", "can i reach internet",
+        // simplified / slang
+        "internet check", "connection check", "internet ok", "is the internet down",
+        "internet down", "no internet", "internet out", "wifi check", "am i online",
+        "is the wifi working", "check my connection",
     ]) {
         return Some(shell_skill_intent("ping_google_dns", "network"));
     }
 
     if matches_any(&lower, &[
         "traceroute", "trace route", "network path", "where are packets dropping",
-        "trace to google", "tracert",
+        "trace to google", "tracert", "run tracert", "run traceroute",
     ]) {
         return Some(shell_skill_intent("tracert_google", "network"));
     }
 
     // --- DNS diagnostics ---
     if matches_any(&lower, &[
+        // formal
         "check dns", "test dns", "dns lookup", "dns resolution", "nslookup",
         "is dns working", "dns working", "resolve dns",
+        // simplified / slang
+        "dns", "dns check", "dns status", "dns broken", "dns down", "dns test",
+        "dns slow", "run nslookup", "look up dns",
     ]) {
         return Some(shell_skill_intent("nslookup_test", "dns"));
     }
 
     if matches_any(&lower, &[
         "show dns servers", "what dns servers", "my dns servers",
-        "dns server address", "which dns am i using",
+        "dns server address", "which dns am i using", "what is my dns",
+        "dns server", "which dns server",
     ]) {
         return Some(shell_skill_intent("get_dns_servers", "dns"));
     }
 
     if matches_any(&lower, &[
+        // formal
         "flush dns", "clear dns", "clear dns cache", "reset dns cache",
         "flush the dns", "fix dns cache", "dns cache",
+        // simplified
+        "reset dns", "nuke dns cache", "wipe dns cache", "purge dns",
     ]) {
         // Tier 2 — requires approval; shell_skill_registry will return APPROVAL_REQUIRED
         return Some(shell_skill_intent("flush_dns", "dns"));
@@ -261,65 +278,91 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     if matches_any(&lower, &[
         "release and renew", "renew ip", "release ip", "get new ip",
         "reset ip address", "dhcp renew", "renew dhcp",
+        "reset my ip", "new ip address", "get a new ip", "refresh ip",
     ]) {
         return Some(shell_skill_intent("release_renew_ip", "network"));
     }
 
     // --- Printer diagnostics ---
     if matches_any(&lower, &[
+        // formal
         "list printers", "show printers", "what printers", "my printers",
         "installed printers", "available printers",
+        // simplified / slang
+        "printers", "what printers do i have", "show me my printers",
+        "printer list", "connected printers",
     ]) {
         return Some(shell_skill_intent("get_printers", "print"));
     }
 
     if matches_any(&lower, &[
         "check spooler", "print spooler", "is spooler running", "spooler status",
-        "printer service", "print service status",
+        "printer service", "print service status", "spooler check",
+        "is the spooler running", "spooler running",
     ]) {
         return Some(shell_skill_intent("get_spooler_status", "print"));
     }
 
     if matches_any(&lower, &[
+        // formal
         "print queue", "check print queue", "print jobs", "pending print",
         "stuck print", "queued print",
+        // simplified
+        "what's in the queue", "whats in the queue", "print queue status",
+        "any print jobs", "jobs in queue", "stuck in queue",
     ]) {
         return Some(shell_skill_intent("get_print_jobs", "print"));
     }
 
     if matches_any(&lower, &[
         "restart spooler", "restart print spooler", "restart printer service",
-        "fix printer offline", "printer offline fix",
+        "fix printer offline", "printer offline fix", "reset spooler",
+        "bounce the spooler", "reset the print service",
     ]) {
         return Some(shell_skill_intent("restart_spooler", "print"));
     }
 
     if matches_any(&lower, &[
         "clear print queue", "clear print jobs", "cancel all print jobs",
-        "remove print jobs", "delete print queue",
+        "remove print jobs", "delete print queue", "cancel print jobs",
+        "kill print jobs", "wipe print queue", "empty print queue",
     ]) {
         return Some(shell_skill_intent("clear_print_queue", "print"));
     }
 
     // --- Disk / storage ---
     if matches_any(&lower, &[
+        // formal
         "check disk space", "disk space", "how much space", "storage space",
         "free space", "how full is my disk", "disk usage",
+        // simplified / slang
+        "disk", "storage", "drive space", "space left", "how much room",
+        "disk full", "is my disk full", "almost full", "running out of space",
+        "how much storage", "hard drive space", "ssd space", "disk info",
+        "how much free space", "how much space do i have",
     ]) {
         return Some(shell_skill_intent("get_disk_space", "disk"));
     }
 
     // --- System ---
     if matches_any(&lower, &[
+        // formal
         "running services", "list services", "what services are running",
         "active services", "windows services",
+        // simplified / slang
+        "services", "what's running", "whats running", "what is running",
+        "show services", "check services", "service list",
     ]) {
         return Some(shell_skill_intent("get_services_running", "services"));
     }
 
     if matches_any(&lower, &[
+        // formal
         "system errors", "recent errors", "event log errors", "event log",
         "windows errors", "check event log", "recent warnings",
+        // simplified / slang
+        "errors", "any errors", "check errors", "what errors", "error log",
+        "windows log", "any warnings", "system warnings", "recent events",
     ]) {
         return Some(shell_skill_intent("get_recent_errors", "system"));
     }
@@ -328,11 +371,17 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // These trigger the complete diagnostic orchestrator, not just a single shell skill.
 
     if matches_any(&lower, &[
+        // formal
         "diagnose dns", "dns diagnosis", "dns issues", "having dns problems",
         "dns problems", "dns not working", "can't resolve", "cant resolve",
         "names not resolving", "dns failing", "dns failure", "website not loading",
         "websites not loading", "can't open websites", "cant open websites",
         "check my dns", "fix my dns",
+        // simplified / slang
+        "websites down", "sites not loading", "can't browse", "cant browse",
+        "google won't load", "google not loading", "browser not working",
+        "internet works but sites don't", "dns fix", "fix dns",
+        "pages won't load", "nothing loads", "web not working",
     ]) {
         match crate::commands::work_assist::work_assist_start_no_state("dns").await {
             Ok(session) => {
@@ -350,10 +399,16 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     if matches_any(&lower, &[
+        // formal
         "why is my printer offline", "diagnose printer", "printer diagnosis",
         "printer problems", "printer not working", "can't print", "cant print",
         "printer issues", "printer offline", "printer stopped", "fix my printer",
         "check printer", "printer diagnostic",
+        // simplified / slang
+        "printer", "printer broken", "printer down", "print not working",
+        "won't print", "wont print", "printer dead", "printer stuck",
+        "why won't it print", "my printer", "printing not working",
+        "printer help", "printer fix", "printer problem",
     ]) {
         match crate::commands::work_assist::work_assist_start_no_state("printer").await {
             Ok(session) => {
@@ -371,9 +426,14 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     if matches_any(&lower, &[
+        // formal
         "diagnose disk", "check my disk health", "disk health", "disk issues",
         "disk diagnostic", "hard drive health", "ssd health", "storage health",
         "is my disk okay", "check storage",
+        // simplified / slang
+        "disk slow", "my disk is slow", "hard drive slow", "is my disk ok",
+        "disk making noise", "disk errors", "disk bad", "disk failing",
+        "drive health", "is my drive ok", "ssd check", "disk check",
     ]) {
         match crate::commands::work_assist::work_assist_start_no_state("disk").await {
             Ok(session) => {
@@ -388,10 +448,17 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     if matches_any(&lower, &[
+        // formal
         "diagnose network", "network problems", "network issues", "connectivity issues",
         "connectivity problems", "no network", "network not working", "network diagnostic",
         "internet not working", "fix my network", "network broken",
         "internet problems", "check my connection",
+        // simplified / slang
+        "no wifi", "wifi out", "wifi down", "wifi broken", "wifi dead",
+        "lost wifi", "lost connection", "dropped connection", "connection dropped",
+        "can't get online", "cant get online", "can't connect", "cant connect",
+        "no signal", "network help", "fix my wifi", "wifi fix", "wifi problem",
+        "internet help", "internet fix", "connection problem", "i'm offline", "im offline",
     ]) {
         match crate::commands::work_assist::work_assist_start_no_state("network").await {
             Ok(session) => {
@@ -409,10 +476,18 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     if matches_any(&lower, &[
+        // formal
         "system health check", "check system services", "system health",
         "services health", "is everything running", "service issues",
         "services diagnostic", "windows health check", "check my system",
         "health check", "system diagnostic",
+        // simplified / slang
+        "slow computer", "computer slow", "pc slow", "laptop slow",
+        "something's wrong", "somethings wrong", "something is wrong",
+        "computer acting up", "pc acting up", "computer being weird",
+        "what's wrong with my computer", "whats wrong with my computer",
+        "fix my computer", "system check", "overall check", "run diagnostics",
+        "everything ok", "is everything ok", "what's broken", "whats broken",
     ]) {
         match crate::commands::work_assist::work_assist_start_no_state("services").await {
             Ok(session) => {
@@ -432,10 +507,17 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // the Document Generator panel, selects a folder, and hits Generate.
 
     if matches_any(&lower, &[
+        // formal
         "write a paper", "write a document", "write a report", "draft a paper",
         "draft a document", "draft a report", "generate a document",
         "generate a report", "summarize files", "summarize my files",
         "summarize books", "create a document", "document generation",
+        // simplified / slang
+        "write something", "draft something", "write a doc", "make a doc",
+        "write me a report", "write me a document", "write me something",
+        "create a doc", "doc gen", "generate doc", "document", "doc",
+        "write up", "write it up", "draft this", "make a write up",
+        "summarize my folder", "summarize this folder",
     ]) {
         return Some(BeeResponse {
             response: "I can draft a document from your files! Open the Document Generator \
@@ -453,10 +535,16 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── D8: Assemble the Room — Meeting Facilitation ─────────────────────────
     if matches_any(&lower, &[
+        // formal
         "assemble the room", "start a meeting", "open a meeting",
         "meeting with claude", "meeting with chatgpt", "start meeting",
         "facilitate a meeting", "bring in the agents", "multi-agent meeting",
         "open copilot and claude", "i need a meeting",
+        // simplified / slang
+        "meeting", "let's meet", "get the team", "get everyone together",
+        "bring everyone in", "huddle", "let's huddle", "team meeting",
+        "spin up a meeting", "get the agents", "agent meeting",
+        "i want a meeting", "call a meeting",
     ]) {
         return Some(BeeResponse {
             response: "I'll assemble the room! Open the Meeting Conductor panel — \
@@ -473,7 +561,13 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
-    if matches_any(&lower, &["end meeting", "end the meeting", "close meeting", "meeting over", "meeting done"]) {
+    if matches_any(&lower, &[
+        "end meeting", "end the meeting", "close meeting", "meeting over", "meeting done",
+        // simplified / slang
+        "that's all", "thats all", "we're done", "were done", "wrap up",
+        "wrap it up", "finish meeting", "close it up", "call it",
+        "i'm done with the meeting", "im done with the meeting",
+    ]) {
         return Some(BeeResponse {
             response: "Got it — use the End Meeting button in the Meeting Conductor panel \
                        and I'll generate a summary document from the transcript."
@@ -489,11 +583,17 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── D10: Ambient Operational Intelligence ────────────────────────────────
     if matches_any(&lower, &[
+        // formal
         "catch me up", "where was i", "what's the situation", "whats the situation",
         "what's happening", "whats happening", "summarize my day",
         "what's going on", "whats going on", "brief me", "situation report",
         "what am i working on", "what have i been doing", "context summary",
         "ambient summary", "dugbee catch me up", "what did i miss",
+        // simplified / slang
+        "status", "quick status", "update me", "fill me in", "what's new",
+        "whats new", "quick update", "what's up", "whats up", "sup",
+        "anything going on", "what's the deal", "whats the deal",
+        "give me a rundown", "rundown", "give me the rundown",
     ]) {
         let summary = crate::commands::ambient_context::get_situation_summary_no_state().await;
         return Some(BeeResponse {
@@ -527,10 +627,16 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── D9: Screen Awareness ──────────────────────────────────────────────────
     if matches_any(&lower, &[
+        // formal
         "what am i looking at", "what app is this", "what's on my screen",
         "whats on my screen", "screen context", "identify this app",
         "what is this application", "what window is open", "observe my screen",
         "what am i using", "help with this app",
+        // simplified / slang
+        "what is this", "what's this", "whats this", "this app",
+        "what app", "help with this", "help me with this",
+        "screen", "look at my screen", "what are you seeing",
+        "what am i in", "what's open", "whats open",
     ]) {
         let ctx = crate::commands::screen_observer::get_screen_context_quick();
         let resp = format!(
@@ -574,11 +680,17 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── D7: Social Campaign Automation ────────────────────────────────────────
     if matches_any(&lower, &[
+        // formal
         "post on linkedin", "make a linkedin post", "linkedin campaign",
         "post on twitter", "make a tweet", "twitter campaign",
         "post on reddit", "reddit campaign",
         "social media campaign", "start a campaign", "create a campaign",
         "automated posting", "schedule posts", "content campaign",
+        // simplified / slang
+        "linkedin", "tweet", "tweet something", "post on social", "social post",
+        "post something online", "post something", "reddit post",
+        "social media post", "post to linkedin", "post to twitter",
+        "drop a post", "drop a tweet", "write a post", "make a post",
     ]) {
         return Some(BeeResponse {
             response: "I can manage a governed social media campaign! Open the Campaign Manager \
@@ -596,17 +708,26 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── Time / Date ───────────────────────────────────────────────────────────
     if matches_any(&lower, &[
+        // formal
         "what time", "what's the time", "whats the time", "current time",
         "tell me the time", "what is the time",
+        // simplified / slang
+        "time", "time?", "what time is it", "clock", "what's the clock",
+        "whats the clock", "time check", "quick time",
     ]) {
         let resp = dugbee_os::get_current_time();
         return Some(skill_response(resp, "time", "🕐"));
     }
 
     if matches_any(&lower, &[
+        // formal
         "what day", "what's today", "whats today", "today's date", "todays date",
         "what is today", "what date is it", "current date", "what year is it",
         "what month is it",
+        // simplified / slang
+        "date", "today", "what's the date", "whats the date", "day",
+        "what day is it", "what's today's date", "whats todays date",
+        "date check", "what month", "what year",
     ]) {
         let resp = if lower.contains("year") {
             dugbee_os::get_current_year()
@@ -618,7 +739,13 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── Global voice commands (always highest priority) ───────────────────────
     // These work in any mode: "stop", "pause", "next", "clear panel"
-    if matches_any(&lower, &["stop listening", "stop talking", "be quiet", "pause dugbee", "dugbee stop"]) {
+    if matches_any(&lower, &[
+        "stop listening", "stop talking", "be quiet", "pause dugbee", "dugbee stop",
+        // simplified / slang
+        "stop", "quiet", "shush", "hush", "enough", "shut up",
+        "ok stop", "okay stop", "enough dugbee", "that's enough", "thats enough",
+        "never mind", "nevermind", "forget it", "cancel",
+    ]) {
         crate::commands::voice_conductor::vc_stop_all();
         return Some(skill_response("Stopping.".to_string(), "voice_control", "⏹️"));
     }
@@ -684,10 +811,15 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── Location detection ────────────────────────────────────────────────────
     if matches_any(&lower, &[
+        // formal
         "my location", "where am i", "where are we",
         "what city am i in", "what city is this", "what city are we in",
         "detect my location", "what's my location", "whats my location",
         "where is my computer", "where is this computer",
+        // simplified / slang
+        "location", "where am i at", "current location", "my city",
+        "what state am i in", "what country am i in", "where are we at",
+        "geolocate me", "find my location", "my address",
     ]) {
         let msg = match dugbee_skills::get_user_location().await {
             Some(loc) => format!(
@@ -719,19 +851,69 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── Weather ───────────────────────────────────────────────────────────────
-    // "what's the weather in London" / "weather in Paris" / "is it raining in Tokyo"
+    // Handles many forms:
+    //   Explicit location: "weather in Dallas" / "temp in 61554" / "is it raining in Tokyo"
+    //   Bare location:     "weather dallas" / "weather 61554" / "temp chicago il"
+    //   No location:       "weather" / "temp" / "is it hot" / "will it rain" / slang
     let weather_location: Option<String> = if let Some(loc) = extract_after(&lower, &[
-        "weather in ", "weather for ", "temperature in ", "how hot is it in ",
-        "how cold is it in ", "is it raining in ", "is it snowing in ",
+        // --- with location keyword ---
+        "weather in ", "weather for ", "weather near ", "weather at ",
+        "temperature in ", "temperature for ",
+        "how hot is it in ", "how cold is it in ", "how warm is it in ",
+        "is it raining in ", "is it snowing in ", "is it sunny in ", "is it windy in ",
+        "is it cold in ", "is it hot in ", "is it warm in ",
         "what's the weather in ", "whats the weather in ",
         "what is the weather in ", "what's the weather like in ",
-        "what is the weather like in ",
+        "what is the weather like in ", "what's it like in ", "whats it like in ",
+        "what is it like in ", "how's the weather in ", "how is the weather in ",
+        "forecast for ", "forecast in ", "check weather in ", "check weather for ",
+        "temp in ", "temp for ", "temp at ",
     ]) {
-        Some(loc.to_string())
+        let loc = loc.trim().to_string();
+        if loc.is_empty() { None } else { Some(loc) }
+    } else if lower.starts_with("weather ") {
+        // "weather dallas" / "weather 61554" / "weather chicago il" / "weather 90210"
+        let loc = lower["weather ".len()..].trim().to_string();
+        if loc.is_empty() { Some(String::new()) } else { Some(loc) }
+    } else if lower.starts_with("temperature ") || lower.starts_with("temp ") {
+        // "temp dallas" / "temperature chicago"
+        let loc = lower.splitn(2, ' ').nth(1).unwrap_or("").trim().to_string();
+        if loc.is_empty() { Some(String::new()) } else { Some(loc) }
+    } else if lower.starts_with("forecast ") {
+        // "forecast chicago" / "forecast 61554"
+        let loc = lower["forecast ".len()..].trim().to_string();
+        if loc.is_empty() { Some(String::new()) } else { Some(loc) }
     } else if matches_any(&lower, &[
+        // --- no location — use IP geolocation ---
+        // plain single words
+        "weather", "forecast", "temperature", "temp",
+        // natural phrases
+        "weather today", "weather now", "weather outside", "weather report",
+        "weather check", "weather forecast", "current weather",
         "what's the weather", "whats the weather", "what is the weather",
-        "how's the weather", "weather today", "current weather",
-        "is it raining", "is it snowing", "how hot is it", "how cold is it",
+        "how's the weather", "how is the weather",
+        "check the weather", "give me the weather", "tell me the weather",
+        "pull up the weather", "show me the weather",
+        // temperature variants
+        "what's the temperature", "whats the temperature", "what is the temperature",
+        "what's the temp", "whats the temp", "what is the temp",
+        "what temp is it", "temp today", "temp outside", "temp check",
+        // warmth / hot / cold
+        "how warm is it", "how hot is it", "how cold is it",
+        "is it hot", "is it cold", "is it warm", "is it chilly", "is it freezing",
+        // precipitation
+        "is it raining", "is it snowing", "will it rain", "will it snow",
+        "is it going to rain", "is it going to snow", "is it wet outside",
+        // sun / clouds / wind
+        "is it sunny", "is it cloudy", "is it windy", "is it foggy", "is it humid",
+        // slang / casual
+        "what's it like outside", "whats it like outside", "what is it like outside",
+        "what's it like out", "whats it like out", "what is it like out",
+        "how's it outside", "hows it outside", "how is it outside",
+        "how's it out", "hows it out", "how is it out",
+        "outside conditions", "conditions outside", "how bad is it outside",
+        "should i bring an umbrella", "do i need a jacket",
+        "what should i wear today", "is it nice out", "is it nasty out",
     ]) {
         Some(String::new()) // no location — wttr.in will use IP geolocation
     } else {
@@ -806,10 +988,21 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── News ─────────────────────────────────────────────────────────────────
     // "what's in the news" / "tech news" / "latest headlines" / "top stories"
+    // Note: "what's happening" / "what's going on" live in D10 ambient (runs first)
     if matches_any(&lower, &[
-        "news", "headlines", "top stories", "what's happening",
-        "what is happening", "whats happening", "latest stories",
-        "what's going on", "whats going on",
+        // formal
+        "news", "headlines", "top stories", "latest stories", "latest news",
+        "what's in the news", "whats in the news", "what is in the news",
+        "what's the news", "whats the news", "what is the news",
+        // category shortcuts
+        "tech news", "technology news", "world news", "sports news",
+        "science news", "health news", "us news", "american news",
+        // simplified / slang
+        "give me the news", "tell me the news", "show me the news",
+        "news today", "today's news", "todays news", "news check",
+        "what's new in the world", "whats new in the world",
+        "morning news", "daily news", "current events", "top news",
+        "pull up the news", "any news", "news update",
     ]) {
         let category = if lower.contains("tech") || lower.contains("technolog") {
             "tech"
