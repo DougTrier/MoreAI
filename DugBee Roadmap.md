@@ -47,7 +47,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 |---|---|---|
 | D1 | OS Skills + Info Skills | ✅ Complete |
 | D2 | Shell Skill Registry | ✅ Complete |
-| D3 | Agent → DugBee Briefing Bus | 🔲 Planned |
+| D3 | Agent → DugBee Briefing Bus | ✅ Complete |
 | D4 | Voice Conversation Mode + Wake Word | ✅ Complete |
 | **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
 | **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | ✅ Complete |
@@ -856,8 +856,14 @@ All three interaction models run through the same governance layer:
 - [x] 8 Tauri commands registered in lib.rs
 - [x] VoiceControlCenter.tsx Shell Skills panel (collapsible, tier badges, category filter, quick-run + approve buttons)
 
-### Phase D3 (next build milestone)
-- [ ] Agent → DugBee Briefing Bus — agents push updates to DugBee's briefing queue
+### Phase D3 ✅ COMPLETE — Agent Briefing Bus
+- [x] Migration 0288: briefing_log (priority, read_at, spoken_at, agent_id, suggested_replies)
+- [x] dugbee_briefing_bus.rs: bus_push() public API + load_unread_briefings_to_queue() startup replay
+- [x] 7 Tauri commands: push/list/acknowledge/mark_spoken/clear_read/unread_count/load_startup
+- [x] VoiceControlCenter.tsx: Briefing History panel with unread badge + acknowledge + clear-read
+
+### Phase D5 (next build milestone — D4 already done)
+- [ ] Work Assist: DNS/printer/disk diagnostics gather→analyze→approve→execute loop
 
 ### Phase D5 (Work Assist)
 - [ ] `diagnose_dns()` — gather + AI analyze + approval gate for flush
