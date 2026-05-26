@@ -269,3 +269,5 @@ pub mod voice_conductor;
 pub mod dugbee_brain;
 // DugBee App Bridge — Desktop AI app CLI bridges (D-B2)
 pub mod app_bridge;
+// DugBee Shell Skill Registry — governed tier-based shell execution (D2)
+pub mod shell_skill_registry;

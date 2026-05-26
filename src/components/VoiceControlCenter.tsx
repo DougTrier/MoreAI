@@ -117,6 +117,29 @@ export default function VoiceControlCenter({
   const [showPanelSetup, setShowPanelSetup] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // ── D2: Shell Skills ──────────────────────────────────────────────────────
+  interface ShellSkill {
+    id: string;
+    name: string;
+    description: string;
+    tier: number;
+    command: string;
+    requires_approval: boolean;
+    reversible: boolean;
+    enabled: boolean;
+    platform: string;
+    category: string;
+    last_run_at: string | null;
+    last_exit_code: number | null;
+    last_output_snippet: string | null;
+  }
+  const [shellSkills, setShellSkills] = useState<ShellSkill[]>([]);
+  const [shellSkillsLoaded, setShellSkillsLoaded] = useState(false);
+  const [shellSkillCategory, setShellSkillCategory] = useState<string>('all');
+  const [shellSkillRunning, setShellSkillRunning] = useState<string | null>(null);
+  const [shellSkillLastResult, setShellSkillLastResult] = useState<string | null>(null);
+  const [showShellSkills, setShowShellSkills] = useState(false);
+
   // ── D-B2: Brain availability discovery ───────────────────────────────────
   interface BrainAvailability {
     id: string;
@@ -234,6 +257,59 @@ export default function VoiceControlCenter({
     await invoke('dugbee_brain_set_auto_escalate', { enabled, threshold: null }).catch(() => {});
     await refreshBrainState();
   }, [refreshBrainState]);
+
+  // D2: Shell skill helpers
+  const loadShellSkills = useCallback(async () => {
+    try {
+      const skills = await invoke<ShellSkill[]>('shell_skill_list');
+      setShellSkills(skills);
+      setShellSkillsLoaded(true);
+    } catch { /* ignore */ }
+  }, []);
+
+  const quickRunSkill = useCallback(async (skillId: string, requiresApproval: boolean) => {
+    if (requiresApproval) {
+      // Tier-2: call invoke with approved=false, registry will set PENDING_SKILL
+      // The approval prompt goes through bee_get_response voice flow; just surface it here too
+      setShellSkillLastResult(`⏳ Waiting for approval: say "yes" or click Approve`);
+      try {
+        await invoke('shell_skill_invoke', { id: skillId, approved: false });
+      } catch (e: unknown) {
+        const msg = typeof e === 'string' ? e : 'Approval required';
+        setShellSkillLastResult(`⚠️ ${msg}`);
+      }
+      return;
+    }
+    setShellSkillRunning(skillId);
+    setShellSkillLastResult(null);
+    try {
+      const result = await invoke<{ spoken_summary: string; success: boolean; exit_code: number }>(
+        'shell_skill_invoke', { id: skillId, approved: false }
+      );
+      setShellSkillLastResult(`${result.success ? '✅' : '⚠️'} ${result.spoken_summary}`);
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : 'Execution failed';
+      setShellSkillLastResult(`❌ ${msg}`);
+    } finally {
+      setShellSkillRunning(null);
+    }
+  }, []);
+
+  const approveAndRunPending = useCallback(async () => {
+    setShellSkillRunning('pending');
+    setShellSkillLastResult(null);
+    try {
+      const result = await invoke<{ spoken_summary: string; success: boolean }>(
+        'shell_skill_invoke_pending'
+      );
+      setShellSkillLastResult(`${result.success ? '✅' : '⚠️'} ${result.spoken_summary}`);
+    } catch (e: unknown) {
+      const msg = typeof e === 'string' ? e : 'No pending approval';
+      setShellSkillLastResult(`❌ ${msg}`);
+    } finally {
+      setShellSkillRunning(null);
+    }
+  }, []);
 
   // Poll conductor state every 1.5 s
   const refreshState = useCallback(async () => {
@@ -918,6 +994,142 @@ export default function VoiceControlCenter({
               >
                 Release
               </button>
+            </div>
+          )}
+        </section>
+
+        {/* D2: Shell Skills panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowShellSkills(v => !v);
+              if (!shellSkillsLoaded) loadShellSkills();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>🛠️ Shell Skills</span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showShellSkills ? '▲' : '▼'}</span>
+          </div>
+
+          {showShellSkills && (
+            <div style={{ marginTop: 8 }}>
+              {/* Last result banner */}
+              {shellSkillLastResult && (
+                <div style={{
+                  padding: '4px 8px', borderRadius: 5, marginBottom: 6,
+                  background: '#080c10', border: '1px solid #21262d',
+                  fontSize: 10, color: '#c9d1d9', lineHeight: 1.4,
+                }}>
+                  {shellSkillLastResult}
+                </div>
+              )}
+
+              {/* Approve pending button — shown when a tier-2 skill is waiting */}
+              {shellSkillLastResult?.includes('Waiting for approval') && (
+                <button
+                  onClick={approveAndRunPending}
+                  disabled={shellSkillRunning === 'pending'}
+                  style={{
+                    width: '100%', padding: '5px 0', borderRadius: 5, marginBottom: 6,
+                    border: '1.5px solid #166534', background: '#0f1f0f',
+                    color: '#86efac', cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                  }}
+                >
+                  {shellSkillRunning === 'pending' ? '⏳ Running…' : '✅ Approve & Run'}
+                </button>
+              )}
+
+              {/* Category filter */}
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                {['all', 'network', 'dns', 'print', 'disk', 'services', 'system'].map(cat => (
+                  <button
+                    key={cat}
+                    onClick={() => setShellSkillCategory(cat)}
+                    style={{
+                      padding: '2px 7px', borderRadius: 4, fontSize: 9,
+                      border: shellSkillCategory === cat ? '1px solid #f59e0b' : '1px solid #21262d',
+                      background: shellSkillCategory === cat ? '#1c1a0f' : '#080c10',
+                      color: shellSkillCategory === cat ? '#f59e0b' : '#6e7681',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              {/* Skill list */}
+              {shellSkills.length === 0 ? (
+                <div style={{ fontSize: 10, color: '#444' }}>
+                  {shellSkillsLoaded ? 'No skills found' : 'Loading…'}
+                </div>
+              ) : (
+                shellSkills
+                  .filter(s => shellSkillCategory === 'all' || s.category === shellSkillCategory)
+                  .map(skill => (
+                    <div
+                      key={skill.id}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 6,
+                        padding: '4px 6px', borderRadius: 5, marginBottom: 3,
+                        border: '1px solid #161b22',
+                        background: skill.enabled ? '#080c10' : '#0a0a0a',
+                        opacity: skill.enabled ? 1 : 0.5,
+                      }}
+                    >
+                      {/* Tier badge */}
+                      <span style={{
+                        fontSize: 8, fontWeight: 700, padding: '1px 4px',
+                        borderRadius: 3,
+                        background: skill.tier === 1 ? '#0f1f3d' : '#1f0f0f',
+                        color: skill.tier === 1 ? '#60a5fa' : '#f87171',
+                        flexShrink: 0,
+                      }}>
+                        T{skill.tier}
+                      </span>
+                      {/* Skill name + description */}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 10, color: '#c9d1d9', fontWeight: 600 }}>
+                          {skill.name}
+                        </div>
+                        <div style={{ fontSize: 9, color: '#6e7681', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {skill.description}
+                        </div>
+                      </div>
+                      {/* Approval badge */}
+                      {skill.requires_approval && (
+                        <span style={{ fontSize: 9, color: '#f59e0b', flexShrink: 0 }}>✋</span>
+                      )}
+                      {/* Run button */}
+                      <button
+                        onClick={() => quickRunSkill(skill.id, skill.requires_approval)}
+                        disabled={!skill.enabled || shellSkillRunning === skill.id}
+                        style={{
+                          padding: '2px 7px', borderRadius: 4, fontSize: 9,
+                          border: '1px solid #21262d',
+                          background: shellSkillRunning === skill.id ? '#1c1a0f' : '#0d1117',
+                          color: shellSkillRunning === skill.id ? '#f59e0b' : '#8b949e',
+                          cursor: skill.enabled ? 'pointer' : 'not-allowed',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {shellSkillRunning === skill.id ? '⏳' : '▶'}
+                      </button>
+                    </div>
+                  ))
+              )}
+
+              {/* Voice commands reminder */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "check my network" · "flush DNS" · "check disk space"<br />
+                "list printers" · "restart spooler" · "check print queue"
+              </div>
             </div>
           )}
         </section>

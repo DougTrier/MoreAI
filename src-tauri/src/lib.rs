@@ -313,6 +313,14 @@ pub fn run() {
                         app_handle.state::<AppState>().pool.init(pool.clone());
                         println!("[More AI] Database initialized successfully");
 
+                        // D2: Seed default shell skills if table is empty
+                        let pool_for_skills = pool.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = commands::shell_skill_registry::seed_default_skills(&pool_for_skills).await {
+                                eprintln!("[More AI] Shell skill seeding failed: {e}");
+                            }
+                        });
+
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
                         
@@ -2189,6 +2197,15 @@ pub fn run() {
             commands::dugbee_brain::dugbee_discover_brains,
             commands::dugbee_brain::dugbee_get_brain_inventory,
             commands::dugbee_brain::dugbee_bridge_query,
+            // D2: Shell Skill Registry — governed tier-based execution
+            commands::shell_skill_registry::shell_skill_list,
+            commands::shell_skill_registry::shell_skill_list_by_category,
+            commands::shell_skill_registry::shell_skill_invoke,
+            commands::shell_skill_registry::shell_skill_invoke_pending,
+            commands::shell_skill_registry::shell_skill_enable,
+            commands::shell_skill_registry::shell_skill_add,
+            commands::shell_skill_registry::shell_skill_delete,
+            commands::shell_skill_registry::shell_skill_pending_approval,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.
