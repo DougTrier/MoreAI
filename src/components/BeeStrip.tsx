@@ -257,7 +257,7 @@ function cleanForTTS(raw: string): string {
   return raw
     // ── Phonetic brand substitutions ──────────────────────────────────────────
     // "Trier" rhymes with rear/deer/steer — one syllable, "TREER".
-    // "Treer" is the closest English spelling Jenny Neural reads correctly.
+    // "Treer" is the closest English spelling Guy Neural reads correctly.
     .replace(/Trier\s+OS/gi, 'Treer OS')
     .replace(/\bTrier\b/gi, 'Treer')
     // Remove emoji (broad unicode ranges)

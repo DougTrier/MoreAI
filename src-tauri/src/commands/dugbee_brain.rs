@@ -1,0 +1,1211 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+//
+// dugbee_brain.rs — DugBee Intelligence Layer
+// =============================================
+// DugBee is a persistent conversational shell. The Brain is the pluggable
+// intelligence behind it. The voice stays consistent (Jenny Neural) regardless
+// of which brain answered. Users think "DugBee helped me" — not "Claude answered."
+//
+// Architecture:
+//   Layer 1: Bypass (navigation / OS / info skills) — no brain consulted
+//   Layer 2: Template engine (high-confidence match) — no brain consulted
+//   Layer 3: Session check — if active session, route directly to session brain
+//   Layer 4: Brain router — select specialist brain from intent keywords
+//   Layer 5: Brain query — voice system prompt, ≤100 words, no markdown
+//   Layer 6: Output — source tag stripped, DugBee speaks the answer
+//
+// Session persistence:
+//   Soft session: auto-escalated, expires after N turns or N seconds
+//   Hard session: user explicitly chose brain, lasts until "back to DugBee"
+//   Navigation/OS commands bypass brain but do NOT kill the session
+//   Topic shift detection: simple keyword overlap (no embedding needed)
+
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
+use serde::{Deserialize, Serialize};
+use tauri::command;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BrainType {
+    /// No brain — template/skill matching only
+    None,
+    /// BitNet local model (CPU, offline, always-on)
+    BitNet { model: String },
+    /// Anthropic Claude via direct_key_anthropic
+    Anthropic { model: String },
+    /// OpenAI GPT via direct_key_openai
+    OpenAI { model: String },
+    /// Any Ollama local model
+    Ollama { model: String },
+}
+
+impl BrainType {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            BrainType::None         => "Off",
+            BrainType::BitNet { .. }    => "BitNet",
+            BrainType::Anthropic { .. } => "Claude",
+            BrainType::OpenAI { .. }    => "ChatGPT",
+            BrainType::Ollama { .. }    => "Local Model",
+        }
+    }
+
+    pub fn is_none(&self) -> bool { matches!(self, BrainType::None) }
+}
+
+impl Default for BrainType {
+    fn default() -> Self { BrainType::None }
+}
+
+/// Brain specialization: maps intent keyword groups to a preferred brain
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainSpecialization {
+    /// Keywords that trigger this brain (any match = route here)
+    pub keywords: Vec<String>,
+    /// Brain to use when triggered
+    pub brain: BrainType,
+    /// Human-readable label for UI
+    pub label: String,
+}
+
+/// Persistent configuration — stored across sessions in app settings
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainConfig {
+    /// The default brain to use when no specialization matches
+    pub default_brain: BrainType,
+    /// Auto-escalate when template confidence is below threshold
+    pub auto_escalate: bool,
+    /// Confidence threshold for auto-escalation (0.0–1.0)
+    pub confidence_threshold: f32,
+    /// Turns before a soft session expires
+    pub soft_session_turns: u32,
+    /// Seconds before a soft session expires
+    pub soft_session_secs: u64,
+    /// Enable brain specialization (keyword → specific brain routing)
+    pub specialization_enabled: bool,
+    /// Specialization rules (ordered — first match wins)
+    pub specializations: Vec<BrainSpecialization>,
+}
+
+impl Default for BrainConfig {
+    fn default() -> Self {
+        BrainConfig {
+            default_brain: BrainType::None,
+            auto_escalate: false,
+            confidence_threshold: 0.70,
+            soft_session_turns: 5,
+            soft_session_secs: 300,
+            specialization_enabled: false,
+            specializations: default_specializations(),
+        }
+    }
+}
+
+/// Runtime session state — not persisted, lives for the app session
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainSession {
+    /// The brain currently active
+    pub brain: BrainType,
+    /// When the session started (as Unix ms, for serialization)
+    pub started_ms: u64,
+    /// How many turns have been served by this brain
+    pub turn_count: u32,
+    /// Last input for topic shift detection
+    pub last_input: String,
+    /// Hard = user explicitly chose; soft = auto-escalated
+    pub hard: bool,
+    /// Display label for the UI
+    pub label: String,
+}
+
+/// Full state returned to the UI
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainState {
+    pub config: BrainConfig,
+    pub session: Option<BrainSession>,
+    pub session_active: bool,
+    pub session_expires_in_secs: Option<u64>,
+    // Handoff fields
+    pub handoff_state: HandoffSessionState,
+    pub handoff_proposal: Option<HandoffProposal>,
+    pub premium_cost_estimate: f64,
+    /// Elapsed seconds since premium session started (0 if not in premium session)
+    pub premium_session_elapsed_secs: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Handoff types — maintenance-man escalation model
+// ---------------------------------------------------------------------------
+
+/// The four states of the brain session
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffSessionState {
+    /// BitNet (or configured local brain) answering normally
+    #[default]
+    LocalActive,
+    /// DugBee has proposed a handoff, waiting for user approval
+    HandoffPending,
+    /// Premium model (Claude/ChatGPT) is active, local brain paused
+    PremiumActive,
+    /// Premium session just ended, summarizing and returning to local
+    ReturningToLocal,
+}
+
+/// Reason the handoff was triggered
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffReason {
+    LowConfidence,
+    UserRequested,
+    RepeatedCorrections,
+    ComplexityExceeded,
+    RepeatedFailures,
+    HighRiskActionRequired,
+}
+
+impl HandoffReason {
+    pub fn spoken_label(&self) -> &'static str {
+        match self {
+            HandoffReason::LowConfidence         => "I'm not confident enough in my answer",
+            HandoffReason::UserRequested         => "you asked for a stronger model",
+            HandoffReason::RepeatedCorrections   => "I've gotten this wrong a few times",
+            HandoffReason::ComplexityExceeded    => "this question needs deeper reasoning",
+            HandoffReason::RepeatedFailures      => "I've struggled to answer this",
+            HandoffReason::HighRiskActionRequired => "this action needs premium verification",
+        }
+    }
+}
+
+/// A turn summary kept in session for handoff context
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TurnSummary {
+    pub question: String,
+    pub answer: String,
+    pub brain_label: String,
+}
+
+/// The handoff proposal — presented to the user before escalating
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandoffProposal {
+    pub handoff_id: String,
+    pub from_brain: BrainType,
+    pub suggested_to: BrainType,    // Claude default, or ChatGPT if user prefers
+    pub reason: HandoffReason,
+    pub user_question: String,
+    pub session_summary: String,    // ≤3 sentences of what's been discussed
+    pub prior_turns: Vec<TurnSummary>,
+    pub context_refs: Vec<String>,
+    pub estimated_cost_usd: f64,    // rough estimate for one premium call
+    pub created_at: String,
+    pub expires_in_secs: u64,       // 30s to approve or it auto-declines
+}
+
+/// Return packet — what goes back to the local brain when premium ends
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReturnPacket {
+    pub handoff_id: String,
+    pub premium_brain_label: String,
+    pub premium_summary: String,    // ≤3 sentences of what Claude resolved
+    pub resolved: bool,
+    pub action_taken: Option<String>,
+    pub premium_turns: u32,
+    pub cost_usd: f64,
+}
+
+// ---------------------------------------------------------------------------
+// Internal state
+// ---------------------------------------------------------------------------
+
+struct BrainInner {
+    config: BrainConfig,
+    session: Option<(BrainSession, Instant)>,        // session + wall-clock start
+    // Handoff state machine
+    handoff_state: HandoffSessionState,
+    handoff_proposal: Option<(HandoffProposal, Instant)>, // proposal + time created
+    premium_session: Option<PremiumSession>,
+    // Session history for handoff context
+    turn_history: Vec<TurnSummary>,
+    // Failure/correction tracking
+    failed_answer_count: u32,
+    correction_count: u32,
+}
+
+struct PremiumSession {
+    brain: BrainType,
+    turns: u32,
+    started: Instant,
+    total_input_tokens: u32,
+    total_output_tokens: u32,
+    handoff_id: String,
+}
+
+static BRAIN_STATE: OnceLock<RwLock<BrainInner>> = OnceLock::new();
+
+fn brain_state() -> &'static RwLock<BrainInner> {
+    BRAIN_STATE.get_or_init(|| {
+        RwLock::new(BrainInner {
+            config: BrainConfig::default(),
+            session: None,
+            handoff_state: HandoffSessionState::default(),
+            handoff_proposal: None,
+            premium_session: None,
+            turn_history: Vec::new(),
+            failed_answer_count: 0,
+            correction_count: 0,
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Handoff helpers — cost estimates per model
+// ---------------------------------------------------------------------------
+
+fn estimate_cost_per_call(brain: &BrainType) -> f64 {
+    match brain {
+        BrainType::Anthropic { model } if model.contains("opus") => 0.015,
+        BrainType::Anthropic { .. }    => 0.003,
+        BrainType::OpenAI { model }    if model.contains("gpt-4o") => 0.005,
+        BrainType::OpenAI { .. }       => 0.002,
+        _ => 0.0,
+    }
+}
+
+fn estimate_session_cost(ps: &PremiumSession) -> f64 {
+    let rate = estimate_cost_per_call(&ps.brain);
+    rate * ps.turns as f64
+}
+
+fn premium_session_elapsed_secs(ps: &PremiumSession) -> u64 {
+    Instant::now().duration_since(ps.started).as_secs()
+}
+
+fn generate_session_id() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    format!("hb_{ms}")
+}
+
+fn build_session_summary(turns: &[TurnSummary]) -> String {
+    if turns.is_empty() {
+        return "No prior conversation context.".to_string();
+    }
+    // Simple concatenation of last 3 turns as context
+    let recent: Vec<String> = turns.iter().rev().take(3).rev()
+        .map(|t| format!("User asked: {}. {} answered: {}.", t.question, t.brain_label, t.answer))
+        .collect();
+    recent.join(" ")
+}
+
+// ---------------------------------------------------------------------------
+// Handoff trigger detection — called from bee.rs after each brain query
+// ---------------------------------------------------------------------------
+
+/// Call this after every brain response to check if handoff should be proposed.
+/// Returns the spoken proposal text if a handoff should be triggered, else None.
+pub fn check_handoff_triggers(
+    input: &str,
+    answer: &str,
+    confidence: f32,
+    brain: &BrainType,
+) -> Option<String> {
+    // Only propose handoff from local brain
+    match brain {
+        BrainType::BitNet { .. } | BrainType::Ollama { .. } => {}
+        _ => return None, // premium already active, no handoff needed
+    }
+
+    let mut state = brain_state().write().unwrap();
+    if state.handoff_state != HandoffSessionState::LocalActive {
+        return None; // already in handoff flow
+    }
+
+    let reason = if is_explicit_handoff_request(input) {
+        Some(HandoffReason::UserRequested)
+    } else if confidence < 0.45 {
+        Some(HandoffReason::LowConfidence)
+    } else if is_failure_response(answer) {
+        state.failed_answer_count += 1;
+        if state.failed_answer_count >= 2 { Some(HandoffReason::RepeatedFailures) } else { None }
+    } else if state.correction_count >= 2 {
+        Some(HandoffReason::RepeatedCorrections)
+    } else if input.split_whitespace().count() > 25 {
+        Some(HandoffReason::ComplexityExceeded)
+    } else {
+        None
+    };
+
+    let reason = reason?;
+
+    // Build handoff proposal
+    let summary = build_session_summary(&state.turn_history);
+    let prior_turns = state.turn_history.clone();
+
+    // Choose suggested premium brain from config specializations, fallback to Anthropic
+    let suggested_to = state.config.specializations.iter()
+        .find(|s| matches!(&s.brain, BrainType::Anthropic { .. }))
+        .map(|s| s.brain.clone())
+        .unwrap_or_else(|| BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() });
+
+    let proposal = HandoffProposal {
+        handoff_id: generate_session_id(),
+        from_brain: brain.clone(),
+        suggested_to: suggested_to.clone(),
+        reason: reason.clone(),
+        user_question: input.to_string(),
+        session_summary: summary,
+        prior_turns,
+        context_refs: vec![],
+        estimated_cost_usd: estimate_cost_per_call(&suggested_to),
+        created_at: chrono_now(),
+        expires_in_secs: 30,
+    };
+
+    let spoken = format!(
+        "This is above my local brain's pay grade — {}. I can bring in Claude for a deeper look, \
+         using your API key. Want me to continue?",
+        reason.spoken_label()
+    );
+
+    state.handoff_state = HandoffSessionState::HandoffPending;
+    state.handoff_proposal = Some((proposal, Instant::now()));
+
+    Some(spoken)
+}
+
+/// Record a turn in session history for handoff context
+pub fn record_turn(question: &str, answer: &str, brain_label: &str) {
+    let mut state = brain_state().write().unwrap();
+    state.turn_history.push(TurnSummary {
+        question: question.to_string(),
+        answer: answer.to_string(),
+        brain_label: brain_label.to_string(),
+    });
+    // Keep last 10 turns only
+    if state.turn_history.len() > 10 {
+        state.turn_history.remove(0);
+    }
+}
+
+/// Signal that the user corrected DugBee (session correction counter)
+pub fn record_correction() {
+    let mut state = brain_state().write().unwrap();
+    state.correction_count += 1;
+}
+
+fn is_explicit_handoff_request(input: &str) -> bool {
+    let lower = input.to_lowercase();
+    [
+        "get claude", "bring in claude", "bring claude",
+        "ask chatgpt", "get chatgpt", "bring in chatgpt", "bring chatgpt",
+        "need a stronger model", "you don't know", "you dont know",
+        "this is above you", "escalate", "get help", "get a second opinion",
+        "need more help", "stronger model",
+    ].iter().any(|kw| lower.contains(kw))
+}
+
+fn is_failure_response(answer: &str) -> bool {
+    let lower = answer.to_lowercase();
+    [
+        "i don't know", "i dont know", "i'm not sure", "i am not sure",
+        "i cannot answer", "i can't answer", "i'm unable", "i am unable",
+        "i'm not certain", "beyond my", "not confident",
+    ].iter().any(|kw| lower.contains(kw))
+}
+
+fn chrono_now() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    format!("{secs}")
+}
+
+// ---------------------------------------------------------------------------
+// Default specializations
+// ---------------------------------------------------------------------------
+
+fn default_specializations() -> Vec<BrainSpecialization> {
+    vec![
+        BrainSpecialization {
+            label: "Deep Reasoning → Claude".to_string(),
+            keywords: vec![
+                "why".to_string(), "explain".to_string(), "reason".to_string(),
+                "analyze".to_string(), "analysis".to_string(), "compare".to_string(),
+                "difference between".to_string(), "is it better".to_string(),
+                "should i".to_string(), "recommend".to_string(),
+            ],
+            brain: BrainType::Anthropic {
+                model: "claude-sonnet-4-6".to_string(),
+            },
+        },
+        BrainSpecialization {
+            label: "Planning/Orchestration → ChatGPT".to_string(),
+            keywords: vec![
+                "plan".to_string(), "strategy".to_string(), "organize".to_string(),
+                "roadmap".to_string(), "orchestrate".to_string(), "schedule".to_string(),
+                "steps to".to_string(), "how to set up".to_string(),
+            ],
+            brain: BrainType::OpenAI {
+                model: "gpt-4o".to_string(),
+            },
+        },
+        BrainSpecialization {
+            label: "Code/Scripts → Local Ollama".to_string(),
+            keywords: vec![
+                "code".to_string(), "script".to_string(), "function".to_string(),
+                "debug".to_string(), "error".to_string(), "powershell".to_string(),
+                "python".to_string(), "rust".to_string(), "javascript".to_string(),
+                "write a".to_string(), "fix this".to_string(),
+            ],
+            brain: BrainType::Ollama {
+                model: "llama3".to_string(),
+            },
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Escalation keywords
+// ---------------------------------------------------------------------------
+
+/// Input patterns that always trigger brain escalation, even with a template match
+const ESCALATION_KEYWORDS: &[&str] = &[
+    "why ", "why is", "why does", "why do",
+    "how do i", "how does", "how can i", "how would",
+    "what should", "what would", "what's the difference",
+    "what's wrong", "what is wrong", "whats wrong",
+    "help me", "help with",
+    "explain", "can you explain", "please explain",
+    "is it safe", "is it ok", "is it okay", "is this right",
+    "should i", "should we",
+    "recommend", "suggestion", "suggest",
+    "analyze", "diagnose", "diagnosis",
+    "what's causing", "whats causing",
+    "how to fix", "how do i fix",
+];
+
+// ---------------------------------------------------------------------------
+// Public API — called from bee.rs
+// ---------------------------------------------------------------------------
+
+/// Determine if this input should be escalated to the brain.
+/// Called after template matching; confidence is 0.0–1.0.
+pub fn should_escalate(input: &str, confidence: f32, source: &str) -> bool {
+    let state = brain_state().read().unwrap();
+    let config = &state.config;
+
+    // If brain is disabled, never escalate
+    if config.default_brain.is_none() && config.specializations.is_empty() {
+        return false;
+    }
+    if !config.auto_escalate {
+        return false;
+    }
+
+    // Always escalate if there's an active session (continuation)
+    if state.session.is_some() {
+        return true;
+    }
+
+    // Escalate on no-match
+    if source == "no_match" || source == "llm_fallback" {
+        return true;
+    }
+
+    // Escalate on low confidence
+    if confidence < config.confidence_threshold {
+        return true;
+    }
+
+    // Escalate on reasoning/explanation keywords regardless of confidence
+    let lower = input.to_lowercase();
+    for kw in ESCALATION_KEYWORDS {
+        if lower.contains(kw) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Select the best brain for this input.
+/// Checks specializations first, then falls back to default_brain.
+pub fn select_brain_for_input(input: &str) -> BrainType {
+    let state = brain_state().read().unwrap();
+    let config = &state.config;
+
+    // If there's an active session, use the session brain
+    if let Some((session, _)) = &state.session {
+        return session.brain.clone();
+    }
+
+    // Specialization routing (if enabled)
+    if config.specialization_enabled {
+        let lower = input.to_lowercase();
+        for spec in &config.specializations {
+            for kw in &spec.keywords {
+                if lower.contains(kw.as_str()) {
+                    if !spec.brain.is_none() {
+                        return spec.brain.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    config.default_brain.clone()
+}
+
+/// Query the brain with a voice-optimized prompt.
+/// Returns the spoken response (already truncated to ≤100 words).
+pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, String> {
+    match brain {
+        BrainType::None => Err("No brain configured".to_string()),
+        BrainType::BitNet { model } => query_bitnet(input, model).await,
+        BrainType::Anthropic { model } => query_anthropic_brain(input, model).await,
+        BrainType::OpenAI { model } => query_openai_brain(input, model).await,
+        BrainType::Ollama { model } => query_ollama_brain(input, model).await,
+    }
+}
+
+/// Advance the session turn count, or start a new session.
+/// Returns true if session is active after this call.
+pub fn advance_or_start_session(brain: &BrainType, input: &str, hard: bool) -> bool {
+    let mut state = brain_state().write().unwrap();
+    let config = state.config.clone();
+
+    let now = Instant::now();
+
+    if let Some((ref mut session, started)) = state.session {
+        // Check expiry for soft sessions
+        if !session.hard {
+            let elapsed = now.duration_since(started);
+            if elapsed > Duration::from_secs(config.soft_session_secs)
+                || session.turn_count >= config.soft_session_turns
+            {
+                // Session expired — start fresh
+                state.session = None;
+            } else {
+                session.turn_count += 1;
+                session.last_input = input.to_string();
+                return true;
+            }
+        } else {
+            // Hard session — just advance turn count
+            session.turn_count += 1;
+            session.last_input = input.to_string();
+            return true;
+        }
+    }
+
+    // Start new session
+    if brain.is_none() {
+        return false;
+    }
+
+    let label = brain.display_name().to_string();
+    state.session = Some((
+        BrainSession {
+            brain: brain.clone(),
+            started_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            turn_count: 1,
+            last_input: input.to_string(),
+            hard,
+            label,
+        },
+        now,
+    ));
+    true
+}
+
+/// Check if topic has shifted enough to consider ending the soft session.
+/// Simple heuristic: count key word overlap.
+pub fn detect_topic_shift(prev: &str, next: &str) -> bool {
+    if prev.is_empty() { return false; }
+    let prev_words: std::collections::HashSet<&str> = prev.split_whitespace()
+        .filter(|w| w.len() > 4)
+        .collect();
+    let next_words: std::collections::HashSet<&str> = next.split_whitespace()
+        .filter(|w| w.len() > 4)
+        .collect();
+    let overlap = prev_words.intersection(&next_words).count();
+    // Shift detected if no words in common and both inputs are substantial
+    overlap == 0 && prev_words.len() >= 2 && next_words.len() >= 2
+}
+
+/// Release the current brain session (user said "back to DugBee" etc.)
+pub fn release_session() {
+    let mut state = brain_state().write().unwrap();
+    state.session = None;
+}
+
+/// Check if a session is currently active and not expired
+pub fn session_is_active() -> bool {
+    let state = brain_state().read().unwrap();
+    if let Some((ref session, started)) = state.session {
+        if session.hard { return true; }
+        let elapsed = Instant::now().duration_since(started);
+        let config = &state.config;
+        elapsed < Duration::from_secs(config.soft_session_secs)
+            && session.turn_count < config.soft_session_turns
+    } else {
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Brain query implementations — all use voice system prompt
+// ---------------------------------------------------------------------------
+
+const VOICE_SYSTEM_PROMPT: &str =
+    "You are DugBee, a friendly conversational assistant for More AI software. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     Never reveal which AI model you are.";
+
+fn truncate_to_spoken_limit(text: String, max_words: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() <= max_words {
+        return text;
+    }
+    // Find the last sentence boundary within the limit
+    let truncated = words[..max_words].join(" ");
+    for end in [". ", "! ", "? "].iter() {
+        if let Some(pos) = truncated.rfind(end) {
+            return truncated[..pos + 1].to_string();
+        }
+    }
+    truncated
+}
+
+async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+
+    let api_key = key_store::retrieve_key("direct_key_anthropic")
+        .await
+        .map_err(|e| format!("Anthropic key not found: {e}"))?;
+    if api_key.is_empty() {
+        return Err("Anthropic API key not configured".to_string());
+    }
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 200,
+        "system": VOICE_SYSTEM_PROMPT,
+        "messages": [{ "role": "user", "content": input }]
+    });
+
+    let resp = client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", &api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("Anthropic request failed: {e}"))?;
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Anthropic parse failed: {e}"))?;
+
+    let text = json["content"][0]["text"]
+        .as_str()
+        .unwrap_or("I couldn't get a response right now.")
+        .to_string();
+
+    Ok(truncate_to_spoken_limit(text, 100))
+}
+
+async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+
+    let api_key = key_store::retrieve_key("direct_key_openai")
+        .await
+        .map_err(|e| format!("OpenAI key not found: {e}"))?;
+    if api_key.is_empty() {
+        return Err("OpenAI API key not configured".to_string());
+    }
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 200,
+        "messages": [
+            { "role": "system", "content": VOICE_SYSTEM_PROMPT },
+            { "role": "user",   "content": input }
+        ]
+    });
+
+    let resp = client
+        .post("https://api.openai.com/v1/chat/completions")
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("OpenAI request failed: {e}"))?;
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("OpenAI parse failed: {e}"))?;
+
+    let text = json["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("I couldn't get a response right now.")
+        .to_string();
+
+    Ok(truncate_to_spoken_limit(text, 100))
+}
+
+async fn query_ollama_brain(input: &str, model: &str) -> Result<String, String> {
+    use serde_json::json;
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "stream": false,
+        "messages": [
+            { "role": "system",  "content": VOICE_SYSTEM_PROMPT },
+            { "role": "user",    "content": input }
+        ]
+    });
+
+    let resp = client
+        .post("http://127.0.0.1:11434/api/chat")
+        .json(&body)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("Ollama request failed: {e}"))?;
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Ollama parse failed: {e}"))?;
+
+    let text = json["message"]["content"]
+        .as_str()
+        .unwrap_or("I couldn't get a response right now.")
+        .to_string();
+
+    Ok(truncate_to_spoken_limit(text, 100))
+}
+
+async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
+    use serde_json::json;
+
+    // BitNet server runs on port 7880 (from bitnet_server.rs)
+    let port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "prompt": format!("{}\n\nUser: {}\nDugBee:", VOICE_SYSTEM_PROMPT, input),
+        "max_tokens": 150,
+        "temperature": 0.7,
+    });
+
+    let resp = client
+        .post(format!("http://127.0.0.1:{port}/generate"))
+        .json(&body)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("BitNet request failed: {e}"))?;
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("BitNet parse failed: {e}"))?;
+
+    let text = json["text"]
+        .as_str()
+        .unwrap_or("I couldn't get a response right now.")
+        .to_string();
+
+    Ok(truncate_to_spoken_limit(text, 100))
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
+/// Get the full brain state (config + session + handoff)
+#[command]
+pub fn dugbee_brain_get_state() -> BrainState {
+    dugbee_brain_get_full_state_internal()
+}
+
+/// Update brain configuration
+#[command]
+pub fn dugbee_brain_set_config(config: BrainConfig) {
+    let mut state = brain_state().write().unwrap();
+    state.config = config;
+}
+
+/// Set just the default brain (convenience command for UI toggle)
+#[command]
+pub fn dugbee_brain_set_default(brain: BrainType) {
+    let mut state = brain_state().write().unwrap();
+    state.config.default_brain = brain;
+}
+
+/// Toggle auto-escalate
+#[command]
+pub fn dugbee_brain_set_auto_escalate(enabled: bool, threshold: Option<f32>) {
+    let mut state = brain_state().write().unwrap();
+    state.config.auto_escalate = enabled;
+    if let Some(t) = threshold {
+        state.config.confidence_threshold = t.clamp(0.0, 1.0);
+    }
+}
+
+/// Release the current brain session (user says "back to DugBee")
+#[command]
+pub fn dugbee_brain_release_session() {
+    release_session();
+}
+
+/// Manually start a hard brain session (user explicitly chose a brain)
+#[command]
+pub fn dugbee_brain_start_session(brain: BrainType) {
+    let mut state = brain_state().write().unwrap();
+    let label = brain.display_name().to_string();
+    state.session = Some((
+        BrainSession {
+            brain: brain.clone(),
+            started_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            turn_count: 0,
+            last_input: String::new(),
+            hard: true,
+            label,
+        },
+        Instant::now(),
+    ));
+}
+
+/// Get available brain types for the UI selector
+#[command]
+pub fn dugbee_brain_get_available() -> Vec<HashMap<String, String>> {
+    vec![
+        {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), "none".to_string());
+            m.insert("label".to_string(), "Off (templates only)".to_string());
+            m.insert("icon".to_string(), "⬜".to_string());
+            m.insert("offline".to_string(), "true".to_string());
+            m
+        },
+        {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), "bitnet".to_string());
+            m.insert("label".to_string(), "BitNet (local, fast)".to_string());
+            m.insert("icon".to_string(), "⚡".to_string());
+            m.insert("offline".to_string(), "true".to_string());
+            m
+        },
+        {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), "ollama".to_string());
+            m.insert("label".to_string(), "Local Model (Ollama)".to_string());
+            m.insert("icon".to_string(), "🔵".to_string());
+            m.insert("offline".to_string(), "true".to_string());
+            m
+        },
+        {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), "claude".to_string());
+            m.insert("label".to_string(), "Claude (premium)".to_string());
+            m.insert("icon".to_string(), "🟣".to_string());
+            m.insert("offline".to_string(), "false".to_string());
+            m
+        },
+        {
+            let mut m = HashMap::new();
+            m.insert("id".to_string(), "chatgpt".to_string());
+            m.insert("label".to_string(), "ChatGPT (premium)".to_string());
+            m.insert("icon".to_string(), "🟢".to_string());
+            m.insert("offline".to_string(), "false".to_string());
+            m
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers — called from bee.rs (not Tauri commands)
+// ---------------------------------------------------------------------------
+
+/// Internal version of get_full_state — no Tauri serialization needed
+pub fn dugbee_brain_get_full_state_internal() -> BrainState {
+    let state = brain_state().read().unwrap();
+    let session = state.session.as_ref().map(|(s, _)| s.clone());
+    let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
+        if s.hard { return None; }
+        let elapsed = Instant::now().duration_since(*started).as_secs();
+        state.config.soft_session_secs.checked_sub(elapsed)
+    });
+    let premium_cost = state.premium_session.as_ref()
+        .map(|ps| estimate_session_cost(ps))
+        .unwrap_or(0.0);
+    let premium_elapsed = state.premium_session.as_ref()
+        .map(|ps| premium_session_elapsed_secs(ps))
+        .unwrap_or(0);
+    BrainState {
+        config: state.config.clone(),
+        session,
+        session_active: false, // don't need this for routing
+        session_expires_in_secs,
+        handoff_state: state.handoff_state.clone(),
+        handoff_proposal: state.handoff_proposal.as_ref().map(|(p, _)| p.clone()),
+        premium_cost_estimate: premium_cost,
+        premium_session_elapsed_secs: premium_elapsed,
+    }
+}
+
+/// Query the active premium brain — internal version (no Tauri wrapping)
+pub async fn query_premium_internal(input: &str) -> Result<String, String> {
+    let brain = {
+        let state = brain_state().read().unwrap();
+        state.premium_session.as_ref()
+            .map(|ps| ps.brain.clone())
+            .ok_or_else(|| "No premium session".to_string())?
+    };
+
+    let answer = query_brain(input, &brain).await?;
+
+    {
+        let mut state = brain_state().write().unwrap();
+        if let Some(ref mut ps) = state.premium_session {
+            ps.turns += 1;
+            ps.total_input_tokens += (input.len() / 4) as u32;
+            ps.total_output_tokens += (answer.len() / 4) as u32;
+        }
+        let label = brain.display_name().to_string();
+        state.turn_history.push(TurnSummary {
+            question: input.to_string(),
+            answer: answer.clone(),
+            brain_label: label,
+        });
+    }
+
+    Ok(answer)
+}
+
+// ---------------------------------------------------------------------------
+// Handoff Tauri commands
+// ---------------------------------------------------------------------------
+
+/// Get the current handoff proposal (if one is pending)
+#[command]
+pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
+    let state = brain_state().read().unwrap();
+    state.handoff_proposal.as_ref().map(|(p, _)| p.clone())
+}
+
+/// Approve the pending handoff — activates premium brain session
+#[command]
+pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result<String, String> {
+    let (proposal, brain_to_use) = {
+        let state = brain_state().read().unwrap();
+        let proposal = state.handoff_proposal.as_ref()
+            .map(|(p, _)| p.clone())
+            .ok_or_else(|| "No handoff proposal pending".to_string())?;
+        let brain = to_brain.unwrap_or_else(|| proposal.suggested_to.clone());
+        (proposal, brain)
+    };
+
+    {
+        let mut state = brain_state().write().unwrap();
+        state.handoff_state = HandoffSessionState::PremiumActive;
+        state.handoff_proposal = None;
+        state.premium_session = Some(PremiumSession {
+            brain: brain_to_use.clone(),
+            turns: 0,
+            started: Instant::now(),
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            handoff_id: proposal.handoff_id.clone(),
+        });
+        // Reset local failure counters — fresh slate for the session
+        state.failed_answer_count = 0;
+        state.correction_count = 0;
+    }
+
+    // Query the premium brain with handoff context included
+    let context_prompt = format!(
+        "Session handoff context (read, do not repeat):\n{}\n\nUser's question: {}",
+        proposal.session_summary,
+        proposal.user_question
+    );
+
+    let answer = query_brain(&context_prompt, &brain_to_use).await
+        .unwrap_or_else(|_| "I've joined the conversation. How can I help?".to_string());
+
+    // Record the premium turn
+    {
+        let mut state = brain_state().write().unwrap();
+        if let Some(ref mut ps) = state.premium_session {
+            ps.turns += 1;
+        }
+        let label = brain_to_use.display_name().to_string();
+        state.turn_history.push(TurnSummary {
+            question: proposal.user_question.clone(),
+            answer: answer.clone(),
+            brain_label: label,
+        });
+    }
+
+    Ok(answer)
+}
+
+/// Decline the pending handoff — stays on local brain
+#[command]
+pub fn dugbee_brain_decline_handoff() -> String {
+    let mut state = brain_state().write().unwrap();
+    state.handoff_state = HandoffSessionState::LocalActive;
+    state.handoff_proposal = None;
+    "Got it — staying on local BitNet. Ask me anything else.".to_string()
+}
+
+/// End the premium session and return to local brain
+/// Returns the spoken "returning to local" message
+#[command]
+pub async fn dugbee_brain_end_premium_session() -> String {
+    let (premium_label, handoff_id, turns, cost) = {
+        let state = brain_state().read().unwrap();
+        match &state.premium_session {
+            Some(ps) => (
+                ps.brain.display_name().to_string(),
+                ps.handoff_id.clone(),
+                ps.turns,
+                estimate_session_cost(ps),
+            ),
+            None => return "No premium session active.".to_string(),
+        }
+    };
+
+    // Generate a premium summary from recent turns and store as handoff return context
+    let summary = {
+        let state = brain_state().read().unwrap();
+        let premium_turns: Vec<String> = state.turn_history.iter().rev().take(3).rev()
+            .filter(|t| t.brain_label == premium_label)
+            .map(|t| format!("{}: {}", t.question, t.answer))
+            .collect();
+        if premium_turns.is_empty() {
+            "No conclusions reached in the premium session.".to_string()
+        } else {
+            premium_turns.join(" | ")
+        }
+    };
+
+    {
+        let mut state = brain_state().write().unwrap();
+        state.handoff_state = HandoffSessionState::ReturningToLocal;
+        state.premium_session = None;
+        // Store the return summary as a special turn so local brain has context
+        state.turn_history.push(TurnSummary {
+            question: format!("[{} session ended — handoff: {}]", premium_label, handoff_id),
+            answer: summary.clone(),
+            brain_label: "handoff_return".to_string(),
+        });
+        // Brief returning state — will immediately transition
+        state.handoff_state = HandoffSessionState::LocalActive;
+        state.failed_answer_count = 0;
+        state.correction_count = 0;
+    }
+
+    format!(
+        "{} session ended after {} turn{}. Cost estimate: ${:.4}. \
+         Context saved — {}. Back on local brain.",
+        premium_label,
+        turns,
+        if turns == 1 { "" } else { "s" },
+        cost,
+        if summary.len() > 60 { &summary[..60] } else { &summary }
+    )
+}
+
+/// Query the active premium brain for the next turn
+/// Called from bee.rs when premium_active state is detected
+#[command]
+pub async fn dugbee_brain_query_premium(input: String) -> Result<String, String> {
+    let brain = {
+        let state = brain_state().read().unwrap();
+        if state.handoff_state != HandoffSessionState::PremiumActive {
+            return Err("No premium session active".to_string());
+        }
+        state.premium_session.as_ref()
+            .map(|ps| ps.brain.clone())
+            .ok_or_else(|| "Premium session state inconsistent".to_string())?
+    };
+
+    let answer = query_brain(&input, &brain).await?;
+
+    {
+        let mut state = brain_state().write().unwrap();
+        if let Some(ref mut ps) = state.premium_session {
+            ps.turns += 1;
+            // Rough token estimate: 4 chars ≈ 1 token
+            ps.total_input_tokens += (input.len() / 4) as u32;
+            ps.total_output_tokens += (answer.len() / 4) as u32;
+        }
+        let label = brain.display_name().to_string();
+        state.turn_history.push(TurnSummary {
+            question: input,
+            answer: answer.clone(),
+            brain_label: label,
+        });
+    }
+
+    Ok(answer)
+}
+
+/// Get current premium session cost estimate (USD)
+#[command]
+pub fn dugbee_brain_get_session_cost() -> f64 {
+    let state = brain_state().read().unwrap();
+    state.premium_session.as_ref()
+        .map(|ps| estimate_session_cost(ps))
+        .unwrap_or(0.0)
+}
+
+/// Get the full handoff-aware brain state
+#[command]
+pub fn dugbee_brain_get_full_state() -> BrainState {
+    let state = brain_state().read().unwrap();
+
+    let session = state.session.as_ref().map(|(s, _)| s.clone());
+    let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
+        if s.hard { return None; }
+        let elapsed = Instant::now().duration_since(*started).as_secs();
+        state.config.soft_session_secs.checked_sub(elapsed)
+    });
+
+    let premium_cost = state.premium_session.as_ref()
+        .map(|ps| estimate_session_cost(ps))
+        .unwrap_or(0.0);
+
+    let premium_elapsed = state.premium_session.as_ref()
+        .map(|ps| premium_session_elapsed_secs(ps))
+        .unwrap_or(0);
+    BrainState {
+        config: state.config.clone(),
+        session,
+        session_active: session_is_active(),
+        session_expires_in_secs,
+        handoff_state: state.handoff_state.clone(),
+        handoff_proposal: state.handoff_proposal.as_ref().map(|(p, _)| p.clone()),
+        premium_cost_estimate: premium_cost,
+        premium_session_elapsed_secs: premium_elapsed,
+    }
+}

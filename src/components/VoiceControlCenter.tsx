@@ -117,6 +117,79 @@ export default function VoiceControlCenter({
   const [showPanelSetup, setShowPanelSetup] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // ── DugBee Brain state ────────────────────────────────────────────────────
+  interface BrainState {
+    config: {
+      default_brain: { type: string; model?: string };
+      auto_escalate: boolean;
+      confidence_threshold: number;
+      soft_session_turns: number;
+      soft_session_secs: number;
+      specialization_enabled: boolean;
+    };
+    session: {
+      brain: { type: string; model?: string };
+      turn_count: number;
+      hard: boolean;
+      label: string;
+    } | null;
+    session_active: boolean;
+    session_expires_in_secs: number | null;
+    // Handoff fields
+    handoff_state: 'local_active' | 'handoff_pending' | 'premium_active' | 'returning_to_local';
+    handoff_proposal: {
+      handoff_id: string;
+      suggested_to: { type: string; model?: string };
+      reason: string;
+      user_question: string;
+      session_summary: string;
+      estimated_cost_usd: number;
+      expires_in_secs: number;
+    } | null;
+    premium_cost_estimate: number;
+    premium_session_elapsed_secs: number;
+  }
+  const [brainState, setBrainState] = useState<BrainState | null>(null);
+  const [selectedBrain, setSelectedBrain] = useState<string>('none'); // 'none'|'bitnet'|'ollama'|'claude'|'chatgpt'
+  const [handoffCountdown, setHandoffCountdown] = useState(30);
+
+  const refreshBrainState = useCallback(async () => {
+    try {
+      const bs = await invoke<BrainState>('dugbee_brain_get_full_state');
+      setBrainState(bs);
+      // Sync selectedBrain from config
+      const t = bs.config.default_brain.type;
+      if (t === 'None') setSelectedBrain('none');
+      else if (t === 'BitNet') setSelectedBrain('bitnet');
+      else if (t === 'Ollama') setSelectedBrain('ollama');
+      else if (t === 'Anthropic') setSelectedBrain('claude');
+      else if (t === 'OpenAI') setSelectedBrain('chatgpt');
+    } catch { /* ignore */ }
+  }, []);
+
+  const setBrain = useCallback(async (brainId: string) => {
+    setSelectedBrain(brainId);
+    let brain: unknown;
+    if (brainId === 'none')    brain = { type: 'None' };
+    else if (brainId === 'bitnet')  brain = { type: 'BitNet',    model: 'phi4-mini-1bit' };
+    else if (brainId === 'ollama')  brain = { type: 'Ollama',    model: 'llama3' };
+    else if (brainId === 'claude')  brain = { type: 'Anthropic', model: 'claude-sonnet-4-6' };
+    else if (brainId === 'chatgpt') brain = { type: 'OpenAI',    model: 'gpt-4o' };
+    else brain = { type: 'None' };
+    await invoke('dugbee_brain_set_default', { brain }).catch(() => {});
+    await refreshBrainState();
+  }, [refreshBrainState]);
+
+  const releaseBrain = useCallback(async () => {
+    await invoke('dugbee_brain_release_session').catch(() => {});
+    await refreshBrainState();
+  }, [refreshBrainState]);
+
+  const toggleAutoEscalate = useCallback(async (enabled: boolean) => {
+    await invoke('dugbee_brain_set_auto_escalate', { enabled, threshold: null }).catch(() => {});
+    await refreshBrainState();
+  }, [refreshBrainState]);
+
   // Poll conductor state every 1.5 s
   const refreshState = useCallback(async () => {
     try {
@@ -127,9 +200,31 @@ export default function VoiceControlCenter({
 
   useEffect(() => {
     refreshState();
-    pollRef.current = setInterval(refreshState, 1500);
+    refreshBrainState();
+    pollRef.current = setInterval(() => { refreshState(); refreshBrainState(); }, 1500);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [refreshState]);
+  }, [refreshState, refreshBrainState]);
+
+  // Handoff countdown timer — ticks down from 30 when a proposal is pending
+  useEffect(() => {
+    if (brainState?.handoff_state !== 'handoff_pending') {
+      setHandoffCountdown(30);
+      return;
+    }
+    setHandoffCountdown(brainState.handoff_proposal?.expires_in_secs ?? 30);
+    const timer = setInterval(() => {
+      setHandoffCountdown(prev => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          // Auto-decline when countdown hits 0
+          invoke('dugbee_brain_decline_handoff').catch(() => {});
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [brainState?.handoff_state, brainState?.handoff_proposal?.expires_in_secs]);
 
   // Sync speaking/listening state to conductor
   useEffect(() => {
@@ -511,6 +606,225 @@ export default function VoiceControlCenter({
             )}
           </section>
         )}
+
+        {/* Handoff Proposal Card — shown when BitNet wants to escalate */}
+        {brainState?.handoff_state === 'handoff_pending' && brainState.handoff_proposal && (
+          <section style={{
+            padding: '12px 14px', borderRadius: 10,
+            border: '2px solid #f59e0b',
+            background: 'linear-gradient(135deg, #1c1a0f 0%, #0d1117 100%)',
+            animation: 'bee-pulse-amber 2s infinite',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <span style={{ fontSize: 20 }}>📡</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b' }}>
+                  Escalation Requested
+                </div>
+                <div style={{ fontSize: 11, color: '#9ca3af' }}>
+                  BitNet is out of its depth — proposing premium brain
+                </div>
+              </div>
+              <div style={{
+                marginLeft: 'auto', fontSize: 12, fontWeight: 700,
+                color: '#f6ad55', minWidth: 24, textAlign: 'right',
+              }}>
+                {handoffCountdown}s
+              </div>
+            </div>
+            <div style={{
+              fontSize: 12, color: '#e2e8f0', lineHeight: 1.6,
+              background: 'rgba(0,0,0,0.25)', padding: '8px 10px', borderRadius: 6,
+              marginBottom: 10,
+            }}>
+              {brainState.handoff_proposal.session_summary}
+            </div>
+            <div style={{
+              fontSize: 11, color: '#9ca3af', marginBottom: 8,
+            }}>
+              Suggested: <strong style={{ color: '#c4b5fd' }}>
+                {brainState.handoff_proposal.suggested_to.type === 'Anthropic' ? '🟣 Claude' :
+                 brainState.handoff_proposal.suggested_to.type === 'OpenAI' ? '🟢 ChatGPT' : '🔵 Local'}
+              </strong>
+              {' '}· Est. cost: <strong style={{ color: '#86efac' }}>
+                ${brainState.handoff_proposal.estimated_cost_usd.toFixed(4)}
+              </strong>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={async () => {
+                  await invoke('dugbee_brain_approve_handoff', { toBrain: null }).catch(() => {});
+                  await refreshBrainState();
+                }}
+                style={{
+                  flex: 1, padding: '8px 0', borderRadius: 6,
+                  background: '#166534', border: '1px solid #16a34a',
+                  color: '#86efac', cursor: 'pointer', fontSize: 13, fontWeight: 700,
+                }}
+              >
+                ✓ Yes, bring in Claude
+              </button>
+              <button
+                onClick={async () => {
+                  const msg = await invoke<string>('dugbee_brain_decline_handoff').catch(() => '');
+                  if (msg) onSendText(msg);
+                  await refreshBrainState();
+                }}
+                style={{
+                  flex: 1, padding: '8px 0', borderRadius: 6,
+                  background: '#374151', border: '1px solid #4b5563',
+                  color: '#9ca3af', cursor: 'pointer', fontSize: 13,
+                }}
+              >
+                ✗ Stay on BitNet
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Premium Session Banner — shown when Claude/ChatGPT is active */}
+        {brainState?.handoff_state === 'premium_active' && (
+          <section style={{
+            padding: '10px 14px', borderRadius: 8,
+            border: '1.5px solid #8b5cf6',
+            background: '#1a0a2e',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          }}>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd' }}>
+                🟣 Premium brain active · ⚡ BitNet paused
+              </div>
+              <div style={{ fontSize: 11, color: '#6e7681', marginTop: 2 }}>
+                Session:{' '}
+                <span style={{ color: '#a5b4fc' }}>
+                  {Math.floor((brainState.premium_session_elapsed_secs ?? 0) / 60)}m {(brainState.premium_session_elapsed_secs ?? 0) % 60}s
+                </span>
+                {' '}· Cost:{' '}
+                <span style={{ color: '#86efac', fontWeight: 600 }}>
+                  ${(brainState.premium_cost_estimate ?? 0).toFixed(4)}
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={async () => {
+                const msg = await invoke<string>('dugbee_brain_end_premium_session').catch(() => '');
+                if (msg) onSendText(msg);
+                await refreshBrainState();
+              }}
+              style={{
+                padding: '6px 12px', borderRadius: 6,
+                background: '#1f1035', border: '1px solid #6d28d9',
+                color: '#c4b5fd', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+              }}
+            >
+              End Session
+            </button>
+          </section>
+        )}
+
+        {/* DugBee Brain Selector */}
+        <section>
+          <div style={{ fontSize: 11, color: '#8b949e', fontWeight: 600, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+            🧠 DugBee Brain
+          </div>
+
+          {/* Brain buttons */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5, marginBottom: 8 }}>
+            {[
+              { id: 'none',    label: 'Off',       icon: '⬜', sub: 'templates only' },
+              { id: 'bitnet',  label: 'BitNet',    icon: '⚡', sub: 'local · fast' },
+              { id: 'claude',  label: 'Claude',    icon: '🟣', sub: 'premium' },
+              { id: 'chatgpt', label: 'ChatGPT',   icon: '🟢', sub: 'premium' },
+              { id: 'ollama',  label: 'Ollama',    icon: '🔵', sub: 'local model' },
+            ].map(b => (
+              <button
+                key={b.id}
+                onClick={() => setBrain(b.id)}
+                style={{
+                  padding: '6px 4px',
+                  borderRadius: 6,
+                  border: selectedBrain === b.id ? '1.5px solid #f59e0b' : '1px solid #30363d',
+                  background: selectedBrain === b.id ? '#1c1a0f' : '#0d1117',
+                  color: selectedBrain === b.id ? '#f59e0b' : '#8b949e',
+                  cursor: 'pointer',
+                  fontSize: 11,
+                  fontWeight: selectedBrain === b.id ? 700 : 400,
+                  textAlign: 'center',
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                  transition: 'all 0.15s',
+                }}
+              >
+                <span style={{ fontSize: 14 }}>{b.icon}</span>
+                <span>{b.label}</span>
+                <span style={{ fontSize: 9, opacity: 0.65 }}>{b.sub}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Auto-escalate toggle */}
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '6px 10px', borderRadius: 6, background: '#0d1117',
+            border: '1px solid #21262d', marginBottom: 6,
+          }}>
+            <span style={{ fontSize: 12, color: '#c9d1d9' }}>
+              Auto-escalate when DugBee isn't sure
+            </span>
+            <button
+              onClick={() => toggleAutoEscalate(!(brainState?.config.auto_escalate ?? false))}
+              style={{
+                padding: '3px 10px', borderRadius: 4, border: 'none',
+                background: brainState?.config.auto_escalate ? '#166534' : '#374151',
+                color: brainState?.config.auto_escalate ? '#86efac' : '#9ca3af',
+                cursor: 'pointer', fontSize: 11, fontWeight: 600,
+              }}
+            >
+              {brainState?.config.auto_escalate ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          {/* Active session indicator */}
+          {brainState?.session_active && brainState.session && (
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              padding: '6px 10px', borderRadius: 6,
+              background: '#0f1f0f', border: '1px solid #166534',
+            }}>
+              <div>
+                <div style={{ fontSize: 11, color: '#86efac', fontWeight: 700 }}>
+                  🧠 {brainState.session.label} · {brainState.session.turn_count} turn{brainState.session.turn_count !== 1 ? 's' : ''}
+                  {' '}· {brainState.session.hard ? 'manual' : 'auto'}
+                </div>
+                {!brainState.session.hard && brainState.session_expires_in_secs != null && (
+                  <div style={{ fontSize: 10, color: '#4ade80', marginTop: 1 }}>
+                    expires in {brainState.session_expires_in_secs}s
+                  </div>
+                )}
+              </div>
+              <button
+                onClick={releaseBrain}
+                style={{
+                  padding: '3px 8px', borderRadius: 4, border: '1px solid #166534',
+                  background: 'transparent', color: '#86efac', cursor: 'pointer', fontSize: 10,
+                }}
+              >
+                Release
+              </button>
+            </div>
+          )}
+
+          <div style={{ fontSize: 10, color: '#6e7681', marginTop: 4, lineHeight: 1.5 }}>
+            {selectedBrain === 'none'
+              ? 'DugBee answers from templates only. Fast, offline, no AI.'
+              : selectedBrain === 'bitnet'
+              ? '⚡ BitNet runs locally on CPU. No API key. Fully offline. Always-on smart answers.'
+              : selectedBrain === 'ollama'
+              ? '🔵 Uses your running Ollama model. Local and private.'
+              : selectedBrain === 'claude'
+              ? '🟣 Claude answers questions DugBee can\'t. Requires Anthropic API key.'
+              : '🟢 ChatGPT answers questions DugBee can\'t. Requires OpenAI API key.'}
+          </div>
+        </section>
 
         {/* Global voice commands hint */}
         <section style={{

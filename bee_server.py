@@ -62,8 +62,8 @@ EDGE_VOLUME = "+0%"
 
 # Edge voice catalog — all free, no API key required.
 EDGE_VOICE_CATALOG = [
-    {"id": "en-US-JennyNeural",  "name": "Jenny",  "lang": "en-US", "gender": "Female", "style": "Warm, conversational (default)"},
-    {"id": "en-US-GuyNeural",    "name": "Guy",    "lang": "en-US", "gender": "Male",   "style": "Natural, neutral"},
+    {"id": "en-US-GuyNeural",    "name": "Guy",    "lang": "en-US", "gender": "Male",   "style": "Natural, neutral (default)"},
+    {"id": "en-US-JennyNeural",  "name": "Jenny",  "lang": "en-US", "gender": "Female", "style": "Warm, conversational"},
     {"id": "en-US-AriaNeural",   "name": "Aria",   "lang": "en-US", "gender": "Female", "style": "Expressive, clear"},
     {"id": "en-US-DavisNeural",  "name": "Davis",  "lang": "en-US", "gender": "Male",   "style": "Deep, confident"},
     {"id": "en-US-EmmaNeural",   "name": "Emma",   "lang": "en-US", "gender": "Female", "style": "Very natural, smooth"},
@@ -84,7 +84,7 @@ def _load_edge_voice() -> str:
                 return v
     except Exception:
         pass
-    return "en-US-JennyNeural"
+    return "en-US-GuyNeural"
 
 def _save_edge_voice(voice: str) -> None:
     BEE_DIR.mkdir(parents=True, exist_ok=True)
