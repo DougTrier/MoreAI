@@ -251,6 +251,17 @@ function AppInner() {
 
   const showWorkflowPrefs = SHOW_WORKFLOW_PREFS.includes(uiContext);
 
+  // ── Microphone permission — request once at startup ──────────────────────────
+  // WebView2 has no address bar to show permission prompts. Calling getUserMedia
+  // on startup triggers the WebView2 system dialog so the user can Allow once.
+  // After that it persists. The stream is stopped immediately — this is only a
+  // permission grant, not actual recording.
+  useEffect(() => {
+    navigator.mediaDevices?.getUserMedia({ audio: true })
+      .then(stream => { stream.getTracks().forEach(t => t.stop()); })
+      .catch(() => { /* permission denied or not available — BeeStrip will handle gracefully */ });
+  }, []);
+
   // Poll Ollama status and listen for status change events
   useEffect(() => {
     const poll = () =>
