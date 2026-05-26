@@ -51,7 +51,7 @@ That is not "chatting with AI." That is **conversational operational orchestrati
 | D4 | Voice Conversation Mode + Wake Word | ✅ Complete |
 | **D-B** | **DugBee Brain — Pluggable Intelligence Layer + Handoff State Machine** | ✅ Complete |
 | **D-B2** | **Discovery Engine + Scored Escalation Ladder + Desktop App Bridge** | ✅ Complete |
-| D5 | Work Assist — Diagnostics + Repair | 🔲 Planned |
+| D5 | Work Assist — Diagnostics + Repair | ✅ Complete |
 | D6 | Document Generation Agent | 🔲 Planned |
 | D7 | Governed Social Campaign Automation | 🔲 Planned |
 | D8 | "Assemble the Room" — Multi-Agent Meeting Facilitation | 🔲 Planned |
