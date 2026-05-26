@@ -306,6 +306,7 @@ export default function BeeStrip() {
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
   });
+  const [micStatus, setMicStatus] = useState<'unknown'|'granted'|'denied'|'unavailable'>('unknown');
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
   const [showVCC, setShowVCC]         = useState(false);
@@ -354,6 +355,23 @@ export default function BeeStrip() {
   const wakeRecognitionRef = useRef<SpeechRecognition | null>(null);
   const conversationModeRef = useRef(false); // mirror of state for closure access
   const isListeningRef = useRef(false);
+
+  // ── Mic permission check on mount ────────────────────────────────────────────
+  useEffect(() => {
+    const SpeechRecognitionApi =
+      (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+    if (!SpeechRecognitionApi) {
+      setMicStatus('unavailable');
+      return;
+    }
+    navigator.mediaDevices?.getUserMedia({ audio: true })
+      .then(stream => {
+        stream.getTracks().forEach(t => t.stop());
+        setMicStatus('granted');
+      })
+      .catch(() => setMicStatus('denied'));
+  }, []);
 
   // Keep homeY in sync with strip height changes
   useEffect(() => {
@@ -1212,6 +1230,24 @@ export default function BeeStrip() {
               </div>
             )}
           </div>
+
+          {/* ── Mic status badge — shown when permission is missing ── */}
+          {(micStatus === 'denied' || micStatus === 'unavailable') && (
+            <span
+              title={micStatus === 'unavailable'
+                ? 'Speech Recognition is not available in this browser/WebView. Voice input disabled.'
+                : 'Microphone permission was denied. Click to retry — allow mic access when prompted.'}
+              onClick={() => {
+                navigator.mediaDevices?.getUserMedia({ audio: true })
+                  .then(s => { s.getTracks().forEach(t => t.stop()); setMicStatus('granted'); })
+                  .catch(() => {});
+              }}
+              style={{ cursor: micStatus === 'denied' ? 'pointer' : 'default',
+                       fontSize: 18, flexShrink: 0, userSelect: 'none' }}
+            >
+              {micStatus === 'unavailable' ? '🎤🚫' : '🎤⚠️'}
+            </span>
+          )}
 
           <button
             className={`bee-mute-btn${isMuted ? ' bee-mute-btn--active' : ''}`}
