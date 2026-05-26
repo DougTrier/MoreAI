@@ -298,6 +298,13 @@ export default function BeeStrip() {
   useEffect(() => { localStorage.setItem('bee_strip_height', String(stripHeight)); }, [stripHeight]);
   useEffect(() => { localStorage.setItem('bee_ctrl_width',  String(ctrlWidth));   }, [ctrlWidth]);
 
+  // One-time cleanup: remove the stale 'bee_wake_word_enabled' key that was
+  // written by the old 📶 strip toggle. If it was 'true', it would make
+  // wakeWordEnabled initialise as true and crash WebView2 on the next load.
+  useEffect(() => {
+    try { localStorage.removeItem('bee_wake_word_enabled'); } catch { /* ignore */ }
+  }, []);
+
   // ── Core state ─────────────────────────────────────────────────────────────
   const [beeState, setBeeState]     = useState<BeeState>('idle');
   const [responseText, setResponseText] = useState('');
@@ -306,13 +313,30 @@ export default function BeeStrip() {
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
   });
-  const [micStatus, setMicStatus] = useState<'unknown'|'granted'|'denied'|'unavailable'>('unknown');
+  // micStatus tracked internally; VCC Audio Test shows the state to the user
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
   const [showVCC, setShowVCC]         = useState(false);
+  // ── Push-to-Talk + Conversation Mode state ────────────────────────────────
+  // SAFETY: only ONE SpeechRecognition instance ever exists at a time.
+  // Conversation mode is safe because we only reopen the mic AFTER TTS finishes —
+  // never two concurrent instances. The sequence is:
+  //   user speaks → STT result → DugBee thinks → TTS plays → mic reopens
+  const [isListening, setIsListening] = useState(false);
   const [conversationMode, setConversationMode] = useState<boolean>(() => {
-    try { return localStorage.getItem('bee_conversation_mode') === 'true'; } catch { return false; }
+    try { return localStorage.getItem('bee_conv_mode') === 'true'; } catch { return false; }
   });
+  const conversationModeRef = useRef(false); // mirror for closure access
+  const convPendingRef   = useRef(false);            // set after STT result; triggers mic reopen after TTS
+  const prevBeeStateRef  = useRef<BeeState>('idle'); // detect speaking→idle transition
+  const startPTTRef      = useRef<(() => void) | null>(null); // always-current PTT fn for conv reopen
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+
+  // Persist conversation mode preference and keep ref in sync
+  useEffect(() => {
+    try { localStorage.setItem('bee_conv_mode', String(conversationMode)); } catch {}
+    conversationModeRef.current = conversationMode;
+  }, [conversationMode]);
   const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
   const [showDiag, setShowDiag]       = useState(false);
   const [diagData, setDiagData]       = useState<Record<string, unknown> | null>(null);
@@ -350,28 +374,10 @@ export default function BeeStrip() {
   const maxXRef   = useRef(400); // updated live from controlsRef
   // TTS playback handle — lets us stop the current voice before starting a new one
   const ttsStopRef = useRef<(() => void) | null>(null);
-  // Web Speech recognition refs — conversation mode + wake word
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const wakeRecognitionRef = useRef<SpeechRecognition | null>(null);
-  const conversationModeRef = useRef(false); // mirror of state for closure access
-  const isListeningRef = useRef(false);
 
-  // ── Mic permission check on mount ────────────────────────────────────────────
-  useEffect(() => {
-    const SpeechRecognitionApi =
-      (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
-    if (!SpeechRecognitionApi) {
-      setMicStatus('unavailable');
-      return;
-    }
-    navigator.mediaDevices?.getUserMedia({ audio: true })
-      .then(stream => {
-        stream.getTracks().forEach(t => t.stop());
-        setMicStatus('granted');
-      })
-      .catch(() => setMicStatus('denied'));
-  }, []);
+  // getUserMedia on mount removed — triggered WebView2 PermissionRequested before
+  // the app was ready, causing a renderer crash.  Mic permission is now surfaced
+  // on-demand via VCC → 🎧 Audio Test → Test Microphone.
 
   // Keep homeY in sync with strip height changes
   useEffect(() => {
@@ -450,11 +456,7 @@ export default function BeeStrip() {
     try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
   }, [isMuted]);
 
-  // ── Persist conversation mode ────────────────────────────────────────────────
-  useEffect(() => {
-    try { localStorage.setItem('bee_conversation_mode', String(conversationMode)); } catch {}
-    conversationModeRef.current = conversationMode;
-  }, [conversationMode]);
+  // (conversation mode + wake word persist effects removed with SpeechRecognition)
 
   // ── Resize — HEIGHT (bottom drag handle) ─────────────────────────────────────
   const onHeightDragStart = useCallback((e: React.MouseEvent) => {
@@ -938,149 +940,88 @@ export default function BeeStrip() {
     });
   }, []);
 
-  // ── STOP ALL — interrupt TTS + stop mic ─────────────────────────────────────
-  const stopAll = useCallback(() => {
-    if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
-    window.speechSynthesis?.cancel();
-    if (recognitionRef.current) { try { recognitionRef.current.stop(); } catch {} }
-    isListeningRef.current = false;
-    setBeeState('idle');
-    invoke('vc_stop_all').catch(() => {});
+  // ── Push-to-Talk helpers ────────────────────────────────────────────────────
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
+      try { recognitionRef.current.abort(); } catch { /* ignore */ }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+    setBeeState(prev => prev === 'listening' ? 'idle' : prev);
   }, []);
 
-  // ── Start mic for one utterance ──────────────────────────────────────────────
-  const startMic = useCallback((onResult: (text: string) => void) => {
-    const SpeechRecognition =
-      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition; webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
+  const startPTT = useCallback(() => {
+    // Toggle — if already listening, cancel
+    if (isListening) { stopListening(); return; }
+
+    const SR =
+      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
       (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-    if (isListeningRef.current) return;
-    const rec = new SpeechRecognition();
-    rec.continuous   = false;
-    rec.interimResults = false;
+    if (!SR) { console.warn('[DugBee] SpeechRecognition not available in this browser'); return; }
+
+    // Ensure any stale instance is dead before creating a new one
+    stopListening();
+
+    const rec = new SR();
     rec.lang = 'en-US';
-    recognitionRef.current = rec;
-    isListeningRef.current = true;
-    setBeeState('listening');
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => { setIsListening(true); setBeeState('listening'); };
+
     rec.onresult = (event: SpeechRecognitionEvent) => {
-      const transcript = event.results[0]?.[0]?.transcript?.trim() ?? '';
-      isListeningRef.current = false;
-      setBeeState('thinking');
-      if (transcript) onResult(transcript);
+      const text = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      if (text) {
+        handleSubmit(text);
+        // If conversation mode is on, schedule mic reopen AFTER DugBee finishes speaking.
+        // The actual reopen fires in the beeState speaking→idle useEffect below.
+        if (conversationModeRef.current) convPendingRef.current = true;
+      }
+      stopListening();
     };
-    rec.onerror = () => { isListeningRef.current = false; setBeeState('idle'); };
-    rec.onend   = () => { isListeningRef.current = false; if (beeState === 'listening') setBeeState('idle'); };
-    try { rec.start(); } catch { isListeningRef.current = false; setBeeState('idle'); }
+
+    rec.onerror = (event: SpeechRecognitionErrorEvent) => {
+      console.warn('[DugBee PTT] error:', event.error);
+      stopListening();
+    };
+
+    rec.onend = () => {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setBeeState(prev => prev === 'listening' ? 'idle' : prev);
+    };
+
+    recognitionRef.current = rec;
+    try { rec.start(); } catch (e) { console.warn('[DugBee PTT] start failed:', e); stopListening(); }
+  }, [isListening, stopListening, handleSubmit]);
+
+  // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
+  startPTTRef.current = startPTT;
+
+  // ── Conversation mode: auto-reopen mic after TTS finishes speaking ──────────
+  // Fires only when beeState transitions FROM 'speaking' → 'idle' with a pending
+  // PTT result. Always sequential: TTS ends completely before mic opens.
+  useEffect(() => {
+    if (beeState === 'idle' && prevBeeStateRef.current === 'speaking' && convPendingRef.current) {
+      convPendingRef.current = false;
+      const t = setTimeout(() => {
+        if (conversationModeRef.current) startPTTRef.current?.();
+      }, 500);
+      return () => clearTimeout(t);
+    }
+    prevBeeStateRef.current = beeState;
   }, [beeState]);
 
-  // ── Conversation mode — auto-reopen mic after TTS ends ──────────────────────
-  const handleConversationResult = useCallback((text: string) => {
-    handleSubmit(text).then(() => {
-      // After response + TTS finish, auto-reopen mic if conversation mode still on
-      const waitForSilence = () => {
-        setTimeout(() => {
-          if (!conversationModeRef.current) return;
-          if (beeState === 'speaking') { waitForSilence(); return; }
-          startMic(handleConversationResult);
-        }, 800);
-      };
-      waitForSilence();
-    });
-  }, [handleSubmit, beeState, startMic]);
-
-  // ── Conversation mode toggle ─────────────────────────────────────────────────
-  const toggleConversationMode = useCallback(() => {
-    setConversationMode(prev => {
-      const next = !prev;
-      if (next) {
-        startMic(handleConversationResult);
-      } else {
-        if (recognitionRef.current) { try { recognitionRef.current.stop(); } catch {} }
-        isListeningRef.current = false;
-        setBeeState('idle');
-      }
-      return next;
-    });
-  }, [startMic, handleConversationResult]);
-
-  // ── Wake word — "Hey DugBee" continuous background listening ────────────────
-  useEffect(() => {
-    const SpeechRecognition =
-      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition; webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-
-    let active = true;
-    let rec: SpeechRecognition | null = null;
-
-    const startWake = () => {
-      if (!active) return;
-      rec = new SpeechRecognition();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = 'en-US';
-      wakeRecognitionRef.current = rec;
-      rec.onresult = (event: SpeechRecognitionEvent) => {
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const t = event.results[i][0].transcript.toLowerCase().trim();
-
-          // All recognized wake word variants (mishearings included)
-          const wakeVariants = [
-            'hey dugbee', 'hey dug bee', 'hey bug bee', 'hey dug be',
-            'hey dig bee', 'hey doogbee', 'a dugbee', 'ok dugbee',
-            'okay dugbee', 'dugbee',
-          ];
-          const hitVariant = wakeVariants.find(w => t.includes(w));
-
-          if (hitVariant) {
-            if (!isListeningRef.current && !conversationModeRef.current) {
-              try { rec?.stop(); } catch {}
-
-              // Extract any command spoken INLINE after the wake word
-              // e.g. "hey dugbee what time is it" → "what time is it"
-              const afterWake = t
-                .slice(t.indexOf(hitVariant) + hitVariant.length)
-                .replace(/^[\s,.'!?]+/, '') // strip leading punctuation
-                .trim();
-
-              if (afterWake.length > 2) {
-                // Command was in the same utterance — submit directly, no extra mic open
-                handleSubmit(afterWake);
-                setTimeout(startWake, 1200);
-              } else {
-                // Just the wake word — open mic and wait for the command
-                startMic((text) => {
-                  handleSubmit(text);
-                  setTimeout(startWake, 1200);
-                });
-              }
-            }
-            break;
-          }
-        }
-      };
-      rec.onend = () => { if (active) setTimeout(startWake, 500); };
-      rec.onerror = () => { if (active) setTimeout(startWake, 1500); };
-      try { rec.start(); } catch {}
-    };
-
-    startWake();
-
-    // Restart wake listener when window regains focus — WebView2 pauses
-    // SpeechRecognition when the window loses focus; this ensures it resumes.
-    const onFocus = () => { if (active && !rec) setTimeout(startWake, 300); };
-    const onVisible = () => { if (active && document.visibilityState === 'visible' && !rec) setTimeout(startWake, 300); };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisible);
-
-    return () => {
-      active = false;
-      try { rec?.stop(); } catch {}
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // ── STOP ALL — interrupt TTS + listening + conversation mode ──────────────
+  const stopAll = useCallback(() => {
+    convPendingRef.current = false;      // cancel any pending conv-mode reopen
+    stopListening();
+    if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
+    window.speechSynthesis?.cancel();
+    setBeeState('idle');
+    invoke('vc_stop_all').catch(() => {});
+  }, [stopListening]);
 
   // ── History ─────────────────────────────────────────────────────────────────
   const toggleHistory = async () => {
@@ -1240,15 +1181,30 @@ export default function BeeStrip() {
             style={{ flexShrink: 0 }}
           >{isMuted ? '🔕' : '🔔'}</button>
 
+          {/* ── Push-to-Talk mic button ── */}
+          <button
+            className={`bee-ptt-btn${isListening ? ' bee-ptt-btn--active' : ''}`}
+            onClick={startPTT}
+            title={isListening ? 'Listening… click to cancel' : 'Push-to-Talk — click to speak to DugBee'}
+            aria-label={isListening ? 'Cancel voice input' : 'Push to talk'}
+            aria-pressed={isListening}
+            style={{ flexShrink: 0 }}
+          >{isListening ? '🎙️' : '🎤'}</button>
+
           {/* ── Conversation mode toggle ── */}
           <button
             className={`bee-conv-btn${conversationMode ? ' bee-conv-btn--active' : ''}`}
-            onClick={toggleConversationMode}
-            title={conversationMode ? 'Conversation mode ON — mic auto-reopens after each reply. Click to stop.' : 'Enable conversation mode — continuous mic after each reply'}
+            onClick={() => setConversationMode(v => {
+              if (v) { convPendingRef.current = false; } // cancel any pending reopen when turning off
+              return !v;
+            })}
+            title={conversationMode
+              ? 'Conversation mode ON — mic auto-reopens after each reply. Click to stop.'
+              : 'Conversation mode — mic auto-reopens after each DugBee reply'}
             aria-label={conversationMode ? 'Disable conversation mode' : 'Enable conversation mode'}
             aria-pressed={conversationMode}
             style={{ flexShrink: 0 }}
-          >{conversationMode ? '🎙️' : '🎤'}</button>
+          >{conversationMode ? '💬' : '💬'}</button>
 
           {/* ── Voice Control Center button ── */}
           <button
@@ -1494,7 +1450,9 @@ export default function BeeStrip() {
           onStop={stopAll}
           onSendText={(text) => { handleSubmit(text); }}
           isSpeaking={beeState === 'speaking'}
-          isListening={beeState === 'listening'}
+          isListening={isListening}
+          onStartListening={startPTT}
+          isConversationMode={conversationMode}
         />,
         document.body
       )}

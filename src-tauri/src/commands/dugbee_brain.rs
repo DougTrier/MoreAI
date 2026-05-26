@@ -212,6 +212,8 @@ pub struct BrainAvailability {
 
 /// Static brain inventory cache — populated by dugbee_discover_brains()
 static BRAIN_INVENTORY: OnceLock<RwLock<Vec<BrainAvailability>>> = OnceLock::new();
+/// Pool stored here so persist_default_brain can write preferences without AppState.
+static PREF_POOL: OnceLock<sqlx::SqlitePool> = OnceLock::new();
 
 fn brain_inventory() -> &'static RwLock<Vec<BrainAvailability>> {
     BRAIN_INVENTORY.get_or_init(|| RwLock::new(Vec::new()))
@@ -1093,11 +1095,129 @@ pub fn dugbee_brain_set_config(config: BrainConfig) {
     state.config = config;
 }
 
-/// Set just the default brain (convenience command for UI toggle)
+/// Set just the default brain (convenience command for UI toggle).
+/// Also persists the choice to `dugbee_preferences` so it survives restarts.
 #[command]
 pub fn dugbee_brain_set_default(brain: BrainType) {
-    let mut state = brain_state().write().unwrap();
-    state.config.default_brain = brain;
+    {
+        let mut state = brain_state().write().unwrap();
+        state.config.default_brain = brain.clone();
+    }
+    // Fire-and-forget persistence — use AppState pool if available
+    tauri::async_runtime::spawn(async move {
+        persist_default_brain(&brain).await;
+    });
+}
+
+/// Serialise a BrainType to the JSON string stored in dugbee_preferences.
+fn brain_to_pref_json(brain: &BrainType) -> String {
+    match brain {
+        BrainType::None                             => "None".to_string(),
+        BrainType::BitNet { .. }                    => "BitNet".to_string(),
+        BrainType::Anthropic { model }              => format!("{{\"Anthropic\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::OpenAI { model }                 => format!("{{\"OpenAI\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Ollama { model }                 => format!("{{\"Ollama\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::DesktopBridge { app }            => format!("{{\"DesktopBridge\":{{\"app\":\"{app}\"}}}}"),
+    }
+}
+
+/// Deserialise the stored JSON string back to a BrainType.
+fn brain_from_pref_json(s: &str) -> BrainType {
+    let s = s.trim();
+    if s == "None"   { return BrainType::None; }
+    if s == "BitNet" { return BrainType::BitNet { model: "bitnet".to_string() }; }
+    // Simple manual parse for the common cases — avoids a serde dependency here.
+    if s.contains("Anthropic") {
+        let model = extract_json_str_field(s, "model")
+            .unwrap_or_else(|| "claude-sonnet-4-6".to_string());
+        return BrainType::Anthropic { model };
+    }
+    if s.contains("OpenAI") {
+        let model = extract_json_str_field(s, "model")
+            .unwrap_or_else(|| "gpt-4o".to_string());
+        return BrainType::OpenAI { model };
+    }
+    if s.contains("Ollama") {
+        let model = extract_json_str_field(s, "model")
+            .unwrap_or_else(|| "llama3".to_string());
+        return BrainType::Ollama { model };
+    }
+    BrainType::None
+}
+
+fn extract_json_str_field(json: &str, field: &str) -> Option<String> {
+    let needle = format!("\"{}\":\"", field);
+    let start  = json.find(&needle)? + needle.len();
+    let end    = json[start..].find('"')? + start;
+    Some(json[start..end].to_string())
+}
+
+/// Write the current default brain to the DB so it survives restarts.
+async fn persist_default_brain(brain: &BrainType) {
+    let Some(pool) = PREF_POOL.get() else { return };
+    let val = brain_to_pref_json(brain);
+    let _ = sqlx::query(
+        "INSERT INTO dugbee_preferences (key, value, updated_at)
+         VALUES ('dugbee_default_brain', ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+    )
+    .bind(&val)
+    .execute(pool)
+    .await;
+}
+
+/// Called from lib.rs startup — restores the saved brain preference, or
+/// auto-selects Claude if an Anthropic key is available and no pref is saved.
+pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
+    // Store pool so persist_default_brain can write later without AppState
+    let _ = PREF_POOL.set(pool.clone());
+
+    // 1. Check if the user has a saved preference
+    let saved: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM dugbee_preferences WHERE key = 'dugbee_default_brain'"
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(ref pref_json) = saved {
+        if pref_json != "None" {
+            // Restore the saved choice without re-persisting (nothing changed)
+            let brain = brain_from_pref_json(pref_json);
+            brain_state().write().unwrap().config.default_brain = brain;
+            println!("[DugBee Brain] Restored default brain: {pref_json}");
+            return;
+        }
+        // User explicitly saved "None" — respect that, don't auto-select
+        println!("[DugBee Brain] Default brain is Off (user preference)");
+        return;
+    }
+
+    // 2. No saved preference — auto-select the best available brain from API keys
+    let brain = auto_detect_best_brain().await;
+    if !brain.is_none() {
+        let label = brain_to_pref_json(&brain);
+        println!("[DugBee Brain] Auto-selected default brain: {label}");
+        brain_state().write().unwrap().config.default_brain = brain.clone();
+        // Persist so next launch uses the same choice without re-detecting
+        persist_default_brain(&brain).await;
+    }
+}
+
+/// Pick the best available brain by checking API keys in priority order:
+/// Claude → ChatGPT → (LocalModel/BitNet - always available).
+async fn auto_detect_best_brain() -> BrainType {
+    // Claude (Anthropic) — preferred
+    if crate::key_store::retrieve_key("direct_key_anthropic").await.is_ok() {
+        return BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() };
+    }
+    // ChatGPT (OpenAI)
+    if crate::key_store::retrieve_key("direct_key_openai").await.is_ok() {
+        return BrainType::OpenAI { model: "gpt-4o".to_string() };
+    }
+    // BitNet is always available (local, no key)
+    BrainType::BitNet { model: "bitnet".to_string() }
 }
 
 /// Toggle auto-escalate

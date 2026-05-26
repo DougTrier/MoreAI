@@ -294,6 +294,29 @@ def _fix_pronunciation(text: str) -> str:
     text = re.sub(r'\bAPIs\b',     'A P I s',        text, flags=re.IGNORECASE)
     text = re.sub(r'\bAPI\b',      'A P I',          text, flags=re.IGNORECASE)
 
+    # ── Weather: wind direction arrows → compass words ───────────────────────
+    # wttr.in returns Unicode arrows like ↘8mph which TTS reads as "arrow 8 M P H"
+    text = text.replace('↖', 'northwest at ')
+    text = text.replace('↑', 'north at ')
+    text = text.replace('↗', 'northeast at ')
+    text = text.replace('→', 'east at ')
+    text = text.replace('↘', 'southeast at ')
+    text = text.replace('↓', 'south at ')
+    text = text.replace('↙', 'southwest at ')
+    text = text.replace('←', 'west at ')
+
+    # ── Weather: speed abbreviations ─────────────────────────────────────────
+    text = re.sub(r'\bmph\b',  'miles per hour',       text, flags=re.IGNORECASE)
+    text = re.sub(r'\bkm/h\b', 'kilometers per hour',  text, flags=re.IGNORECASE)
+    text = re.sub(r'\bkph\b',  'kilometers per hour',  text, flags=re.IGNORECASE)
+
+    # ── Weather: temperature symbols ─────────────────────────────────────────
+    text = text.replace('°F', ' degrees Fahrenheit')
+    text = text.replace('°C', ' degrees Celsius')
+
+    # Collapse any double-spaces introduced above
+    text = re.sub(r'  +', ' ', text)
+
     return text
 
 

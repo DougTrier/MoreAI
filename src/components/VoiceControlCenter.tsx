@@ -72,27 +72,17 @@ interface VoiceControlCenterProps {
   /** Whether mic is open (from parent STT state) */
   isListening: boolean;
   onClose: () => void;
+  /** Trigger push-to-talk from inside VCC (same function as strip 🎤 button) */
+  onStartListening?: () => void;
+  /** Whether conversation mode is on (mic auto-reopens after TTS) */
+  isConversationMode?: boolean;
+  /**
+   * Reserved for Whisper STT re-add — kept so callers don't need to change
+   * their prop list when wake word mode is restored.
+   */
+  onVoiceModeChange?: (mode: VoiceMode) => void;
 }
 
-// ── Mode descriptions ─────────────────────────────────────────────────────────
-
-const MODE_LABELS: Record<VoiceMode, string> = {
-  push_to_talk: 'Push-to-Talk',
-  conversation:  'Conversation',
-  wake:          'Wake Word',
-  agent:         'Agent Mode',
-  panel:         'Panel Mode',
-  briefing:      'Briefing',
-};
-
-const MODE_DESCRIPTIONS: Record<VoiceMode, string> = {
-  push_to_talk: 'Click mic to speak. DugBee answers, stops.',
-  conversation:  'Mic reopens after DugBee finishes. Natural back-and-forth.',
-  wake:          '"Hey DugBee" activates listening from anywhere.',
-  agent:         'One agent speaks through DugBee\'s voice. You route the turns.',
-  panel:         'Two agents moderated by DugBee. Strict turn order. You always interrupt.',
-  briefing:      'DugBee reads queued agent updates one at a time.',
-};
 
 const PARTICIPANT_COLORS: Record<string, string> = {
   bee:     '#f59e0b',
@@ -110,6 +100,9 @@ export default function VoiceControlCenter({
   isSpeaking,
   isListening,
   onClose,
+  onStartListening,
+  isConversationMode,
+  onVoiceModeChange: _onVoiceModeChange,  // reserved for Whisper STT re-add
 }: VoiceControlCenterProps) {
   const [state, setState] = useState<ConductorState | null>(null);
   const [panelAgentA, setPanelAgentA] = useState('claude');
@@ -310,55 +303,121 @@ export default function VoiceControlCenter({
   const [showAudioTest, setShowAudioTest] = useState(false);
   const [audioTestMicStatus, setAudioTestMicStatus] = useState<'idle'|'testing'|'granted'|'denied'|'unavailable'>('idle');
   const [audioTestMicLevel, setAudioTestMicLevel] = useState(0);
+  const [audioTestPeakLevel, setAudioTestPeakLevel] = useState(0);
   const [audioTestSpeakerStatus, setAudioTestSpeakerStatus] = useState<'idle'|'testing'|'ok'|'error'>('idle');
   const [audioTestMicDevice, setAudioTestMicDevice] = useState('');
   const [audioTestOutputDevice, setAudioTestOutputDevice] = useState('');
+  const [audioTestMicDevices, setAudioTestMicDevices] = useState<MediaDeviceInfo[]>([]);
+  const [audioTestSelectedDeviceId, setAudioTestSelectedDeviceId] = useState('');
   const audioTestStreamRef = useRef<MediaStream | null>(null);
   const audioTestAnalyserRef = useRef<AnalyserNode | null>(null);
   const audioTestRafRef = useRef<number | null>(null);
+  const audioTestCtxRef = useRef<AudioContext | null>(null);
+  const audioTestCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const micTestTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const stopMicTest = () => {
+  // Speech Recognition Test removed — Web Speech API crashes WebView2 renderer.
+
+  // keepResult=true → leave status as 'granted' so result card shows
+  // keepResult=false (default) → reset to 'idle' (used when toggling panel closed)
+  const stopMicTest = (keepResult = false) => {
+    if (micTestTimeoutRef.current) { clearTimeout(micTestTimeoutRef.current); micTestTimeoutRef.current = null; }
     if (audioTestRafRef.current) { cancelAnimationFrame(audioTestRafRef.current); audioTestRafRef.current = null; }
     if (audioTestStreamRef.current) { audioTestStreamRef.current.getTracks().forEach(t => t.stop()); audioTestStreamRef.current = null; }
+    if (audioTestCtxRef.current) { try { audioTestCtxRef.current.close(); } catch { /* ignore */ } audioTestCtxRef.current = null; }
     audioTestAnalyserRef.current = null;
     setAudioTestMicLevel(0);
-    setAudioTestMicStatus('idle');
+    if (!keepResult) { setAudioTestMicStatus('idle'); setAudioTestPeakLevel(0); }
+    else { setAudioTestMicStatus('granted'); }
   };
 
   const runMicTest = async () => {
-    stopMicTest();
+    stopMicTest(false);
+    setAudioTestPeakLevel(0);
     setAudioTestMicStatus('testing');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Use explicitly selected device if the user picked one
+      const constraints: MediaStreamConstraints = {
+        audio: audioTestSelectedDeviceId
+          ? { deviceId: { exact: audioTestSelectedDeviceId } }
+          : true,
+      };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
       audioTestStreamRef.current = stream;
-      setAudioTestMicStatus('granted');
-      // Get device label
       const track = stream.getAudioTracks()[0];
       setAudioTestMicDevice(track?.label || 'Default microphone');
-      // Enumerate outputs
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const out = devices.find(d => d.kind === 'audiooutput');
+      // Enumerate outputs for display
+      const allDevices = await navigator.mediaDevices.enumerateDevices();
+      const out = allDevices.find(d => d.kind === 'audiooutput');
       setAudioTestOutputDevice(out?.label || 'Default speaker');
-      // Live level meter
+      // AudioContext — higher fftSize for better spectrum resolution
       const ctx = new AudioContext();
+      audioTestCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.75;
       src.connect(analyser);
       audioTestAnalyserRef.current = analyser;
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      const freqData = new Uint8Array(analyser.frequencyBinCount);  // 1024 bins
+      const timeData = new Uint8Array(analyser.fftSize);             // 2048 samples
       const tick = () => {
         if (!audioTestAnalyserRef.current) return;
-        audioTestAnalyserRef.current.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setAudioTestMicLevel(Math.min(100, avg * 2.5));
+        // RMS level from time-domain (accurate for level metering, works for any mic)
+        audioTestAnalyserRef.current.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const v = (timeData[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const level = Math.min(100, rms * 500);
+        setAudioTestMicLevel(level);
+        setAudioTestPeakLevel(prev => Math.max(prev, level));
+        // Draw spectrum on canvas
+        const canvas = audioTestCanvasRef.current;
+        if (canvas) {
+          audioTestAnalyserRef.current.getByteFrequencyData(freqData);
+          const c = canvas.getContext('2d');
+          if (c) {
+            const W = canvas.width;
+            const H = canvas.height;
+            c.fillStyle = '#0d1117';
+            c.fillRect(0, 0, W, H);
+            const bars = 48;
+            const bw = W / bars;
+            const step = Math.floor(freqData.length / bars);
+            for (let i = 0; i < bars; i++) {
+              // Average bins in this bar range for smoother look
+              let sum = 0;
+              for (let j = 0; j < step; j++) sum += freqData[i * step + j];
+              const v = (sum / step) / 255;
+              const bh = v * H;
+              // Hue: 120=green (quiet) → 60=yellow → 0=red (loud)
+              const hue = v < 0.5 ? 120 : v < 0.75 ? 60 : 0;
+              c.fillStyle = `hsl(${hue},85%,52%)`;
+              c.fillRect(i * bw + 1, H - bh, bw - 2, Math.max(bh, 1));
+            }
+            // Current level peak line
+            if (level > 1) {
+              const peakY = H - (level / 100) * H;
+              c.fillStyle = '#22c55e88';
+              c.fillRect(0, peakY, W, 1);
+            }
+          }
+        }
         audioTestRafRef.current = requestAnimationFrame(tick);
       };
       audioTestRafRef.current = requestAnimationFrame(tick);
-      // Auto-stop after 8 seconds
-      setTimeout(stopMicTest, 8000);
-    } catch {
-      setAudioTestMicStatus('denied');
+      // Auto-stop after 30 seconds
+      micTestTimeoutRef.current = setTimeout(() => stopMicTest(true), 30_000);
+    } catch (err) {
+      const msg = String(err);
+      if (msg.includes('NotFound') || msg.includes('NotReadable')) {
+        setAudioTestMicStatus('unavailable');
+      } else {
+        setAudioTestMicStatus('denied');
+      }
     }
   };
 
@@ -382,6 +441,8 @@ export default function VoiceControlCenter({
       setAudioTestSpeakerStatus('error');
     }
   };
+
+  // stopSpeechTest / runSpeechTest removed — Web Speech API crashes WebView2.
 
   const [showAmbient, setShowAmbient] = useState(false);
   const [ambientPacket, setAmbientPacket] = useState<AmbientContextPacket | null>(null);
@@ -881,6 +942,36 @@ export default function VoiceControlCenter({
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [refreshState, refreshBrainState, discoverBrains]);
 
+  // ── Unmount cleanup — stop ALL audio resources when VCC panel closes ─────────
+  // CRITICAL: Without this, orphaned MediaStream + AnalyserNode + RAF loops
+  // continue running invisibly, conflicting with TTS/SpeechRecognition and
+  // crashing the WebView2 renderer.
+  useEffect(() => {
+    return () => {
+      // Clear all pending timeouts
+      if (micTestTimeoutRef.current) { clearTimeout(micTestTimeoutRef.current); micTestTimeoutRef.current = null; }
+      // Stop mic test stream
+      if (audioTestStreamRef.current) {
+        try {
+          audioTestStreamRef.current.getTracks().forEach(t => t.stop());
+        } catch { /* ignore */ }
+        audioTestStreamRef.current = null;
+      }
+      // Cancel mic level RAF loop
+      if (audioTestRafRef.current) {
+        cancelAnimationFrame(audioTestRafRef.current);
+        audioTestRafRef.current = null;
+      }
+      // Close AudioContext (stored separately so it's always reachable)
+      if (audioTestCtxRef.current) {
+        try { audioTestCtxRef.current.close(); } catch { /* ignore */ }
+        audioTestCtxRef.current = null;
+      }
+      audioTestAnalyserRef.current = null;
+      // (speech recognition cleanup removed with SpeechRecognition)
+    };
+  }, []);
+
   // Handoff countdown timer — ticks down from 30 when a proposal is pending
   useEffect(() => {
     if (brainState?.handoff_state !== 'handoff_pending') {
@@ -911,10 +1002,15 @@ export default function VoiceControlCenter({
     invoke('vc_set_listening', { isListening }).catch(() => {});
   }, [isListening]);
 
-  const setMode = useCallback(async (mode: VoiceMode) => {
-    await invoke('vc_set_mode', { mode }).catch(() => {});
-    await refreshState();
-  }, [refreshState]);
+  // Enumerate mic devices when Audio Test panel expands
+  useEffect(() => {
+    if (!showAudioTest) return;
+    navigator.mediaDevices.enumerateDevices().then(devices => {
+      setAudioTestMicDevices(devices.filter(d => d.kind === 'audioinput'));
+    }).catch(() => {});
+  }, [showAudioTest]);
+
+  // setMode removed — Voice Mode selector removed with SpeechRecognition.
 
   const setActiveAgent = useCallback(async (agentId: string | null) => {
     await invoke('vc_set_active_agent', { agentId }).catch(() => {});
@@ -1043,41 +1139,129 @@ export default function VoiceControlCenter({
               {/* Mic test */}
               <div>
                 <div style={{ fontSize: 11, color: '#8b949e', marginBottom: 6, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Microphone Test</div>
-                <button onClick={audioTestMicStatus === 'testing' ? stopMicTest : runMicTest}
-                  style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: 'none',
+
+                {/* Device selector — populated when panel opens */}
+                {audioTestMicDevices.length > 1 && (
+                  <select
+                    value={audioTestSelectedDeviceId}
+                    onChange={e => setAudioTestSelectedDeviceId(e.target.value)}
+                    disabled={audioTestMicStatus === 'testing'}
+                    style={{
+                      width: '100%', marginBottom: 6, padding: '5px 8px',
+                      background: '#161b22', color: '#e6edf3',
+                      border: '1px solid #30363d', borderRadius: 6,
+                      fontSize: 11, cursor: 'pointer',
+                    }}
+                  >
+                    <option value="">Default mic (system default)</option>
+                    {audioTestMicDevices.map(d => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label || `Mic ${d.deviceId.slice(0, 8)}`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button onClick={audioTestMicStatus === 'testing' ? () => stopMicTest(true) : runMicTest}
+                  style={{ width: '100%', padding: '8px 0', borderRadius: 6, border: 'none',
                     background: audioTestMicStatus === 'testing' ? '#dc2626' : '#1f6feb',
                     color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
                   {audioTestMicStatus === 'testing' ? '⏹ Stop Test' :
-                   audioTestMicStatus === 'granted' ? '✅ Mic Working — Test Again' :
+                   audioTestMicStatus === 'granted' ? '🔄 Run Test Again' :
                    audioTestMicStatus === 'denied' ? '⚠️ Permission Denied — Retry' :
-                   audioTestMicStatus === 'unavailable' ? '🚫 Not Available' :
-                   '🎤 Test Microphone'}
+                   audioTestMicStatus === 'unavailable' ? '🚫 Not Available — Retry' :
+                   '🎤 Test Microphone (30s)'}
                 </button>
 
-                {/* Live level bar */}
+                {/* ── Live spectrum + level meter (only while actively testing) ── */}
                 {audioTestMicStatus === 'testing' && (
-                  <div style={{ marginTop: 8 }}>
-                    <div style={{ fontSize: 10, color: '#8b949e', marginBottom: 4 }}>
-                      Speak now — level: {Math.round(audioTestMicLevel)}%
-                      {audioTestMicLevel < 5 ? ' (silent — no audio detected)' :
-                       audioTestMicLevel < 30 ? ' (low)' :
-                       audioTestMicLevel < 70 ? ' ✅ good' : ' 🔥 hot'}
-                    </div>
-                    <div style={{ height: 12, background: '#21262d', borderRadius: 6, overflow: 'hidden' }}>
+                  <div style={{ marginTop: 10 }}>
+                    {/* Spectrum analyzer canvas */}
+                    <canvas
+                      ref={audioTestCanvasRef}
+                      width={280}
+                      height={72}
+                      style={{
+                        width: '100%', height: 72, display: 'block',
+                        borderRadius: 6, background: '#0d1117',
+                        border: '1px solid #21262d',
+                      }}
+                    />
+                    {/* VU bar */}
+                    <div style={{
+                      marginTop: 6, height: 18, background: '#21262d',
+                      borderRadius: 9, overflow: 'hidden', position: 'relative',
+                    }}>
                       <div style={{
-                        height: '100%', borderRadius: 6, transition: 'width 0.08s',
+                        height: '100%', borderRadius: 9,
                         width: `${audioTestMicLevel}%`,
-                        background: audioTestMicLevel < 30 ? '#f59e0b' : audioTestMicLevel < 80 ? '#22c55e' : '#ef4444',
-                      }}/>
+                        background: audioTestMicLevel < 3 ? '#374151'
+                          : audioTestMicLevel < 25 ? '#f59e0b'
+                          : audioTestMicLevel < 75 ? '#22c55e'
+                          : '#ef4444',
+                        transition: 'width 0.05s linear, background 0.15s',
+                      }} />
+                      <div style={{
+                        position: 'absolute', inset: 0,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: 9, fontWeight: 800, color: 'rgba(255,255,255,0.65)',
+                        pointerEvents: 'none', letterSpacing: '0.05em',
+                      }}>
+                        {audioTestMicLevel < 1 ? 'SILENT — speak or tap the mic' : `${Math.round(audioTestMicLevel)}%`}
+                      </div>
+                    </div>
+                    {/* Status line */}
+                    <div style={{ fontSize: 10, color: '#8b949e', marginTop: 5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>
+                        {audioTestMicLevel < 2
+                          ? '🔴 No audio — speak now'
+                          : audioTestMicLevel < 20
+                          ? '🟡 Low — speak louder or raise Windows mic volume'
+                          : '🟢 Audio detected!'}
+                      </span>
+                      <span style={{ fontWeight: 600 }}>peak {Math.round(audioTestPeakLevel)}%</span>
                     </div>
                   </div>
                 )}
 
+                {/* ── Result card (shown after test ends) ── */}
+                {audioTestMicStatus === 'granted' && (
+                  <div style={{
+                    marginTop: 8, padding: '10px 12px', borderRadius: 6,
+                    border: `1px solid ${audioTestPeakLevel >= 10 ? '#22c55e55' : '#f59e0b55'}`,
+                    background: audioTestPeakLevel >= 10 ? '#091d12' : '#1a1500',
+                  }}>
+                    {audioTestPeakLevel >= 10 ? (
+                      <>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#22c55e', marginBottom: 4 }}>
+                          ✅ Microphone is working
+                        </div>
+                        <div style={{ fontSize: 11, color: '#8b949e' }}>
+                          Peak: <b style={{ color: '#e6edf3' }}>{Math.round(audioTestPeakLevel)}%</b>
+                          {audioTestMicDevice ? ` · ${audioTestMicDevice}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b', marginBottom: 4 }}>
+                          ⚠️ No audio detected (peak {Math.round(audioTestPeakLevel)}%)
+                        </div>
+                        <div style={{ fontSize: 11, color: '#8b949e', lineHeight: 1.7 }}>
+                          Try these steps:<br/>
+                          ① Right-click the speaker tray icon → <b style={{ color: '#c9d1d9' }}>Sound settings</b> → raise mic volume<br/>
+                          ② Select a different device in the dropdown above<br/>
+                          ③ Bluetooth headset: make sure it's in <b style={{ color: '#c9d1d9' }}>HFP mode</b> (mic only active when not playing audio — wait 1s after DugBee finishes speaking)
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Permission denied ── */}
                 {audioTestMicStatus === 'denied' && (
                   <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 6, lineHeight: 1.5 }}>
-                    ⚠️ Microphone permission denied by WebView2.<br/>
-                    Enable <b>Desktop apps mic access</b> in Windows Privacy settings,
-                    then click Retry above.
+                    ⚠️ Microphone access denied by WebView2.<br/>
+                    Enable <b>Desktop apps mic access</b> in Windows Privacy settings, then click Retry above.
                     <button
                       onClick={() => invoke('open_win_settings', { uri: 'ms-settings:privacy-microphone' }).catch(() => {})}
                       style={{
@@ -1089,6 +1273,14 @@ export default function VoiceControlCenter({
                     >
                       🔗 Open Windows Mic Privacy Settings
                     </button>
+                  </div>
+                )}
+
+                {/* ── Not found / in use ── */}
+                {audioTestMicStatus === 'unavailable' && (
+                  <div style={{ fontSize: 11, color: '#ef4444', marginTop: 6, lineHeight: 1.5 }}>
+                    🚫 Microphone not found or in use by another app.<br/>
+                    Try selecting a different device above, or close other recording apps.
                   </div>
                 )}
               </div>
@@ -1120,41 +1312,53 @@ export default function VoiceControlCenter({
                 <b style={{ color: '#8b949e' }}>🔵 Bluetooth AirPods note:</b><br/>
                 Windows switches between A2DP (high-quality audio out) and HFP (mic-enabled, lower quality) profiles. While DugBee is speaking, the mic may be inactive. Wait ~1s after audio stops before speaking for best results.
               </div>
+
             </div>
           )}
         </section>
 
-        {/* Voice Mode */}
-        <section>
+        {/* ── 🎤 Voice Input — Push-to-Talk ─────────────────────────── */}
+        <section style={{ padding: '10px 14px', borderRadius: 8, border: `1px solid ${isListening ? '#22c55e55' : '#21262d'}`, background: '#0d1117', transition: 'border-color 0.2s' }}>
           <div style={{ fontSize: 11, color: '#8b949e', fontWeight: 600, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            Voice Mode
+            🎤 Voice Input
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-            {(['push_to_talk', 'conversation', 'wake', 'briefing'] as VoiceMode[]).map(mode => (
-              <button
-                key={mode}
-                onClick={() => setMode(mode)}
-                title={MODE_DESCRIPTIONS[mode]}
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: s?.mode === mode ? '1.5px solid #f59e0b' : '1px solid #30363d',
-                  background: s?.mode === mode ? '#1c1a0f' : '#0d1117',
-                  color: s?.mode === mode ? '#f59e0b' : '#8b949e',
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  fontWeight: s?.mode === mode ? 700 : 400,
-                  textAlign: 'left',
-                  transition: 'all 0.15s',
-                }}
-              >
-                {MODE_LABELS[mode]}
-              </button>
-            ))}
-          </div>
-          {s && (
-            <div style={{ fontSize: 11, color: '#6e7681', marginTop: 6 }}>
-              {MODE_DESCRIPTIONS[s.mode]}
+
+          {/* PTT big button */}
+          <button
+            onClick={onStartListening}
+            disabled={!onStartListening}
+            style={{
+              width: '100%', padding: '10px 0', borderRadius: 8, border: 'none',
+              background: isListening
+                ? 'linear-gradient(135deg,#15803d,#16a34a)'
+                : '#1f6feb',
+              color: '#fff', fontWeight: 700, fontSize: 14,
+              cursor: onStartListening ? 'pointer' : 'not-allowed',
+              boxShadow: isListening ? '0 0 16px rgba(34,197,94,0.45)' : 'none',
+              transition: 'background 0.2s, box-shadow 0.2s',
+            }}
+          >
+            {isListening ? '🎙️ Listening… click to cancel' : '🎤 Push to Talk'}
+          </button>
+
+          {/* Status / hint */}
+          {isListening ? (
+            <div style={{ fontSize: 11, color: '#4ade80', marginTop: 6, textAlign: 'center', fontWeight: 600 }}>
+              Speak now — DugBee is listening
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: '#6e7681', marginTop: 6, lineHeight: 1.5 }}>
+              Click 🎤 to speak. DugBee transcribes and responds with voice.
+              {isConversationMode && (
+                <div style={{ marginTop: 5, padding: '4px 8px', borderRadius: 5, background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)', color: '#f59e0b', fontWeight: 600 }}>
+                  💬 Conversation mode ON — mic reopens after each reply
+                </div>
+              )}
+              {!isConversationMode && (
+                <div style={{ marginTop: 4, color: '#484f58' }}>
+                  Toggle 💬 in the DugBee bar for continuous conversation.
+                </div>
+              )}
             </div>
           )}
         </section>

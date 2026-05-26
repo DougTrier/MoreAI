@@ -2,7 +2,6 @@
 
 import React, { Component, ErrorInfo } from 'react';
 import './GlobalErrorBoundary.css';
-import { useTranslation } from '../i18n';
 
 interface Props {
   children: React.ReactNode;
@@ -21,23 +20,25 @@ interface ErrorUIProps {
   onRestart: () => void;
 }
 
+// NOTE: ErrorUI must NOT call useTranslation — I18nProvider is inside this
+// boundary's children, so it's unmounted when we render the fallback.
+// Use hardcoded English strings here.
 function ErrorUI({ error, errorInfo, onExport, onRestart }: ErrorUIProps) {
-  const { t } = useTranslation();
   return (
     <div className="error-boundary-overlay">
       <div className="error-boundary-modal">
-        <h2>{t('errbnd.title', 'Trier OS Critical UI Fault')}</h2>
-        <p>{t('errbnd.subtitle', 'The application encountered an unexpected error and could not continue rendering.')}</p>
+        <h2>Trier OS — Critical UI Fault</h2>
+        <p>The application encountered an unexpected error and could not continue rendering.</p>
         <div className="error-details">
           <strong>{error?.toString()}</strong>
           <pre>{errorInfo?.componentStack}</pre>
         </div>
         <div className="error-actions">
           <button className="eb-btn eb-btn-export" onClick={onExport}>
-            {t('errbnd.export', 'Export Diagnostics')}
+            Export Diagnostics
           </button>
           <button className="eb-btn eb-btn-restart" onClick={onRestart}>
-            {t('errbnd.restart', 'Restart UI')}
+            Restart UI
           </button>
         </div>
       </div>
