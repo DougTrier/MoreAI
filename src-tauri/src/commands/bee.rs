@@ -487,6 +487,53 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── D9: Screen Awareness ──────────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "what am i looking at", "what app is this", "what's on my screen",
+        "whats on my screen", "screen context", "identify this app",
+        "what is this application", "what window is open", "observe my screen",
+        "what am i using", "help with this app",
+    ]) {
+        let ctx = crate::commands::screen_observer::get_screen_context_quick();
+        let resp = format!(
+            "You're in {}. {}",
+            ctx.app_name,
+            ctx.dugbee_tip,
+        );
+        return Some(BeeResponse {
+            response: resp,
+            source: "skill".to_string(),
+            intent: Some("screen:context".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("🖥️".to_string()),
+            navigate_to: None,
+        });
+    }
+
+    if matches_any(&lower, &[
+        "set observe mode suggest", "enable screen suggestions", "turn on screen tips",
+    ]) {
+        let mode = crate::commands::screen_observer::screen_set_mode("suggest".to_string());
+        let resp = match mode {
+            Ok(m) => format!("Screen awareness set to '{m}' — I'll offer proactive tips when I recognize your workflow."),
+            Err(e) => format!("Couldn't set mode: {e}"),
+        };
+        return Some(skill_response(resp, "screen:mode", "🔍"));
+    }
+
+    if matches_any(&lower, &[
+        "set observe mode observe only", "disable screen suggestions", "screen observe only",
+        "stop screen tips", "just watch my screen",
+    ]) {
+        let mode = crate::commands::screen_observer::screen_set_mode("observe_only".to_string());
+        let resp = match mode {
+            Ok(m) => format!("Screen awareness set to '{m}' — I'll answer questions but won't offer unsolicited tips."),
+            Err(e) => format!("Couldn't set mode: {e}"),
+        };
+        return Some(skill_response(resp, "screen:mode", "👁️"));
+    }
+
     // ── D7: Social Campaign Automation ────────────────────────────────────────
     if matches_any(&lower, &[
         "post on linkedin", "make a linkedin post", "linkedin campaign",

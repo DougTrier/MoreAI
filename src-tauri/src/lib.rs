@@ -2251,6 +2251,11 @@ pub fn run() {
             commands::meeting_conductor::meeting_end,
             commands::meeting_conductor::meeting_get,
             commands::meeting_conductor::meeting_list,
+            // D9: Screen Awareness — Observe-Only contextual screen context
+            commands::screen_observer::screen_get_context,
+            commands::screen_observer::screen_set_mode,
+            commands::screen_observer::screen_get_mode,
+            commands::screen_observer::screen_ask_about,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

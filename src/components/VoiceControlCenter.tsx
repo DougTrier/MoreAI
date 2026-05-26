@@ -265,6 +265,27 @@ export default function VoiceControlCenter({
   const [meetingStarting, setMeetingStarting] = useState(false);
   const [meetingEnding, setMeetingEnding] = useState(false);
 
+  // ── D9: Screen Observer ───────────────────────────────────────────────────
+  interface ActiveWindow {
+    process_name: string;
+    window_title: string;
+  }
+  interface ScreenContext {
+    active_window: ActiveWindow;
+    app_name: string;
+    playbook_id: string | null;
+    dugbee_tip: string;
+    can_help_with: string[];
+    hard_blocked: string[];
+    observe_mode: string;
+  }
+  const [showScreen, setShowScreen] = useState(false);
+  const [screenCtx, setScreenCtx] = useState<ScreenContext | null>(null);
+  const [screenLoading, setScreenLoading] = useState(false);
+  const [screenQuestion, setScreenQuestion] = useState('');
+  const [screenAnswer, setScreenAnswer] = useState('');
+  const [screenAsking, setScreenAsking] = useState(false);
+
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [campaigns, setCampaigns] = useState<SocialCampaign[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState<SocialCampaign | null>(null);
@@ -589,6 +610,40 @@ export default function VoiceControlCenter({
       setMeetingEnding(false);
     }
   }, []);
+
+  // D9: Screen Observer callbacks
+  const refreshScreenContext = useCallback(async () => {
+    setScreenLoading(true);
+    setScreenAnswer('');
+    try {
+      const ctx = await invoke<ScreenContext>('screen_get_context');
+      setScreenCtx(ctx);
+    } catch { /* ignore */ }
+    finally { setScreenLoading(false); }
+  }, []);
+
+  const setObserveMode = useCallback(async (mode: string) => {
+    try {
+      await invoke<string>('screen_set_mode', { mode });
+      // Refresh to get updated mode
+      const ctx = await invoke<ScreenContext>('screen_get_context');
+      setScreenCtx(ctx);
+    } catch { /* ignore */ }
+  }, []);
+
+  const askAboutScreen = useCallback(async () => {
+    if (!screenQuestion.trim()) return;
+    setScreenAsking(true);
+    setScreenAnswer('');
+    try {
+      const answer = await invoke<string>('screen_ask_about', { question: screenQuestion.trim() });
+      setScreenAnswer(answer);
+    } catch (e: unknown) {
+      setScreenAnswer(typeof e === 'string' ? e : 'Could not get answer');
+    } finally {
+      setScreenAsking(false);
+    }
+  }, [screenQuestion]);
 
   // D7: Campaign Manager callbacks
   const loadCampaigns = useCallback(async () => {
@@ -2081,6 +2136,155 @@ export default function VoiceControlCenter({
               <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
                 Say: "assemble the room" · "start a meeting with Claude and ChatGPT"<br />
                 Say "end meeting" when done — DugBee generates a summary doc
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* D9: Screen Context panel */}
+        <section style={{
+          padding: '8px 10px', borderRadius: 7,
+          background: '#0d1117', border: '1px solid #21262d',
+        }}>
+          <div
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              cursor: 'pointer', userSelect: 'none',
+            }}
+            onClick={() => {
+              setShowScreen(v => !v);
+              if (!showScreen) refreshScreenContext();
+            }}
+          >
+            <span style={{ fontWeight: 600, color: '#8b949e', fontSize: 11 }}>🖥️ Screen Context</span>
+            <span style={{ fontSize: 10, color: '#444' }}>{showScreen ? '▲' : '▼'}</span>
+          </div>
+
+          {showScreen && (
+            <div style={{ marginTop: 8 }}>
+
+              {/* Refresh button + observe mode selector */}
+              <div style={{ display: 'flex', gap: 5, marginBottom: 7, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  onClick={refreshScreenContext}
+                  disabled={screenLoading}
+                  style={{
+                    padding: '2px 8px', borderRadius: 4, fontSize: 10,
+                    background: '#1f6feb', color: '#fff',
+                    border: '1px solid #388bfd', cursor: 'pointer',
+                  }}
+                >
+                  {screenLoading ? '⟳ Reading…' : '⟳ Read Screen'}
+                </button>
+                {(['observe_only', 'suggest', 'assisted', 'guided'] as const).map(m => (
+                  <button
+                    key={m}
+                    onClick={() => setObserveMode(m)}
+                    style={{
+                      padding: '2px 6px', borderRadius: 4, fontSize: 9,
+                      background: screenCtx?.observe_mode === m ? '#21262d' : 'transparent',
+                      color: screenCtx?.observe_mode === m ? '#f0f6fc' : '#6e7681',
+                      border: `1px solid ${screenCtx?.observe_mode === m ? '#388bfd' : '#30363d'}`,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {m.replace('_', ' ')}
+                  </button>
+                ))}
+              </div>
+
+              {/* Active window + app name */}
+              {screenCtx && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '7px 8px',
+                  border: '1px solid #30363d', marginBottom: 6,
+                }}>
+                  <div style={{ color: '#58a6ff', fontWeight: 600, fontSize: 11, marginBottom: 3 }}>
+                    {screenCtx.app_name}
+                    {screenCtx.playbook_id && (
+                      <span style={{ color: '#3fb950', fontSize: 9, marginLeft: 5, fontWeight: 400 }}>
+                        ✓ playbook matched
+                      </span>
+                    )}
+                  </div>
+                  {screenCtx.active_window.window_title && (
+                    <div style={{ color: '#6e7681', fontSize: 9, marginBottom: 4 }}>
+                      {screenCtx.active_window.window_title.length > 60
+                        ? screenCtx.active_window.window_title.slice(0, 60) + '…'
+                        : screenCtx.active_window.window_title}
+                    </div>
+                  )}
+                  <div style={{ color: '#8b949e', fontSize: 10, lineHeight: 1.5 }}>
+                    {screenCtx.dugbee_tip}
+                  </div>
+
+                  {/* Can help with */}
+                  {screenCtx.can_help_with.length > 0 && (
+                    <div style={{ marginTop: 6 }}>
+                      <div style={{ color: '#3fb950', fontSize: 9, fontWeight: 600, marginBottom: 2 }}>
+                        I can help with:
+                      </div>
+                      {screenCtx.can_help_with.slice(0, 5).map((item, i) => (
+                        <div key={i} style={{ color: '#8b949e', fontSize: 9 }}>• {item}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Hard-blocked (only show if any) */}
+                  {screenCtx.hard_blocked.length > 0 && (
+                    <div style={{ marginTop: 5 }}>
+                      <div style={{ color: '#f85149', fontSize: 9, fontWeight: 600, marginBottom: 2 }}>
+                        Never suggested:
+                      </div>
+                      {screenCtx.hard_blocked.slice(0, 3).map((item, i) => (
+                        <div key={i} style={{ color: '#6e7681', fontSize: 9 }}>✗ {item}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Ask about this */}
+              <div style={{ display: 'flex', gap: 4, marginBottom: 5 }}>
+                <input
+                  value={screenQuestion}
+                  onChange={e => setScreenQuestion(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && askAboutScreen()}
+                  placeholder='Ask DugBee about this app…'
+                  style={{
+                    flex: 1, padding: '3px 6px', borderRadius: 4, fontSize: 10,
+                    background: '#0d1117', color: '#f0f6fc',
+                    border: '1px solid #30363d', outline: 'none',
+                  }}
+                />
+                <button
+                  onClick={askAboutScreen}
+                  disabled={screenAsking || !screenQuestion.trim()}
+                  style={{
+                    padding: '3px 8px', borderRadius: 4, fontSize: 10,
+                    background: screenAsking ? '#21262d' : '#1f6feb',
+                    color: '#fff', border: '1px solid #388bfd', cursor: 'pointer',
+                  }}
+                >
+                  {screenAsking ? '…' : 'Ask'}
+                </button>
+              </div>
+
+              {/* Answer */}
+              {screenAnswer && (
+                <div style={{
+                  background: '#161b22', borderRadius: 5, padding: '6px 8px',
+                  border: '1px solid #30363d', fontSize: 10, color: '#8b949e',
+                  lineHeight: 1.5, whiteSpace: 'pre-wrap',
+                }}>
+                  {screenAnswer}
+                </div>
+              )}
+
+              {/* Voice hint */}
+              <div style={{ marginTop: 6, fontSize: 9, color: '#444', lineHeight: 1.6 }}>
+                Say: "what am I looking at?" · "what app is this?" · "screen context"<br />
+                Say "set observe mode suggest" to get proactive tips
               </div>
             </div>
           )}

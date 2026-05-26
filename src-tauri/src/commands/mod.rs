@@ -281,3 +281,5 @@ pub mod dugbee_doc_gen;
 pub mod social_campaign;
 // DugBee Meeting Conductor — "Assemble the Room" multi-agent facilitation (D8)
 pub mod meeting_conductor;
+// DugBee Screen Observer — context-aware observe-only screen awareness (D9)
+pub mod screen_observer;
