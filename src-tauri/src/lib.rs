@@ -2202,6 +2202,7 @@ pub fn run() {
             agent_memory::get_working_memory,
             agent_memory::list_peer_messages,
             agent_memory::dismiss_peer_message,
+            agent_memory::get_memory_badge,
             // C1 / Scars / Philosophy: Sprint 4
             agent_memory::mark_as_scar,
             agent_memory::unmark_scar,
