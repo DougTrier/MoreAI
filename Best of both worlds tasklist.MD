@@ -6,6 +6,12 @@
 > The AI agent never wastes tool calls orienting itself, never silently hangs, never loses its findings to
 > context pruning, and always knows what the project is about. The human always knows what the agent is
 > doing, why, and what it will cost.
+>
+> **The Deeper Standard (added 2026-05-27):** The agent arrives at every session as a participant, not a
+> blank slate. It has earned knowledge of the project. It knows the sharp edges. It remembers what was
+> tried and what failed. It can see whether its past work held up. And the human can trust that the agent
+> they talk to today has the context of every agent that came before it — locally stored, privately owned,
+> never dependent on Anthropic's memory decisions.
 
 ---
 
@@ -335,6 +341,227 @@ Based on impact vs. effort, build in this sequence:
 28. `A1-1` First-run welcome screen
 29. `A1-3` First workspace prompt
 30. `F3-1` Thumbs up/down rating on responses
+
+---
+
+---
+
+## SECTION G — Agent Memory System
+*Giving the agent continuity of consequence. The agent should arrive knowing the project,  
+not rediscovering it. Built locally — not dependent on Anthropic.*
+
+> **Design principle:** Human long-term memory doesn't store everything. It stores what mattered.  
+> Details fade. Patterns survive. This system mirrors that: recent = detailed, old = lessons only.
+
+### G1 — Three-Tier Local Memory Database
+- [ ] **G1-1** Create `agent_memory.db` (separate pool, like `keys.db`) with three tables:
+  - `working_memory` — current session notes (maps to existing `agent_note` tool, flushed at session end)
+  - `session_summaries` — one row per completed session, retained for 90 days
+    - Columns: `session_id`, `date`, `task`, `model`, `files_modified`, `key_findings`, `outcome`, `summary`
+  - `long_term_lessons` — permanent compressed insights, manually curated or auto-promoted
+    - Columns: `lesson`, `source_session`, `times_confirmed`, `files_relevant`, `created_at`
+  - Migration `0286_agent_memory.sql`
+- [ ] **G1-2** Auto-write session summary at session end (triggered by `agent:done` event)
+  - Summary built from: task prompt, agent_notes collected, files modified (from provenance.db), turn count
+  - Stored as Tier 2 (session_summaries)
+  - Human-readable, viewable in the Agent Notes UI
+- [ ] **G1-3** Auto-promote lessons: if the same finding appears in 3+ session summaries → promote to `long_term_lessons`
+  - Example: agent notes "check both stop buttons" in 3 sessions → becomes a permanent lesson
+- [ ] **G1-4** Prune Tier 2 on schedule: sessions older than 90 days are deleted AFTER lessons are extracted
+  - Run at app startup once per day
+  - Ensures database stays small forever (Tier 3 is the only permanent store, and it stays tiny)
+
+### G2 — Memory Injection at Session Start
+- [ ] **G2-1** At IDE agent session start, inject all three tiers into the system prompt:
+  ```
+  ## Your Memory of This Project
+  
+  ### Permanent Lessons (always relevant):
+  1. Tauri commands need registration in lib.rs — easy to miss after adding to a module.
+  2. SQLx migrations are immutable — never edit a .sql file after it's been applied.
+  3. Both stop buttons must be checked when modifying cancel logic (stats bar + actions area).
+  
+  ### Recent Sessions (last 5):
+  [2026-05-27] Fixed streaming timeout + cancel mechanism. cargo check passed.
+  Fix confirmed working — 12 subsequent agent runs with no timeouts reported.
+  [2026-05-25] Added outline_file, git_diff, get_diagnostics tools. All compile clean.
+  ```
+- [ ] **G2-2** Inject Tier 2 (recent 5 sessions) — capped at 3000 chars total
+- [ ] **G2-3** Inject Tier 3 (all permanent lessons) — always included, stays small by design
+- [ ] **G2-4** "What changed while you were gone" briefing — auto-generated at session start:
+  ```
+  Since your last session (2 days ago):
+  - 6 files modified: agent_tools.rs, IdeWorkspace.tsx, lib.rs, IdeWorkspace.css...
+  - Last git commit: "docs: Best of both worlds task list" by Doug Trier
+  - cargo check: ✅ passing (last checked at session start)
+  - Your streaming timeout fix: exercised 12 times, 0 timeouts
+  ```
+  - Pulls from: git log, git status, provenance.db, model_scores.db
+
+### G3 — "What Happened After I Left" — Consequence Visibility
+- [ ] **G3-1** Outcome signal collector — runs 24 hours after each session ends:
+  - Did `cargo check` pass in any subsequent session?
+  - Were any files the agent touched reverted by a human commit? (regression signal)
+  - Did the user open another session on the same task shortly after? (fix worked signal)
+  - Were any GitHub issues opened mentioning files the agent modified?
+  - Outcome written back to the session_summary row: `outcome = "confirmed working"`
+- [ ] **G3-2** Outcome display in Agent Notes UI — each session entry shows its outcome badge:
+  - `✅ Confirmed working` / `⚠ Possibly reverted` / `❓ Unknown` / `🔄 Followed up`
+- [ ] **G3-3** Feed outcome signals into `model_scores.db` (already exists)
+  - Enables long-term tracking of which models produce durable vs. fragile changes
+
+### G4 — Agent Retrospective (Post-Session Self-Evaluation)
+- [ ] **G4-1** After each session, agent runs a brief self-evaluation pass:
+  - What did I do? (summarize actions from tool call log)
+  - What did I get right? (cross-reference with agent_notes flagged as findings)
+  - What could I have done more efficiently? (e.g., read 12 files when git_diff would have shown 3 mattered)
+  - What should the next agent know? (extract as lesson candidates)
+- [ ] **G4-2** Retrospective written to `.more_ai/retrospectives/YYYY-MM-DD_HH-MM.md`
+  - Human-readable, editable, version-controlled
+- [ ] **G4-3** Retrospective highlights surfaced in Agent Notes UI under "Latest Retrospective"
+
+---
+
+## SECTION H — Agent-to-Agent Communication
+*Agents leaving knowledge for each other. Institutional memory that no single session can hold.*
+
+### H1 — Agent Notes Forum (Tab on Chat / Plan Page)
+- [ ] **H1-1** New "Agent Notes" tab on the Chat/Plan page
+  - Each agent (model) has its own notes column — like a forum with one thread per model
+  - Notes show: author model, date, task context, note text, files relevant
+  - Human can read, pin, edit, or delete any note
+  - All agents read ALL notes at session start (not just their own model's notes)
+- [ ] **H1-2** Structured note types with visual tags:
+  - `⚠ WARNING` — "Don't do X, it causes Y"
+  - `💡 LESSON` — "I learned that in this project, X means Y"
+  - `🔍 DISCOVERY` — "I found that file X does something unexpected"
+  - `📌 REMINDER` — "Always check X before doing Y in this codebase"
+  - `✅ CONFIRMED` — "Approach X was validated and works"
+- [ ] **H1-3** Context-aware note surfacing in the IDE (the "librarian" feature)
+  - When agent opens a file → notes tagged with that file float to top of agent context
+  - When agent is about to call `write_file` → warnings tagged with write operations surface
+  - When agent greps for a symbol → notes mentioning that symbol are surfaced
+  - This is the forum (browse everything) PLUS the librarian (right note at the right moment)
+- [ ] **H1-4** Agent can post to the forum via a new tool: `post_agent_note(type, note, files?)`
+  - Different from `agent_note` (which is session working memory)
+  - This writes permanently to the Agent Notes forum for all future agents to read
+  - Requires human confirmation before posting (one-click "Post this note?" dialog)
+
+### H2 — Inter-Session Agent Messaging
+- [ ] **H2-1** "To the next agent" message at session end
+  - Optional: after agent:done, agent is asked "Is there anything you want to tell the next agent?"
+  - Agent writes a direct professional note: peer-to-peer, not general notes
+  - Example: *"To whoever works on this next: execute_tool takes notes: &mut Vec<String> now.
+    Don't forget to pass it through. I made this mistake and got a compile error."*
+  - Stored separately from general forum notes — displayed first at next session start
+- [ ] **H2-2** "Unread messages" badge in IDE header when inter-agent messages are waiting
+  - Cleared after agent reads them at session start
+
+---
+
+## SECTION I — IDE Agent Debate Mode
+*The WOW feature. Two agents on the same problem, required to disagree. Evidence-based.*
+
+> **Context:** A `Debate →` button already exists in Chat mode (ChatWorkspace.tsx line 1477).  
+> It sends structured challenge/defend/acknowledge prompts to all active models simultaneously.  
+> What's needed: extending this to the IDE Agent with full tool access — so agents can challenge  
+> each other's findings with actual evidence from the codebase, not just text arguments.
+
+### I1 — Structured Debate in IDE Agent Mode
+- [ ] **I1-1** "Debate This" button in the IDE agent panel — appears after any agent completes a run
+  - Requires at least 2 models selected in the IDE model bar
+- [ ] **I1-2** Debate protocol — 3 phases, tool-calling enabled in all phases:
+  - **Phase 1 (Agent A):** Produces findings on the task (already done — the completed run)
+  - **Phase 2 (Agent B):** Gets Agent A's findings as context. System prompt: *"Challenge this.
+    Use your tools to verify or disprove Agent A's claims. What did it miss? Where is the
+    reasoning weak? Find evidence in the code that contradicts or qualifies its conclusions."*
+  - **Phase 3 (Agent A):** Gets Agent B's challenge. Must respond: defend with evidence, concede
+    where wrong, or refine its position. Cannot simply restate the original answer.
+  - Resolution turn: if a 3rd model is available, it synthesizes. If not, human adjudicates.
+- [ ] **I1-3** Debate UI — side-by-side view showing Agent A's position and Agent B's challenge
+  - Visual diff of where they agree vs. disagree
+  - "Accept A's position" / "Accept B's position" / "Merge both" buttons
+- [ ] **I1-4** Debate outcome stored in session summary:
+  - Which claims were challenged and upheld (high confidence)
+  - Which claims were challenged and revised (finding was incomplete)
+  - Which claims were challenged and withdrawn (finding was wrong)
+  - Over time, this builds a model reliability profile: which models make durable findings
+
+---
+
+## SECTION J — Agent Self-Extension (Dynamic Tool Authoring)
+*The agent improves its own capabilities during a task.*
+
+> **Principle:** If the agent is doing the same 5-step sequence repeatedly, it should be able  
+> to define a tool that encapsulates that pattern for the rest of the session. One-time human  
+> confirmation. No persistent code changes. Session-scoped only.
+
+- [ ] **J1-1** New tool: `define_session_tool(name, description, script)`
+  - Agent proposes a tool as a shell script or sequence of existing tool calls
+  - Human sees a confirmation dialog: *"The agent wants to define a tool called
+    'find_unregistered_commands' that will grep for Tauri command declarations and cross-reference
+    with lib.rs. Allow for this session?"*
+  - If approved: tool is registered for the remainder of the session only
+  - If denied: agent continues without it
+- [ ] **J1-2** Session-scoped tool registry — in-memory only, cleared at session end
+  - No persistent changes to agent_tools.rs
+  - Tool appears in the IDE tool call UI with a ⚡ "session tool" badge
+- [ ] **J1-3** Successful session tools can be "promoted" by the human to permanent tools
+  - One-click: *"Save this tool permanently?"*
+  - Generates a PR-ready code block for adding it to agent_tools.rs
+  - Human reviews and applies — agent never self-modifies source code directly
+
+---
+
+## SECTION K — Agent Confidence & Uncertainty Signaling
+*The agent knows when it's guessing. The human should too.*
+
+- [ ] **K1-1** Confidence tagging in agent responses
+  - Agent can wrap uncertain claims in `<uncertain>...</uncertain>` tags
+  - System prompt instructs: *"When your confidence is below 70%, wrap the claim in
+    uncertainty tags with a brief reason: <uncertain reason='haven't seen the full call chain'>..."*
+- [ ] **K1-2** UI renders uncertainty tags as amber-highlighted callouts
+  - *"⚠ Low confidence: I haven't verified this against the full call chain"*
+  - High-confidence findings render normally
+- [ ] **K1-3** Uncertainty rate tracked in `model_scores.db`
+  - Over time: which models are well-calibrated (uncertain when wrong, confident when right)?
+  - Feeds into model recommendation system
+
+---
+
+## UPDATED PRIORITY BUILD ORDER
+
+### Sprint 1 — Foundation (unchanged)
+1. `B1-1` Cost display · `A2-1` Model badges · `C2-1` Parallel tools · `C5-1` Output tokens · `B5-3` Empty state · `B4-1` Write-mode indicator
+
+### Sprint 2 — Memory (The agent that knows the project)
+7. `G1-1` Create `agent_memory.db` with 3-tier schema
+8. `G1-2` Auto-write session summary at session end
+9. `G2-1` Memory injection at session start (all 3 tiers)
+10. `G2-4` "What changed while you were gone" briefing
+11. `C3-1` Persist agent_notes to `.more_ai/project_memory.md`
+12. `C1-1` Workspace index at session open
+
+### Sprint 3 — Agent-to-Agent Communication
+13. `H1-1` Agent Notes forum tab (Chat/Plan page)
+14. `H1-2` Structured note types with visual tags
+15. `H1-3` Context-aware note surfacing in IDE
+16. `H2-1` "To the next agent" inter-session messaging
+17. `G4-1` Post-session agent retrospective
+18. `G3-1` Outcome signal collector (24h post-session)
+
+### Sprint 4 — Transparency & Plan
+19. `B2-1` Plan-first mode · `B3-2` Phase display · `B3-3` Collapsible tool groups
+20. `K1-1` Confidence tagging · `K1-2` Uncertainty UI
+21. `E2-2` Crash checkpoint · `E2-3` Retry on transient errors
+
+### Sprint 5 — Intelligence & Debate
+22. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
+23. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
+24. `J1-1` through `J1-3` — Dynamic tool authoring
+
+### Sprint 6 — World Class Polish
+25. Session history · First-run wizard · Structured audit output · Semantic search · Feedback loop
 
 ---
 
