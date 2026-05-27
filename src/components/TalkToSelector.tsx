@@ -75,12 +75,12 @@ function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string,
     if (pt === 'mistral')    return { type: 'mistral',     model: catalogModel.model_name };
     if (pt === 'xai')        return { type: 'xai',         model: catalogModel.model_name };
     if (pt === 'openrouter') return { type: 'open_router', model: catalogModel.model_name };
-    return { type: 'open_ai', model: catalogModel.model_name };
+    return { type: 'open_a_i', model: catalogModel.model_name };
   }
   switch (id) {
     case 'dugbee_local':   return { type: 'none' };  // DugBee skills only, no AI brain
     case 'anthropic_api':  return { type: 'anthropic',   model: 'claude-sonnet-4-6' };
-    case 'openai_api':     return { type: 'open_ai',     model: 'gpt-4o' };
+    case 'openai_api':     return { type: 'open_a_i',    model: 'gpt-4o' };
     case 'google_api':     return { type: 'google',      model: 'gemini-2.5-pro' };
     case 'deepseek_api':   return { type: 'deep_seek',   model: 'deepseek-chat' };
     case 'groq_api':       return { type: 'groq',        model: 'llama-3.3-70b-versatile' };
@@ -216,8 +216,16 @@ export default function TalkToSelector() {
     setActive(entry.id);
     setOpen(false);
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
+    // Store friendly label so BeeStrip can show it instead of the raw UUID
+    try { localStorage.setItem('bee_talk_to_label', entry.label); } catch {}
     // Notify BeeStrip in the same window — window.storage only fires cross-tab
-    window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id } }));
+    window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id, label: entry.label } }));
+    // Add this model to Chat's selected models so voice input lands there
+    if (entry.id !== 'dugbee_local') {
+      window.dispatchEvent(new CustomEvent('bee:add-to-chat', {
+        detail: { talkToId: entry.id, group: entry.group, label: entry.label },
+      }));
+    }
 
     // Auto-start local brain if its server isn't running yet
     if (entry.group === 'local' && entry.offline) {
@@ -259,6 +267,9 @@ export default function TalkToSelector() {
 
     const brainArg = brainForEntry(entry.id, catalogModels);
     try {
+      // Always release any active session first so select_brain_for_input
+      // picks up the new default brain immediately (not the stale session brain).
+      await invoke('dugbee_brain_release_session').catch(() => {});
       await invoke('dugbee_brain_set_default', { brain: brainArg });
       await invoke('dugbee_brain_set_auto_escalate', { enabled: true, threshold: 0.65 });
       // Refresh session state immediately after switch

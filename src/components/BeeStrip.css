@@ -1058,6 +1058,33 @@
   cursor: text;
 }
 
+/* ── Push-to-Chat bridge toggle (inside bee-brain-row) ── */
+.bee-push-chat-toggle {
+  margin-left: auto;
+  background: rgba(99,102,241,0.10);
+  border: 1px solid rgba(99,102,241,0.30);
+  border-radius: 4px;
+  color: #c7d2fe;
+  font-size: 0.60rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  flex-shrink: 0;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.bee-push-chat-toggle:hover {
+  background: rgba(99,102,241,0.22);
+  border-color: #818cf8;
+}
+.bee-push-chat-toggle--on {
+  background: rgba(99,102,241,0.28);
+  border-color: #818cf8;
+  color: #a5b4fc;
+  box-shadow: 0 0 6px rgba(99,102,241,0.35);
+}
+
 /* ── Voice log toggle + clear buttons (inside bee-brain-row) ── */
 .bee-log-toggle {
   margin-left: auto;

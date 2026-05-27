@@ -2231,6 +2231,7 @@ pub fn run() {
             commands::dugbee_brain::dugbee_brain_query_premium,
             commands::dugbee_brain::dugbee_brain_get_session_cost,
             commands::dugbee_brain::dugbee_brain_get_full_state,
+            commands::dugbee_brain::dugbee_brain_synthesize,
             // D-B2: Discovery engine + desktop app bridges
             commands::dugbee_brain::dugbee_discover_brains,
             commands::dugbee_brain::dugbee_get_brain_inventory,
