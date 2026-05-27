@@ -635,15 +635,16 @@ pub async fn execute_agent_loop(
     // ── Model-aware output token budget (C5-1) ─────────────────────────────
     let max_tokens = model_max_output_tokens(&model_name);
 
-    // ── G2-1 / G2-6: Build memory injection + "what changed" briefing ─────
-    // These run concurrently — both are read-only operations on agent_memory.db
-    let (memory_ctx, changed_briefing) = tokio::join!(
+    // ── G2-1 / G2-6 / H2-1: Build memory context concurrently ────────────
+    // All three are read-only DB + filesystem operations — safe to run together.
+    let (memory_ctx, changed_briefing, peer_msg_ctx) = tokio::join!(
         agent_memory::inject_memory_context(&ws),
         agent_memory::what_changed_briefing(&ws),
+        agent_memory::build_peer_message_context(),
     );
 
-    // Append memory context to the system prompt so the agent starts informed
-    let sys = format!("{sys}{memory_ctx}{changed_briefing}");
+    // Append memory context + peer messages to the system prompt
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}");
 
     // G3-0: Log SESSION_START to the UUID ledger
     let session_start_uuid = agent_memory::append_ledger_event(
@@ -1017,13 +1018,25 @@ pub async fn execute_agent_loop(
                     }
                 }
 
-                // G1-1: Persist agent_note to working_memory in agent_memory.db
+                // G1-1 / H1-2: Persist agent_note to working_memory (with typed tag)
                 if tool_name == "agent_note" && !is_error {
-                    let note = tool_input["note"].as_str().unwrap_or("").to_string();
+                    let note      = tool_input["note"].as_str().unwrap_or("").to_string();
+                    let note_type = tool_input["note_type"].as_str().unwrap_or("note").to_string();
                     if !note.is_empty() {
                         let sid_c = sid.clone();
                         tokio::spawn(async move {
-                            agent_memory::store_working_memory(&sid_c, &note).await;
+                            agent_memory::store_working_memory_typed(&sid_c, &note, &note_type).await;
+                        });
+                    }
+                }
+
+                // H2-1: Persist message_next_agent call to peer_messages
+                if tool_name == "message_next_agent" && !is_error {
+                    let msg  = tool_input["message"].as_str().unwrap_or("").to_string();
+                    let sid_c = sid.clone();
+                    if !msg.is_empty() {
+                        tokio::spawn(async move {
+                            agent_memory::store_peer_message(&msg, Some(&sid_c)).await;
                         });
                     }
                 }
@@ -1092,15 +1105,28 @@ async fn execute_tool(
             let rel = tool_input["path"].as_str()
                 .ok_or_else(|| "read_file: 'path' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
-            let content = std::fs::read_to_string(&full)
+            let raw = std::fs::read_to_string(&full)
                 .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
-            if content.len() > MAX_FILE_READ {
-                Ok(format!(
+            let body = if raw.len() > MAX_FILE_READ {
+                format!(
                     "{}\n\n[FILE TRUNCATED — {} bytes total, showing first {}]",
-                    &content[..MAX_FILE_READ], content.len(), MAX_FILE_READ
-                ))
+                    &raw[..MAX_FILE_READ], raw.len(), MAX_FILE_READ
+                )
             } else {
-                Ok(content)
+                raw
+            };
+            // H1-3: Prepend any long-term lessons that mention this file
+            let lessons = agent_memory::get_notes_for_file(rel).await;
+            if lessons.is_empty() {
+                Ok(body)
+            } else {
+                let lesson_block = lessons.iter().enumerate()
+                    .map(|(i, l)| format!("{}. {l}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok(format!(
+                    "⚠ Relevant lessons for this file (from agent memory):\n{lesson_block}\n\n---\n\n{body}"
+                ))
             }
         }
 
@@ -1401,7 +1427,20 @@ async fn execute_tool(
             let full = resolve_path(workspace_path, rel)?;
             let content = std::fs::read_to_string(&full)
                 .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
-            Ok(extract_outline(&content, rel))
+            let outline = extract_outline(&content, rel);
+            // H1-3: Prepend relevant lessons so the agent sees them before diving in
+            let lessons = agent_memory::get_notes_for_file(rel).await;
+            if lessons.is_empty() {
+                Ok(outline)
+            } else {
+                let lesson_block = lessons.iter().enumerate()
+                    .map(|(i, l)| format!("{}. {l}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok(format!(
+                    "⚠ Relevant lessons for this file (from agent memory):\n{lesson_block}\n\n---\n\n{outline}"
+                ))
+            }
         }
 
         // ── git_status — what changed? ────────────────────────────────────
@@ -1537,14 +1576,44 @@ async fn execute_tool(
         "agent_note" => {
             let note = tool_input["note"].as_str()
                 .ok_or_else(|| "agent_note: 'note' required".to_string())?;
+            // H1-2: Optional structured note type (default: "note")
+            let note_type = tool_input["note_type"].as_str().unwrap_or("note");
+            let valid_types = ["note", "warning", "lesson", "discovery", "reminder", "confirmed"];
+            let safe_type = if valid_types.contains(&note_type) { note_type } else { "note" };
+
             if notes.len() >= MAX_AGENT_NOTES {
                 return Err(format!(
                     "Note limit ({MAX_AGENT_NOTES}) reached. \
                      Consolidate existing notes before adding more."
                 ));
             }
-            notes.push(note.to_string());
-            Ok(format!("📝 Note saved ({}/{MAX_AGENT_NOTES} total).", notes.len()))
+            // Prefix the note with the type emoji for visibility in the sys prompt
+            let emoji = match safe_type {
+                "warning"   => "⚠",
+                "lesson"    => "💡",
+                "discovery" => "🔍",
+                "reminder"  => "📌",
+                "confirmed" => "✅",
+                _           => "📝",
+            };
+            let tagged = format!("{emoji} [{safe_type}] {note}");
+            notes.push(tagged.clone());
+            Ok(format!("{emoji} Note saved ({}/{MAX_AGENT_NOTES} total): {note}", notes.len()))
+        }
+
+        // ── message_next_agent — leave a note for the next agent session (H2-1) ──
+        "message_next_agent" => {
+            let message = tool_input["message"].as_str()
+                .ok_or_else(|| "message_next_agent: 'message' required".to_string())?;
+            if message.trim().is_empty() {
+                return Err("message_next_agent: 'message' cannot be empty".to_string());
+            }
+            let id = agent_memory::store_peer_message(message, Some(session_id)).await;
+            Ok(format!(
+                "✉ Message stored for the next agent session (id={}). \
+                 It will appear in their system prompt when they start.",
+                &id[..8]
+            ))
         }
 
         // ── query_ledger — consequence visibility across sessions (G3-1) ───
@@ -1888,16 +1957,42 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
             "description": "Save a finding or conclusion to your session working memory. \
                 Notes survive context pruning and are visible on every subsequent turn. \
                 Use this to record: bugs found, files reviewed, decisions made, items remaining. \
-                Think of it as your audit notebook. Max 50 notes per session.",
+                Think of it as your audit notebook. Max 50 notes per session. \
+                Set note_type to categorize: 'warning' for dangerous patterns, 'lesson' for reusable insight, \
+                'discovery' for non-obvious findings, 'reminder' for deferred work, 'confirmed' for verified fixes.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "note": {
                         "type": "string",
                         "description": "The note text to save, e.g. 'BUG: agent_tools.rs:412 prune_old_tool_results skips Anthropic user turns'"
+                    },
+                    "note_type": {
+                        "type": "string",
+                        "description": "Optional tag: 'note' (default) | 'warning' | 'lesson' | 'discovery' | 'reminder' | 'confirmed'"
                     }
                 },
                 "required": ["note"]
+            }
+        }),
+        json!({
+            "name": "message_next_agent",
+            "description": "Leave a message for the next agent session that opens this workspace. \
+                Use when you discover something important that you cannot finish in this session, \
+                or when you want to hand off context to the next run. \
+                The message appears prominently in the next agent's system prompt. \
+                Use this for: 'I stopped mid-refactor at X', 'Next: fix test in Y', \
+                'WARNING: do not change Z until migration is applied'. \
+                Keep it actionable and specific.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": "The handoff message for the next agent. Be specific and actionable."
+                    }
+                },
+                "required": ["message"]
             }
         }),
         json!({
