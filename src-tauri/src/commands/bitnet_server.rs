@@ -157,7 +157,9 @@ fn find_available_port() -> u16 {
     BITNET_PORT
 }
 
-fn actual_port() -> u16 {
+/// Returns the port the BitNet engine is currently listening on.
+/// Exposed publicly so other modules (dugbee_brain, etc.) can route to it.
+pub fn actual_port() -> u16 {
     ACTUAL_PORT.load(Ordering::SeqCst)
 }
 

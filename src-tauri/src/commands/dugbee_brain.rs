@@ -871,14 +871,20 @@ async fn query_ollama_long(input: &str, model: &str) -> Result<String, String> {
 
 async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> {
     use serde_json::json;
+    let port = crate::commands::bitnet_server::actual_port();
     let client = reqwest::Client::new();
     let body = json!({
-        "prompt": format!("{WRITING_SYSTEM_PROMPT}\n\n{input}"),
+        "model": "bitnet",
+        "messages": [
+            { "role": "system", "content": WRITING_SYSTEM_PROMPT },
+            { "role": "user",   "content": input }
+        ],
         "max_tokens": 800,
+        "temperature": 0.7,
         "stream": false
     });
     let resp = client
-        .post("http://127.0.0.1:7880/completion")
+        .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
         .json(&body)
         .timeout(Duration::from_secs(120))
         .send()
@@ -886,7 +892,7 @@ async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> 
         .map_err(|e| format!("BitNet request failed: {e}"))?;
     let json: serde_json::Value = resp.json().await
         .map_err(|e| format!("BitNet parse failed: {e}"))?;
-    Ok(json["content"]
+    Ok(json["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("Draft unavailable.")
         .to_string())
@@ -1305,20 +1311,28 @@ async fn query_ollama_brain(input: &str, model: &str) -> Result<String, String> 
 async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
     use serde_json::json;
 
-    // BitNet server runs on port 7880 (from bitnet_server.rs)
-    let port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+    // BitNet engine runs on port 11435 (BITNET_PORT, may shift if occupied).
+    // Always read the live port from the atomic — never fall back to 7880 which
+    // is a different service entirely.
+    let port = crate::commands::bitnet_server::actual_port();
 
     let client = reqwest::Client::new();
+    // Use the OpenAI-compatible endpoint the llama-server exposes.
     let body = json!({
-        "prompt": format!("{}\n\nUser: {}\nAssistant:", VOICE_SYSTEM_PROMPT_LOCAL, input),
+        "model": "bitnet",
+        "messages": [
+            { "role": "system", "content": VOICE_SYSTEM_PROMPT_LOCAL },
+            { "role": "user",   "content": input }
+        ],
         "max_tokens": 150,
         "temperature": 0.7,
+        "stream": false
     });
 
     let resp = client
-        .post(format!("http://127.0.0.1:{port}/generate"))
+        .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
         .json(&body)
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
         .send()
         .await
         .map_err(|e| format!("BitNet request failed: {e}"))?;
@@ -1326,7 +1340,7 @@ async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
     let json: serde_json::Value = resp.json().await
         .map_err(|e| format!("BitNet parse failed: {e}"))?;
 
-    let text = json["text"]
+    let text = json["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("I couldn't get a response right now.")
         .to_string();
@@ -1904,7 +1918,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         .unwrap_or_else(|_| reqwest::Client::new());
 
     // --- 1. BitNet local brain ---
-    let bitnet_port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+    // actual_port() reads the live ACTUAL_PORT atomic set by bitnet_server.rs.
+    // The preferred port is 11435; it may shift up if occupied at launch time.
+    let bitnet_port = crate::commands::bitnet_server::actual_port();
     let bitnet_available = client
         .get(format!("http://127.0.0.1:{bitnet_port}/health"))
         .send().await
@@ -2348,7 +2364,7 @@ pub async fn dugbee_ping_brain(brain_id: String) -> bool {
         .unwrap_or_default();
     match brain_id.as_str() {
         "bitnet" => {
-            let port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+            let port = crate::commands::bitnet_server::actual_port();
             client
                 .get(format!("http://127.0.0.1:{port}/health"))
                 .send().await
