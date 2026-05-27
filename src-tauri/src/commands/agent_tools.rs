@@ -873,7 +873,14 @@ pub async fn execute_agent_loop(
             String::new()
         };
 
-        let effective_sys = format!("{sys}{notes_block}{ambient_block}");
+        // C4-1: Inject context budget hint — agent can decide how much more to read
+        let ctx_chars = estimate_context_chars(&messages);
+        let ctx_pct   = ((ctx_chars as f64 / MAX_CONTEXT_CHARS as f64) * 100.0).round() as u32;
+        let budget_hint = format!(
+            "\n\n[Context budget: ~{}K / {}K chars used ({ctx_pct}%) \u{2014} pruning auto-starts at 100%]",
+            ctx_chars / 1000, MAX_CONTEXT_CHARS / 1000
+        );
+        let effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}");
 
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.

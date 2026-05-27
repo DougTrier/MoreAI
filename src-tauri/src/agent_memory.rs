@@ -1304,3 +1304,30 @@ pub async fn dismiss_peer_message(id: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// C3-4: Summary counts for the 🧠 memory badge in the IDE header.
+#[derive(serde::Serialize)]
+pub struct MemoryBadgeCounts {
+    pub lessons:   u32,
+    pub scars:     u32,
+    pub summaries: u32,
+}
+
+#[tauri::command]
+pub async fn get_memory_badge() -> Result<MemoryBadgeCounts, String> {
+    let pool = get_memory_pool();
+    let lessons: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM long_term_lessons WHERE active = 1"
+    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let scars: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM long_term_lessons WHERE active = 1 AND is_scar = 1"
+    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let summaries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_summaries"
+    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    Ok(MemoryBadgeCounts {
+        lessons:   lessons  as u32,
+        scars:     scars    as u32,
+        summaries: summaries as u32,
+    })
+}

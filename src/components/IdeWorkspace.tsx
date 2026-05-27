@@ -104,6 +104,31 @@ interface AgentMessage {
   toolCalls?: AgentToolCall[];
 }
 
+/** B5-1: Return the filename component of a path (last segment). */
+function basename(p: string): string { return p.split(/[/\\]/).pop() ?? p; }
+
+/** B5-1: Convert a tool call into a plain-English description of what's happening now. */
+function toolCallToAction(tool: string, inputJson: string): string {
+  try {
+    const inp = JSON.parse(inputJson);
+    switch (tool) {
+      case 'read_file':       return `Reading ${basename(inp.path ?? '')}…`;
+      case 'write_file':      return `Writing ${basename(inp.path ?? '')}…`;
+      case 'outline_file':    return `Outlining ${basename(inp.path ?? '')}…`;
+      case 'list_dir':        return `Listing ${inp.path || 'root'}…`;
+      case 'grep':            return `Searching "${(inp.pattern ?? '').slice(0, 40)}"…`;
+      case 'git_status':      return 'Checking git status…';
+      case 'git_diff':        return 'Reading git diff…';
+      case 'get_diagnostics': return 'Running diagnostics…';
+      case 'run_command':     return `Running: ${(inp.command ?? '').slice(0, 50)}…`;
+      case 'agent_note':      return 'Saving note…';
+      case 'query_ledger':    return 'Querying event ledger…';
+      case 'webview2_navigate': return `Browsing ${(inp.url ?? '').slice(0, 50)}…`;
+      default:                return `${tool}…`;
+    }
+  } catch { return `${tool}…`; }
+}
+
 /** B3-2: Map a tool name to a human-readable phase label for the stats bar. */
 function toolNameToPhase(tool: string): string {
   if (['git_status', 'git_diff', 'get_diagnostics', 'query_ledger'].includes(tool)) return '🔍 Orienting';
@@ -563,7 +588,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentSubMode, setAgentSubMode] = useState<'chat' | 'agent'>(
     () => (localStorage.getItem('ide_agent_submode') as 'chat' | 'agent' | null) ?? 'chat',
   );
-  const [agentAllowWrite, setAgentAllowWrite] = useState(() => localStorage.getItem('agent_allow_write') === 'true');
+  // B4-3: Write-mode always starts disabled — must be explicitly enabled each session.
+  // Never restored from localStorage; safety-first default.
+  const [agentAllowWrite, setAgentAllowWrite] = useState(false);
   const [agentAllowTerminal, setAgentAllowTerminal] = useState(() => localStorage.getItem('agent_allow_terminal') === 'true');
   // 0 = unlimited (Rust clamps to HARD_MAX_TURNS = 5000)
   const [agentMaxToolCalls, setAgentMaxToolCalls] = useState<number>(() => {
@@ -605,6 +632,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   // ── B3-2: Current agent action phase (derived from last tool name received) ──
   const [agentCurrentPhase, setAgentCurrentPhase] = useState<string>('');
+
+  // ── B5-1: Plain-English description of the current in-progress tool call ─────
+  const [agentLastAction, setAgentLastAction] = useState<string>('');
+
+  // ── B1-2: Cumulative cost across all runs in this IDE session ────────────────
+  const [sessionTotalCost, setSessionTotalCost] = useState(0);
+
+  // ── C3-4: Memory badge counts (lessons / scars / sessions in memory) ─────────
+  const [memoryBadge, setMemoryBadge] = useState<{ lessons: number; scars: number; summaries: number } | null>(null);
 
   // ── B3-3: Expanded state for grouped tool-call sections ──────────────────────
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -961,6 +997,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setIdeConversationId(fresh);
     setIdeMessages([]);
     ideHistoryRef.current = [];
+    setSessionTotalCost(0); // B1-2: reset session cost on new conversation
   };
 
   // Conversation history for multi-turn context (kept as fallback for first turn)
@@ -1152,6 +1189,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setCatalogPricing(map);
       })
       .catch(() => {}); // pricing is optional — never block
+  }, []);
+
+  // C3-4: Load memory badge counts on mount
+  useEffect(() => {
+    invoke<{ lessons: number; scars: number; summaries: number }>('get_memory_badge')
+      .then(b => setMemoryBadge(b))
+      .catch(() => {});
   }, []);
 
   // H2-1: Load unread peer-message count on mount (drives the badge on the Notes tab)
@@ -2158,6 +2202,8 @@ Rules:
         if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
         // B3-2: Update current phase from the latest tool call
         setAgentCurrentPhase(toolNameToPhase(ev.payload.tool_name));
+        // B5-1: Update plain-English action description
+        setAgentLastAction(toolCallToAction(ev.payload.tool_name, ev.payload.tool_input_json));
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
@@ -2183,9 +2229,17 @@ Rules:
           } : m
         ));
       }),
-      listen<{ session_id: string; tool_calls_made: number; turns_made: number }>('agent:done', ev => {
+      listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
         setAgentRunning(false);
+        setAgentLastAction(''); // B5-1: clear action description on completion
+        // B1-2: Accumulate session cost from this run
+        const pricing = catalogPricing[runModelName];
+        if (pricing && ev.payload.total_input_tokens > 0) {
+          const runCost = (ev.payload.total_input_tokens / 1_000_000) * pricing.in
+                        + (ev.payload.total_output_tokens / 1_000_000) * pricing.out;
+          setSessionTotalCost(prev => prev + runCost);
+        }
         // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
         if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
           setPlanAwaitingApproval(true);
@@ -3396,6 +3450,17 @@ Rules:
                     title="Clear agent conversation and reset continuation context"
                   >Clear</button>
                 )}
+                {/* C3-4: Memory badge — shows lessons / scars / session summaries loaded */}
+                {memoryBadge && (memoryBadge.lessons > 0 || memoryBadge.summaries > 0) && (
+                  <span
+                    className="ide-agent-memory-badge"
+                    title={`Agent memory: ${memoryBadge.lessons} lessons (${memoryBadge.scars} ⚡ scars) · ${memoryBadge.summaries} session summaries loaded`}
+                  >
+                    🧠 {memoryBadge.lessons}
+                    {memoryBadge.scars > 0 && <span className="ide-agent-memory-badge-scars"> · {memoryBadge.scars} ⚡</span>}
+                    {memoryBadge.summaries > 0 && <span className="ide-agent-memory-badge-sessions"> · {memoryBadge.summaries}📋</span>}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -3420,6 +3485,13 @@ Rules:
                     : `${Math.floor(agentElapsedSecs / 60)}m ${agentElapsedSecs % 60}s`}
                 </span>
                 <span className="ide-agent-stats-sep">·</span>
+                {/* B5-1: Plain-English current action */}
+                {agentLastAction && (
+                  <>
+                    <span className="ide-agent-last-action" title="Current agent action">{agentLastAction}</span>
+                    <span className="ide-agent-stats-sep">·</span>
+                  </>
+                )}
                 <span
                   className="ide-agent-stats-item"
                   title="Time waiting for current model response"
@@ -3428,6 +3500,19 @@ Rules:
                   Turn {agentTurnCount + 1} — {agentTurnSecs}s
                   {agentTurnSecs > 90 && ' ⚠ slow'}
                 </span>
+                {/* B5-2: Stop & Save shortcut when current turn is stalled > 90s */}
+                {agentTurnSecs > 90 && (
+                  <>
+                    <span className="ide-agent-stats-sep">·</span>
+                    <button
+                      className="ide-agent-stop-save-btn"
+                      onClick={handleStopAgent}
+                      title="Turn is taking over 90 seconds — stop now and save context"
+                    >
+                      💾 Stop & Save
+                    </button>
+                  </>
+                )}
                 <span className="ide-agent-stats-sep">·</span>
                 <span className="ide-agent-stats-item" title={`Tool calls made (budget: ${agentMaxToolCalls})`}
                   style={agentToolCallCount >= agentMaxToolCalls * 0.8 ? { color: '#f59e0b' } : undefined}>
@@ -3507,6 +3592,18 @@ Rules:
                     </>
                   );
                 })()}
+                {/* B1-2: Session total cost — accumulates across all runs */}
+                {sessionTotalCost >= 0.001 && (
+                  <>
+                    <span className="ide-agent-stats-sep">·</span>
+                    <span
+                      className="ide-agent-stats-item ide-agent-session-cost"
+                      title={`Session total: $${sessionTotalCost.toFixed(4)} — accumulated across all runs in this conversation`}
+                    >
+                      Session: ${sessionTotalCost.toFixed(sessionTotalCost < 0.10 ? 3 : 2)}
+                    </span>
+                  </>
+                )}
               </>
             )}
           </div>
