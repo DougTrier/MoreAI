@@ -1167,6 +1167,22 @@ export default function ChatWorkspace({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isExecuting, activeSessionId]);
 
+  // ── DugBee voice → Chat pre-fill ─────────────────────────────────────────
+  // When the user clicks "📋 Chat" on a voice exchange, BeeStrip dispatches
+  // 'bee:prefill-chat' with { text, brainName }. We pre-fill the prompt box
+  // and focus it so the user can immediately hit Send (or edit first).
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{ text: string; brainName?: string }>).detail;
+      if (detail?.text) {
+        setPrompt(detail.text);
+        setTimeout(() => promptInputRef.current?.focus(), 80);
+      }
+    };
+    window.addEventListener('bee:prefill-chat', handler);
+    return () => window.removeEventListener('bee:prefill-chat', handler);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');

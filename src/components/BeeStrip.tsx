@@ -51,6 +51,16 @@ interface BeeResponse {
   navigate_to: string | null;
 }
 
+/** One voice exchange with a brain — displayed in the inline chat log */
+interface VoiceExchange {
+  id: string;
+  userText: string;
+  answer: string;
+  brainName: string;
+  brainIcon: string;
+  ts: number;
+}
+
 interface HistoryRow {
   id: number;
   session_id: string;
@@ -100,6 +110,51 @@ const STRIP_H_DEFAULT = 100;
 const CTRL_W_MIN     = 300;   // wide enough for input + all buttons
 const CTRL_W_MAX     = 600;   // can expand far left for comfort
 const CTRL_W_DEFAULT = 420;   // comfortable starting width
+
+// ── Wake-word → brain ID map ─────────────────────────────────────────────────
+// "OK Claude - question" or "Hey BitNet - question" routes directly.
+// Keys are lowercase model names; values are the stable brain IDs used by
+// TalkToSelector and the brainForWakeWord() serde builder below.
+const WAKE_WORD_BRAIN_IDS: Record<string, string> = {
+  dugbee:      'dugbee_local',
+  bitnet:      'bitnet',
+  claude:      'anthropic_api',
+  anthropic:   'anthropic_api',
+  chatgpt:     'openai_api',
+  gpt:         'openai_api',
+  openai:      'openai_api',
+  gemini:      'google_api',
+  google:      'google_api',
+  deepseek:    'deepseek_api',
+  groq:        'groq_api',
+  mistral:     'mistral_api',
+  grok:        'xai_api',
+  xai:         'xai_api',
+  openrouter:  'openrouter_api',
+  ollama:      'ollama_default',
+  llama:       'ollama_default',
+  antigravity: 'antigravity',   // CLI bridge
+};
+
+/** Build the serde-tagged BrainType argument for a wake-word brain ID. */
+function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
+  switch (id) {
+    case 'dugbee_local':   return { type: 'none' };
+    case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
+    case 'anthropic_api':  return { type: 'anthropic',   model: 'claude-sonnet-4-6' };
+    case 'openai_api':     return { type: 'open_ai',     model: 'gpt-4o' };
+    case 'google_api':     return { type: 'google',      model: 'gemini-2.5-pro' };
+    case 'deepseek_api':   return { type: 'deep_seek',   model: 'deepseek-chat' };
+    case 'groq_api':       return { type: 'groq',        model: 'llama-3.3-70b-versatile' };
+    case 'mistral_api':    return { type: 'mistral',     model: 'mistral-large-latest' };
+    case 'xai_api':        return { type: 'xai',         model: 'grok-3' };
+    case 'openrouter_api': return { type: 'open_router', model: 'auto' };
+    case 'antigravity':    return { type: 'desktop_bridge', app: 'antigravity' };
+    default:
+      if (id.startsWith('ollama_')) return { type: 'ollama', model: id.slice(7) };
+      return null;
+  }
+}
 
 // Spring physics
 const SPRING        = 0.018;
@@ -344,6 +399,11 @@ export default function BeeStrip() {
     conversationModeRef.current = conversationMode;
   }, [conversationMode]);
   const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
+
+  // ── Voice chat log — running Q&A with the selected brain ─────────────────────
+  // Shown in the expandable panel below the bee-brain-row indicator.
+  const [voiceLog, setVoiceLog]         = useState<VoiceExchange[]>([]);
+  const [showVoiceLog, setShowVoiceLog] = useState(false);
 
   // ── Active brain routing indicator — syncs with TalkToSelector via localStorage ──
   const [activeBrainId, setActiveBrainId] = useState<string>(() => {
@@ -635,7 +695,6 @@ export default function BeeStrip() {
     }
 
     // ── Simon Says — "say [text]" or "simon says [text]" ──────────────────────
-    // Allows the user to make DugBee speak arbitrary text on command.
     const simonMatch =
       trimmed.match(/^(?:dugbee\s+)?say\s+(.+)/i) ??
       trimmed.match(/^simon says?\s+(.+)/i);
@@ -661,34 +720,86 @@ export default function BeeStrip() {
       }
     }
 
+    // ── Wake-word routing — "OK Claude - question" / "Hey BitNet - question" ──
+    // The model name in the phrase overrides whatever is in the TALK TO: dropdown.
+    // Format: (ok|hey|hi) <modelName> [-–—,]? <question>
+    let activeText = trimmed;
+    const wakeMatch = trimmed.match(/^(?:ok|okay|hey|hi)\s+(\w+)\s*[-–—,]?\s*(.+)/i);
+    if (wakeMatch) {
+      const modelKey  = wakeMatch[1].toLowerCase();
+      const question  = wakeMatch[2].trim();
+      const brainId   = WAKE_WORD_BRAIN_IDS[modelKey];
+      const brainArg  = brainId ? brainArgForWakeWordId(brainId) : null;
+      if (brainId && brainArg) {
+        // Override the active brain — set it in Rust + sync the UI
+        try {
+          await invoke('dugbee_brain_set_default', { brain: brainArg });
+          await invoke('dugbee_brain_set_auto_escalate', { enabled: true, threshold: 0.0 });
+        } catch (e) { console.warn('[BeeStrip] wake-word brain set failed:', e); }
+        try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
+        window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
+        setActiveBrainId(brainId);
+        // Continue with just the question, not the full "OK Claude - question" string
+        activeText = question;
+      }
+    }
+
     setBeeState('thinking');
     setResponseText('');
     setIntentLabel('');
     const startMs = Date.now();
     try {
-      const res = await invoke<BeeResponse>('bee_get_response', { userText: trimmed });
+      const res = await invoke<BeeResponse>('bee_get_response', { userText: activeText });
       const latencyMs = Date.now() - startMs;
-      // Detect agent attribution prefix — "Claude says: ..." or "ChatGPT says: ..."
       const attrMatch = res.response.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
       setAgentAttribution(attrMatch ? attrMatch[1] : null);
       setResponseText(res.response);
       setIntentLabel(res.intent ?? '');
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'user',
-        inputText: trimmed, responseText: '', responseSource: 'user',
+        inputText: activeText, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'bee',
-        inputText: trimmed, responseText: res.response, responseSource: res.source,
+        inputText: activeText, responseText: res.response, responseSource: res.source,
         intent: res.intent, intentConfidence: res.confidence, latencyMs,
       }).catch(() => {});
-      // Pass only the response text — cleanForTTS() inside speak() strips
-      // emojis and markdown before sending to the neural voice engine.
+
+      // ── Voice log — push to inline chat log if this came from a real brain ──
+      // (template/fallback responses are DugBee answering from skills, not a model)
+      if (res.source === 'brain' || res.source === 'brain:premium') {
+        const curBrainLabel = (() => {
+          const id = (localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local');
+          if (!id || id === 'dugbee_local') return null;
+          if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude' };
+          if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT' };
+          if (id === 'google_api')     return { icon: '🔮', name: 'Gemini' };
+          if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek' };
+          if (id === 'groq_api')       return { icon: '⚡', name: 'Groq' };
+          if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral' };
+          if (id === 'xai_api')        return { icon: '✦', name: 'Grok' };
+          if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
+          if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet' };
+          if (id.startsWith('ollama_')) return { icon: '🦙', name: `Ollama · ${id.slice(7)}` };
+          return { icon: '🤖', name: id };
+        })();
+        if (curBrainLabel) {
+          const exchange: VoiceExchange = {
+            id: crypto.randomUUID(),
+            userText: activeText,
+            answer: res.response,
+            brainName: curBrainLabel.name,
+            brainIcon: curBrainLabel.icon,
+            ts: Date.now(),
+          };
+          setVoiceLog(prev => [...prev, exchange]);
+          setShowVoiceLog(true); // auto-open log when first exchange arrives
+        }
+      }
+
       if (!isMuted) await speak(res.response); else setBeeState('muted');
 
-      // Navigate immediately after speaking — no confirm step needed.
-      // The user's explicit request is the confirmation; navigation is always reversible.
       if (res.navigate_to) {
         const label = NAV_LABELS[res.navigate_to] ?? res.navigate_to;
         const tabId = ROUTE_TO_TAB[res.navigate_to] ?? res.navigate_to;
@@ -1519,8 +1630,80 @@ export default function BeeStrip() {
               <span className="bee-brain-name bee-brain-name--local">Built-in skills only</span>
             </>
           )}
+          {/* Voice log toggle — appears when log has entries */}
+          {voiceLog.length > 0 && (
+            <button
+              className={`bee-log-toggle${showVoiceLog ? ' bee-log-toggle--open' : ''}`}
+              onClick={() => setShowVoiceLog(v => !v)}
+              title={showVoiceLog ? 'Hide voice chat log' : `Show voice chat log (${voiceLog.length} exchange${voiceLog.length !== 1 ? 's' : ''})`}
+            >
+              💬 {voiceLog.length}
+            </button>
+          )}
+          {/* Clear log */}
+          {voiceLog.length > 0 && (
+            <button
+              className="bee-log-clear"
+              onClick={() => { setVoiceLog([]); setShowVoiceLog(false); }}
+              title="Clear voice chat log"
+            >✕</button>
+          )}
         </div>
       </div>
+
+      {/* ── Voice chat log — inline panel just below the bee strip ── */}
+      {showVoiceLog && voiceLog.length > 0 && createPortal(
+        <div
+          className="bee-voice-log"
+          role="log"
+          aria-label="Voice chat log"
+          style={{
+            position: 'fixed',
+            top: (stripRef.current?.getBoundingClientRect().bottom ?? 100) + 2,
+            right: 0,
+            left: (controlsRef.current?.getBoundingClientRect().left ?? window.innerWidth - 440),
+            bottom: 'auto',
+          }}
+        >
+          <div className="bee-voice-log__header">
+            <span className="bee-voice-log__title">🐝 Voice Chat Log</span>
+            <span className="bee-voice-log__hint">Say "OK Claude - question" to route by name</span>
+            <button
+              className="bee-voice-log__close"
+              onClick={() => setShowVoiceLog(false)}
+              title="Collapse log"
+            >▲</button>
+          </div>
+          <div className="bee-voice-log__body">
+            {voiceLog.map(ex => (
+              <div key={ex.id} className="bee-vex">
+                <div className="bee-vex__q">
+                  <span className="bee-vex__role bee-vex__role--you">You</span>
+                  <span className="bee-vex__text">{ex.userText}</span>
+                  {/* Send to Chat — pre-fills Chat input + navigates */}
+                  <button
+                    className="bee-vex__send-to-chat"
+                    title={`Take "${ex.userText}" to Chat workspace`}
+                    onClick={() => {
+                      window.dispatchEvent(new CustomEvent('bee:prefill-chat', {
+                        detail: { text: ex.userText, brainName: ex.brainName }
+                      }));
+                      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'chat' }));
+                    }}
+                  >📋 Chat</button>
+                </div>
+                <div className="bee-vex__a">
+                  <span className="bee-vex__role">
+                    {ex.brainIcon} {ex.brainName}
+                  </span>
+                  <span className="bee-vex__text">{ex.answer}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* ── Voice Control Center — slide-up panel above the bee strip ── */}
       {showVCC && createPortal(
