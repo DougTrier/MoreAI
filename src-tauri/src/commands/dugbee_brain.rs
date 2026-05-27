@@ -776,15 +776,156 @@ Use paragraphs (no markdown headers, no bullet points, no numbered lists). \
 Target 400–600 words unless instructed otherwise. \
 Produce the document content only — no preamble, no meta-commentary.";
 
-async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String> {
+// ---------------------------------------------------------------------------
+// Key resolution helper — same pattern as engine.rs / consensus.rs
+// ---------------------------------------------------------------------------
+
+/// Retrieve the API key for `provider_type` by querying the models table for
+/// the real `api_key_ref`, then reading from keys.db.  Falls back to
+/// `fallback_ref` when the pool is unavailable or no model row exists.
+///
+/// This mirrors the pattern used by engine.rs / consensus.rs so DugBee always
+/// finds the key the user configured in the Model Registry — regardless of
+/// whether the key_ref is `direct_key_deepseek` or a UUID-based ref.
+async fn get_api_key_for_provider(provider_type: &str, fallback_ref: &str) -> Result<String, String> {
     use crate::key_store;
-    use serde_json::json;
-    let api_key = key_store::retrieve_key("direct_key_anthropic")
+
+    // 1. Look up the actual api_key_ref from the models table (more_ai.db).
+    let key_ref: String = if let Some(pool) = PREF_POOL.get() {
+        let row = sqlx::query(
+            "SELECT api_key_ref FROM models WHERE provider_type = ? AND enabled = 1 LIMIT 1"
+        )
+        .bind(provider_type)
+        .fetch_optional(pool)
         .await
-        .map_err(|e| format!("Anthropic key not found: {e}"))?;
-    if api_key.is_empty() {
-        return Err("Anthropic API key not configured".to_string());
+        .ok()
+        .flatten()
+        .and_then(|r| {
+            use sqlx::Row;
+            r.try_get::<String, _>("api_key_ref").ok()
+        })
+        .filter(|s| !s.is_empty());
+
+        row.unwrap_or_else(|| fallback_ref.to_string())
+    } else {
+        fallback_ref.to_string()
+    };
+
+    // 2. Retrieve the actual secret from keys.db.
+    let api_key = key_store::retrieve_key(&key_ref)
+        .await
+        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
+
+    if !api_key.is_empty() {
+        return Ok(api_key);
     }
+
+    // 3. If the DB-resolved ref gave nothing, try the stable fallback ref.
+    if key_ref != fallback_ref {
+        let fallback_key = key_store::retrieve_key(fallback_ref)
+            .await
+            .unwrap_or_default();
+        if !fallback_key.is_empty() {
+            return Ok(fallback_key);
+        }
+    }
+
+    Err(format!("No API key configured for {provider_type}"))
+}
+
+/// Resolve both the endpoint URL and API key for a provider.
+///
+/// Mirrors engine.rs's lookup exactly:
+///   1. SELECT id, endpoint_url, api_key_ref FROM models WHERE provider_type = ?
+///   2. For each row: try api_key_ref first, then model UUID (same empty-ref
+///      fallback that engine.rs uses at line 2644).
+///   3. If no model row found or all key lookups empty: try stable fallback ref
+///      (`direct_key_{provider}`).
+///
+/// This guarantees DugBee Brain finds the same key the Chat engine finds,
+/// regardless of whether the key was stored under a UUID, direct_key_* name,
+/// or OpenRouter proxy ref.
+async fn resolve_provider_endpoint(
+    provider_type: &str,
+    fallback_url: &str,
+    fallback_key_ref: &str,
+) -> Result<(String, String), String> {
+    use crate::key_store;
+    use sqlx::Row;
+
+    if let Some(pool) = PREF_POOL.get() {
+        // Fetch ALL enabled models for this provider — same provider can have
+        // multiple entries (e.g. different model tiers); try each one.
+        let rows = sqlx::query(
+            "SELECT id, endpoint_url, api_key_ref FROM models \
+             WHERE provider_type = ? AND enabled = 1"
+        )
+        .bind(provider_type)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        for r in &rows {
+            let raw_url = r.try_get::<String, _>("endpoint_url")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback_url.to_string());
+            // Normalise to a full /chat/completions URL — same logic as
+            // openai_adapter.rs lines 527-534 so DugBee and Chat use the
+            // same endpoint construction regardless of what the DB stores.
+            let url = if raw_url.ends_with("/chat/completions") {
+                raw_url
+            } else if raw_url.contains("/v1") {
+                format!("{}/chat/completions", raw_url.trim_end_matches('/'))
+            } else {
+                format!("{}/v1/chat/completions", raw_url.trim_end_matches('/'))
+            };
+
+            let kref = r.try_get::<String, _>("api_key_ref")
+                .ok()
+                .filter(|s| !s.is_empty());
+
+            let model_id = r.try_get::<String, _>("id")
+                .unwrap_or_default();
+
+            // Same logic as engine.rs line 2644:
+            //   if api_key_ref is set → use it; else fall back to model UUID.
+            let key_lookup = kref.as_deref().unwrap_or(&model_id);
+            if !key_lookup.is_empty() {
+                let key = key_store::retrieve_key(key_lookup)
+                    .await
+                    .unwrap_or_default();
+                if !key.is_empty() {
+                    return Ok((url, key));
+                }
+                // kref was set but returned empty — also try UUID
+                if kref.is_some() && !model_id.is_empty() && model_id != key_lookup {
+                    let uuid_key = key_store::retrieve_key(&model_id)
+                        .await
+                        .unwrap_or_default();
+                    if !uuid_key.is_empty() {
+                        return Ok((url, uuid_key));
+                    }
+                }
+            }
+        }
+    }
+
+    // No DB match or all key lookups returned empty — try the stable fallback ref.
+    let fallback_key = key_store::retrieve_key(fallback_key_ref)
+        .await
+        .unwrap_or_default();
+    if !fallback_key.is_empty() {
+        return Ok((fallback_url.to_string(), fallback_key));
+    }
+
+    Err(format!("No API key configured for {provider_type}"))
+}
+
+async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String> {
+    use serde_json::json;
+    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
+        .map_err(|e| format!("Anthropic key not found: {e}"))?;
     let client = reqwest::Client::new();
     let body = json!({
         "model": model,
@@ -811,14 +952,9 @@ async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String
 }
 
 async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
-    use crate::key_store;
     use serde_json::json;
-    let api_key = key_store::retrieve_key("direct_key_openai")
-        .await
+    let api_key = get_api_key_for_provider("openai", "direct_key_openai").await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
-    if api_key.is_empty() {
-        return Err("OpenAI API key not configured".to_string());
-    }
     let client = reqwest::Client::new();
     let body = json!({
         "model": model,
@@ -904,34 +1040,37 @@ async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> 
 // ---------------------------------------------------------------------------
 
 /// Short voice response via any OpenAI-compatible endpoint.
+/// `system_prompt` — provider-specific identity prompt so each model knows
+/// who it is (DeepSeek identifies as DeepSeek, Gemini as Gemini, etc.).
 async fn query_openai_compat_brain(
     input: &str,
     model: &str,
-    base_url: &str,
-    key_ref: &str,
+    fallback_url: &str,
+    fallback_key_ref: &str,
+    system_prompt: &str,
 ) -> Result<String, String> {
-    use crate::key_store;
     use serde_json::json;
-
-    let api_key = key_store::retrieve_key(key_ref)
-        .await
-        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
-    if api_key.is_empty() {
-        return Err(format!("No API key configured for {key_ref}"));
-    }
+    // Resolve endpoint URL + API key from the models table so that OpenRouter
+    // models use openrouter.ai and direct-key models use the provider's own URL.
+    let provider_type = if fallback_key_ref == "openrouter_api_key" { "openrouter" }
+        else { fallback_key_ref.strip_prefix("direct_key_").unwrap_or(fallback_key_ref) };
+    let (endpoint_url, api_key) = resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref).await
+        .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
     let client = reqwest::Client::new();
+    // 400 tokens gives models room to complete 2-3 sentences before the
+    // truncate_to_spoken_limit(100-word) trim cuts for TTS playback.
     let body = json!({
         "model": model,
-        "max_tokens": 200,
+        "max_tokens": 400,
         "messages": [
-            { "role": "system", "content": VOICE_SYSTEM_PROMPT_GENERIC },
+            { "role": "system", "content": system_prompt },
             { "role": "user",   "content": input }
         ]
     });
 
     let resp = client
-        .post(base_url)
+        .post(&endpoint_url)
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Content-Type", "application/json")
         .json(&body)
@@ -959,18 +1098,16 @@ async fn query_openai_compat_brain(
 async fn query_openai_compat_long(
     input: &str,
     model: &str,
-    base_url: &str,
-    key_ref: &str,
+    fallback_url: &str,
+    fallback_key_ref: &str,
 ) -> Result<String, String> {
-    use crate::key_store;
     use serde_json::json;
-
-    let api_key = key_store::retrieve_key(key_ref)
-        .await
-        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
-    if api_key.is_empty() {
-        return Err(format!("No API key configured for {key_ref}"));
-    }
+    // Resolve endpoint URL + API key from the models table so that OpenRouter
+    // models use openrouter.ai and direct-key models use the provider's own URL.
+    let provider_type = if fallback_key_ref == "openrouter_api_key" { "openrouter" }
+        else { fallback_key_ref.strip_prefix("direct_key_").unwrap_or(fallback_key_ref) };
+    let (endpoint_url, api_key) = resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref).await
+        .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
     let client = reqwest::Client::new();
     let body = json!({
@@ -983,7 +1120,7 @@ async fn query_openai_compat_long(
     });
 
     let resp = client
-        .post(base_url)
+        .post(&endpoint_url)
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Content-Type", "application/json")
         .json(&body)
@@ -1023,31 +1160,37 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
             input, model,
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "direct_key_google",
+            VOICE_SYSTEM_PROMPT_GEMINI,
         ).await,
         BrainType::DeepSeek { model } => query_openai_compat_brain(
             input, model,
             "https://api.deepseek.com/v1/chat/completions",
             "direct_key_deepseek",
+            VOICE_SYSTEM_PROMPT_DEEPSEEK,
         ).await,
         BrainType::Groq { model } => query_openai_compat_brain(
             input, model,
             "https://api.groq.com/openai/v1/chat/completions",
             "direct_key_groq",
+            VOICE_SYSTEM_PROMPT_GROQ,
         ).await,
         BrainType::Mistral { model } => query_openai_compat_brain(
             input, model,
             "https://api.mistral.ai/v1/chat/completions",
             "direct_key_mistral",
+            VOICE_SYSTEM_PROMPT_MISTRAL,
         ).await,
         BrainType::XAI { model } => query_openai_compat_brain(
             input, model,
             "https://api.x.ai/v1/chat/completions",
             "direct_key_xai",
+            VOICE_SYSTEM_PROMPT_XAI,
         ).await,
         BrainType::OpenRouter { model } => query_openai_compat_brain(
             input, model,
             "https://openrouter.ai/api/v1/chat/completions",
             "openrouter_api_key",
+            VOICE_SYSTEM_PROMPT_OPENROUTER,
         ).await,
     }
 }
@@ -1146,9 +1289,10 @@ pub fn session_is_active() -> bool {
 
 /// Voice prompt used when no specific brain identity is known (fallback).
 const VOICE_SYSTEM_PROMPT_GENERIC: &str =
-    "You are a friendly conversational assistant built into More AI by Trier OS. \
+    "You are a friendly conversational assistant. \
      Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
-     Use natural spoken language. Be direct and helpful.";
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, identify yourself honestly by name.";
 
 /// Voice prompt for Claude — identifies as itself transparently.
 const VOICE_SYSTEM_PROMPT_CLAUDE: &str =
@@ -1170,6 +1314,48 @@ const VOICE_SYSTEM_PROMPT_LOCAL: &str =
      Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
      Use natural spoken language. Be direct and helpful.";
 
+/// Voice prompt for DeepSeek models.
+const VOICE_SYSTEM_PROMPT_DEEPSEEK: &str =
+    "You are DeepSeek, an AI assistant made by DeepSeek, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, say you are DeepSeek made by DeepSeek AI.";
+
+/// Voice prompt for Google Gemini models.
+const VOICE_SYSTEM_PROMPT_GEMINI: &str =
+    "You are Gemini, an AI assistant made by Google, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, say you are Gemini made by Google.";
+
+/// Voice prompt for Groq-hosted models.
+const VOICE_SYSTEM_PROMPT_GROQ: &str =
+    "You are an AI assistant running on Groq infrastructure, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, identify yourself by your actual model name.";
+
+/// Voice prompt for Mistral models.
+const VOICE_SYSTEM_PROMPT_MISTRAL: &str =
+    "You are Mistral, an AI assistant made by Mistral AI, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, say you are Mistral made by Mistral AI.";
+
+/// Voice prompt for xAI Grok models.
+const VOICE_SYSTEM_PROMPT_XAI: &str =
+    "You are Grok, an AI assistant made by xAI, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, say you are Grok made by xAI.";
+
+/// Voice prompt for OpenRouter-routed models.
+const VOICE_SYSTEM_PROMPT_OPENROUTER: &str =
+    "You are an AI assistant routed via OpenRouter, speaking through DugBee inside More AI by Trier OS. \
+     Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
+     Use natural spoken language. Be direct and helpful. \
+     When asked who you are, identify yourself honestly by your actual model name.";
+
 fn truncate_to_spoken_limit(text: String, max_words: usize) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.len() <= max_words {
@@ -1186,15 +1372,9 @@ fn truncate_to_spoken_limit(text: String, max_words: usize) -> String {
 }
 
 async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, String> {
-    use crate::key_store;
     use serde_json::json;
-
-    let api_key = key_store::retrieve_key("direct_key_anthropic")
-        .await
+    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
         .map_err(|e| format!("Anthropic key not found: {e}"))?;
-    if api_key.is_empty() {
-        return Err("Anthropic API key not configured".to_string());
-    }
 
     let client = reqwest::Client::new();
     let body = json!({
@@ -1227,15 +1407,9 @@ async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, Strin
 }
 
 async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> {
-    use crate::key_store;
     use serde_json::json;
-
-    let api_key = key_store::retrieve_key("direct_key_openai")
-        .await
+    let api_key = get_api_key_for_provider("openai", "direct_key_openai").await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
-    if api_key.is_empty() {
-        return Err("OpenAI API key not configured".to_string());
-    }
 
     let client = reqwest::Client::new();
     let body = json!({
@@ -1816,6 +1990,55 @@ pub async fn dugbee_brain_query_premium(input: String) -> Result<String, String>
     Ok(answer)
 }
 
+// ---------------------------------------------------------------------------
+// Spokesperson synthesis
+// ---------------------------------------------------------------------------
+
+/// One completed Chat model response — input to the synthesis call.
+#[derive(Debug, Deserialize)]
+pub struct ChatModelResponse {
+    pub model_name: String,
+    pub text: String,
+}
+
+/// Synthesize multiple Chat model responses into a single concise spoken summary.
+///
+/// Called by the Voice Spokesperson feature after all non-spokesperson models
+/// have responded.  Bypasses the template engine and calls the active brain
+/// directly with a synthesis-specific system prompt.
+#[command]
+pub async fn dugbee_brain_synthesize(
+    original_prompt: String,
+    responses: Vec<ChatModelResponse>,
+) -> Result<String, String> {
+    let brain = select_brain_for_input("summarize the conversation");
+    if matches!(brain, BrainType::None) {
+        return Err("No spokesperson brain configured".to_string());
+    }
+
+    // Build the synthesis user message.
+    // Each individual response is capped at 200 words to avoid token blow-out.
+    let mut input = format!(
+        "You are the voice spokesperson. The user asked: \"{original_prompt}\"\n\n\
+         The following AI models replied:\n\n"
+    );
+    for r in &responses {
+        let capped: String = r.text
+            .split_whitespace()
+            .take(200)
+            .collect::<Vec<_>>()
+            .join(" ");
+        input.push_str(&format!("[{}]: {}\n\n", r.model_name, capped));
+    }
+    input.push_str(
+        "Give a clear, 2-3 sentence spoken summary of the most important points \
+         from these responses. No markdown. No bullet points. Natural speech only."
+    );
+
+    // Use the long-form query so we aren't capped at 100 spoken words.
+    query_brain_long_form(&input, &brain).await
+}
+
 /// Get current premium session cost estimate (USD)
 #[command]
 pub fn dugbee_brain_get_session_cost() -> f64 {
@@ -1922,7 +2145,6 @@ fn ollama_model_capability(name: &str) -> u8 {
 /// Scan all available brains. Checks ports + filesystem + API keys.
 /// This is called by the Tauri command and updates the inventory cache.
 pub async fn scan_available_brains() -> Vec<BrainAvailability> {
-    use crate::key_store;
     let mut brains: Vec<BrainAvailability> = Vec::new();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
@@ -2018,9 +2240,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         }
     }
 
-    // --- 4. API keys in keys.db ---
+    // --- 4. API keys — resolved via models table (same as engine.rs) ---
     // Anthropic
-    let anthropic_key = key_store::retrieve_key("direct_key_anthropic").await
+    let anthropic_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
         .unwrap_or_default();
     if !anthropic_key.is_empty() {
         brains.push(BrainAvailability {
@@ -2041,7 +2263,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // OpenAI
-    let openai_key = key_store::retrieve_key("direct_key_openai").await
+    let openai_key = get_api_key_for_provider("openai", "direct_key_openai").await
         .unwrap_or_default();
     if !openai_key.is_empty() {
         brains.push(BrainAvailability {
@@ -2061,13 +2283,17 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             recommended: false,
         });
     }
-    // OpenRouter
-    let openrouter_key = key_store::retrieve_key("direct_key_openrouter").await
+    // OpenRouter — try DB-resolved ref, then legacy "openrouter_api_key" fallback
+    let openrouter_key2 = get_api_key_for_provider("openrouter", "direct_key_openrouter").await
+        .or_else(|_| {
+            // synchronous helper can't be called here — handled inside get_api_key_for_provider
+            Err(())
+        })
         .unwrap_or_default();
-    // Also try legacy key name
-    let openrouter_key2 = if openrouter_key.is_empty() {
+    let openrouter_key2 = if openrouter_key2.is_empty() {
+        use crate::key_store;
         key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default()
-    } else { openrouter_key.clone() };
+    } else { openrouter_key2 };
     if !openrouter_key2.is_empty() {
         brains.push(BrainAvailability {
             id: "openrouter_api".to_string(),
@@ -2087,7 +2313,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Google Gemini
-    let google_key = key_store::retrieve_key("direct_key_google").await.unwrap_or_default();
+    let google_key = get_api_key_for_provider("google", "direct_key_google").await.unwrap_or_default();
     if !google_key.is_empty() {
         brains.push(BrainAvailability {
             id: "google_api".to_string(),
@@ -2107,7 +2333,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // DeepSeek
-    let deepseek_key = key_store::retrieve_key("direct_key_deepseek").await.unwrap_or_default();
+    let deepseek_key = get_api_key_for_provider("deepseek", "direct_key_deepseek").await.unwrap_or_default();
     if !deepseek_key.is_empty() {
         brains.push(BrainAvailability {
             id: "deepseek_api".to_string(),
@@ -2127,7 +2353,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Groq
-    let groq_key = key_store::retrieve_key("direct_key_groq").await.unwrap_or_default();
+    let groq_key = get_api_key_for_provider("groq", "direct_key_groq").await.unwrap_or_default();
     if !groq_key.is_empty() {
         brains.push(BrainAvailability {
             id: "groq_api".to_string(),
@@ -2147,7 +2373,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Mistral
-    let mistral_key = key_store::retrieve_key("direct_key_mistral").await.unwrap_or_default();
+    let mistral_key = get_api_key_for_provider("mistral", "direct_key_mistral").await.unwrap_or_default();
     if !mistral_key.is_empty() {
         brains.push(BrainAvailability {
             id: "mistral_api".to_string(),
@@ -2167,7 +2393,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // xAI Grok
-    let xai_key = key_store::retrieve_key("direct_key_xai").await.unwrap_or_default();
+    let xai_key = get_api_key_for_provider("xai", "direct_key_xai").await.unwrap_or_default();
     if !xai_key.is_empty() {
         brains.push(BrainAvailability {
             id: "xai_api".to_string(),

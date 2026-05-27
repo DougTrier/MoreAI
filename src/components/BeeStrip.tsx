@@ -183,7 +183,7 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
     case 'dugbee_local':   return { type: 'none' };
     case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
     case 'anthropic_api':  return { type: 'anthropic',   model: 'claude-sonnet-4-6' };
-    case 'openai_api':     return { type: 'open_ai',     model: 'gpt-4o' };
+    case 'openai_api':     return { type: 'open_a_i',    model: 'gpt-4o' };
     case 'google_api':     return { type: 'google',      model: 'gemini-2.5-pro' };
     case 'deepseek_api':   return { type: 'deep_seek',   model: 'deepseek-chat' };
     case 'groq_api':       return { type: 'groq',        model: 'llama-3.3-70b-versatile' };
@@ -447,6 +447,7 @@ export default function BeeStrip() {
   const [voiceLog, setVoiceLog]         = useState<VoiceExchange[]>([]);
   const [showVoiceLog, setShowVoiceLog] = useState(false);
 
+
   // ── Active brain routing indicator — syncs with TalkToSelector via localStorage ──
   const [activeBrainId, setActiveBrainId] = useState<string>(() => {
     try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
@@ -475,6 +476,18 @@ export default function BeeStrip() {
   // ── Refs ────────────────────────────────────────────────────────────────────
   const sessionId        = useRef(generateSessionId());
   const stripRef         = useRef<HTMLDivElement>(null);
+  // Tracks when continuous silence began across no-speech restarts.
+  // null = mic hasn't fired no-speech yet this session.
+  // Set when first no-speech fires; reset when the user actually speaks.
+  const silenceStartRef  = useRef<number | null>(null);
+  // ── Conversation session state machine ────────────────────────────────────
+  // Counts how many agent responses have arrived since the user last spoke.
+  // Resets to 0 in rec.onresult; increments in bee:chat-response-ready.
+  // Used to decide whether a patience phrase or closing phrase fires at 10 s.
+  const unansweredAgentTurnsRef  = useRef(0);
+  // Always-fresh reference to `speak` so the async patience/closing callbacks
+  // never capture a stale closure from an earlier render.
+  const speakRef         = useRef<(text: string) => Promise<void>>(async () => {});
   const floaterRef       = useRef<HTMLDivElement>(null);
   const controlsRef      = useRef<HTMLDivElement>(null);
   const inputRef         = useRef<HTMLInputElement>(null);
@@ -577,8 +590,18 @@ export default function BeeStrip() {
   // Also keep the storage listener for cross-tab edge cases (e.g. devtools).
   useEffect(() => {
     const onBrainChanged = (e: Event) => {
-      const id = (e as CustomEvent<{ id: string }>).detail?.id;
-      if (id) setActiveBrainId(id);
+      const detail = (e as CustomEvent<{ id: string; label?: string }>).detail;
+      if (detail?.id) {
+        setActiveBrainId(detail.id);
+        // Auto-enable conversation mode when a real model is selected so the
+        // mic stays live for fluid back-and-forth — feels like talking to a person.
+        // Switching back to dugbee_local turns it off.
+        if (detail.id !== 'dugbee_local') {
+          setConversationMode(true);
+        } else {
+          setConversationMode(false);
+        }
+      }
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'bee_talk_to_active' && e.newValue != null) {
@@ -654,10 +677,31 @@ export default function BeeStrip() {
   }, [ctrlWidth]);
 
   // ── TTS — Edge Neural (via bee_server) → Web Speech fallback ───────────────
+  //
+  // SPEAKER ARBITRATION: this function is the single gateway for all TTS output.
+  // It ALWAYS aborts any active speech recognizer before playing audio, so the
+  // mic can never capture TTS speaker output and create a feedback loop.
+  //
+  // AWAITABLE: both the Edge TTS and Web Speech paths now resolve a Promise only
+  // when audio playback is fully complete (not when it starts).  This means
+  // callers that do `await speak(...)` block until the voice finishes speaking —
+  // the mic reopen logic in bee:chat-response-ready therefore fires AFTER TTS ends,
+  // with an additional 500 ms debounce from the speaking→idle useEffect.
   const speak = useCallback(async (rawText: string) => {
     if (isMuted) return;
 
-    // Stop whatever is currently playing before starting a new one
+    // ── Speaker arbitration — kill the mic before playing TTS ─────────────────
+    // If the speech recognizer is running (e.g. during a no-speech restart cycle),
+    // abort it now so it cannot transcribe speaker audio as user input.
+    silenceStartRef.current = null; // stop any in-flight no-speech restart
+    if (recognitionRef.current) {
+      try { recognitionRef.current.abort(); } catch { /* ignore */ }
+      recognitionRef.current = null;
+      setIsListening(false);
+      setBeeState(prev => prev === 'listening' ? 'idle' : prev);
+    }
+
+    // Stop whatever TTS is currently playing before starting a new one
     if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
 
     // Strip emojis and markdown so the neural voice stays smooth and natural
@@ -679,15 +723,22 @@ export default function BeeStrip() {
         const ctx      = new AudioContext();
         let   stopped  = false;
 
+        // playbackDone resolves when audio finishes OR when forcibly stopped.
+        // Without this Promise, `await speak()` returned before audio completed
+        // and the mic would reopen while TTS was still playing.
+        let resolvePlayback!: () => void;
+        const playbackDone = new Promise<void>(resolve => { resolvePlayback = resolve; });
+
         ttsStopRef.current = () => {
           stopped = true;
           try { ctx.close(); } catch { /* ignore */ }
           setBeeState('idle');
+          resolvePlayback(); // unblock any awaiting caller
         };
 
         try {
           const decoded = await ctx.decodeAudioData(arrayBuf);
-          if (stopped) return; // was interrupted while decoding
+          if (stopped) { resolvePlayback(); return; }
 
           const source = ctx.createBufferSource();
           source.buffer = decoded;
@@ -698,13 +749,17 @@ export default function BeeStrip() {
             if (!stopped) setBeeState('idle');
             try { ctx.close(); } catch { /* ignore */ }
             ttsStopRef.current = null;
+            resolvePlayback(); // audio done — unblock caller
           };
         } catch (decodeErr) {
           console.error('[BeeStrip] AudioContext decode failed:', decodeErr);
           ctx.close();
           ttsStopRef.current = null;
+          resolvePlayback();
           throw decodeErr; // fall through to Web Speech
         }
+
+        await playbackDone; // wait until audio finishes or is stopped
         return;
       } else {
         console.warn('[BeeStrip] bee_server /speak returned', res.status, '— falling back to Web Speech');
@@ -725,10 +780,45 @@ export default function BeeStrip() {
     utter.pitch  = 1.0;
     utter.volume = 0.9;
     utter.onstart = () => setBeeState('speaking');
-    utter.onend   = () => setBeeState('idle');
-    utter.onerror = () => setBeeState('idle');
-    window.speechSynthesis.speak(utter);
+    // Await completion so the mic never reopens while the utterance is playing
+    await new Promise<void>(resolve => {
+      utter.onend   = () => { setBeeState('idle'); resolve(); };
+      utter.onerror = () => { setBeeState('idle'); resolve(); };
+      window.speechSynthesis.speak(utter);
+    });
   }, [isMuted, beePort]);
+
+  // Keep speakRef always pointing at the latest speak closure so that async
+  // callbacks in startPTT (patience / closing phrases) never go stale.
+  useEffect(() => { speakRef.current = speak; }, [speak]);
+
+  // ── Voice read-back — speak the Chat model's response when voice-triggered ──
+  // ChatWorkspace emits 'bee:chat-response-ready' when a bee:send-to-chat session
+  // completes.  We truncate for TTS comfort (200 words) and strip markdown.
+  //
+  // speak() is now fully awaitable — it resolves only when audio finishes AND
+  // kills any active SR at the start.  So:
+  //   • No setBeeState wrappers needed here (speak() handles 'speaking'→'idle' internally)
+  //   • The speaking→idle useEffect fires AFTER TTS completes, reopening the mic
+  //     with the correct 500 ms debounce
+  useEffect(() => {
+    const handler = async (e: Event) => {
+      const { text } = (e as CustomEvent<{ text: string; modelName: string }>).detail;
+      if (!text) return;
+      // Agent responded — track for conversation session state machine.
+      // (reset to 0 happens in rec.onresult when user speaks)
+      unansweredAgentTurnsRef.current += 1;
+      // Truncate to first 200 words so a long essay doesn't become a lecture
+      const words = text.replace(/```[\s\S]*?```/g, '').trim().split(/\s+/);
+      const speakText = words.length > 200
+        ? words.slice(0, 200).join(' ') + '…'
+        : words.join(' ');
+      // speak() aborts any live SR, sets 'speaking', plays audio, sets 'idle' when done
+      await speak(speakText);
+    };
+    window.addEventListener('bee:chat-response-ready', handler);
+    return () => window.removeEventListener('bee:chat-response-ready', handler);
+  }, [speak]);
 
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = useCallback(async (text: string) => {
@@ -814,7 +904,7 @@ export default function BeeStrip() {
             // Map active ids to their brain type string
             const idToType: Record<string, string> = {
               deepseek_api: 'deep_seek', anthropic_api: 'anthropic',
-              openai_api: 'open_ai', google_api: 'google',
+              openai_api: 'open_a_i', google_api: 'google',
               groq_api: 'groq', mistral_api: 'mistral',
               xai_api: 'xai', openrouter_api: 'open_router',
               bitnet: 'bit_net',
@@ -831,6 +921,10 @@ export default function BeeStrip() {
           try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
           window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
           setActiveBrainId(brainId);
+          // Also add the model to Chat's selected models — same as selecting from dropdown
+          window.dispatchEvent(new CustomEvent('bee:add-to-chat', {
+            detail: { talkToId: brainId, group: 'api' },
+          }));
         }
         // Always ensure auto-escalate is on with zero threshold for wake word
         try {
@@ -872,6 +966,36 @@ export default function BeeStrip() {
       }
     }
 
+    // ── Chat-voice mode ──────────────────────────────────────────────────────
+    // When a real model is selected in TALK TO (not DugBee-only), voice input
+    // goes straight to Chat as a prompt.  The agent responds in the Chat panel
+    // like any typed message — DugBee is just the voice input layer.
+    // Re-read localStorage here because wake-word routing may have just updated it.
+    const effectiveBrainId = (() => {
+      try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
+    })();
+    if (effectiveBrainId !== 'dugbee_local') {
+      window.dispatchEvent(new CustomEvent('bee:send-to-chat', { detail: { text: activeText } }));
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'chat' }));
+      setBeeState('happy');
+      const friendlyName = (() => {
+        if (effectiveBrainId === 'anthropic_api')  return 'Claude';
+        if (effectiveBrainId === 'openai_api')     return 'ChatGPT';
+        if (effectiveBrainId === 'google_api')     return 'Gemini';
+        if (effectiveBrainId === 'deepseek_api')   return 'DeepSeek';
+        if (effectiveBrainId === 'groq_api')       return 'Groq';
+        if (effectiveBrainId === 'mistral_api')    return 'Mistral';
+        if (effectiveBrainId === 'xai_api')        return 'Grok';
+        if (effectiveBrainId === 'openrouter_api') return 'OpenRouter';
+        if (effectiveBrainId === 'bitnet')         return 'BitNet';
+        if (effectiveBrainId.startsWith('ollama_')) return effectiveBrainId.slice(7);
+        try { return localStorage.getItem('bee_talk_to_label') ?? 'Chat'; } catch { return 'Chat'; }
+      })();
+      setResponseText(`📤 Sent to ${friendlyName} in Chat`);
+      setTimeout(() => { setResponseText(''); setBeeState(isMuted ? 'muted' : 'idle'); }, 2500);
+      return;
+    }
+
     setBeeState('thinking');
     setResponseText('');
     setIntentLabel('');
@@ -910,7 +1034,9 @@ export default function BeeStrip() {
           if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
           if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet' };
           if (id.startsWith('ollama_')) return { icon: '🦙', name: `Ollama · ${id.slice(7)}` };
-          return { icon: '🤖', name: id };
+          // Catalog model UUID — use stored display label
+          const lbl = (() => { try { return localStorage.getItem('bee_talk_to_label') ?? ''; } catch { return ''; } })();
+          return { icon: '🤖', name: lbl || id };
         })();
         if (curBrainLabel) {
           const exchange: VoiceExchange = {
@@ -924,6 +1050,7 @@ export default function BeeStrip() {
           setVoiceLog(prev => [...prev, exchange]);
           setShowVoiceLog(true); // auto-open log when first exchange arrives
         }
+
       }
 
       if (!isMuted) await speak(res.response); else setBeeState('muted');
@@ -1214,6 +1341,7 @@ export default function BeeStrip() {
 
   // ── Push-to-Talk helpers ────────────────────────────────────────────────────
   const stopListening = useCallback(() => {
+    silenceStartRef.current = null; // clear patience window on explicit stop
     if (recognitionRef.current) {
       try { recognitionRef.current.abort(); } catch { /* ignore */ }
       recognitionRef.current = null;
@@ -1240,9 +1368,14 @@ export default function BeeStrip() {
     rec.interimResults = false;
     rec.maxAlternatives = 1;
 
+    // Local flag: this session ended because of no-speech (should restart, not stop).
+    let noSpeechRestart = false;
+
     rec.onstart = () => { setIsListening(true); setBeeState('listening'); };
 
     rec.onresult = (event: SpeechRecognitionEvent) => {
+      silenceStartRef.current = null;       // user spoke — reset silence tracking
+      unansweredAgentTurnsRef.current = 0;  // user responded — reset session counter
       const text = event.results[0]?.[0]?.transcript?.trim() ?? '';
       if (text) {
         handleSubmit(text);
@@ -1254,7 +1387,53 @@ export default function BeeStrip() {
     };
 
     rec.onerror = (event: SpeechRecognitionErrorEvent) => {
-      console.warn('[DugBee PTT] error:', event.error);
+      if (event.error === 'no-speech') {
+        // Track cumulative silence. The Web Speech API fires this after ~5 s of
+        // no audio — we restart transparently until 10 s of total silence passes.
+        const now = Date.now();
+        if (silenceStartRef.current === null) silenceStartRef.current = now;
+        const silenceMs = now - silenceStartRef.current;
+
+        if (silenceMs < 10_000) {
+          noSpeechRestart = true; // onend will trigger a fresh startPTT call
+          return;                 // don't call stopListening()
+        }
+
+        // ≥ 10 s of silence — fire conversation session state machine
+        silenceStartRef.current = null;
+        noSpeechRestart = false;
+
+        if (conversationModeRef.current) {
+          const turns = unansweredAgentTurnsRef.current;
+
+          if (turns < 2) {
+            // ── Patience phrase ───────────────────────────────────────────────
+            // The user is thinking. Speak a scripted phrase (no API call) and
+            // reopen the mic after TTS finishes so the conversation continues.
+            const PATIENCE_PHRASES = [
+              "Take your time, I'm still here.",
+              "No rush — I'm listening when you're ready.",
+              "Still here. Just let me know when you want to continue.",
+            ];
+            const phrase = PATIENCE_PHRASES[Math.floor(Math.random() * PATIENCE_PHRASES.length)];
+            unansweredAgentTurnsRef.current += 1;
+            convPendingRef.current = true; // mic reopens via speaking→idle effect
+            stopListening();
+            speakRef.current(phrase);      // async — state machine handles mic reopen
+          } else {
+            // ── Closing phrase ────────────────────────────────────────────────
+            // Agent has spoken twice with no user response. Politely close
+            // the session. User can push the mic button to start again.
+            unansweredAgentTurnsRef.current = 0;
+            convPendingRef.current = false; // mic stays closed after TTS
+            stopListening();
+            speakRef.current("I'll be here whenever you're ready to continue.");
+          }
+          return;
+        }
+      } else {
+        console.warn('[DugBee PTT] error:', event.error);
+      }
       stopListening();
     };
 
@@ -1262,6 +1441,14 @@ export default function BeeStrip() {
       recognitionRef.current = null;
       setIsListening(false);
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
+      // Restart immediately if we got a no-speech (user is thinking — keep mic hot)
+      if (noSpeechRestart && silenceStartRef.current !== null) {
+        noSpeechRestart = false;
+        setTimeout(() => {
+          // Only restart if still within the patience window and not already listening
+          if (silenceStartRef.current !== null) startPTTRef.current?.();
+        }, 150);
+      }
     };
 
     recognitionRef.current = rec;
@@ -1287,8 +1474,9 @@ export default function BeeStrip() {
 
   // ── STOP ALL — interrupt TTS + listening + conversation mode ──────────────
   const stopAll = useCallback(() => {
-    convPendingRef.current = false;      // cancel any pending conv-mode reopen
-    stopListening();
+    convPendingRef.current = false;          // cancel any pending conv-mode reopen
+    unansweredAgentTurnsRef.current = 0;     // reset conversation session state
+    stopListening();                         // also clears silenceStartRef
     if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
     window.speechSynthesis?.cancel();
     setBeeState('idle');
@@ -1330,8 +1518,9 @@ export default function BeeStrip() {
     // CLI bridge apps
     if (id === 'claude_cli')   return { icon: '🖥️', name: 'Claude CLI',  trigger: 'OK Claude -',    isLocal: false };
     if (id === 'chatgpt_cli')  return { icon: '🖥️', name: 'ChatGPT CLI', trigger: 'OK ChatGPT -',   isLocal: false };
-    // Catalog API model (UUID) — show generic
-    return { icon: '🤖', name: 'API Model', trigger: '', isLocal: false };
+    // Catalog API model (UUID) — show stored display name if available
+    const storedLabel = (() => { try { return localStorage.getItem('bee_talk_to_label') ?? ''; } catch { return ''; } })();
+    return { icon: '🤖', name: storedLabel || 'API Model', trigger: '', isLocal: false };
   })();
 
   // ── Derived ─────────────────────────────────────────────────────────────────

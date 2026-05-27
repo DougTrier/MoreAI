@@ -1433,16 +1433,27 @@ async fn call_openai_stream(
     ];
     full_messages.extend_from_slice(messages);
 
-    let body = json!({
+    // Native OpenAI / Azure endpoints require `max_completion_tokens`; all other
+    // OAI-compatible hosts (Ollama, DeepSeek, OpenRouter, Groq, custom) use `max_tokens`.
+    // Newer OpenAI models (gpt-4.1+, gpt-5-series, o1/o3/o4) return HTTP 400 on `max_tokens`.
+    let is_openai_native = base_url.contains("api.openai.com")
+        || base_url.contains("openai.azure.com");
+
+    let mut body = json!({
         "model": model_name,
         "messages": full_messages,
         "tools": tools,
         "tool_choice": "auto",
         "stream": true,
         // Request usage in last chunk — supported by OpenAI, OpenRouter, Groq
-        "stream_options": { "include_usage": true },
-        "max_tokens": 8192
+        "stream_options": { "include_usage": true }
     });
+    if is_openai_native {
+        // Minimum 16 000 so reasoning models have budget to think AND respond.
+        body["max_completion_tokens"] = serde_json::json!(16000_u32);
+    } else {
+        body["max_tokens"] = serde_json::json!(8192_u32);
+    }
 
     let mut req = client.post(&url).header("content-type", "application/json");
     if !api_key.is_empty() {

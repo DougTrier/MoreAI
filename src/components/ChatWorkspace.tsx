@@ -425,6 +425,20 @@ export default function ChatWorkspace({
   const [clarityGate, setClarityGate]   = useState<ClarityGateData | null>(null);
   const clarityBypassRef                = useRef(false);
 
+  // ── Voice-to-Chat Bridge — ref to current handleSubmitWithPrompt closure ─────
+  // Updated on every render so the event listener always calls the fresh version.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleSubmitWithPromptRef = useRef<(p: string) => Promise<void>>(async () => {});
+  // Set to true by bee:send-to-chat handler; read + cleared at the top of handleSubmitWithPrompt
+  // so stream:done listeners know to emit bee:chat-response-ready for TTS read-back.
+  const voiceSendPendingRef = useRef(false);
+  // The model currently acting as voice Spokesperson (added via TALK TO selector).
+  // Only one model can be the spokesperson at a time; selecting a new one removes the old.
+  const [spokespersonModelId, setSpokespersonModelId] = useState<string | null>(null);
+  const spokespersonModelIdRef = useRef<string | null>(null);
+  // Keep ref in sync with state so async closures always see the current value.
+  spokespersonModelIdRef.current = spokespersonModelId;
+
   // Sessions used for currentSession checks and sidebar
   const [sessions, setSessions] = useState<SessionStateRow[]>([]);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
@@ -1183,6 +1197,74 @@ export default function ChatWorkspace({
     return () => window.removeEventListener('bee:prefill-chat', handler);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── DugBee Voice-to-Chat Bridge ───────────────────────────────────────────
+  // When the user speaks to DugBee with a TALK TO model selected, BeeStrip
+  // dispatches 'bee:send-to-chat' with the spoken text.  We auto-send it to
+  // all selected Chat models — DugBee is the voice input, Chat is the response.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{ text: string }>).detail;
+      if (detail?.text?.trim()) {
+        voiceSendPendingRef.current = true; // signal handleSubmitWithPrompt to enable TTS read-back
+        handleSubmitWithPromptRef.current(detail.text.trim());
+      }
+    };
+    window.addEventListener('bee:send-to-chat', handler);
+    return () => window.removeEventListener('bee:send-to-chat', handler);
+  }, []); // refs never change identity — safe to omit from deps
+
+  // ── DugBee TALK TO → Chat model selection ─────────────────────────────────
+  // When the user picks a model in the TALK TO dropdown, it gets added to
+  // Chat's selected models automatically so voice input lands there.
+  useEffect(() => {
+    const PROVIDER_MAP: Record<string, string> = {
+      'anthropic_api':  'anthropic',
+      'openai_api':     'openai',
+      'google_api':     'google',
+      'deepseek_api':   'deepseek',
+      'groq_api':       'groq',
+      'mistral_api':    'mistral',
+      'xai_api':        'xai',
+      'openrouter_api': 'openrouter',
+    };
+    const handler = (e: Event) => {
+      const { talkToId, group } = (e as CustomEvent<{ talkToId: string; group: string }>).detail;
+      let found: ModelRecord | undefined;
+
+      if (PROVIDER_MAP[talkToId]) {
+        // API shorthand — first enabled model of that provider type
+        found = models.find(m => m.provider_type === PROVIDER_MAP[talkToId] && m.enabled);
+      } else if (group === 'catalog' || (!talkToId.startsWith('ollama_') && talkToId !== 'bitnet')) {
+        // Direct UUID (catalog model)
+        found = models.find(m => m.id === talkToId);
+      } else if (talkToId === 'bitnet') {
+        found = models.find(m => m.provider_type === 'llama_cpp' && m.enabled);
+      } else if (talkToId.startsWith('ollama_')) {
+        const ollamaName = talkToId.slice('ollama_'.length);
+        found = models.find(m => m.source_class === 'local_llm' && m.model_name === ollamaName && m.enabled);
+      }
+
+      if (found) {
+        // Remove the previous spokesperson before adding the new one so
+        // only one voice model is in Chat at a time.
+        const prevSpoke = spokespersonModelIdRef.current;
+        if (prevSpoke && prevSpoke !== found.id) {
+          setSelectedLocalIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
+          setSelectedOnlineIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
+        }
+        const isLocal = found.source_class?.startsWith('local_') ?? false;
+        if (isLocal) {
+          setSelectedLocalIds(prev => new Set([...prev, found!.id]));
+        } else {
+          setSelectedOnlineIds(prev => new Set([...prev, found!.id]));
+        }
+        setSpokespersonModelId(found.id);
+      }
+    };
+    window.addEventListener('bee:add-to-chat', handler);
+    return () => window.removeEventListener('bee:add-to-chat', handler);
+  }, [models]); // re-register when models list changes so we always see current entries
+
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');
@@ -1576,6 +1658,13 @@ export default function ChatWorkspace({
     if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
     if (activeModelIds.length === 0) return; // agents running is fine — new sends are allowed
 
+    // Voice bridge — capture flag before any awaits so closures see the right value.
+    // When true, the first model's completed response is dispatched as bee:chat-response-ready
+    // so DugBee's TTS can speak it back to the user.
+    const isVoiceTrigger = voiceSendPendingRef.current;
+    if (isVoiceTrigger) voiceSendPendingRef.current = false;
+    let voiceResponseSent = false; // shared across all model listeners; first wins
+
     // I12 — Intent Clarity Gate (skip for __CONTINUE__ and when user already bypassed once)
     if (!isContinue && !clarityBypassRef.current && overridePrompt.trim().length > 0) {
       try {
@@ -1613,7 +1702,14 @@ export default function ChatWorkspace({
 
     const modelsToRun = models.filter(m => activeModelIds.includes(m.id));
     const videoModels = modelsToRun.filter(m => m.source_class === 'local_video');
-    const chatModels  = modelsToRun.filter(m => m.source_class !== 'local_video');
+    // In voice mode with a spokesperson, exclude them from the initial parallel run.
+    // They only speak after all other models respond (synthesis step below).
+    // If the spokesperson is the ONLY model, they respond directly (no synthesis needed).
+    const spokeId = isVoiceTrigger ? spokespersonModelIdRef.current : null;
+    const allChatModels = modelsToRun.filter(m => m.source_class !== 'local_video');
+    const chatModels = (spokeId && allChatModels.length > 1)
+      ? allChatModels.filter(m => m.id !== spokeId)
+      : allChatModels;
 
     let executionPrompt = isContinue
       ? 'Continue your conversation with each other. Build naturally on what was just said.'
@@ -1990,6 +2086,53 @@ export default function ChatWorkspace({
               // The DB-polling mechanism (sessions useEffect) is a reliable backup but has
               // latency and a 100-row limit.  Direct call here is immediate.
               setSessionDone(sessionId);
+              // ── Voice Spokesperson synthesis ─────────────────────────────────
+              // When voice-triggered and a spokesperson is set, collect all
+              // non-spokesperson responses and send to dugbee_brain_synthesize.
+              // The synthesis result is spoken back to the user via DugBee TTS.
+              // If no spokesperson (or only one model), speak the direct response.
+              if (isVoiceTrigger && !voiceResponseSent) {
+                voiceResponseSent = true;
+                if (spokeId && expandedInstances.length > 0) {
+                  // Build the responses array for synthesis
+                  const chatResponses = expandedInstances.map(mi => ({
+                    model_name: mi.display_name,
+                    text: (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim(),
+                  })).filter(r => r.text.length > 0);
+
+                  if (chatResponses.length > 0) {
+                    invoke<string>('dugbee_brain_synthesize', {
+                      originalPrompt: overridePrompt,
+                      responses: chatResponses,
+                    }).then(synthesis => {
+                      if (synthesis?.trim()) {
+                        window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
+                          detail: { text: synthesis.trim(), modelName: 'Spokesperson' },
+                        }));
+                      }
+                    }).catch(err => {
+                      console.warn('[Voice] Spokesperson synthesis failed:', err);
+                      // Fall back to speaking the first available response
+                      const fallback = chatResponses[0]?.text;
+                      if (fallback) {
+                        window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
+                          detail: { text: fallback, modelName: chatResponses[0].model_name },
+                        }));
+                      }
+                    });
+                  }
+                } else {
+                  // No spokesperson or sole model — speak the first complete response directly
+                  const firstResp = expandedInstances
+                    .map(mi => ({ text: (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim(), name: mi.display_name }))
+                    .find(r => r.text.length > 0);
+                  if (firstResp) {
+                    window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
+                      detail: { text: firstResp.text, modelName: firstResp.name },
+                    }));
+                  }
+                }
+              }
               // Trigger Execution Summary Panel after all streams complete (Task 6)
               setExecSummarySessionId(sessionId);
               setShowExecSummary(true);
@@ -2065,6 +2208,8 @@ export default function ChatWorkspace({
       setSessionDone(sessionId);
     }
   };
+  // Keep ref pointing at the current closure — must come after the function is defined.
+  handleSubmitWithPromptRef.current = handleSubmitWithPrompt;
 
   const handleCancel = async () => {
     // Stop auto-continue first so it doesn't fire another turn after cancellation
@@ -3089,8 +3234,11 @@ export default function ChatWorkspace({
               const isQualityOpen = videoQualityOpenId === m.id;
               const role = chainMode && !isVideo ? (chainRoles[m.id] ?? 'respond') : null;
               return (
-                <span key={m.id} className={`model-pill model-pill--${srcKey}${isVideo ? ' model-pill--video' : ''}`}>
+                <span key={m.id} className={`model-pill model-pill--${srcKey}${isVideo ? ' model-pill--video' : ''}${m.id === spokespersonModelId ? ' model-pill--spokesperson' : ''}`}>
                   <span className="model-pill-source">{srcLabel}</span>
+                  {m.id === spokespersonModelId && (
+                    <span className="model-pill-spokesperson-badge" title="Voice Spokesperson — synthesizes all Chat responses and speaks back to you">🎤 Spokesperson</span>
+                  )}
                   {m.display_name}
                   {role && (
                     <button

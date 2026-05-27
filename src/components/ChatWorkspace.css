@@ -847,6 +847,24 @@
   transform: rotate(45deg);
 }
 
+/* Spokesperson pill — voice model that synthesizes Chat responses */
+.model-pill--spokesperson {
+  border-color: rgba(99, 102, 241, 0.55);
+  background: rgba(99, 102, 241, 0.10);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
+}
+.model-pill-spokesperson-badge {
+  font-size: 0.60rem;
+  font-weight: 700;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.20);
+  border: 1px solid rgba(99, 102, 241, 0.40);
+  border-radius: 3px;
+  padding: 0px 4px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
 /* Video pill gets a faint purple accent to distinguish from regular local pills */
 .model-pill--video {
   border-color: rgba(124, 58, 237, 0.45);
