@@ -292,6 +292,27 @@ struct EvCmdApprovalRequired {
     approval_token:  String,
 }
 
+// ── Sprint 8: Collaboration Intelligence events ──────────────────────────────
+
+/// M1-2: Emitted when a file is re-read more than 3 times in a single session.
+/// Signals potential backtracking / looping behaviour.
+#[derive(Serialize, Clone)]
+struct EvBacktrack {
+    session_id: String,
+    file:       String,
+    read_count: u32,
+}
+
+/// N1-2: Emitted after 3+ consecutive turns where the agent's active files diverge
+/// from the human's active file (different top-level directories).
+#[derive(Serialize, Clone)]
+struct EvDivergence {
+    session_id:  String,
+    human_file:  String,
+    agent_files: Vec<String>,
+    turns:       u32,
+}
+
 // ── ARCH-001: DB-backed agent command policy engine ───────────────────────────
 
 /// Decision returned by `evaluate_command_policy`.
@@ -411,6 +432,10 @@ pub struct AgentLoopInput {
     /// B2-1: When true, agent is instructed to produce a plan before using any tools.
     /// The frontend shows Proceed / Edit Plan buttons after the first (plan-only) response.
     pub plan_first: Option<bool>,
+    /// O1-3: Cognitive load hint from the frontend.
+    /// Values: "elevated" or "overloaded" — absent means normal.
+    /// Injected into the effective system prompt to adapt agent verbosity.
+    pub user_context_hint: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -954,6 +979,20 @@ pub async fn execute_agent_loop(
     // G1-2 / C3-1: Track files modified during this session for the session summary
     let mut files_modified_this_session: Vec<String> = Vec::new();
 
+    // ── Sprint 8: Collaboration Intelligence tracking ─────────────────────
+    // L1-2: Clarification events — user mid-run corrections ("no,", "wait,", "actually," …)
+    let mut clarification_count: u32 = 0;
+    // M1-2: Backtrack events — file re-read > 3× in same session
+    let mut backtrack_count: u32 = 0;
+    // M1-2: Per-file read counts (separate from file_cache — tracks total reads, not caches)
+    let mut file_read_counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    // N1-1: Consecutive turns where agent's recently-touched dirs diverge from human's active dir
+    let mut consecutive_divergence_turns: u32 = 0;
+    // N1-1: Agent's most recently accessed file paths (sliding window of last 5)
+    let mut agent_recent_files: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    // N1-2: Emit divergence event at most once every 5 turns to avoid spam
+    let mut last_divergence_emit_turn: u32 = 0;
+
     loop {
         // ── Check inject queue ────────────────────────────────────────────
         // Drain any messages the user typed into the running agent's input box.
@@ -965,6 +1004,30 @@ pub async fn execute_agent_loop(
                 let drained: Vec<String> = injected.drain(..).collect();
                 drop(queues); // release lock before emit
                 for msg_text in drained {
+                    // L1-2: Detect clarification / correction events from mid-run inject messages.
+                    // These signal that the agent diverged from the user's intent — decrement sync.
+                    {
+                        let msg_lower = msg_text.to_lowercase();
+                        let is_clarification = msg_lower.starts_with("no,")
+                            || msg_lower.starts_with("no ")
+                            || msg_lower.starts_with("wait,")
+                            || msg_lower.starts_with("actually,")
+                            || msg_lower.starts_with("actually ")
+                            || msg_lower.contains("i meant")
+                            || msg_lower.contains("that's wrong")
+                            || msg_lower.contains("thats wrong")
+                            || msg_lower.contains("not what i")
+                            || msg_lower.contains("stop,")
+                            || msg_lower.starts_with("wrong,");
+                        if is_clarification {
+                            clarification_count += 1;
+                            let _ = agent_memory::append_ledger_event(
+                                Some(&sid),
+                                "CLARIFICATION_EVENT",
+                                Some(serde_json::json!({ "message": &msg_text })),
+                            ).await;
+                        }
+                    }
                     let _ = app.emit("agent:injected_message", EvInjectedMessage {
                         session_id: sid.clone(),
                         message: msg_text.clone(),
@@ -1006,15 +1069,19 @@ pub async fn execute_agent_loop(
             let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
             // Save partial session summary (fire-and-forget)
             {
+                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
                 let summary_input = agent_memory::SessionSummaryInput {
-                    session_id:      sid.clone(),
-                    task:            format!("[Stopped] {}", input.prompt),
-                    model:           model_name.clone(),
-                    files_modified:  files_modified_this_session.clone(),
-                    key_findings:    agent_notes.clone(),
-                    turn_count:      turns_made,
-                    tool_call_count: tool_calls_made,
-                    workspace_path:  ws.clone(),
+                    session_id:          sid.clone(),
+                    task:                format!("[Stopped] {}", input.prompt),
+                    model:               model_name.clone(),
+                    files_modified:      files_modified_this_session.clone(),
+                    key_findings:        agent_notes.clone(),
+                    turn_count:          turns_made,
+                    tool_call_count:     tool_calls_made,
+                    workspace_path:      ws.clone(),
+                    sync_score:          sync,
+                    clarification_count,
+                    backtrack_count,
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
             }
@@ -1092,7 +1159,62 @@ pub async fn execute_agent_loop(
             "\n\n[Context budget: ~{}K / {}K chars used ({ctx_pct}%) \u{2014} pruning auto-starts at 100%]",
             ctx_chars / 1000, MAX_CONTEXT_CHARS / 1000
         );
-        let effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}");
+
+        // ── Sprint 8: Collaboration Intelligence system prompt injections ──
+
+        // M1-3/M1-4: Momentum-adaptive response compression.
+        // Momentum score is a simple heuristic from clarification density + backtrack rate.
+        // High momentum (low friction) → brief responses. Low momentum → summarize + reorient.
+        let momentum_hint = if turns_made > 3 {
+            let friction = clarification_count + backtrack_count;
+            if friction == 0 {
+                "\n\n[Momentum: HIGH — keep responses concise and focused; avoid restating context.]"
+                    .to_string()
+            } else if friction >= 3 {
+                format!(
+                    "\n\n[Momentum: LOW ({} correction(s), {} backtrack(s)) — \
+                     slow down, summarize what you know so far, and re-confirm direction before proceeding.]",
+                    clarification_count, backtrack_count
+                )
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        // N1-3: Divergence injection — tell agent when human focus diverged from agent focus.
+        let divergence_hint = if consecutive_divergence_turns >= 3 {
+            if let Some(human_file) = {
+                let ctx_map = ctx_store.contexts.lock().await;
+                ctx_map.get(&sid).and_then(|c| c.active_file.clone())
+            } {
+                format!(
+                    "\n\n[Attention: The user currently has `{}` open. \
+                     Your recent work has been in a different area. \
+                     Consider whether you should refocus on what the user is looking at.]",
+                    human_file
+                )
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        // O1-3: Cognitive load adaptation from frontend signals.
+        let load_hint = match input.user_context_hint.as_deref() {
+            Some("overloaded") => "\n\n[User appears cognitively overloaded — \
+                use bullet points, short sentences, and visual structure. \
+                Defer non-urgent suggestions. Do not add new complexity this turn.]"
+                .to_string(),
+            Some("elevated") => "\n\n[User may be under elevated cognitive load — \
+                keep responses shorter than usual and avoid tangential observations.]"
+                .to_string(),
+            _ => String::new(),
+        };
+
+        let effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}{momentum_hint}{divergence_hint}{load_hint}");
 
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.
@@ -1187,15 +1309,19 @@ pub async fn execute_agent_loop(
 
             // G1-2 / C3-1: Write session summary + persist notes at session end (fire-and-forget)
             {
+                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
                 let summary_input = agent_memory::SessionSummaryInput {
-                    session_id:      sid.clone(),
-                    task:            input.prompt.clone(),
-                    model:           model_name.clone(),
-                    files_modified:  files_modified_this_session.clone(),
-                    key_findings:    agent_notes.clone(),
-                    turn_count:      turns_made,
-                    tool_call_count: tool_calls_made,
-                    workspace_path:  ws.clone(),
+                    session_id:          sid.clone(),
+                    task:                input.prompt.clone(),
+                    model:               model_name.clone(),
+                    files_modified:      files_modified_this_session.clone(),
+                    key_findings:        agent_notes.clone(),
+                    turn_count:          turns_made,
+                    tool_call_count:     tool_calls_made,
+                    workspace_path:      ws.clone(),
+                    sync_score:          sync,
+                    clarification_count,
+                    backtrack_count,
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
             }
@@ -1333,28 +1459,58 @@ pub async fn execute_agent_loop(
                 });
 
                 // Execute — with file-read deduplication for read_file
-                let result = if tool_name == "read_file" {
+                let result = if tool_name == "read_file" || tool_name == "outline_file" {
                     let rel_path = tool_input["path"].as_str().unwrap_or("").to_string();
-                    if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
-                        // C4-3: Return a 500-char summary instead of full content on repeat reads.
-                        // Prevents re-bloating context when the agent revisits a file it already read.
-                        let cap = cached_content.len().min(500);
-                        let truncated = cached_content.len() > 500;
-                        Ok(format!(
-                            "[File already read in turn {first_turn} — {total_chars} chars in context. \
-                             Summary of first 500 chars:\n{preview}{ellipsis}\n\
-                             Use read_file with offset=N for a specific section if you need more.]",
-                            total_chars = cached_content.len(),
-                            preview     = &cached_content[..cap],
-                            ellipsis    = if truncated { "\n…[truncated]" } else { "" },
-                        ))
-                    } else {
-                        let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                               &*state.pool, &sid, &app, &mut agent_notes).await;
-                        if let Ok(ref content) = res {
-                            file_cache.insert(rel_path, (content.clone(), turns_made));
+
+                    // M1-2 / N1-1: Track file reads for backtrack and divergence detection
+                    if !rel_path.is_empty() {
+                        let count = file_read_counts.entry(rel_path.clone()).or_insert(0);
+                        *count += 1;
+                        let read_count = *count;
+
+                        // M1-2: Emit backtrack event when file is re-read > 3 times
+                        if read_count == 4 {
+                            backtrack_count += 1;
+                            let _ = app.emit("workspace:backtrack", EvBacktrack {
+                                session_id: sid.clone(),
+                                file: rel_path.clone(),
+                                read_count,
+                            });
                         }
-                        res
+
+                        // N1-1: Track agent's recently accessed files (sliding window of 5)
+                        agent_recent_files.push_back(rel_path.clone());
+                        if agent_recent_files.len() > 5 {
+                            agent_recent_files.pop_front();
+                        }
+                    }
+
+                    if tool_name == "read_file" {
+                        if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
+                            // C4-3: Return a 500-char summary instead of full content on repeat reads.
+                            // Prevents re-bloating context when the agent revisits a file it already read.
+                            let cap = cached_content.len().min(500);
+                            let truncated_flag = cached_content.len() > 500;
+                            Ok(format!(
+                                "[File already read in turn {first_turn} — {total_chars} chars in context. \
+                                 Summary of first 500 chars:\n{preview}{ellipsis}\n\
+                                 Use read_file with offset=N for a specific section if you need more.]",
+                                total_chars = cached_content.len(),
+                                preview     = &cached_content[..cap],
+                                ellipsis    = if truncated_flag { "\n…[truncated]" } else { "" },
+                            ))
+                        } else {
+                            let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
+                                                   &*state.pool, &sid, &app, &mut agent_notes).await;
+                            if let Ok(ref content) = res {
+                                file_cache.insert(rel_path, (content.clone(), turns_made));
+                            }
+                            res
+                        }
+                    } else {
+                        // outline_file — run normally (not cached)
+                        execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
+                                     &*state.pool, &sid, &app, &mut agent_notes).await
                     }
                 } else {
                     execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
@@ -1443,6 +1599,67 @@ pub async fn execute_agent_loop(
             messages.push(json!({ "role": "user", "content": anthropic_results }));
         }
 
+        // ── N1-1/N1-2: Divergence detection — agent vs. human focus ──────
+        // Compare the top-level directory of the agent's recent files against
+        // the human's currently active file.  3+ consecutive divergent turns
+        // → emit agent:divergence and inject a hint in the next effective_sys.
+        if coe_active && !agent_recent_files.is_empty() {
+            let human_active: Option<String> = {
+                let ctx_map = ctx_store.contexts.lock().await;
+                ctx_map.get(&sid).and_then(|c| c.active_file.clone())
+            };
+            if let Some(ref human_file) = human_active {
+                let human_dir = std::path::Path::new(human_file)
+                    .components()
+                    .next()
+                    .map(|c| c.as_os_str().to_string_lossy().to_string())
+                    .unwrap_or_default();
+
+                // Get dominant agent dir from the sliding window
+                let agent_dirs: Vec<String> = agent_recent_files.iter()
+                    .filter_map(|f| {
+                        std::path::Path::new(f)
+                            .components()
+                            .next()
+                            .map(|c| c.as_os_str().to_string_lossy().to_string())
+                    })
+                    .collect();
+
+                let agent_dominant_dir = {
+                    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+                    for d in &agent_dirs { *counts.entry(d.as_str()).or_insert(0) += 1; }
+                    counts.into_iter().max_by_key(|(_, c)| *c).map(|(d, _)| d.to_string())
+                };
+
+                let is_divergent = agent_dominant_dir
+                    .as_ref()
+                    .map(|d| !d.is_empty() && !human_dir.is_empty() && d != &human_dir)
+                    .unwrap_or(false);
+
+                if is_divergent {
+                    consecutive_divergence_turns += 1;
+                    // Emit agent:divergence after 3 turns of continuous divergence,
+                    // but throttle — at most once per 5 turns.
+                    if consecutive_divergence_turns == 3
+                        || (consecutive_divergence_turns > 3
+                            && turns_made >= last_divergence_emit_turn + 5)
+                    {
+                        last_divergence_emit_turn = turns_made;
+                        let agent_files_vec: Vec<String> = agent_recent_files.iter().cloned().collect();
+                        let _ = app.emit("agent:divergence", EvDivergence {
+                            session_id:  sid.clone(),
+                            human_file:  human_file.clone(),
+                            agent_files: agent_files_vec,
+                            turns:       consecutive_divergence_turns,
+                        });
+                    }
+                } else {
+                    // Reset on any turn where dirs align again
+                    consecutive_divergence_turns = 0;
+                }
+            }
+        }
+
         // ── Context pruning ───────────────────────────────────────────────
         // If the accumulated message history has grown beyond MAX_CONTEXT_CHARS,
         // replace oversized old tool results with short placeholders.  This keeps
@@ -1451,6 +1668,22 @@ pub async fn execute_agent_loop(
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
         }
     }
+}
+
+// ── L1-1: SyncScore computation ───────────────────────────────────────────────
+
+/// Compute a 0–100 collaboration quality score for the session.
+/// Higher = smoother collaboration (fewer corrections and backtrack events relative to turns).
+/// Formula:
+///   base = 100
+///   − 15 per clarification event (user corrected the agent mid-run)
+///   − 10 per backtrack event (agent re-read a file >3 times)
+///   Minimum: 0.
+///   If turns < 2, return 50 (insufficient data).
+fn compute_sync_score(clarification_count: u32, backtrack_count: u32, turns_made: u32) -> u32 {
+    if turns_made < 2 { return 50; }
+    let penalty = (clarification_count * 15) + (backtrack_count * 10);
+    100u32.saturating_sub(penalty)
 }
 
 // ── Tool execution ────────────────────────────────────────────────────────────

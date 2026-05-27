@@ -148,14 +148,18 @@ pub struct PeerMessage {
 
 /// Input to write_session_summary — collected by the agent loop at session end.
 pub struct SessionSummaryInput {
-    pub session_id:      String,
-    pub task:            String,   // original prompt
-    pub model:           String,   // model_name used
-    pub files_modified:  Vec<String>,
-    pub key_findings:    Vec<String>, // agent_notes accumulated
-    pub turn_count:      u32,
-    pub tool_call_count: u32,
-    pub workspace_path:  String,
+    pub session_id:        String,
+    pub task:              String,   // original prompt
+    pub model:             String,   // model_name used
+    pub files_modified:    Vec<String>,
+    pub key_findings:      Vec<String>, // agent_notes accumulated
+    pub turn_count:        u32,
+    pub tool_call_count:   u32,
+    pub workspace_path:    String,
+    // L1-1/L1-2 — Sprint 8: Collaboration Intelligence metrics
+    pub sync_score:        u32,   // 0–100 collaboration quality score
+    pub clarification_count: u32, // mid-run correction events
+    pub backtrack_count:   u32,   // file re-read > 3× events
 }
 
 // ── Database initialization ───────────────────────────────────────────────────
@@ -279,6 +283,24 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
     .execute(&pool)
     .await;
     // (Error "duplicate column name: note_type" is expected on existing DBs — ignored above)
+
+    // ── L1-1 / Sprint 8: Collaboration Intelligence — sync metrics on session_summaries ─
+    // Three new columns; silently ignored on existing DBs where they already exist.
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN sync_score INTEGER NOT NULL DEFAULT 0"
+    )
+    .execute(&pool)
+    .await;
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN clarification_count INTEGER NOT NULL DEFAULT 0"
+    )
+    .execute(&pool)
+    .await;
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN backtrack_count INTEGER NOT NULL DEFAULT 0"
+    )
+    .execute(&pool)
+    .await;
 
     // ── Operational Scars: non-decaying institutional survival memory ─────────
     // Scars are catastrophic events that must never repeat — they never decay.
@@ -568,14 +590,18 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
     let _ = sqlx::query(
         "INSERT INTO session_summaries
            (session_id, date, task, model, workspace_path, files_modified, key_findings,
-            outcome, summary, turn_count, tool_call_count, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?, ?)
+            outcome, summary, turn_count, tool_call_count, sync_score,
+            clarification_count, backtrack_count, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
-           key_findings    = excluded.key_findings,
-           files_modified  = excluded.files_modified,
-           summary         = excluded.summary,
-           turn_count      = excluded.turn_count,
-           tool_call_count = excluded.tool_call_count"
+           key_findings         = excluded.key_findings,
+           files_modified       = excluded.files_modified,
+           summary              = excluded.summary,
+           turn_count           = excluded.turn_count,
+           tool_call_count      = excluded.tool_call_count,
+           sync_score           = excluded.sync_score,
+           clarification_count  = excluded.clarification_count,
+           backtrack_count      = excluded.backtrack_count"
     )
     .bind(&input.session_id)
     .bind(&date_str)
@@ -587,6 +613,9 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
     .bind(&summary)
     .bind(input.turn_count as i64)
     .bind(input.tool_call_count as i64)
+    .bind(input.sync_score as i64)
+    .bind(input.clarification_count as i64)
+    .bind(input.backtrack_count as i64)
     .bind(&now_str)
     .bind(&expires)
     .execute(pool)
@@ -597,11 +626,14 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
         Some(&input.session_id),
         EV_SESSION_END,
         Some(serde_json::json!({
-            "task": input.task,
-            "model": input.model,
-            "turns": input.turn_count,
-            "tool_calls": input.tool_call_count,
-            "files_modified": input.files_modified,
+            "task":               input.task,
+            "model":              input.model,
+            "turns":              input.turn_count,
+            "tool_calls":         input.tool_call_count,
+            "files_modified":     input.files_modified,
+            "sync_score":         input.sync_score,
+            "clarification_count":input.clarification_count,
+            "backtrack_count":    input.backtrack_count,
         })),
     ).await;
 
@@ -1061,7 +1093,8 @@ pub async fn list_session_summaries(
 
     let rows = sqlx::query(
         "SELECT session_id, date, task, model, outcome, summary,
-                turn_count, tool_call_count, created_at
+                turn_count, tool_call_count, sync_score,
+                clarification_count, backtrack_count, created_at
          FROM session_summaries
          WHERE workspace_path = ? OR workspace_path IS NULL
          ORDER BY date DESC
@@ -1074,15 +1107,18 @@ pub async fn list_session_summaries(
     .map_err(|e| e.to_string())?;
 
     let result = rows.iter().map(|r| serde_json::json!({
-        "session_id":      r.try_get::<String, _>("session_id").unwrap_or_default(),
-        "date":            r.try_get::<String, _>("date").unwrap_or_default(),
-        "task":            r.try_get::<String, _>("task").unwrap_or_default(),
-        "model":           r.try_get::<String, _>("model").unwrap_or_default(),
-        "outcome":         r.try_get::<String, _>("outcome").unwrap_or_default(),
-        "summary":         r.try_get::<String, _>("summary").unwrap_or_default(),
-        "turn_count":      r.try_get::<i64, _>("turn_count").unwrap_or(0),
-        "tool_call_count": r.try_get::<i64, _>("tool_call_count").unwrap_or(0),
-        "created_at":      r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "session_id":          r.try_get::<String, _>("session_id").unwrap_or_default(),
+        "date":                r.try_get::<String, _>("date").unwrap_or_default(),
+        "task":                r.try_get::<String, _>("task").unwrap_or_default(),
+        "model":               r.try_get::<String, _>("model").unwrap_or_default(),
+        "outcome":             r.try_get::<String, _>("outcome").unwrap_or_default(),
+        "summary":             r.try_get::<String, _>("summary").unwrap_or_default(),
+        "turn_count":          r.try_get::<i64, _>("turn_count").unwrap_or(0),
+        "tool_call_count":     r.try_get::<i64, _>("tool_call_count").unwrap_or(0),
+        "sync_score":          r.try_get::<i64, _>("sync_score").unwrap_or(0),
+        "clarification_count": r.try_get::<i64, _>("clarification_count").unwrap_or(0),
+        "backtrack_count":     r.try_get::<i64, _>("backtrack_count").unwrap_or(0),
+        "created_at":          r.try_get::<String, _>("created_at").unwrap_or_default(),
     })).collect();
 
     Ok(result)
