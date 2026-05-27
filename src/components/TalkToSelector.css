@@ -178,16 +178,45 @@
   color: #a5b4fc;
 }
 
-/* ── Offline badge ── */
+/* ── Local model status badges ── */
+/* Red = server not running */
 .tts-offline-badge {
   display: inline-block;
   font-size: 0.57rem;
   font-weight: 700;
   border-radius: 3px;
   padding: 1px 5px;
-  background: rgba(34,197,94,0.12);
+  background: rgba(239,68,68,0.15);
+  color: #fca5a5;
+  white-space: nowrap;
+}
+/* Green = server running and ready */
+.tts-live-badge {
+  display: inline-block;
+  font-size: 0.57rem;
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 1px 5px;
+  background: rgba(34,197,94,0.14);
   color: #86efac;
   white-space: nowrap;
+  animation: ttsLivePulse 2.5s ease-in-out infinite;
+}
+@keyframes ttsLivePulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.6; }
+}
+/* Amber = starting up */
+.tts-starting-badge {
+  display: inline-block;
+  font-size: 0.57rem;
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 1px 5px;
+  background: rgba(251,191,36,0.15);
+  color: #fde68a;
+  white-space: nowrap;
+  animation: ttsLivePulse 0.9s ease-in-out infinite;
 }
 
 /* Recommended + active badges */

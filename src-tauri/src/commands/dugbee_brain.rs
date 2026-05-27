@@ -1923,9 +1923,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         capability_score: 4,
         requires_approval: false,
         status_note: if bitnet_available {
-            "Offline · always-on ambient intelligence".to_string()
+            "Running · ready for queries".to_string()
         } else {
-            "BitNet server not running".to_string()
+            "Not running — select to start automatically".to_string()
         },
         score: 0, // filled in below
         recommended: false,
@@ -2295,7 +2295,9 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
             CostClass::Subscription => "subscription",
             CostClass::Metered      => "metered",
         };
-        let offline = b.escalation_class == "local";
+        // offline=true means the server is NOT currently reachable (needs start).
+        // For local models available=true means the server answered a health ping.
+        let offline = b.escalation_class == "local" && !b.available;
         let entry = TalkToEntry {
             id:          b.id.clone(),
             label:       friendly_label(&b.id, &b.label),
@@ -2333,6 +2335,43 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     result.extend(cli);
     result.extend(api);
     result
+}
+
+/// Attempt to start a local brain's backing server.
+/// Returns Ok(()) immediately if the server is already running or if start was
+/// triggered successfully.  Returns Err if the engine binary is missing.
+#[command]
+pub async fn dugbee_start_local_brain(
+    app:    tauri::AppHandle,
+    brain_id: String,
+) -> Result<(), String> {
+    match brain_id.as_str() {
+        "bitnet" => {
+            // Reuse the existing BitNet server command — idempotent if already running
+            crate::commands::bitnet_server::start_bitnet_server(app, None, None).await
+        }
+        id if id.starts_with("ollama_") => {
+            // Ollama manages its own process; if the model appeared in /api/tags it's
+            // already loaded.  Nothing to start here — just acknowledge.
+            let model = id.strip_prefix("ollama_").unwrap_or(id).replace('_', ":");
+            // Warm up: fire a no-op generate so Ollama loads the weights
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .unwrap_or_default();
+            let _ = client
+                .post("http://127.0.0.1:11434/api/generate")
+                .json(&serde_json::json!({
+                    "model": model,
+                    "prompt": "",
+                    "stream": false
+                }))
+                .send()
+                .await;
+            Ok(())
+        }
+        _ => Err(format!("No auto-start handler for brain '{brain_id}'")),
+    }
 }
 
 /// Convert a raw brain id + label into a user-friendly short name for the dropdown.
