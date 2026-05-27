@@ -1028,3 +1028,142 @@
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.5; }
 }
+
+/* ── Voice log toggle + clear buttons (inside bee-brain-row) ── */
+.bee-log-toggle {
+  margin-left: auto;
+  background: rgba(249,115,22,0.12);
+  border: 1px solid rgba(249,115,22,0.35);
+  border-radius: 4px;
+  color: #fed7aa;
+  font-size: 0.60rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  flex-shrink: 0;
+  line-height: 1.6;
+}
+.bee-log-toggle:hover { background: rgba(249,115,22,0.25); border-color: #fb923c; }
+.bee-log-toggle--open { background: rgba(249,115,22,0.22); border-color: #fb923c; }
+.bee-log-clear {
+  background: none;
+  border: none;
+  color: #4b5563;
+  font-size: 0.60rem;
+  cursor: pointer;
+  padding: 0 2px;
+  flex-shrink: 0;
+  transition: color 0.12s;
+}
+.bee-log-clear:hover { color: #9ca3af; }
+
+/* ── Voice chat log panel — fixed just below the controls section ───────────
+   Position (top/left) is set by inline style from stripRef + controlsRef rects.
+   ─────────────────────────────────────────────────────────────────────────── */
+.bee-voice-log {
+  max-height: 360px;
+  background: #12161f;
+  border-top: 2px solid rgba(249,115,22,0.40);
+  box-shadow: 0 -8px 32px rgba(0,0,0,0.60);
+  z-index: 99000;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.80rem;
+}
+
+.bee-voice-log__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(249,115,22,0.08);
+  border-bottom: 1px solid rgba(249,115,22,0.20);
+  flex-shrink: 0;
+}
+.bee-voice-log__title {
+  font-weight: 700;
+  color: #f97316;
+  font-size: 0.75rem;
+}
+.bee-voice-log__hint {
+  font-size: 0.62rem;
+  color: #6b7280;
+  font-style: italic;
+  flex: 1;
+}
+.bee-voice-log__close {
+  background: none;
+  border: none;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 0.70rem;
+  padding: 2px 6px;
+  border-radius: 3px;
+  transition: background 0.12s, color 0.12s;
+}
+.bee-voice-log__close:hover { background: rgba(255,255,255,0.07); color: #e2e8f0; }
+
+.bee-voice-log__body {
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* ── One voice exchange (Q + A) ── */
+.bee-vex {
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  padding: 0;
+}
+.bee-vex__q,
+.bee-vex__a {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 12px;
+}
+.bee-vex__q { background: rgba(255,255,255,0.02); }
+.bee-vex__a { background: rgba(249,115,22,0.04); }
+
+.bee-vex__role {
+  font-size: 0.60rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 54px;
+  text-transform: uppercase;
+  color: #6b7280;
+  padding-top: 2px;
+}
+.bee-vex__role--you { color: #94a3b8; }
+
+.bee-vex__text {
+  flex: 1;
+  color: #e2e8f0;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* ── "📋 Chat" send-to-chat button ── */
+.bee-vex__send-to-chat {
+  flex-shrink: 0;
+  background: rgba(99,102,241,0.12);
+  border: 1px solid rgba(99,102,241,0.30);
+  border-radius: 4px;
+  color: #a5b4fc;
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  align-self: center;
+}
+.bee-vex__send-to-chat:hover {
+  background: rgba(99,102,241,0.22);
+  border-color: #818cf8;
+  color: #c7d2fe;
+}
