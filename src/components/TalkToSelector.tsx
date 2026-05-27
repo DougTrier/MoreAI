@@ -78,6 +78,7 @@ function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string,
     return { type: 'open_ai', model: catalogModel.model_name };
   }
   switch (id) {
+    case 'dugbee_local':   return { type: 'none' };  // DugBee skills only, no AI brain
     case 'anthropic_api':  return { type: 'anthropic',   model: 'claude-sonnet-4-6' };
     case 'openai_api':     return { type: 'open_ai',     model: 'gpt-4o' };
     case 'google_api':     return { type: 'google',      model: 'gemini-2.5-pro' };
@@ -238,6 +239,7 @@ export default function TalkToSelector() {
     offline: false,
   }));
 
+  const dugbeeEntry   = list.find(e => e.group === 'dugbee');  // always option 1
   const localEntries  = list.filter(e => e.group === 'local');
   const cliEntries    = list.filter(e => e.group === 'cli');
   const apiEntries    = list.filter(e => e.group === 'api');
@@ -292,6 +294,26 @@ export default function TalkToSelector() {
               {sessionLabel} active · {sessionState?.session?.turn_count ?? 0} turn{(sessionState?.session?.turn_count ?? 0) !== 1 ? 's' : ''}
             </div>
           )}
+
+          {/* ── OPTION 1: DugBee Local TTS — always first, always available ── */}
+          {dugbeeEntry && (
+            <button
+              className={['tts-item tts-item--dugbee', dugbeeEntry.id === active ? 'tts-item--active' : ''].join(' ')}
+              onClick={() => select(dugbeeEntry)}
+              title={dugbeeEntry.hint}
+              role="option"
+              aria-selected={dugbeeEntry.id === active}
+            >
+              <span className="tts-item-icon">{dugbeeEntry.icon}</span>
+              <span className="tts-item-label">{dugbeeEntry.label}</span>
+              <span className="tts-item-badges">
+                <CostBadge costClass="free" inline />
+                <span className="tts-offline-badge">⚡ offline</span>
+              </span>
+              {dugbeeEntry.id === active && <span className="tts-check">✓</span>}
+            </button>
+          )}
+          <div className="tts-section-divider" />
 
           {/* ── LOCAL: BitNet + Ollama — always pinned ── */}
           <div className="tts-group-label">— LOCAL —</div>

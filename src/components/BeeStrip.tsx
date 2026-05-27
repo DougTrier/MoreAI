@@ -338,6 +338,11 @@ export default function BeeStrip() {
     conversationModeRef.current = conversationMode;
   }, [conversationMode]);
   const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
+
+  // ── Active brain routing indicator — syncs with TalkToSelector via localStorage ──
+  const [activeBrainId, setActiveBrainId] = useState<string>(() => {
+    try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
+  });
   const [showDiag, setShowDiag]       = useState(false);
   const [diagData, setDiagData]       = useState<Record<string, unknown> | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
@@ -455,6 +460,17 @@ export default function BeeStrip() {
   useEffect(() => {
     try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
   }, [isMuted]);
+
+  // ── Sync active brain ID from TalkToSelector (via localStorage) ─────────────
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'bee_talk_to_active' && e.newValue != null) {
+        setActiveBrainId(e.newValue);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // (conversation mode + wake word persist effects removed with SpeechRecognition)
 
@@ -1036,6 +1052,30 @@ export default function BeeStrip() {
     setShowHistory(v => !v);
   };
 
+  // ── Derived brain label — shown in indicator row + push-to-talk title ───────
+  const brainLabel = (() => {
+    const id = activeBrainId;
+    if (!id || id === 'dugbee_local') return null;  // null = DugBee-only mode, no indicator needed
+    if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet (local)' };
+    if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude' };
+    if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT' };
+    if (id === 'google_api')     return { icon: '🔮', name: 'Gemini' };
+    if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek' };
+    if (id === 'groq_api')       return { icon: '⚡', name: 'Groq' };
+    if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral' };
+    if (id === 'xai_api')        return { icon: '✦', name: 'Grok' };
+    if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
+    if (id.startsWith('ollama_')) {
+      const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
+      return { icon: '🦙', name: `Ollama · ${model}` };
+    }
+    // CLI bridge apps
+    if (id === 'claude_cli')     return { icon: '🖥️', name: 'Claude CLI' };
+    if (id === 'chatgpt_cli')    return { icon: '🖥️', name: 'ChatGPT CLI' };
+    // Catalog API model (UUID) — show generic
+    return { icon: '🤖', name: 'API Model' };
+  })();
+
   // ── Derived ─────────────────────────────────────────────────────────────────
   const effectiveState: BeeState = isMuted ? 'muted' : beeState;
   const displayText =
@@ -1126,7 +1166,7 @@ export default function BeeStrip() {
               ref={inputRef}
               className="bee-input"
               type="text"
-              placeholder={t('bee.placeholder', 'Ask Bee anything…')}
+              placeholder={brainLabel ? `Ask ${brainLabel.name} via DugBee…` : t('bee.placeholder', 'Ask DugBee…')}
               value={inputValue}
               onChange={e => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -1185,7 +1225,11 @@ export default function BeeStrip() {
           <button
             className={`bee-ptt-btn${isListening ? ' bee-ptt-btn--active' : ''}`}
             onClick={startPTT}
-            title={isListening ? 'Listening… click to cancel' : 'Push-to-Talk — click to speak to DugBee'}
+            title={isListening
+              ? 'Listening… click to cancel'
+              : brainLabel
+                ? `Speak to ${brainLabel.name} via DugBee`
+                : 'Speak to DugBee (built-in skills)'}
             aria-label={isListening ? 'Cancel voice input' : 'Push to talk'}
             aria-pressed={isListening}
             style={{ flexShrink: 0 }}
@@ -1195,12 +1239,12 @@ export default function BeeStrip() {
           <button
             className={`bee-conv-btn${conversationMode ? ' bee-conv-btn--active' : ''}`}
             onClick={() => setConversationMode(v => {
-              if (v) { convPendingRef.current = false; } // cancel any pending reopen when turning off
+              if (v) { convPendingRef.current = false; }
               return !v;
             })}
             title={conversationMode
-              ? 'Conversation mode ON — mic auto-reopens after each reply. Click to stop.'
-              : 'Conversation mode — mic auto-reopens after each DugBee reply'}
+              ? `Conversation mode ON — mic auto-reopens after each reply${brainLabel ? ` from ${brainLabel.name}` : ''}. Click to stop.`
+              : `Conversation mode — continuous voice with ${brainLabel ? brainLabel.name : 'DugBee'}`}
             aria-label={conversationMode ? 'Disable conversation mode' : 'Enable conversation mode'}
             aria-pressed={conversationMode}
             style={{ flexShrink: 0 }}
@@ -1438,6 +1482,23 @@ export default function BeeStrip() {
                 )}
               </div>,
               document.body
+            )}
+          </div>
+
+          {/* ── Brain routing indicator — always-visible below controls ── */}
+          <div className="bee-brain-row">
+            {brainLabel ? (
+              <>
+                <span className="bee-brain-arrow">🐝 →</span>
+                <span className="bee-brain-icon">{brainLabel.icon}</span>
+                <span className="bee-brain-name">{brainLabel.name}</span>
+                <span className="bee-brain-live">LIVE</span>
+              </>
+            ) : (
+              <>
+                <span className="bee-brain-arrow">🐝</span>
+                <span className="bee-brain-name bee-brain-name--local">Built-in skills only</span>
+              </>
             )}
           </div>
         </div>
