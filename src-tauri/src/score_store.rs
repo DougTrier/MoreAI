@@ -480,6 +480,18 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
             last_run_at   TEXT,
             next_run_date TEXT
         )",
+        // ── F3-1: Agent response ratings (👍 / 👎 from IDE user) ──────────────
+        "CREATE TABLE IF NOT EXISTS agent_response_ratings (
+            id              TEXT PRIMARY KEY,
+            session_id      TEXT NOT NULL,
+            message_id      TEXT NOT NULL,
+            model_name      TEXT NOT NULL DEFAULT '',
+            rating          INTEGER NOT NULL,   -- 1 = thumbs up, -1 = thumbs down
+            workspace_path  TEXT,
+            rated_at        TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(session_id, message_id)
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_ratings_model ON agent_response_ratings(model_name, rated_at)",
     ];
 
     for stmt in ddl_statements {
@@ -719,6 +731,43 @@ pub async fn update_summary(catalog_id: &str) {
     if let Err(e) = result {
         eprintln!("[More AI] score_store: failed to upsert summary for {catalog_id}: {e}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// F3-1: Agent response rating (👍 / 👎 from IDE user)
+// ---------------------------------------------------------------------------
+
+/// Record a thumbs-up (+1) or thumbs-down (-1) rating for a completed agent
+/// response. UNIQUE(session_id, message_id) means re-rating replaces the old vote.
+#[tauri::command]
+pub async fn rate_agent_response(
+    session_id:     String,
+    message_id:     String,
+    model_name:     String,
+    rating:         i64,           // 1 = thumbs up, -1 = thumbs down
+    workspace_path: Option<String>,
+) -> Result<(), String> {
+    let pool = get_score_pool();
+    let id   = Uuid::new_v4().to_string();
+    let now  = chrono::Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT OR REPLACE INTO agent_response_ratings
+           (id, session_id, message_id, model_name, rating, workspace_path, rated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&session_id)
+    .bind(&message_id)
+    .bind(&model_name)
+    .bind(rating)
+    .bind(workspace_path.as_deref())
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("rate_agent_response: {e}"))?;
+
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

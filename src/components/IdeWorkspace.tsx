@@ -141,6 +141,41 @@ function toolNameToPhase(tool: string): string {
   return '🔧 Working';
 }
 
+// ── A2-1: Model capability badge ─────────────────────────────────────────────
+
+interface CapBadge { label: string; cls: string; title: string; }
+
+/**
+ * Derive a capability badge from a model name string — no DB required.
+ * Priority: Reasoning → Limited → Agent-Ready → Fast → null (unknown).
+ */
+function modelCapabilityBadge(modelName: string): CapBadge | null {
+  const n = modelName.toLowerCase();
+  // Reasoning: extended-thinking models (check first — o3-mini is fast but still reasoning)
+  if (/\bo[13]\b|deepseek-r1|qwq|-thinking/.test(n)) {
+    return { label: '🧠 Reasoning', cls: 'cap-badge--reasoning', title: 'Extended reasoning model — excellent for complex analysis' };
+  }
+  // Limited: very small models unlikely to handle multi-step tool use well
+  if (/\b0\.[0-9]b\b|\b1[._]?[05]?b\b|tiny|nano/.test(n)) {
+    return { label: '⚠ Limited', cls: 'cap-badge--limited', title: 'Very small model — may struggle with multi-step agent tasks' };
+  }
+  // Agent-Ready: frontier instruction-following models
+  if (n.includes('claude') || n.includes('gpt-4') || n.includes('gemini-1.5') ||
+      n.includes('gemini-2') || n.includes('deepseek') || n.includes('mistral-large') ||
+      n.includes('command-r-plus') || n.includes('mixtral-8x22') ||
+      /llama-3\.[123].*(?:70|405)b/.test(n) ||
+      /qwen2\.5.*(?:72|coder)/.test(n)) {
+    return { label: '🤖 Agent-Ready', cls: 'cap-badge--agent', title: 'Full instruction-following — recommended for agent mode' };
+  }
+  // Fast: smaller quantized models adequate for simple queries
+  if (n.includes('flash') || n.includes('mini') || n.includes('small') ||
+      n.includes('phi-3') || n.includes('phi-4') || n.includes('gemma') ||
+      /\b[3-9]b\b/.test(n)) {
+    return { label: '⚡ Fast', cls: 'cap-badge--fast', title: 'Fast smaller model — adequate for simple tasks, limited for complex agent work' };
+  }
+  return null;
+}
+
 /** K1-2: Parse <uncertain> tags in agent text and render amber inline callouts. */
 function renderAgentText(text: string): React.ReactNode {
   const regex = /<uncertain(?:\s+reason=['"]([^'"<>]*?)['"])?>([\s\S]*?)<\/uncertain>/g;
@@ -752,6 +787,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // ── B3-3: Expanded state for grouped tool-call sections ──────────────────────
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  // ── F3-1: Per-message ratings map { messageId → 1 | -1 } ────────────────────
+  const [messageRatings, setMessageRatings] = useState<Record<string, 1 | -1>>({});
+
+  // ── B1-3: Large context confirmation gate ────────────────────────────────────
+  const [largeContextPending, setLargeContextPending] = useState<string | null>(null);
+
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
   const [notesWorkingMem,  setNotesWorkingMem]  = useState<any[]>([]);
@@ -1104,7 +1145,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setIdeConversationId(fresh);
     setIdeMessages([]);
     ideHistoryRef.current = [];
-    setSessionTotalCost(0); // B1-2: reset session cost on new conversation
+    setSessionTotalCost(0);   // B1-2: reset session cost on new conversation
+    setMessageRatings({});    // F3-1: clear ratings for new conversation
+    setAgentMessages([]);     // clear agent history too
+    agentContinuationRef.current = null;
   };
 
   // Conversation history for multi-turn context (kept as fallback for first turn)
@@ -1283,6 +1327,31 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   }, [promptText]);
   // Clean up agent event listeners on unmount
   useEffect(() => () => { agentCleanupRef.current?.(); }, []);
+
+  // ── A2-3: Auto-suggest best capable model when entering agent mode with none ──
+  useEffect(() => {
+    if (agentSubMode !== 'agent') return;
+    // Already has a capable model — nothing to do
+    const hasCapable = activeIdeModelIds.some(id => {
+      const m = [...localModels, ...onlineModels].find(x => x.id === id);
+      if (!m) return false;
+      const b = modelCapabilityBadge(m.model_name);
+      return b && (b.cls === 'cap-badge--agent' || b.cls === 'cap-badge--reasoning');
+    });
+    if (hasCapable) return;
+    // Find best: claude-sonnet → gpt-4o → any agent-ready online model
+    const candidates = onlineModels.filter(m => {
+      const b = modelCapabilityBadge(m.model_name);
+      return b?.cls === 'cap-badge--agent' || b?.cls === 'cap-badge--reasoning';
+    });
+    const best = candidates.find(m => /claude.*sonnet|claude-3-5|claude-3-7/.test(m.model_name.toLowerCase()))
+      ?? candidates.find(m => /gpt-4o/.test(m.model_name.toLowerCase()))
+      ?? candidates[0];
+    if (best && !selectedIdeOnlineIds.has(best.id)) {
+      setSelectedIdeOnlineIds(prev => { const s = new Set(prev); s.add(best.id); return s; });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentSubMode]);
   // B1-1: Load model pricing from api_catalog once on mount
   useEffect(() => {
     invoke<{ model_name: string; input_cost_per_mtok: number | null; output_cost_per_mtok: number | null }[]>('list_api_catalog')
@@ -2233,10 +2302,20 @@ Rules:
   };
 
   // ── Agent Loop send handler ────────────────────────────────────────────────
-  const handleSendAgentLoop = async () => {
+  const handleSendAgentLoop = async (skipLargeContextCheck = false) => {
     if (!promptText.trim()) return;
     if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
+
+    // ── B1-3: Large context confirmation (> 50K estimated tokens) ─────────
+    if (!skipLargeContextCheck && !agentRunning) {
+      const totalChars = agentMessages.reduce((sum, m) => sum + m.text.length + (m.toolCalls ?? []).reduce((s, tc) => s + tc.input.length + (tc.result?.length ?? 0), 0), 0) + promptText.length;
+      const estTokens = Math.round(totalChars / 4);
+      if (estTokens > 50_000) {
+        setLargeContextPending(promptText.trim());
+        return;
+      }
+    }
 
     const userText = promptText.trim();
     setPromptText('');
@@ -2688,6 +2767,7 @@ Rules:
                           const active = selectedLocalIdeIds.has(m.id);
                           const quant = parseQuant(m.model_name);
                           const typeLabel = m.provider_type === 'llama_cpp' ? 'llama.cpp' : 'LLM';
+                          const capBadge = modelCapabilityBadge(m.model_name);
                           return (
                             <tr
                               key={m.id}
@@ -2697,6 +2777,9 @@ Rules:
                               <td className="ide-online-td">
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span className="chat-online-model-name">{m.display_name}</span>
+                                  {capBadge && (
+                                    <span className={`ide-cap-badge ${capBadge.cls}`} title={capBadge.title}>{capBadge.label}</span>
+                                  )}
                                   {swarmActiveModelIds.has(m.id) && (
                                     <span className="ms-quant-badge" style={{ background: 'var(--color-accent, #f59e0b)', color: '#000' }} title="Added by Easy Swarm">⚡ Swarm</span>
                                   )}
@@ -2801,13 +2884,19 @@ Rules:
                         const costClass = tier === 'free' ? 'ide-online-badge--free' : tier === 'cheap' ? 'ide-online-badge--cheap' : tier === 'mid' ? 'ide-online-badge--mid' : tier === 'premium' ? 'ide-online-badge--premium' : 'ide-online-badge--unknown';
                         const costLabel = tier || '?';
                         const latencyLabel = m.last_latency_ms != null ? `${m.last_latency_ms}ms` : '—';
+                        const capBadge = modelCapabilityBadge(m.model_name);
                         return (
                           <tr key={m.id} className={`ide-online-row${sel ? ' ide-online-row--sel' : ''}`} onClick={() => toggleIdeOnline(m.id)}>
                             <td className="ide-online-td ide-online-td--name">
                               <div className="ide-online-td--name-inner">
                                 <input type="checkbox" checked={sel} onChange={() => toggleIdeOnline(m.id)} onClick={e => e.stopPropagation()} />
                                 <div>
-                                  <div className="ide-online-model-name">{m.display_name}</div>
+                                  <div className="ide-online-model-name" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                    {m.display_name}
+                                    {capBadge && (
+                                      <span className={`ide-cap-badge ${capBadge.cls}`} title={capBadge.title}>{capBadge.label}</span>
+                                    )}
+                                  </div>
                                   <div className="ide-online-model-id">{m.model_name}</div>
                                 </div>
                               </div>
@@ -3766,6 +3855,44 @@ Rules:
           </div>
         )}
 
+        {/* B1-3: Large-context confirmation dialog */}
+        {largeContextPending !== null && (
+          <div className="ide-large-ctx-overlay">
+            <div className="ide-large-ctx-dialog">
+              <div className="ide-large-ctx-icon">⚠</div>
+              <div className="ide-large-ctx-title">Large context — this run may be slow and expensive</div>
+              <div className="ide-large-ctx-body">
+                Your conversation history is over 50,000 estimated tokens.
+                Starting a new conversation will be faster and cheaper.
+              </div>
+              <div className="ide-large-ctx-actions">
+                <button className="ide-large-ctx-btn ide-large-ctx-btn--proceed"
+                  onClick={() => {
+                    const text = largeContextPending;
+                    setLargeContextPending(null);
+                    setPromptText(text);
+                    setTimeout(() => handleSendAgentLoop(true), 0);
+                  }}>
+                  Send anyway
+                </button>
+                <button className="ide-large-ctx-btn ide-large-ctx-btn--new"
+                  onClick={() => {
+                    const text = largeContextPending;
+                    setLargeContextPending(null);
+                    startNewIdeConversation();
+                    setPromptText(text);
+                  }}>
+                  Start fresh conversation
+                </button>
+                <button className="ide-large-ctx-btn ide-large-ctx-btn--cancel"
+                  onClick={() => { setLargeContextPending(null); setPromptText(largeContextPending ?? ''); }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* B2-1: Plan approval bar — shown after a plan-only response completes */}
         {planAwaitingApproval && !agentRunning && (
           <div className="ide-plan-approval-bar">
@@ -4068,35 +4195,65 @@ Rules:
                   <span className="ide-agent-empty-icon">🔧</span>
                   <span className="ide-agent-empty-title">Agent Mode</span>
                 </div>
-                <p className="ide-agent-empty-subtitle">
-                  The agent reads your codebase, calls tools autonomously, and shows every step.
-                  {!workspacePath && <strong> Open a workspace folder to get started.</strong>}
-                </p>
-                <div className="ide-agent-empty-examples">
-                  <p className="ide-agent-empty-examples-label">Try asking:</p>
-                  {[
-                    { icon: '🔍', text: 'Audit this codebase for bugs and security issues' },
-                    { icon: '📋', text: 'Review the recent git changes and summarize what changed' },
-                    { icon: '🚨', text: 'Find all TypeScript type errors and explain how to fix them' },
-                    { icon: '🏗', text: 'Explain the architecture of this project' },
-                    { icon: '🧹', text: 'Find dead code, unused imports, and cleanup opportunities' },
-                    { icon: '📖', text: 'What does the agent_tools.rs file do and how does it work?' },
-                  ].map(({ icon, text }) => (
-                    <button
-                      key={text}
-                      className="ide-agent-example-btn"
-                      onClick={() => { setPromptText(text); }}
-                      title="Click to use this prompt"
-                    >
-                      <span>{icon}</span>
-                      <span>{text}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="ide-agent-empty-tip">
-                  💡 Use <strong>Claude Sonnet</strong> or <strong>GPT-4o</strong> for best agent results.
-                  Enable <strong>Write files</strong> above to let the agent modify code.
-                </p>
+                {/* A1-3: Clear workspace requirement message */}
+                {!workspacePath ? (
+                  <div className="ide-agent-needs-workspace">
+                    <p className="ide-agent-needs-workspace-title">📁 A workspace folder is required</p>
+                    <p className="ide-agent-needs-workspace-body">
+                      The agent needs access to your project files to read, search, and modify code.
+                      Open a workspace folder to get started:
+                    </p>
+                    <ol className="ide-agent-needs-workspace-steps">
+                      <li>Click the <strong>📁 Open Workspace</strong> button in the file explorer (left panel)</li>
+                      <li>Select your project root folder</li>
+                      <li>Come back here and type your first task</li>
+                    </ol>
+                  </div>
+                ) : (
+                  <>
+                    <p className="ide-agent-empty-subtitle">
+                      The agent reads your codebase, calls tools autonomously, and shows every step.
+                    </p>
+                    {/* A2-2: Capability warning for active model */}
+                    {(() => {
+                      const firstActive = [...localModels, ...onlineModels].find(m => activeIdeModelIds.includes(m.id));
+                      if (!firstActive) return null;
+                      const badge = modelCapabilityBadge(firstActive.model_name);
+                      if (!badge || badge.cls !== 'cap-badge--limited') return null;
+                      return (
+                        <div className="ide-agent-cap-warning">
+                          ⚠ <strong>{firstActive.display_name}</strong> is a very small model and may struggle with multi-step agent tasks.
+                          Consider switching to <strong>Claude Sonnet</strong> or <strong>GPT-4o</strong> for reliable results.
+                        </div>
+                      );
+                    })()}
+                    <div className="ide-agent-empty-examples">
+                      <p className="ide-agent-empty-examples-label">Try asking:</p>
+                      {[
+                        { icon: '🔍', text: 'Audit this codebase for bugs and security issues' },
+                        { icon: '📋', text: 'Review the recent git changes and summarize what changed' },
+                        { icon: '🚨', text: 'Find all TypeScript type errors and explain how to fix them' },
+                        { icon: '🏗', text: 'Explain the architecture of this project' },
+                        { icon: '🧹', text: 'Find dead code, unused imports, and cleanup opportunities' },
+                        { icon: '📖', text: 'What does the agent_tools.rs file do and how does it work?' },
+                      ].map(({ icon, text }) => (
+                        <button
+                          key={text}
+                          className="ide-agent-example-btn"
+                          onClick={() => { setPromptText(text); }}
+                          title="Click to use this prompt"
+                        >
+                          <span>{icon}</span>
+                          <span>{text}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="ide-agent-empty-tip">
+                      💡 Use <strong>Claude Sonnet</strong> or <strong>GPT-4o</strong> for best agent results.
+                      Enable <strong>Write files</strong> above to let the agent modify code.
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               agentMessages.map(msg => (
@@ -4229,6 +4386,41 @@ Rules:
                   {/* Running indicator — when last assistant message has no text yet */}
                   {agentRunning && msg.role === 'assistant' && !msg.text && (msg.toolCalls ?? []).length === 0 && (
                     <span className="ide-typing-cursor" style={{ marginTop: '0.5rem', display: 'inline-block' }}>▌</span>
+                  )}
+                  {/* F3-1: Thumbs rating for completed assistant messages */}
+                  {msg.role === 'assistant' && !agentRunning && msg.text.length > 0 && (
+                    <div className="ide-msg-rating">
+                      <button
+                        className={`ide-msg-rating-btn${messageRatings[msg.id] === 1 ? ' ide-msg-rating-btn--active' : ''}`}
+                        title="This response was helpful"
+                        onClick={() => {
+                          setMessageRatings(prev => ({ ...prev, [msg.id]: 1 }));
+                          invoke('rate_agent_response', {
+                            sessionId: agentSessionIdRef.current,
+                            messageId: msg.id,
+                            modelName: agentModelName,
+                            rating: 1,
+                            workspacePath: workspacePath ?? null,
+                          }).catch(() => {});
+                        }}
+                      >👍</button>
+                      <button
+                        className={`ide-msg-rating-btn${messageRatings[msg.id] === -1 ? ' ide-msg-rating-btn--active ide-msg-rating-btn--down' : ''}`}
+                        title="This response was not helpful"
+                        onClick={() => {
+                          setMessageRatings(prev => ({ ...prev, [msg.id]: -1 }));
+                          invoke('rate_agent_response', {
+                            sessionId: agentSessionIdRef.current,
+                            messageId: msg.id,
+                            modelName: agentModelName,
+                            rating: -1,
+                            workspacePath: workspacePath ?? null,
+                          }).catch(() => {});
+                        }}
+                      >👎</button>
+                      {messageRatings[msg.id] === 1 && <span className="ide-msg-rating-thanks">Thanks for the feedback!</span>}
+                      {messageRatings[msg.id] === -1 && <span className="ide-msg-rating-thanks">Got it — noted.</span>}
+                    </div>
                   )}
                 </div>
               ))
@@ -4463,7 +4655,7 @@ Rules:
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
                     className="ide-btn-send"
-                    onClick={handleSendAgentLoop}
+                    onClick={() => handleSendAgentLoop()}
                     disabled={!promptText.trim()}
                     style={{ opacity: !promptText.trim() ? 0.5 : 1, background: 'rgba(167,139,250,0.15)', borderColor: 'rgba(167,139,250,0.5)', color: 'rgb(167,139,250)' }}
                     title="Inject this message into the running agent loop (takes effect on next turn)"
@@ -4477,7 +4669,7 @@ Rules:
               ) : (
                 <button
                   className="ide-btn-primary"
-                  onClick={handleSendAgentLoop}
+                  onClick={() => handleSendAgentLoop()}
                   disabled={!promptText.trim() || !workspacePath}
                   style={{ opacity: (!promptText.trim() || !workspacePath) ? 0.5 : 1 }}
                   title="Send to agent (uses tools to read/write files and search code)"

@@ -2848,3 +2848,187 @@
   word-break: break-word;
 }
 
+/* ── Sprint 7: A2-1 Capability badges ── */
+.ide-cap-badge {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.cap-badge--agent {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+.cap-badge--reasoning {
+  background: rgba(139, 92, 246, 0.15);
+  color: #c084fc;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+.cap-badge--fast {
+  background: rgba(251, 191, 36, 0.12);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+}
+.cap-badge--limited {
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+/* ── Sprint 7: A1-3 Workspace needed empty state ── */
+.ide-agent-needs-workspace {
+  background: rgba(251, 191, 36, 0.06);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin: 0.5rem 0 1rem;
+  text-align: left;
+}
+.ide-agent-needs-workspace-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #fbbf24;
+  margin: 0 0 0.4rem;
+}
+.ide-agent-needs-workspace-body {
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  margin: 0 0 0.5rem;
+}
+.ide-agent-needs-workspace-steps {
+  font-size: 0.82rem;
+  color: var(--color-text-primary);
+  margin: 0;
+  padding-left: 1.4rem;
+  line-height: 1.7;
+}
+
+/* ── Sprint 7: A2-2 Capability warning banner ── */
+.ide-agent-cap-warning {
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8rem;
+  color: #fca5a5;
+  margin-bottom: 0.75rem;
+  line-height: 1.5;
+}
+
+/* ── Sprint 7: B1-3 Large context overlay ── */
+.ide-large-ctx-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+}
+.ide-large-ctx-dialog {
+  background: var(--color-bg-surface);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: 10px;
+  padding: 1.5rem;
+  max-width: 420px;
+  width: 90%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+}
+.ide-large-ctx-icon {
+  font-size: 1.8rem;
+  text-align: center;
+  color: #fbbf24;
+}
+.ide-large-ctx-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #fbbf24;
+  text-align: center;
+}
+.ide-large-ctx-body {
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+  line-height: 1.5;
+}
+.ide-large-ctx-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+.ide-large-ctx-btn {
+  padding: 0.55rem 1rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.15s;
+}
+.ide-large-ctx-btn:hover { opacity: 0.85; }
+.ide-large-ctx-btn--proceed {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+.ide-large-ctx-btn--new {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+.ide-large-ctx-btn--cancel {
+  background: transparent;
+  color: var(--color-text-muted);
+  border: 1px solid rgba(156, 163, 175, 0.2);
+}
+
+/* ── Sprint 7: F3-1 Message thumbs rating ── */
+.ide-msg-rating {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0.5rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ide-msg-rating-btn {
+  background: transparent;
+  border: 1px solid rgba(156, 163, 175, 0.2);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  transition: background 0.15s, border-color 0.15s;
+  line-height: 1.4;
+}
+.ide-msg-rating-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(156, 163, 175, 0.4);
+}
+.ide-msg-rating-btn--active {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #4ade80;
+}
+.ide-msg-rating-btn--active.ide-msg-rating-btn--down {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+.ide-msg-rating-thanks {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
