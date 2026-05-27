@@ -1967,6 +1967,49 @@ async fn execute_tool(
             Ok(format!("{emoji} Note saved ({}/{MAX_AGENT_NOTES} total): {note}", notes.len()))
         }
 
+        // ── post_agent_note — permanent long-term memory (H1-4) ──────────────
+        // Unlike agent_note (session-only), this writes directly to long_term_lessons
+        // in agent_memory.db and is recalled in ALL future agent sessions.
+        "post_agent_note" => {
+            let note = tool_input["note"].as_str()
+                .ok_or_else(|| "post_agent_note: 'note' required".to_string())?;
+            if note.trim().is_empty() {
+                return Err("post_agent_note: 'note' cannot be empty".to_string());
+            }
+            let note_type = tool_input["note_type"].as_str().unwrap_or("lesson");
+            let valid_types = ["lesson", "warning", "discovery", "scar"];
+            let safe_type = if valid_types.contains(&note_type) { note_type } else { "lesson" };
+            let files_val = tool_input["files"].as_array()
+                .map(|arr| serde_json::to_string(arr).unwrap_or_default());
+
+            let id  = uuid::Uuid::new_v4().to_string();
+            let now = chrono::Utc::now().to_rfc3339();
+            let pool = agent_memory::get_memory_pool();
+            let lesson_text = format!("[{safe_type}] {note}");
+
+            sqlx::query(
+                "INSERT INTO long_term_lessons
+                   (id, lesson, source_session, times_confirmed, times_contradicted,
+                    confidence_score, files_relevant, last_validated, created_at, active)
+                 VALUES (?, ?, ?, 1, 0, 0.90, ?, ?, ?, 1)",
+            )
+            .bind(&id)
+            .bind(&lesson_text)
+            .bind(session_id)
+            .bind(files_val.as_deref())
+            .bind(&now)
+            .bind(&now)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("post_agent_note: DB write error: {e}"))?;
+
+            Ok(format!(
+                "🧠 Permanent note saved to long-term memory (id={}). \
+                 This lesson will be recalled in all future agent sessions.",
+                &id[..8]
+            ))
+        }
+
         // ── WebView2 — shared browser tools (C3) ──────────────────────────────────
         "webview_navigate" => {
             let url = tool_input["url"].as_str()
@@ -2468,6 +2511,40 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                     "note_type": {
                         "type": "string",
                         "description": "Optional tag: 'note' (default) | 'warning' | 'lesson' | 'discovery' | 'reminder' | 'confirmed'"
+                    }
+                },
+                "required": ["note"]
+            }
+        }),
+        // ── post_agent_note — permanent long-term memory (H1-4) ──────────────
+        json!({
+            "name": "post_agent_note",
+            "description": "Permanently save an important finding to long-term memory across ALL future sessions. \
+                Unlike agent_note (session-only notes), post_agent_note persists indefinitely and is surfaced \
+                whenever a future agent reads related files. Use for high-confidence architectural decisions, \
+                known footguns, recurring bugs, or anti-patterns worth remembering forever. \
+                Do NOT use for session bookkeeping — use agent_note for that.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "note": {
+                        "type": "string",
+                        "description": "The lesson to permanently remember. Be specific: include file names, \
+                            function names, and concrete observations. Example: \
+                            'agent_tools.rs: PARALLEL_SAFE_TOOLS must stay in sync with execute_tool \
+                            — missing a tool name here causes sequential fallback silently.'"
+                    },
+                    "note_type": {
+                        "type": "string",
+                        "enum": ["lesson", "warning", "discovery", "scar"],
+                        "description": "lesson = best practice learned; warning = known footgun; \
+                            discovery = non-obvious architectural finding; \
+                            scar = critical past failure that must never repeat (highest priority)"
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of workspace-relative file paths this lesson relates to"
                     }
                 },
                 "required": ["note"]

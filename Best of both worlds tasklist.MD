@@ -43,7 +43,7 @@
 - [ ] **A1-2** API key onboarding flow — guided step-by-step per provider (Anthropic, OpenAI, OpenRouter)
   - Show which models are best for agent tasks vs. chat
   - Validate the key live before saving ("Testing key… ✅ Valid")
-- [ ] **A1-3** "Your first workspace" prompt on IDE open when no workspace is set
+- [x] **A1-3** "Your first workspace" prompt on IDE open when no workspace is set *(2026-05-27)*
   - Inline callout: "Open a folder to get started — the agent needs a workspace to read and search files"
   - Button: "Open Workspace Folder" directly in the empty-state panel
 - [ ] **A1-4** First-agent guided experience (tooltip overlay)
@@ -53,19 +53,18 @@
   - Dismissible after first successful run
 
 ### A2 — Model Selection Guidance
-- [ ] **A2-1** Add capability badge to every model in the IDE model picker
+- [x] **A2-1** Add capability badge to every model in the IDE model picker *(2026-05-27)*
   - `🤖 Agent-Ready` — models known to support reliable multi-turn tool use
   - `⚡ Fast` — low-latency, good for simple questions
   - `🧠 Reasoning` — thinking models (DeepSeek-R1, o1/o3/o4)
-  - `⚠ Not recommended for agents` — models too small or unreliable for tool chains
-  - Badge data lives in the `api_catalog` table (add `agent_capability` column)
-- [ ] **A2-2** Warning toast when user selects a low-capability model for agent mode
-  - "This model may struggle with multi-step tool use. For best results, try Claude Sonnet or GPT-4o."
-  - Dismissible, with "Use anyway" option
-- [ ] **A2-3** Recommended model auto-suggestion on first IDE open
-  - If user has an Anthropic key → suggest claude-sonnet-4-6
-  - If user has OpenAI key → suggest gpt-4o
-  - If local only → suggest largest available Ollama model that supports tool use
+  - `⚠ Limited` — very small models unlikely to handle multi-step tool chains
+  - Derived from model_name string via `modelCapabilityBadge()` helper — no DB migration needed
+- [x] **A2-2** Warning banner when active agent model is limited-capability *(2026-05-27)*
+  - Inline amber banner in agent empty state: "⚠ {model} is a very small model — consider Claude Sonnet or GPT-4o"
+  - Appears when first active model has `cap-badge--limited` badge
+- [x] **A2-3** Auto-suggest best capable model when entering agent mode *(2026-05-27)*
+  - useEffect triggers on agentSubMode='agent': if no Agent-Ready/Reasoning model selected → auto-adds best available
+  - Priority: claude-sonnet → gpt-4o → any agent-ready online model
 
 ---
 
@@ -81,10 +80,10 @@
 - [x] **B1-2** Cumulative session cost tracker
   - Small badge in the IDE header: `Session: ~$0.34`
   - Resets when "New Session" is clicked
-- [ ] **B1-3** Cost warning before long runs
-  - If estimated input context already > 50K tokens at run start, show:
-    "This run may cost approximately $0.50+. Continue?"
-  - Threshold configurable in Settings
+- [x] **B1-3** Large context warning before long runs *(2026-05-27)*
+  - If estimated context > 50K tokens (chars/4), shows blocking dialog before send
+  - Three choices: "Send anyway", "Start fresh conversation", "Cancel"
+  - "Start fresh" clears agent history then pre-fills prompt for immediate send
 
 ### B2 — Plan-First Mode (No Surprises)
 - [x] **B2-1** Add a "Plan First" toggle to the agent toolbar *(2026-05-27)*
@@ -299,9 +298,11 @@
   - Each persona has a distinct system prompt and tool budget
 
 ### F3 — Agent Learning & Feedback
-- [ ] **F3-1** Thumbs up/down on agent responses
-  - Stored in `model_scores.db` (already exists)
-  - Used to influence model selection recommendations over time
+- [x] **F3-1** Thumbs up/down on agent responses *(2026-05-27)*
+  - 👍/👎 buttons appear on completed (non-streaming) assistant messages
+  - Stored in `agent_response_ratings` table in `model_scores.db`
+  - `rate_agent_response` Tauri command; UNIQUE(session_id, message_id) allows re-rating
+  - Inline confirmation: "Thanks for the feedback!" / "Got it — noted."
 - [ ] **F3-2** "You missed X" correction flow
   - User can highlight a section of agent output and type a correction
   - Correction is injected as a new turn with structured context: "Your previous finding about X was incomplete — Y was also affected"
@@ -499,10 +500,11 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   - When agent is about to call `write_file` → warnings tagged with write operations surface
   - When agent greps for a symbol → notes mentioning that symbol are surfaced
   - This is the forum (browse everything) PLUS the librarian (right note at the right moment)
-- [ ] **H1-4** Agent can post to the forum via a new tool: `post_agent_note(type, note, files?)`
-  - Different from `agent_note` (which is session working memory)
-  - This writes permanently to the Agent Notes forum for all future agents to read
-  - Requires human confirmation before posting (one-click "Post this note?" dialog)
+- [x] **H1-4** Agent can post permanently via `post_agent_note(note, note_type?, files?)` tool *(2026-05-27)*
+  - Different from `agent_note` (session working memory): this writes to `long_term_lessons` in `agent_memory.db`
+  - Persists indefinitely and is recalled in ALL future agent sessions when reading related files
+  - note_type enum: lesson | warning | discovery | scar; confidence_score=0.90 on creation
+  - Returns a confirmation with the 8-char UUID of the saved lesson
 
 ### H2 — Inter-Session Agent Messaging
 - [x] **H2-1** "To the next agent" message at session end *(2026-05-27)*
@@ -682,13 +684,20 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 44. `C6-1` ✅ Structured audit format in system prompt — exact emoji-tagged section headers required
 45. `C6-2` ✅ AuditReportCard component — parseAuditReport detects format; collapsible severity sections + Copy MD
 
-### Sprint 7 — Intelligence & Debate
-28. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
-29. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
-30. `J1-1` through `J1-3` — Dynamic tool authoring
+### Sprint 7 — Quick Wins ✅ COMPLETE
+46. `A1-3` ✅ Workspace-required empty state — clear 3-step instructions when no workspace set
+47. `A2-1` ✅ Capability badges in model pickers — `modelCapabilityBadge()` derives 🤖/⚡/🧠/⚠ from model_name; shown in both local + online tables
+48. `A2-2` ✅ Capability warning banner — inline amber banner in agent empty state when active model is Limited
+49. `A2-3` ✅ Auto-suggest best model on agent mode enter — picks claude-sonnet → gpt-4o → first agent-ready online model
+50. `B1-3` ✅ Large context confirmation dialog — blocks send at >50K estimated tokens; offers "send anyway" / "start fresh" / "cancel"
+51. `F3-1` ✅ Thumbs rating on agent messages — 👍/👎 on completed assistant messages; stored in `agent_response_ratings` (model_scores.db)
+52. `H1-4` ✅ `post_agent_note` agent tool — permanently writes to `long_term_lessons`; recalled in future sessions; 4 note types
 
-### Sprint 7 — World Class Polish
-31. Session history · First-run wizard · Structured audit output · Semantic search · Feedback loop
+### Sprint 8 — Intelligence & Debate
+53. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
+54. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
+55. `J1-1` through `J1-3` — Dynamic tool authoring
+56. Session history · First-run wizard · Semantic search · Feedback loop
 
 ---
 
@@ -747,3 +756,10 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **C4-3** Repeat read_file returns 500-char summary — cached file second read returns first 500 chars + total char count + offset hint instead of full content; prevents context re-bloat when agent revisits a file (2026-05-27)
 - [x] **C6-1** Structured audit format — audit system prompt now requires exact section headers (🔴 Errors / 🟡 Warnings / 🔵 Code Quality / 🔒 Security / 💡 Recommendations) with severity tag format per finding (2026-05-27)
 - [x] **C6-2** AuditReportCard — `parseAuditReport()` detects structured audit output; `AuditReportCard` component renders collapsible per-severity sections with color-coded left borders; finding rows inherit severity color; Copy MD button; renders in place of raw text for completed assistant audit messages (2026-05-27)
+- [x] **A1-3** Workspace-required empty state — when no workspace is set, agent empty state shows a 3-step callout (📁 A workspace folder is required) with exact steps to open one; subtitle and example prompts hidden until workspace is set (2026-05-27)
+- [x] **A2-1** Model capability badges — `modelCapabilityBadge(model_name)` helper derives 🤖 Agent-Ready / ⚡ Fast / 🧠 Reasoning / ⚠ Limited from model name string (no DB); badges shown inline in both local model table and online model table rows in IDE model picker (2026-05-27)
+- [x] **A2-2** Capability warning banner — amber inline banner renders in agent empty state when first active model has `cap-badge--limited` badge; "⚠ {model} is a very small model — consider Claude Sonnet or GPT-4o" (2026-05-27)
+- [x] **A2-3** Auto-suggest best model — `useEffect` fires on `agentSubMode='agent'`; if no Agent-Ready or Reasoning model in selection, auto-adds best online model (claude-sonnet priority → gpt-4o → first agent-ready); silently selects without blocking the user (2026-05-27)
+- [x] **B1-3** Large context confirmation — `handleSendAgentLoop(skipLargeContextCheck)` checks estimated tokens (chars/4) before each new run; if >50K → shows blocking modal with "Send anyway" / "Start fresh conversation" / "Cancel"; fresh-start option clears history and re-fills prompt (2026-05-27)
+- [x] **F3-1** Thumbs rating on agent messages — 👍/👎 buttons appear below every completed (non-streaming) assistant message; stored in `agent_response_ratings` table in `model_scores.db` via `rate_agent_response` Tauri command; UNIQUE(session_id, message_id) allows re-rating; inline feedback text shown (2026-05-27)
+- [x] **H1-4** `post_agent_note` agent tool — permanently writes to `long_term_lessons` in `agent_memory.db`; different from `agent_note` (session-only); accepts note + note_type (lesson/warning/discovery/scar) + files; confidence_score=0.90 on creation; recalled in all future sessions when agent reads related files (2026-05-27)

@@ -2208,6 +2208,8 @@ pub fn run() {
             agent_memory::mark_as_scar,
             agent_memory::unmark_scar,
             agent_memory::create_philosophy_template,
+            // F3-1: Agent response ratings (👍 / 👎)
+            score_store::rate_agent_response,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD
