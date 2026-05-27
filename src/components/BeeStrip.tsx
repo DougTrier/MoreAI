@@ -467,15 +467,26 @@ export default function BeeStrip() {
     try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
   }, [isMuted]);
 
-  // ── Sync active brain ID from TalkToSelector (via localStorage) ─────────────
+  // ── Sync active brain ID from TalkToSelector ─────────────────────────────
+  // Use CustomEvent ('bee:brain-changed') for same-window sync — window.storage
+  // only fires across different browser tabs, never within the same app window.
+  // Also keep the storage listener for cross-tab edge cases (e.g. devtools).
   useEffect(() => {
+    const onBrainChanged = (e: Event) => {
+      const id = (e as CustomEvent<{ id: string }>).detail?.id;
+      if (id) setActiveBrainId(id);
+    };
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'bee_talk_to_active' && e.newValue != null) {
         setActiveBrainId(e.newValue);
       }
     };
+    window.addEventListener('bee:brain-changed', onBrainChanged);
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('bee:brain-changed', onBrainChanged);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   // (conversation mode + wake word persist effects removed with SpeechRecognition)
@@ -1491,22 +1502,23 @@ export default function BeeStrip() {
             )}
           </div>
 
-          {/* ── Brain routing indicator — always-visible below controls ── */}
-          <div className="bee-brain-row">
-            {brainLabel ? (
-              <>
-                <span className="bee-brain-arrow">🐝 →</span>
-                <span className="bee-brain-icon">{brainLabel.icon}</span>
-                <span className="bee-brain-name">{brainLabel.name}</span>
-                <span className="bee-brain-live">LIVE</span>
-              </>
-            ) : (
-              <>
-                <span className="bee-brain-arrow">🐝</span>
-                <span className="bee-brain-name bee-brain-name--local">Built-in skills only</span>
-              </>
-            )}
-          </div>
+        </div>
+
+        {/* ── Brain routing indicator — separate row BELOW the input row ── */}
+        <div className="bee-brain-row">
+          {brainLabel ? (
+            <>
+              <span className="bee-brain-arrow">🐝 →</span>
+              <span className="bee-brain-icon">{brainLabel.icon}</span>
+              <span className="bee-brain-name">{brainLabel.name}</span>
+              <span className="bee-brain-live">LIVE</span>
+            </>
+          ) : (
+            <>
+              <span className="bee-brain-arrow">🐝</span>
+              <span className="bee-brain-name bee-brain-name--local">Built-in skills only</span>
+            </>
+          )}
         </div>
       </div>
 

@@ -656,14 +656,12 @@ pub fn should_escalate(input: &str, confidence: f32, source: &str) -> bool {
         return false;
     }
 
-    // When a default brain is explicitly configured, always escalate on any
-    // low-confidence or unmatched query — the user chose a brain, honor it.
-    if !config.default_brain.is_none() && (
-        source == "fallback"
-        || source == "no_match"
-        || source == "llm_fallback"
-        || confidence < config.confidence_threshold
-    ) {
+    // When the user has explicitly chosen a brain, ALWAYS route every query to it.
+    // Templates serve as a fallback when no brain is configured — they are NOT
+    // a competing tier when the user has picked Claude, Gemini, etc.
+    // Skills / OS / navigation bypass this entire path before reaching should_escalate,
+    // so it is safe to always return true here.
+    if !config.default_brain.is_none() {
         return true;
     }
 

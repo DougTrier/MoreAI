@@ -214,6 +214,8 @@ export default function TalkToSelector() {
     setActive(entry.id);
     setOpen(false);
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
+    // Notify BeeStrip in the same window — window.storage only fires cross-tab
+    window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id } }));
     const brainArg = brainForEntry(entry.id, catalogModels);
     try {
       await invoke('dugbee_brain_set_default', { brain: brainArg });
