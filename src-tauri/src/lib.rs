@@ -244,6 +244,8 @@ pub fn run() {
 
             // Agent inject queue — per-session message injection for running loops
             app_handle.manage(commands::agent_tools::AgentInjectState::new());
+            // Agent cancel flags — per-session stop button support
+            app_handle.manage(commands::agent_tools::AgentCancelState::new());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -2176,6 +2178,7 @@ pub fn run() {
             commands::agent_tools::grep_workspace,
             commands::agent_tools::execute_agent_loop,
             commands::agent_tools::inject_agent_message,
+            commands::agent_tools::cancel_agent_loop,
             // ARCH-001: Agent command policy CRUD
             commands::agent_policy::list_agent_policies,
             commands::agent_policy::add_agent_policy,

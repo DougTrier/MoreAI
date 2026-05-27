@@ -521,11 +521,17 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // Per-turn stats & live timer
   const agentLoopStartRef  = useRef<number>(0);   // wall time when loop started
   const agentTurnStartRef  = useRef<number>(0);   // wall time when current turn started
-  const [agentElapsedSecs, setAgentElapsedSecs]  = useState(0);
-  const [agentTurnSecs,    setAgentTurnSecs]      = useState(0);
-  const [agentTurnCount,   setAgentTurnCount]     = useState(0);
-  const [agentTotalIn,     setAgentTotalIn]        = useState(0);
-  const [agentTotalOut,    setAgentTotalOut]       = useState(0);
+  const [agentElapsedSecs,   setAgentElapsedSecs]   = useState(0);
+  const [agentTurnSecs,      setAgentTurnSecs]       = useState(0);
+  const [agentTurnCount,     setAgentTurnCount]      = useState(0);
+  const [agentTotalIn,       setAgentTotalIn]        = useState(0);
+  const [agentTotalOut,      setAgentTotalOut]       = useState(0);
+  const [agentToolCallCount, setAgentToolCallCount]  = useState(0);  // live tool call counter
+  const [agentNoteCount,     setAgentNoteCount]      = useState(0);  // notes saved via agent_note
+  // B1-1: Model pricing lookup — keyed by model_name, values in $ per M tokens
+  const [catalogPricing, setCatalogPricing] = useState<Record<string, { in: number; out: number }>>({});
+  // Track the model_name used in the current/last run for cost calculation
+  const [agentModelName, setAgentModelName] = useState<string>('');
 
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
@@ -1036,6 +1042,20 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
   // Clean up agent event listeners on unmount
   useEffect(() => () => { agentCleanupRef.current?.(); }, []);
+  // B1-1: Load model pricing from api_catalog once on mount
+  useEffect(() => {
+    invoke<{ model_name: string; input_cost_per_mtok: number | null; output_cost_per_mtok: number | null }[]>('list_api_catalog')
+      .then(rows => {
+        const map: Record<string, { in: number; out: number }> = {};
+        for (const r of rows) {
+          if (r.input_cost_per_mtok != null && r.output_cost_per_mtok != null) {
+            map[r.model_name] = { in: r.input_cost_per_mtok, out: r.output_cost_per_mtok };
+          }
+        }
+        setCatalogPricing(map);
+      })
+      .catch(() => {}); // pricing is optional — never block
+  }, []);
   // Live elapsed timer — ticks every second while agent is running
   useEffect(() => {
     if (!agentRunning) return;
@@ -1949,6 +1969,8 @@ Rules:
     setAgentTurnCount(0);
     setAgentTotalIn(0);
     setAgentTotalOut(0);
+    setAgentToolCallCount(0);
+    setAgentNoteCount(0);
     setAgentRunning(true);
 
     // Add a visual run-separator if continuing a prior session
@@ -1964,6 +1986,9 @@ Rules:
     ]);
 
     const modelId = activeIdeModelIds[0];
+    // B1-1: Capture model name for cost calculation
+    const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
+    setAgentModelName(runModelName);
     // Parse continuation snapshot if available
     let continuationMessages: any[] | null = null;
     if (agentContinuationRef.current) {
@@ -1983,6 +2008,8 @@ Rules:
       }),
       listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string }>('agent:tool_call', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        setAgentToolCallCount(n => n + 1);
+        if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
@@ -2060,6 +2087,20 @@ Rules:
       setSendError(String(e));
       setAgentRunning(false);
       cleanup();
+    }
+  };
+
+  /** Stop the running agent loop — saves a snapshot so the next send continues. */
+  const handleStopAgent = async () => {
+    const sessionId = agentSessionIdRef.current;
+    if (!sessionId) return;
+    try {
+      await invoke('cancel_agent_loop', { sessionId });
+    } catch (e: any) {
+      // Best-effort — even if the invoke fails, the UI resets
+      setSendError(String(e));
+      setAgentRunning(false);
+      agentCleanupRef.current?.();
     }
   };
 
@@ -3037,7 +3078,12 @@ Rules:
               >🔧 Agent</button>
             </div>
             {agentSubMode === 'agent' && (
-              <div className="ide-agent-perms">
+              <div className={`ide-agent-perms${agentAllowWrite ? ' ide-agent-perms--write-on' : ''}`}>
+                {agentAllowWrite && (
+                  <span className="ide-agent-write-warning" title="The agent can modify files in your workspace">
+                    ⚠ WRITE MODE
+                  </span>
+                )}
                 <label className="ide-agent-perm-label" title="Allow the agent to write and create files in the workspace">
                   <input type="checkbox" checked={agentAllowWrite} onChange={e => setAgentAllowWrite(e.target.checked)} />
                   <span>Write files</span>
@@ -3085,9 +3131,27 @@ Rules:
                     : `${Math.floor(agentElapsedSecs / 60)}m ${agentElapsedSecs % 60}s`}
                 </span>
                 <span className="ide-agent-stats-sep">·</span>
-                <span className="ide-agent-stats-item" title="Time waiting for current model response">
+                <span
+                  className="ide-agent-stats-item"
+                  title="Time waiting for current model response"
+                  style={agentTurnSecs > 90 ? { color: '#f59e0b', fontWeight: 600 } : undefined}
+                >
                   Turn {agentTurnCount + 1} — {agentTurnSecs}s
+                  {agentTurnSecs > 90 && ' ⚠ slow'}
                 </span>
+                <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title={`Tool calls made (budget: ${agentMaxToolCalls})`}
+                  style={agentToolCallCount >= agentMaxToolCalls * 0.8 ? { color: '#f59e0b' } : undefined}>
+                  🔧 {agentToolCallCount}/{agentMaxToolCalls}
+                </span>
+                {agentNoteCount > 0 && (
+                  <>
+                    <span className="ide-agent-stats-sep">·</span>
+                    <span className="ide-agent-stats-item" title="Notes saved via agent_note — survive context pruning" style={{ color: '#4ade80' }}>
+                      📝 {agentNoteCount}
+                    </span>
+                  </>
+                )}
                 <span className="ide-agent-stats-sep">·</span>
                 <span className="ide-agent-stats-item" title="Tokens sent to model (cumulative)">
                   ↑ {agentTotalIn.toLocaleString()}
@@ -3095,6 +3159,28 @@ Rules:
                 <span className="ide-agent-stats-item ide-agent-stats-out" title="Tokens received from model (cumulative)">
                   ↓ {agentTotalOut.toLocaleString()}
                 </span>
+                {(() => {
+                  const pricing = catalogPricing[agentModelName];
+                  if (!pricing) return null;
+                  const cost = (agentTotalIn / 1_000_000) * pricing.in + (agentTotalOut / 1_000_000) * pricing.out;
+                  if (cost < 0.001) return null;
+                  return (
+                    <>
+                      <span className="ide-agent-stats-sep">·</span>
+                      <span className="ide-agent-stats-item ide-agent-stats-cost" title="Estimated cost for this run">
+                        ~${cost.toFixed(cost < 0.10 ? 3 : 2)}
+                      </span>
+                    </>
+                  );
+                })()}
+                <span className="ide-agent-stats-sep">·</span>
+                <button
+                  className="ide-agent-stop-btn"
+                  onClick={handleStopAgent}
+                  title="Stop the agent — saves context so you can continue in the next message"
+                >
+                  ⬛ Stop
+                </button>
               </>
             ) : (
               <>
@@ -3108,8 +3194,30 @@ Rules:
                 <span className="ide-agent-stats-sep">·</span>
                 <span className="ide-agent-stats-item">{agentTurnCount} turns</span>
                 <span className="ide-agent-stats-sep">·</span>
+                <span className="ide-agent-stats-item" title="Tool calls made">🔧 {agentToolCallCount}</span>
+                {agentNoteCount > 0 && (
+                  <>
+                    <span className="ide-agent-stats-sep">·</span>
+                    <span className="ide-agent-stats-item" style={{ color: '#4ade80' }} title="Notes saved">📝 {agentNoteCount}</span>
+                  </>
+                )}
+                <span className="ide-agent-stats-sep">·</span>
                 <span className="ide-agent-stats-item" title="Total tokens in">↑ {agentTotalIn.toLocaleString()}</span>
                 <span className="ide-agent-stats-item ide-agent-stats-out" title="Total tokens out">↓ {agentTotalOut.toLocaleString()}</span>
+                {(() => {
+                  const pricing = catalogPricing[agentModelName];
+                  if (!pricing) return null;
+                  const cost = (agentTotalIn / 1_000_000) * pricing.in + (agentTotalOut / 1_000_000) * pricing.out;
+                  if (cost < 0.001) return null;
+                  return (
+                    <>
+                      <span className="ide-agent-stats-sep">·</span>
+                      <span className="ide-agent-stats-item ide-agent-stats-cost" title="Total cost for this run">
+                        ${cost.toFixed(cost < 0.10 ? 3 : 2)}
+                      </span>
+                    </>
+                  );
+                })()}
               </>
             )}
           </div>
@@ -3229,15 +3337,40 @@ Rules:
           {/* ── Agent mode history ── */}
           {ideMode === 'manual' && agentSubMode === 'agent' ? (
             agentMessages.length === 0 ? (
-              <div className="ide-message ai-message">
-                <div className="ai-model-badge">SYSTEM</div>
-                <p>🔧 <strong>Agent mode</strong> — the model can read files, search code, and (optionally) write files and run commands.</p>
-                <ul>
-                  <li>Open a workspace folder, then describe a task in plain English.</li>
-                  <li>The agent calls tools autonomously and shows each step inline.</li>
-                  <li>Enable <strong>Write files</strong> and <strong>Run commands</strong> above to unlock those capabilities.</li>
-                  <li>Only the first model in the bar is used — pick the most capable one.</li>
-                </ul>
+              <div className="ide-agent-empty-state">
+                <div className="ide-agent-empty-header">
+                  <span className="ide-agent-empty-icon">🔧</span>
+                  <span className="ide-agent-empty-title">Agent Mode</span>
+                </div>
+                <p className="ide-agent-empty-subtitle">
+                  The agent reads your codebase, calls tools autonomously, and shows every step.
+                  {!workspacePath && <strong> Open a workspace folder to get started.</strong>}
+                </p>
+                <div className="ide-agent-empty-examples">
+                  <p className="ide-agent-empty-examples-label">Try asking:</p>
+                  {[
+                    { icon: '🔍', text: 'Audit this codebase for bugs and security issues' },
+                    { icon: '📋', text: 'Review the recent git changes and summarize what changed' },
+                    { icon: '🚨', text: 'Find all TypeScript type errors and explain how to fix them' },
+                    { icon: '🏗', text: 'Explain the architecture of this project' },
+                    { icon: '🧹', text: 'Find dead code, unused imports, and cleanup opportunities' },
+                    { icon: '📖', text: 'What does the agent_tools.rs file do and how does it work?' },
+                  ].map(({ icon, text }) => (
+                    <button
+                      key={text}
+                      className="ide-agent-example-btn"
+                      onClick={() => { setPromptText(text); }}
+                      title="Click to use this prompt"
+                    >
+                      <span>{icon}</span>
+                      <span>{text}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="ide-agent-empty-tip">
+                  💡 Use <strong>Claude Sonnet</strong> or <strong>GPT-4o</strong> for best agent results.
+                  Enable <strong>Write files</strong> above to let the agent modify code.
+                </p>
               </div>
             ) : (
               agentMessages.map(msg => (
@@ -3541,8 +3674,8 @@ Rules:
                   >
                     💬 Inject
                   </button>
-                  <button className="ide-btn-cancel" onClick={() => { agentCleanupRef.current?.(); setAgentRunning(false); }} title="Stop the agent">
-                    ■ Stop
+                  <button className="ide-btn-cancel" onClick={handleStopAgent} title="Stop the agent — saves context so you can continue">
+                    ⬛ Stop
                   </button>
                 </div>
               ) : (
