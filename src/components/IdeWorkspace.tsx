@@ -188,6 +188,44 @@ function groupToolCalls(calls: AgentToolCall[], msgId: string): ToolCallItem[] {
   return result;
 }
 
+// ── C6-2: Structured audit report parser ─────────────────────────────────────
+
+interface AuditSection {
+  emoji: string;
+  heading: string;
+  findings: string[];
+}
+
+/** Detect and parse the structured audit report format (C6-1 system prompt). */
+function parseAuditReport(text: string): AuditSection[] | null {
+  // Must have at least two of our required section headers
+  const hasErrors   = text.includes('## 🔴') || text.includes('## \u{1f534}');
+  const hasSections = text.includes('## 🟡') || text.includes('## 🔵')
+                   || text.includes('## 💡') || text.includes('## 🔒');
+  if (!hasErrors || !hasSections) return null;
+
+  const sections: AuditSection[] = [];
+  const parts = text.split(/^## /m);
+  for (const part of parts) {
+    if (!part.trim()) continue;
+    const newlineIdx = part.indexOf('\n');
+    const heading    = newlineIdx >= 0 ? part.slice(0, newlineIdx).trim() : part.trim();
+    const body       = newlineIdx >= 0 ? part.slice(newlineIdx + 1).trim() : '';
+
+    // Only parse our severity-emoji headings
+    const emojiMatch = heading.match(/^(🔴|🟡|🔵|🔒|💡)/u);
+    if (!emojiMatch) continue;
+
+    const emoji    = emojiMatch[1];
+    const title    = heading.replace(/^(🔴|🟡|🔵|🔒|💡)\s*/u, '').trim();
+    const findings = body.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+    if (findings.length > 0) {
+      sections.push({ emoji, heading: title, findings });
+    }
+  }
+  return sections.length >= 2 ? sections : null;
+}
+
 function parseFileWrites(text: string): Omit<ParsedFileWrite, 'applied'>[] {
   const results: Omit<ParsedFileWrite, 'applied'>[] = [];
   const regex = /\[FILE:\s*([^\]\n]+)\]\s*\n```\w*\n([\s\S]*?)```/g;
@@ -202,6 +240,70 @@ function parseFileWrites(text: string): Omit<ParsedFileWrite, 'applied'>[] {
 
 function stripFileBlocks(text: string): string {
   return text.replace(/\[FILE:\s*[^\]\n]+\]\s*\n```\w*\n[\s\S]*?```\n?/g, '').trim();
+}
+
+// ── C6-2: Audit Report Card component ────────────────────────────────────────
+function AuditReportCard({ sections, rawText }: { sections: AuditSection[]; rawText: string }) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [copied, setCopied] = useState(false);
+
+  const sectionColor: Record<string, string> = {
+    '🔴': '#f87171', '🟡': '#fbbf24', '🔵': '#60a5fa', '🔒': '#a78bfa', '💡': '#4ade80',
+  };
+
+  const copyMarkdown = () => {
+    navigator.clipboard.writeText(rawText).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  return (
+    <div className="audit-report-card">
+      <div className="audit-report-header">
+        <span className="audit-report-title">🔍 Audit Report</span>
+        <button className="audit-copy-btn" onClick={copyMarkdown} title="Copy full report as Markdown">
+          {copied ? '✓ Copied' : '📋 Copy MD'}
+        </button>
+      </div>
+      {sections.map((sec, i) => {
+        const isCollapsed = collapsed[sec.heading] ?? false;
+        const color = sectionColor[sec.emoji] ?? '#9ca3af';
+        return (
+          <div key={i} className="audit-section">
+            <button
+              className="audit-section-header"
+              style={{ borderLeftColor: color }}
+              onClick={() => setCollapsed(prev => ({ ...prev, [sec.heading]: !isCollapsed }))}
+            >
+              <span style={{ color }}>{sec.emoji} {sec.heading}</span>
+              <span className="audit-section-count" style={{ color }}>{sec.findings.length}</span>
+              <span className="audit-section-chevron">{isCollapsed ? '▶' : '▼'}</span>
+            </button>
+            {!isCollapsed && (
+              <div className="audit-section-body">
+                {sec.findings.map((finding, j) => {
+                  const sevEmoji = finding.startsWith('🔴') ? '🔴'
+                    : finding.startsWith('🟡') ? '🟡'
+                    : finding.startsWith('🔵') ? '🔵'
+                    : null;
+                  const sevColor = sevEmoji === '🔴' ? '#f87171'
+                    : sevEmoji === '🟡' ? '#fbbf24'
+                    : sevEmoji === '🔵' ? '#60a5fa'
+                    : 'inherit';
+                  return (
+                    <div key={j} className="audit-finding" style={{ borderLeftColor: sevColor }}>
+                      {finding}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function FileTreeNode({
@@ -641,6 +743,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   // ── C3-4: Memory badge counts (lessons / scars / sessions in memory) ─────────
   const [memoryBadge, setMemoryBadge] = useState<{ lessons: number; scars: number; summaries: number } | null>(null);
+
+  // ── C1-1: Workspace index build status ────────────────────────────────────────
+  const [indexStatus, setIndexStatus] = useState<{
+    running: boolean; done: number; total: number; currentFile: string;
+  } | null>(null);
 
   // ── B3-3: Expanded state for grouped tool-call sections ──────────────────────
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -1197,6 +1304,37 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       .then(b => setMemoryBadge(b))
       .catch(() => {});
   }, []);
+
+  // C1-1: Auto-index workspace whenever the path changes
+  useEffect(() => {
+    if (!workspacePath) return;
+    let unsubProgress: (() => void) | null = null;
+
+    // Listen for progress before invoking (prevents race)
+    listen<{ done: number; total: number; current_file: string }>('workspace:index_progress', ev => {
+      const { done, total, current_file } = ev.payload;
+      if (total > 0 && done >= total && current_file === '') {
+        // Indexing complete — keep "done" state visible briefly then hide
+        setIndexStatus({ running: false, done: total, total, currentFile: '' });
+        setTimeout(() => setIndexStatus(null), 2000);
+      } else if (total > 0) {
+        setIndexStatus({ running: true, done, total, currentFile: current_file });
+      }
+    }).then(unsub => { unsubProgress = unsub; });
+
+    setIndexStatus({ running: true, done: 0, total: 0, currentFile: 'Scanning…' });
+    invoke<{ total: number; indexed: number; skipped: number }>('index_workspace', { workspacePath })
+      .then(result => {
+        // Result arrives after command completes; final progress event already fired
+        if (result.indexed === 0 && result.skipped === result.total) {
+          // Everything was cached — no changes
+          setIndexStatus(null);
+        }
+      })
+      .catch(() => setIndexStatus(null));
+
+    return () => { unsubProgress?.(); };
+  }, [workspacePath]);
 
   // H2-1: Load unread peer-message count on mount (drives the badge on the Notes tab)
   useEffect(() => {
@@ -3020,6 +3158,25 @@ Rules:
           </div>
         </div>
 
+        {/* C1-1: Workspace index progress bar */}
+        {indexStatus && (
+          <div className="ide-index-progress">
+            <div className="ide-index-progress-bar">
+              <div
+                className="ide-index-progress-fill"
+                style={{ width: indexStatus.total > 0 ? `${Math.round((indexStatus.done / indexStatus.total) * 100)}%` : '30%' }}
+              />
+            </div>
+            <span className="ide-index-progress-label">
+              {indexStatus.running
+                ? indexStatus.total > 0
+                  ? `🗂 Indexing ${indexStatus.done}/${indexStatus.total} — ${indexStatus.currentFile || '…'}`
+                  : '🗂 Scanning workspace…'
+                : `✓ Index built (${indexStatus.total} files)`}
+            </span>
+          </div>
+        )}
+
         <div className="ide-sidebar-content">
           {!workspacePath ? (
             <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
@@ -3949,15 +4106,24 @@ Rules:
                   ) : (
                     <div className="ai-model-badge">🔧 {allModels.find(m => m.id === activeIdeModelIds[0])?.display_name ?? 'Agent'}</div>
                   )}
-                  {msg.text && (
-                    <p style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
-                      {/* K1-2: Parse <uncertain> tags into amber callouts */}
-                      {renderAgentText(msg.text)}
-                      {agentRunning && msg.role === 'assistant' && msg.text === '' && msg.toolCalls?.length === 0 && (
-                        <span className="ide-typing-cursor">▌</span>
-                      )}
-                    </p>
-                  )}
+                  {msg.text && (() => {
+                    // C6-2: If message is an audit report, render as structured report card
+                    const auditSections = msg.role === 'assistant' && !agentRunning
+                      ? parseAuditReport(msg.text)
+                      : null;
+                    if (auditSections) {
+                      return <AuditReportCard sections={auditSections} rawText={msg.text} />;
+                    }
+                    return (
+                      <p style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
+                        {/* K1-2: Parse <uncertain> tags into amber callouts */}
+                        {renderAgentText(msg.text)}
+                        {agentRunning && msg.role === 'assistant' && msg.text === '' && msg.toolCalls?.length === 0 && (
+                          <span className="ide-typing-cursor">▌</span>
+                        )}
+                      </p>
+                    );
+                  })()}
                   {/* B3-3: Tool calls — grouped when > 3 consecutive same-type calls */}
                   {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item) => {
                     if (item.kind === 'single') {

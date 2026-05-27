@@ -2189,6 +2189,7 @@ pub fn run() {
             commands::speculative_executor::list_speculative_executions,
             // IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
             commands::agent_tools::grep_workspace,
+            commands::agent_tools::index_workspace,   // C1-1
             commands::agent_tools::execute_agent_loop,
             commands::agent_tools::inject_agent_message,
             commands::agent_tools::cancel_agent_loop,
