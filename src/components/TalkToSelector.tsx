@@ -124,6 +124,8 @@ export default function TalkToSelector() {
   const [loading, setLoading]         = useState(false);
   const [menuPos, setMenuPos]         = useState({ top: 0, left: 0 });
   const [sessionState, setSessionState] = useState<BrainState | null>(null);
+  // ID of the local brain currently being started (shows amber "Starting…" badge)
+  const [startingId, setStartingId] = useState<string | null>(null);
 
   const [selectedApiModelIds, setSelectedApiModelIds] = useState<Set<string>>(loadApiModelIds);
   const [catalogModels, setCatalogModels] = useState<ModelRecord[]>([]);
@@ -216,6 +218,35 @@ export default function TalkToSelector() {
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
     // Notify BeeStrip in the same window — window.storage only fires cross-tab
     window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id } }));
+
+    // Auto-start local brain if its server isn't running yet
+    if (entry.group === 'local' && entry.offline) {
+      setStartingId(entry.id);
+      try {
+        await invoke('dugbee_start_local_brain', { brainId: entry.id });
+        // Poll until it responds (max 30 s)
+        const deadline = Date.now() + 30_000;
+        let up = false;
+        while (Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 1500));
+          try {
+            const refreshed = await invoke<TalkToEntry[]>('dugbee_get_talk_to_list');
+            const found = refreshed.find(e => e.id === entry.id);
+            if (found && !found.offline) {
+              setList(refreshed);
+              up = true;
+              break;
+            }
+          } catch { /* keep polling */ }
+        }
+        if (!up) console.warn('[TalkTo] local brain did not come online within 30 s:', entry.id);
+      } catch (e) {
+        console.error('[TalkTo] start_local_brain failed', e);
+      } finally {
+        setStartingId(null);
+      }
+    }
+
     const brainArg = brainForEntry(entry.id, catalogModels);
     try {
       await invoke('dugbee_brain_set_default', { brain: brainArg });
@@ -335,7 +366,12 @@ export default function TalkToSelector() {
               <span className="tts-item-label">{e.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass={e.cost_class} inline />
-                {e.offline && <span className="tts-offline-badge">⚡ offline</span>}
+                {startingId === e.id
+                  ? <span className="tts-starting-badge">⏳ starting…</span>
+                  : e.offline
+                    ? <span className="tts-offline-badge">✕ offline</span>
+                    : <span className="tts-live-badge">● live</span>
+                }
                 {e.recommended && <span className="tts-badge">★ Best fit</span>}
               </span>
               {e.id === active && <span className="tts-check">✓</span>}
