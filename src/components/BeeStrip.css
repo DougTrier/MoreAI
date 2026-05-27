@@ -1028,6 +1028,19 @@
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.5; }
 }
+/* OFFLINE variant — red */
+.bee-brain-live--offline {
+  color: #fca5a5;
+  background: rgba(239,68,68,0.15);
+  animation: beeLivePulse 1.2s ease-in-out infinite;
+}
+/* Checking variant — muted, no pulse */
+.bee-brain-live--checking {
+  color: rgba(255,255,255,0.35);
+  background: rgba(255,255,255,0.06);
+  animation: none;
+  letter-spacing: 0;
+}
 
 /* ── Trigger word hint (shown inline after LIVE badge) ── */
 .bee-brain-trigger {
