@@ -61,6 +61,7 @@ const MAX_AGENT_NOTES:     usize = 50;       // max session notes via agent_note
 /// These never touch `agent_notes`, `file_cache`, or the filesystem writes.
 const PARALLEL_SAFE_TOOLS: &[&str] = &[
     "outline_file", "grep", "git_status", "git_diff", "get_diagnostics", "list_dir",
+    "search_index", // C1-3: reads workspace_index.json — pure read, no shared state
 ];
 
 // Context management — prevents token explosion on long audit runs
@@ -77,6 +78,32 @@ const GREP_SKIP: &[&str] = &[
     "build", "_archive", "archive", ".cache", "vendor", "venv", ".venv",
     "test-results", "playwright-report", "screenshots", "gen", "dist-tauri",
 ];
+
+// C1-1: Workspace index — file extensions to outline + cache
+const INDEXABLE_EXTS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "py", "go",
+    "toml", "json", "md", "css", "html", "yaml", "yml", "sql",
+];
+const MAX_INDEX_FILE_BYTES: u64 = 1_000_000; // skip files > 1 MB
+
+#[derive(Serialize, Deserialize)]
+struct WorkspaceIndexEntry {
+    mtime:   u64,
+    outline: String,
+    size:    u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct WorkspaceIndex {
+    entries: std::collections::HashMap<String, WorkspaceIndexEntry>,
+}
+
+#[derive(Serialize)]
+pub struct IndexWorkspaceResult {
+    pub total:   u32,
+    pub indexed: u32,
+    pub skipped: u32,
+}
 
 /// Paths the agent is never allowed to write — secrets, databases, governance files.
 /// Checked case-insensitively against the relative path (forward-slashes).
@@ -463,6 +490,111 @@ pub async fn grep_workspace(
     Ok(matches)
 }
 
+// ── index_workspace (C1-1: auto-index workspace files) ───────────────────────
+
+#[tauri::command]
+pub async fn index_workspace(
+    app:            tauri::AppHandle,
+    workspace_path: String,
+) -> Result<IndexWorkspaceResult, String> {
+    let ws = std::path::Path::new(&workspace_path);
+    if !ws.is_dir() {
+        return Err(format!("Not a directory: {workspace_path}"));
+    }
+
+    // Load existing index (if any)
+    let index_path = ws.join(".more_ai").join("workspace_index.json");
+    let mut index: WorkspaceIndex = if index_path.exists() {
+        let raw = std::fs::read_to_string(&index_path).unwrap_or_default();
+        serde_json::from_str(&raw).unwrap_or_default()
+    } else {
+        WorkspaceIndex::default()
+    };
+
+    // Collect all indexable files (skip .more_ai itself + usual build dirs)
+    let mut all_files: Vec<std::path::PathBuf> = Vec::new();
+    let walker = WalkDir::new(ws)
+        .follow_links(false)
+        .max_depth(20)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.file_type().is_dir() {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                !GREP_SKIP.iter().any(|s| *s == name.as_str()) && name != ".more_ai"
+            } else {
+                true
+            }
+        });
+    for entry in walker.filter_map(|e| e.ok()) {
+        let path = entry.path().to_path_buf();
+        if !path.is_file() { continue; }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if !INDEXABLE_EXTS.contains(&ext.as_str()) { continue; }
+        if let Ok(meta) = path.metadata() {
+            if meta.len() > MAX_INDEX_FILE_BYTES { continue; }
+        }
+        all_files.push(path);
+    }
+
+    let total   = all_files.len() as u32;
+    let mut indexed: u32 = 0;
+    let mut skipped: u32 = 0;
+
+    for (i, path) in all_files.iter().enumerate() {
+        // Relative path (forward slashes for cross-platform consistency)
+        let rel = path.strip_prefix(ws)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| path.to_string_lossy().to_string());
+
+        // Emit progress event
+        let _ = app.emit("workspace:index_progress", serde_json::json!({
+            "done": i as u32, "total": total, "current_file": &rel
+        }));
+
+        // Check mtime — skip if unchanged
+        let mtime = path.metadata().ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        if let Some(cached) = index.entries.get(&rel) {
+            if cached.mtime == mtime { skipped += 1; continue; }
+        }
+
+        // Re-outline this file
+        let content = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(_) => { skipped += 1; continue; }
+        };
+        let size    = content.len() as u64;
+        let outline = extract_outline(&content, &rel);
+        index.entries.insert(rel, WorkspaceIndexEntry { mtime, outline, size });
+        indexed += 1;
+    }
+
+    // Prune entries for files that no longer exist
+    let existing: std::collections::HashSet<String> = all_files.iter()
+        .filter_map(|p| p.strip_prefix(ws).ok())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    index.entries.retain(|k, _| existing.contains(k));
+
+    // Persist updated index
+    if let Some(parent) = index_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
+    std::fs::write(&index_path, &json).map_err(|e| format!("Cannot write index: {e}"))?;
+
+    // Final progress signal (done == total, current_file empty)
+    let _ = app.emit("workspace:index_progress", serde_json::json!({
+        "done": total, "total": total, "current_file": ""
+    }));
+
+    Ok(IndexWorkspaceResult { total, indexed, skipped })
+}
+
 // ── Context management helpers ────────────────────────────────────────────────
 
 /// Rough token estimate: serialised JSON length of the whole message list.
@@ -543,6 +675,70 @@ fn model_max_output_tokens(model_name: &str) -> u32 {
     } else {
         8_192
     }
+}
+
+// ── C1-2: Workspace summary for system prompt injection ───────────────────────
+
+/// Load the workspace index and produce a compact Workspace Map block.
+/// Returns an empty string if the index hasn't been built yet.
+fn load_workspace_summary(workspace_path: &str) -> String {
+    let index_path = std::path::Path::new(workspace_path)
+        .join(".more_ai")
+        .join("workspace_index.json");
+    let raw = match std::fs::read_to_string(&index_path) {
+        Ok(s) => s,
+        Err(_) => return String::new(),
+    };
+    let index: WorkspaceIndex = match serde_json::from_str(&raw) {
+        Ok(i) => i,
+        Err(_) => return String::new(),
+    };
+    if index.entries.is_empty() {
+        return String::new();
+    }
+
+    // Count files per top-level directory
+    let mut dir_counts: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+    let total_files = index.entries.len();
+    for path in index.entries.keys() {
+        let dir = path.split('/').next().unwrap_or(".").to_string();
+        *dir_counts.entry(dir).or_insert(0) += 1;
+    }
+
+    let dir_summary = dir_counts.iter()
+        .map(|(d, c)| format!("{d}/ ({c})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    // Well-known entry points
+    let entry_candidates = [
+        "src/main.tsx", "src/main.ts", "src/App.tsx", "src/App.ts",
+        "src-tauri/src/lib.rs", "src-tauri/src/main.rs",
+        "main.py", "main.go", "index.ts", "index.js",
+    ];
+    let entry_points: Vec<&str> = entry_candidates.iter()
+        .filter(|ep| index.entries.contains_key(**ep))
+        .copied()
+        .collect();
+
+    let mut summary = format!(
+        "\n\n## Workspace Map ({total_files} files indexed)\n\
+         Directories: {dir_summary}"
+    );
+    if !entry_points.is_empty() {
+        summary.push_str(&format!("\nEntry points: {}", entry_points.join(", ")));
+    }
+    summary.push_str(
+        "\n\nUse `search_index(query)` to find declarations by keyword across all indexed files \
+         (no file I/O — instant). Use `outline_file(path)` to see a single file's structure cheaply."
+    );
+
+    // Cap at 3 000 chars
+    if summary.len() > 3_000 {
+        summary.truncate(3_000);
+        summary.push('…');
+    }
+    summary
 }
 
 // ── execute_agent_loop ────────────────────────────────────────────────────────
@@ -677,15 +873,28 @@ pub async fn execute_agent_loop(
              Be thorough and verbose — explain your reasoning as you go."
         );
         let mut prompt = if is_audit_task {
+            // C6-1: Structured audit format — required sections + severity tagging
             format!("{base}\n\n\
                 ## Efficient Audit Protocol — follow this order:\n\
                 1. git_status first — see exactly which files changed recently\n\
                 2. git_diff — read what specifically changed (the diff is the audit target)\n\
                 3. get_diagnostics — let the compiler surface real errors immediately\n\
-                4. outline_file before read_file — scan structure (10× cheaper), only read bodies if needed\n\
-                5. agent_note after each finding — notes survive context pruning; raw file dumps don't\n\
-                6. Do NOT read every file — focus on what diagnostics, git, and grep tell you matters\n\
-                7. Produce a structured report: Errors → Warnings → Code Quality → Recommendations")
+                4. search_index(query) — locate relevant files by keyword instantly (no file I/O)\n\
+                5. outline_file before read_file — scan structure (10× cheaper), only read bodies if needed\n\
+                6. agent_note after each finding — notes survive context pruning; raw file dumps don't\n\
+                7. Do NOT read every file — focus on what diagnostics, git, and grep tell you matters\n\
+                8. End with a structured report in EXACTLY this format:\n\n\
+                ## 🔴 Errors\n\
+                (list each: `🔴 Critical|🟡 Warning|🔵 Info — file:line — description`)\n\
+                ## 🟡 Warnings\n\
+                (style issues, dead code, minor problems)\n\
+                ## 🔵 Code Quality\n\
+                (architecture, patterns, maintainability)\n\
+                ## 🔒 Security\n\
+                (injection risks, exposed keys, auth issues — omit section if none found)\n\
+                ## 💡 Recommendations\n\
+                (highest-value improvements, ordered by impact)\n\n\
+                Severity format: 🔴 Critical · 🟡 Warning · 🔵 Info")
         } else {
             base
         };
@@ -716,8 +925,11 @@ pub async fn execute_agent_loop(
         agent_memory::build_peer_message_context(),
     );
 
-    // Append memory context + peer messages to the system prompt
-    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}");
+    // C1-2: Inject workspace map summary (if index has been built)
+    let workspace_map = load_workspace_summary(&ws);
+
+    // Append memory context + peer messages + workspace map to the system prompt
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}");
 
     // G3-0: Log SESSION_START to the UUID ledger
     let session_start_uuid = agent_memory::append_ledger_event(
@@ -1124,9 +1336,17 @@ pub async fn execute_agent_loop(
                 let result = if tool_name == "read_file" {
                     let rel_path = tool_input["path"].as_str().unwrap_or("").to_string();
                     if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
+                        // C4-3: Return a 500-char summary instead of full content on repeat reads.
+                        // Prevents re-bloating context when the agent revisits a file it already read.
+                        let cap = cached_content.len().min(500);
+                        let truncated = cached_content.len() > 500;
                         Ok(format!(
-                            "[Cached read from turn {first_turn} — identical content served to preserve context]\n{content}",
-                            content = cached_content
+                            "[File already read in turn {first_turn} — {total_chars} chars in context. \
+                             Summary of first 500 chars:\n{preview}{ellipsis}\n\
+                             Use read_file with offset=N for a specific section if you need more.]",
+                            total_chars = cached_content.len(),
+                            preview     = &cached_content[..cap],
+                            ellipsis    = if truncated { "\n…[truncated]" } else { "" },
                         ))
                     } else {
                         let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
@@ -1804,6 +2024,85 @@ async fn execute_tool(
             Ok(format!("{} events:\n{}", events.len(), lines.join("\n")))
         }
 
+        // ── search_index — keyword search across workspace outline cache (C1-3) ──
+        "search_index" => {
+            let query       = tool_input["query"].as_str()
+                .ok_or_else(|| "search_index: 'query' required".to_string())?;
+            let max_results = tool_input["max_results"].as_u64().unwrap_or(10).min(30) as usize;
+
+            let index_path = std::path::Path::new(workspace_path)
+                .join(".more_ai").join("workspace_index.json");
+
+            let raw = std::fs::read_to_string(&index_path).map_err(|_| {
+                "Workspace index not found. The IDE will build it automatically on the next open, \
+                 or you can call index_workspace manually.".to_string()
+            })?;
+            let index: WorkspaceIndex = serde_json::from_str(&raw)
+                .map_err(|e| format!("Index parse error: {e}"))?;
+
+            let keywords: Vec<String> = query.split_whitespace()
+                .map(|s| s.to_lowercase())
+                .collect();
+
+            let mut scored: Vec<(String, u32, String)> = index.entries.iter()
+                .filter_map(|(path, entry)| {
+                    let haystack = format!("{} {}", path.to_lowercase(), entry.outline.to_lowercase());
+                    let score: u32 = keywords.iter()
+                        .map(|kw| haystack.matches(kw.as_str()).count() as u32)
+                        .sum();
+                    if score > 0 {
+                        Some((path.clone(), score, entry.outline.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            scored.sort_by(|a, b| b.1.cmp(&a.1));
+            scored.truncate(max_results);
+
+            if scored.is_empty() {
+                return Ok(format!("No indexed declarations match '{query}'. \
+                    Try outline_file or grep for broader search."));
+            }
+
+            let results = scored.iter()
+                .map(|(path, score, outline)| {
+                    let preview = &outline[..outline.len().min(400)];
+                    format!("### {path} (relevance: {score})\n{preview}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+
+            Ok(format!("search_index results for '{query}' ({} matches):\n\n{results}",
+                       scored.len()))
+        }
+
+        // ── update_project_memory — agent rewrites .more_ai/project_memory.md (C3-3) ──
+        "update_project_memory" => {
+            let content = tool_input["content"].as_str()
+                .ok_or_else(|| "update_project_memory: 'content' required".to_string())?;
+
+            // Write to the agent's dedicated memory file (not a workspace source file)
+            let memory_path = std::path::Path::new(workspace_path)
+                .join(".more_ai")
+                .join("project_memory.md");
+
+            if let Some(parent) = memory_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create .more_ai/: {e}"))?;
+            }
+
+            std::fs::write(&memory_path, content)
+                .map_err(|e| format!("Cannot write project_memory.md: {e}"))?;
+
+            Ok(format!(
+                "✅ Project memory updated ({} chars written to .more_ai/project_memory.md). \
+                 The next agent session will read this as long-term context.",
+                content.len()
+            ))
+        }
+
         other => Err(format!("Unknown tool: '{other}'")),
     }
 }
@@ -2046,6 +2345,44 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
             }
         }),
         // ── New efficiency tools — always available (no permission flags required) ──
+        json!({
+            "name": "search_index",
+            "description": "Search the workspace index for declarations matching a keyword query. \
+                Returns the top 10 best-matching files with their outlines — no file I/O, instant. \
+                Use FIRST when you need to find 'where is X defined?' or 'which files handle Y?'. \
+                Only works after the workspace has been indexed (automatic on IDE open).",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Space-separated keywords to search for, e.g. 'execute_agent_loop' or 'payment billing'"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum files to return (default: 10, max: 30)"
+                    }
+                },
+                "required": ["query"]
+            }
+        }),
+        json!({
+            "name": "update_project_memory",
+            "description": "Rewrite the project's persistent memory file (.more_ai/project_memory.md). \
+                Use to consolidate, correct, or expand the long-term project knowledge that all \
+                future agent sessions will read. Provide the COMPLETE new content — this overwrites \
+                the file entirely. Call agent_note for in-session notes; use this for permanent memory updates.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "Full Markdown content to write to project_memory.md"
+                    }
+                },
+                "required": ["content"]
+            }
+        }),
         json!({
             "name": "outline_file",
             "description": "Return only the top-level declarations of a source file (functions, \

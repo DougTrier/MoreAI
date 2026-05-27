@@ -2723,3 +2723,128 @@
   color: inherit;
 }
 
+/* ── C1-1: Workspace index progress bar ── */
+.ide-index-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 10px;
+  background: rgba(99, 102, 241, 0.06);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.15);
+  flex-shrink: 0;
+}
+.ide-index-progress-bar {
+  height: 3px;
+  background: rgba(99, 102, 241, 0.15);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ide-index-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, rgba(99,102,241,0.7), rgba(139,92,246,0.7));
+  border-radius: 2px;
+  transition: width 0.3s ease;
+  animation: index-shimmer 1.5s linear infinite;
+  background-size: 200% 100%;
+}
+@keyframes index-shimmer {
+  0%   { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+.ide-index-progress-label {
+  font-size: 10px;
+  font-family: var(--font-mono, monospace);
+  color: rgba(139, 92, 246, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── C6-2: Audit report card ── */
+.audit-report-card {
+  margin: 0.5rem 0;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(8, 10, 18, 0.6);
+}
+.audit-report-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.75rem;
+  background: rgba(99, 102, 241, 0.08);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.18);
+}
+.audit-report-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: rgba(129, 140, 248, 0.95);
+  letter-spacing: 0.04em;
+}
+.audit-copy-btn {
+  font-size: 0.7rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid rgba(99,102,241,0.35);
+  background: transparent;
+  color: rgba(129, 140, 248, 0.8);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.audit-copy-btn:hover { background: rgba(99,102,241,0.12); }
+
+.audit-section {
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.audit-section:last-child { border-bottom: none; }
+
+.audit-section-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.35rem 0.75rem;
+  background: transparent;
+  border: none;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  transition: background 0.12s;
+}
+.audit-section-header:hover { background: rgba(255,255,255,0.04); }
+
+.audit-section-count {
+  margin-left: auto;
+  font-size: 0.7rem;
+  font-weight: 700;
+  opacity: 0.8;
+  min-width: 1.2rem;
+  text-align: right;
+}
+.audit-section-chevron {
+  font-size: 0.6rem;
+  opacity: 0.5;
+  margin-left: 4px;
+}
+
+.audit-section-body {
+  padding: 0.25rem 0.5rem 0.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.audit-finding {
+  font-size: 0.78rem;
+  font-family: var(--font-mono, monospace);
+  padding: 0.2rem 0.5rem;
+  border-left: 3px solid rgba(156,163,175,0.3);
+  border-radius: 0 4px 4px 0;
+  background: rgba(255,255,255,0.02);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
