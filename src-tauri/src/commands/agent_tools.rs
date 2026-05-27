@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::AppState;
 use crate::commands::audit_chain::{append_internal, AppendEntryInput};
 use crate::key_store::retrieve_key;
+use crate::agent_memory;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -634,6 +635,27 @@ pub async fn execute_agent_loop(
     // ── Model-aware output token budget (C5-1) ─────────────────────────────
     let max_tokens = model_max_output_tokens(&model_name);
 
+    // ── G2-1 / G2-6: Build memory injection + "what changed" briefing ─────
+    // These run concurrently — both are read-only operations on agent_memory.db
+    let (memory_ctx, changed_briefing) = tokio::join!(
+        agent_memory::inject_memory_context(&ws),
+        agent_memory::what_changed_briefing(&ws),
+    );
+
+    // Append memory context to the system prompt so the agent starts informed
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}");
+
+    // G3-0: Log SESSION_START to the UUID ledger
+    let session_start_uuid = agent_memory::append_ledger_event(
+        Some(&sid),
+        agent_memory::EV_SESSION_START,
+        Some(json!({
+            "task":  input.prompt,
+            "model": model_name,
+        })),
+    ).await;
+    let _ = session_start_uuid; // stored in ledger; not used in loop itself
+
     // ── Agent loop ─────────────────────────────────────────────────────────
     let mut tool_calls_made: u32 = 0;
     let mut turns_made:      u32 = 0;
@@ -643,6 +665,8 @@ pub async fn execute_agent_loop(
     let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
     // Session working memory — survives context pruning; injected into sys prompt each turn
     let mut agent_notes: Vec<String> = Vec::new();
+    // G1-2 / C3-1: Track files modified during this session for the session summary
+    let mut files_modified_this_session: Vec<String> = Vec::new();
 
     loop {
         // ── Check inject queue ────────────────────────────────────────────
@@ -694,6 +718,20 @@ pub async fn execute_agent_loop(
         if cancel_flag.load(Ordering::Relaxed) {
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
             let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
+            // Save partial session summary (fire-and-forget)
+            {
+                let summary_input = agent_memory::SessionSummaryInput {
+                    session_id:      sid.clone(),
+                    task:            format!("[Stopped] {}", input.prompt),
+                    model:           model_name.clone(),
+                    files_modified:  files_modified_this_session.clone(),
+                    key_findings:    agent_notes.clone(),
+                    turn_count:      turns_made,
+                    tool_call_count: tool_calls_made,
+                    workspace_path:  ws.clone(),
+                };
+                tokio::spawn(agent_memory::write_session_summary(summary_input));
+            }
             let _ = app.emit("agent:error", EvError {
                 session_id: sid.clone(),
                 message: "Agent stopped by user. Click Send again to continue from where it left off.".to_string(),
@@ -787,6 +825,22 @@ pub async fn execute_agent_loop(
             let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot {
                 session_id: sid.clone(), messages_json: snapshot,
             });
+
+            // G1-2 / C3-1: Write session summary + persist notes at session end (fire-and-forget)
+            {
+                let summary_input = agent_memory::SessionSummaryInput {
+                    session_id:      sid.clone(),
+                    task:            input.prompt.clone(),
+                    model:           model_name.clone(),
+                    files_modified:  files_modified_this_session.clone(),
+                    key_findings:    agent_notes.clone(),
+                    turn_count:      turns_made,
+                    tool_call_count: tool_calls_made,
+                    workspace_path:  ws.clone(),
+                };
+                tokio::spawn(agent_memory::write_session_summary(summary_input));
+            }
+
             let _ = app.emit("agent:done", EvDone {
                 session_id:          sid.clone(),
                 tool_calls_made,
@@ -944,6 +998,35 @@ pub async fn execute_agent_loop(
                     Ok(s)  => (s, false),
                     Err(e) => (e, true),
                 };
+
+                // G1-2: Track write_file successes for session summary
+                if tool_name == "write_file" && !is_error {
+                    let rel = tool_input["path"].as_str().unwrap_or("").to_string();
+                    if !rel.is_empty() && !files_modified_this_session.contains(&rel) {
+                        files_modified_this_session.push(rel.clone());
+                        // G3-0: Log FILE_MODIFIED to ledger (fire-and-forget)
+                        let sid_c = sid.clone();
+                        let file_c = rel.clone();
+                        tokio::spawn(async move {
+                            agent_memory::append_ledger_event(
+                                Some(&sid_c),
+                                agent_memory::EV_FILE_MODIFIED,
+                                Some(json!({ "file": file_c })),
+                            ).await;
+                        });
+                    }
+                }
+
+                // G1-1: Persist agent_note to working_memory in agent_memory.db
+                if tool_name == "agent_note" && !is_error {
+                    let note = tool_input["note"].as_str().unwrap_or("").to_string();
+                    if !note.is_empty() {
+                        let sid_c = sid.clone();
+                        tokio::spawn(async move {
+                            agent_memory::store_working_memory(&sid_c, &note).await;
+                        });
+                    }
+                }
 
                 let truncated = result_text.len() > RESULT_PREVIEW;
                 let preview = if truncated {
@@ -1464,6 +1547,33 @@ async fn execute_tool(
             Ok(format!("📝 Note saved ({}/{MAX_AGENT_NOTES} total).", notes.len()))
         }
 
+        // ── query_ledger — consequence visibility across sessions (G3-1) ───
+        "query_ledger" => {
+            let from_uuid  = tool_input["from_uuid"].as_str().map(String::from);
+            let to_uuid    = tool_input["to_uuid"].as_str().map(String::from);
+            let event_type = tool_input["event_type"].as_str().map(String::from);
+            let limit      = tool_input["limit"].as_i64().unwrap_or(50).min(200);
+
+            let events = agent_memory::query_ledger(
+                from_uuid.as_deref(),
+                to_uuid.as_deref(),
+                event_type.as_deref(),
+                limit,
+            ).await;
+
+            if events.is_empty() {
+                return Ok("No events found in the requested range.".to_string());
+            }
+
+            let lines: Vec<String> = events.iter().map(|ev| {
+                let payload = ev.payload.as_deref().unwrap_or("{}");
+                format!("[{}] {} | session:{} | {}",
+                    &ev.id[..8], ev.created_at, ev.session_id.as_deref().unwrap_or("-"), payload)
+            }).collect();
+
+            Ok(format!("{} events:\n{}", events.len(), lines.join("\n")))
+        }
+
         other => Err(format!("Unknown tool: '{other}'")),
     }
 }
@@ -1788,6 +1898,37 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                     }
                 },
                 "required": ["note"]
+            }
+        }),
+        json!({
+            "name": "query_ledger",
+            "description": "Query the UUID event ledger — your project's consequence history. \
+                Ask 'what happened after session X?', 'did cargo_check pass after I made that change?', \
+                'which files were modified since my last session?'. \
+                Use from_uuid / to_uuid to anchor queries to specific sessions. \
+                Event types: SESSION_START, SESSION_END, FILE_MODIFIED, CARGO_CHECK, AGENT_NOTE_POSTED, \
+                OUTCOME_CONFIRMED, OUTCOME_REGRESSION, USER_CORRECTION, GIT_COMMIT.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "from_uuid": {
+                        "type": "string",
+                        "description": "Start from this event UUID (inclusive). Omit to start from the beginning."
+                    },
+                    "to_uuid": {
+                        "type": "string",
+                        "description": "End at this event UUID (inclusive). Omit to query up to now."
+                    },
+                    "event_type": {
+                        "type": "string",
+                        "description": "Filter by event type. Omit to return all types."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum events to return (default 50, max 200)."
+                    }
+                },
+                "required": []
             }
         }),
     ];

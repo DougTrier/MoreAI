@@ -60,6 +60,7 @@ pub mod vram_guard;
 pub mod api_catalog;
 pub mod score_store;
 pub mod provenance_store;
+pub mod agent_memory;
 pub mod maintenance;
 pub mod model_health;
 pub mod calibration;
@@ -313,6 +314,16 @@ pub fn run() {
                     }
                     Err(e) => {
                         eprintln!("[More AI] WARNING: Provenance database initialization failed: {e}");
+                    }
+                }
+
+                match agent_memory::init_agent_memory_db(&app_handle).await {
+                    Ok(mem_pool) => {
+                        agent_memory::set_memory_pool(mem_pool);
+                        println!("[More AI] Agent memory database initialized successfully");
+                    }
+                    Err(e) => {
+                        eprintln!("[More AI] WARNING: Agent memory database initialization failed: {e}");
                     }
                 }
 
@@ -2179,6 +2190,12 @@ pub fn run() {
             commands::agent_tools::execute_agent_loop,
             commands::agent_tools::inject_agent_message,
             commands::agent_tools::cancel_agent_loop,
+            // Agent Memory System — session summaries, lessons, UUID ledger
+            agent_memory::list_session_summaries,
+            agent_memory::list_long_term_lessons,
+            agent_memory::query_agent_ledger,
+            agent_memory::add_long_term_lesson,
+            agent_memory::retire_long_term_lesson,
             // ARCH-001: Agent command policy CRUD
             commands::agent_policy::list_agent_policies,
             commands::agent_policy::add_agent_policy,

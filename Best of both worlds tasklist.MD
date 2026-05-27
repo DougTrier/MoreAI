@@ -161,10 +161,10 @@
   - Results zipped back with original call order; Anthropic and OpenAI message formats both handled
 
 ### C3 — Persistent Project Memory
-- [ ] **C3-1** Save `agent_note` contents to `.more_ai/project_memory.md` at session end
+- [x] **C3-1** Save `agent_note` contents to `.more_ai/project_memory.md` at session end
   - Agent notes from every past session accumulate here
   - File is human-readable and editable — the user can correct or add entries manually
-- [ ] **C3-2** Read `.more_ai/project_memory.md` into agent system prompt at session start
+- [x] **C3-2** Read `.more_ai/project_memory.md` into agent system prompt at session start
   - Injected as "## Project Memory (from prior sessions)" block
   - Agent immediately knows: project conventions, past bugs found, architecture decisions
   - Cap at 4000 chars to avoid bloating context; truncate oldest entries first
@@ -366,25 +366,27 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 > Details fade. Patterns survive. This system mirrors that: recent = detailed, old = lessons only.
 
 ### G1 — Three-Tier Local Memory Database
-- [ ] **G1-1** Create `agent_memory.db` (separate pool, like `keys.db`) with three tables:
-  - `working_memory` — current session notes (maps to existing `agent_note` tool, flushed at session end)
-  - `session_summaries` — one row per completed session, retained for 90 days
-    - Columns: `session_id`, `date`, `task`, `model`, `files_modified`, `key_findings`, `outcome`, `summary`
-  - `long_term_lessons` — permanent compressed insights, manually curated or auto-promoted
-    - Columns: `lesson`, `source_session`, `times_confirmed`, `files_relevant`, `created_at`
-  - Migration `0286_agent_memory.sql`
-- [ ] **G1-2** Auto-write session summary at session end (triggered by `agent:done` event)
-  - Summary built from: task prompt, agent_notes collected, files modified (from provenance.db), turn count
-  - Stored as Tier 2 (session_summaries)
-  - Human-readable, viewable in the Agent Notes UI
-- [ ] **G1-3** Auto-promote lessons: if the same finding appears in 3+ session summaries → promote to `long_term_lessons`
-  - Example: agent notes "check both stop buttons" in 3 sessions → becomes a permanent lesson
-- [ ] **G1-4** Prune Tier 2 on schedule: sessions older than 90 days are deleted AFTER lessons are extracted
-  - Run at app startup once per day
-  - Ensures database stays small forever (Tier 3 is the only permanent store, and it stays tiny)
+- [x] **G1-1** Create `agent_memory.db` (separate pool, like `keys.db`) with four tables:
+  - `working_memory` — current session notes (agent_note tool calls; written to DB as they happen)
+  - `session_summaries` — one row per completed session, 90-day retention
+    - Columns: `session_id`, `date`, `task`, `model`, `workspace_path`, `files_modified`, `key_findings`, `outcome`, `summary`, `turn_count`, `tool_call_count`, `expires_at`
+  - `long_term_lessons` — permanent, decay-weighted insights
+    - Columns: `lesson`, `source_session`, `times_confirmed`, `times_contradicted`, `confidence_score`, `files_relevant`, `last_validated`, `active`
+    - **Memory governance built in from day one:** confidence_score drops 0.20 per contradiction, expired at <0.25
+    - Auto-promoted when same finding appears in 3+ session summaries
+  - `agent_event_ledger` — UUID event ledger (see G3-0)
+  - NOT a SQLx migration — schema created directly in `agent_memory.rs` (same pattern as score_store.rs)
+- [x] **G1-2** Auto-write session summary at session end (triggered when no tool_uses returned)
+  - Written from: task prompt, agent_notes, files_modified_this_session, turn_count, tool_call_count
+  - Also written on user-cancel (partial session, prefixed with [Stopped])
+  - Auto-promotes lessons from repeated findings; prunes expired Tier-2 rows
+- [x] **G1-3** Auto-promote lessons: same finding in 3+ session_summaries → promoted to long_term_lessons at confidence 0.70
+  - Text overlap score: shared words / max(len_a, len_b) > 0.40 = "same lesson"
+  - Existing lesson: confidence + 0.10 (reinforcement)
+- [x] **G1-4** Prune Tier 2: expires_at checked at session end; old sessions deleted AFTER lesson extraction
 
 ### G2 — Memory Injection at Session Start
-- [ ] **G2-1** At IDE agent session start, inject all three tiers into the system prompt:
+- [x] **G2-1** At IDE agent session start, inject all three tiers into the system prompt:
   ```
   ## Your Memory of This Project
   
@@ -398,8 +400,8 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   Fix confirmed working — 12 subsequent agent runs with no timeouts reported.
   [2026-05-25] Added outline_file, git_diff, get_diagnostics tools. All compile clean.
   ```
-- [ ] **G2-2** Inject Tier 2 (recent 5 sessions) — capped at 3000 chars total
-- [ ] **G2-3** Inject Tier 3 (all permanent lessons) — always included, stays small by design
+- [x] **G2-2** Inject Tier 2 (recent 5 sessions) — capped at 300 chars per summary
+- [x] **G2-3** Inject Tier 3 (active lessons, sorted by confidence DESC) — always included, stays small by design
 - [ ] **G2-4** Editor cursor position injected into every agent prompt automatically
   - Active file path + current cursor line number
   - *"User currently has agent_tools.rs open at line 847"*
@@ -414,7 +416,7 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
     of agent_tools.rs — is there something specific about execute_tool you'd like to discuss?"*
   - Opt-in toggle in Settings: "Allow hover context" (privacy-conscious default: OFF)
   - Application-specific only — More AI UI elements only, never OS-level mouse tracking
-- [ ] **G2-6** "What changed while you were gone" briefing — auto-generated from ledger at session start:
+- [x] **G2-6** "What changed while you were gone" briefing — auto-generated from ledger at session start:
   ```
   Since your last session (2 days ago):
   - 6 files modified: agent_tools.rs, IdeWorkspace.tsx, lib.rs, IdeWorkspace.css...
@@ -429,7 +431,7 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 > A UUID-tagged event ledger is queryable. Every significant event gets a UUID anchor point.
 > The agent can query between any two UUIDs, making consequence visibility precise and temporal.
 
-- [ ] **G3-0** Create `agent_event_ledger` table in `agent_memory.db`
+- [x] **G3-0** Create `agent_event_ledger` table in `agent_memory.db`
   - Every significant event gets a UUID, timestamp, type, and payload:
     ```
     UUID: a3f9c2d1 | 2026-05-25 09:14 | SESSION_START  | model: claude-sonnet-4-6 | task: "..."
@@ -440,7 +442,7 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
     ```
   - Event types: SESSION_START, SESSION_END, FILE_MODIFIED, CARGO_CHECK, GIT_COMMIT,
     AGENT_NOTE_POSTED, OUTCOME_CONFIRMED, OUTCOME_REGRESSION, USER_CORRECTION
-- [ ] **G3-1** New agent tool: `query_ledger(from_uuid?, to_uuid?, event_type?)`
+- [x] **G3-1** New agent tool: `query_ledger(from_uuid?, to_uuid?, event_type?)`
   - Agent can ask: *"Show me everything that happened after session UUID:a3f9c2d1"*
   - Agent can ask: *"Did cargo_check pass in the 24 hours after session UUID:a3f9c2d1?"*
   - This is how consequence visibility works: anchored to a UUID, not a vague time window
@@ -628,13 +630,15 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 ### Sprint 1 — Foundation (unchanged)
 1. `B1-1` Cost display · `A2-1` Model badges · `C2-1` Parallel tools · `C5-1` Output tokens · `B5-3` Empty state · `B4-1` Write-mode indicator
 
-### Sprint 2 — Memory (The agent that knows the project)
-7. `G1-1` Create `agent_memory.db` with 3-tier schema
-8. `G1-2` Auto-write session summary at session end
-9. `G2-1` Memory injection at session start (all 3 tiers)
-10. `G2-4` "What changed while you were gone" briefing
-11. `C3-1` Persist agent_notes to `.more_ai/project_memory.md`
-12. `C1-1` Workspace index at session open
+### Sprint 2 — Memory (The agent that knows the project) ✅ COMPLETE
+7. `G1-1` ✅ Create `agent_memory.db` with 3-tier schema + UUID ledger
+8. `G1-2` ✅ Auto-write session summary at session end + on cancel
+9. `G2-1` ✅ Memory injection at session start (all 3 tiers)
+10. `G2-6` ✅ "What changed while you were gone" briefing from ledger + git log
+11. `C3-1` ✅ Persist agent_notes to `.more_ai/project_memory.md`
+12. `C3-2` ✅ Read project_memory.md into agent system prompt at session start
+13. `G3-0` ✅ UUID event ledger table with indices
+14. `G3-1` ✅ `query_ledger` agent tool + Tauri commands for UI
 
 ### Sprint 3 — Agent-to-Agent Communication
 13. `H1-1` Agent Notes forum tab (Chat/Plan page)
@@ -681,3 +685,8 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **C2-1** Parallel tool execution — `join_all` for read-only batches (3-5× speedup) (2026-05-27)
 - [x] **C2-2** Parallel result aggregation — emitted in call order (2026-05-27)
 - [x] **C5-1** Model-aware `max_tokens` — Claude 4→64K, GPT-4o→16K, o3/o4→32K (2026-05-27)
+- [x] **G1-1/G1-2/G1-3/G1-4** `agent_memory.db` — 3-tier memory + UUID ledger, decay-weighted lessons (2026-05-27)
+- [x] **G2-1/G2-2/G2-3** Memory injection at session start — permanent lessons + recent sessions + project memory file (2026-05-27)
+- [x] **G2-6** "What changed while you were gone" briefing — ledger events + git log since last session (2026-05-27)
+- [x] **G3-0/G3-1** UUID event ledger — SESSION_START/END/FILE_MODIFIED/AGENT_NOTE + `query_ledger` tool (2026-05-27)
+- [x] **C3-1/C3-2** `.more_ai/project_memory.md` — persisted from agent_notes + injected at session start (2026-05-27)
