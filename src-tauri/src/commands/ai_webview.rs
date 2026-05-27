@@ -110,7 +110,7 @@ pub fn new_shared_state() -> SharedAiWebViewState {
     Arc::new(Mutex::new(AiWebViewState::new()))
 }
 
-fn normalize_url(raw: &str) -> Result<Url, String> {
+pub fn normalize_url(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Enter a URL or search phrase before navigating.".to_string());
@@ -167,7 +167,7 @@ fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
 ///   responsible for calling `.show()` so the window appears when actually needed.
 /// - The window is user-managed like any OS window — the user can move, resize, or
 ///   close it independently from the main app.
-fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri::WebviewWindow, String> {
+pub fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri::WebviewWindow, String> {
     // Return existing window without touching visibility.
     if let Some(existing) = app.get_webview_window(WEBVIEW_LABEL) {
         return Ok(existing);
@@ -453,7 +453,7 @@ pub async fn webview_js_result(
 }
 
 /// Execute `js_expr` (a JS expression) in the AI WebView and return its string result.
-async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js_expr: &str) -> Result<String, String> {
+pub async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js_expr: &str) -> Result<String, String> {
     let cid = Uuid::new_v4().simple().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
     app.state::<EvalCallbackState>().pending.lock().await.insert(cid.clone(), tx);
@@ -582,6 +582,78 @@ pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, Str
         .map_err(|e| format!("Could not parse page text: {e}"))?;
 
     Ok(PageTextResult { url: raw.url, title: raw.title, text: raw.text, word_count: raw.word_count })
+}
+
+// ── Agent-callable helpers (used by agent_tools.rs execute_tool) ─────────────
+
+/// Navigate the AI WebView to a URL and return a status string for the agent.
+/// Opens the browser window if not already open.
+pub async fn agent_webview_navigate(app: &AppHandle, url: &str) -> Result<String, String> {
+    let parsed = normalize_url(url)?;
+    let browser = ensure_browser_window(app, parsed.clone())?;
+    browser.navigate(parsed.clone()).map_err(|e| format!("Navigation failed: {e}"))?;
+    let _ = browser.show();
+    let _ = browser.set_focus();
+    // Update shared state
+    let state = app.state::<SharedAiWebViewState>();
+    let mut guard = state.lock().await;
+    guard.current_url = parsed.to_string();
+    guard.title = "Loading…".to_string();
+    guard.is_loading = true;
+    guard.is_https = parsed.scheme() == "https";
+    guard.browser_window_created = true;
+    Ok(format!(
+        "✅ Navigating to {url}. The browser window is now open — page is loading. \
+         Call webview_get_content after a moment to read the page."
+    ))
+}
+
+/// Get the full text content of the currently open AI WebView page.
+/// Returns URL, title, word count, and stripped text content.
+pub async fn agent_webview_get_content(app: &AppHandle) -> Result<String, String> {
+    let browser = app.get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| {
+            "AI WebView is not open. Call webview_navigate first to open a page.".to_string()
+        })?;
+
+    let js = r#"(function() {
+        const clone = document.cloneNode(true);
+        const scripts = clone.querySelectorAll('script, style, noscript, nav, footer, header');
+        scripts.forEach(function(s) { s.remove(); });
+        const text = (document.body && document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50000);
+        const wordCount = text.split(/\s+/).filter(function(w) { return w.length > 0; }).length;
+        return JSON.stringify({ url: window.location.href, title: document.title, text: text, wordCount: wordCount });
+    })()"#;
+
+    let result = eval_get_result(app, &browser, js).await?;
+    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", " ");
+
+    #[derive(serde::Deserialize)]
+    struct RawResult { url: String, title: String, text: String, #[serde(rename = "wordCount")] word_count: usize }
+
+    let raw: RawResult = serde_json::from_str(&trimmed)
+        .or_else(|_| serde_json::from_str(&result))
+        .map_err(|e| format!("Could not parse page text: {e}"))?;
+
+    Ok(format!(
+        "URL: {url}\nTitle: {title}\nWord count: {wc}\n\n{text}",
+        url   = raw.url,
+        title = raw.title,
+        wc    = raw.word_count,
+        text  = raw.text,
+    ))
+}
+
+/// Get current WebView URL and title without reading full content (lightweight status).
+pub fn agent_webview_get_url(app: &AppHandle) -> String {
+    match app.get_webview_window(WEBVIEW_LABEL) {
+        None => String::from("AI WebView is not open."),
+        Some(w) => {
+            let url   = w.url().map(|u| u.to_string()).unwrap_or_else(|_| "unknown".to_string());
+            let title = w.title().unwrap_or_else(|_| "Untitled".to_string());
+            format!("URL: {url}\nTitle: {title}")
+        }
+    }
 }
 
 /// Take a screenshot of the current WebView2 viewport. ReadOnly.

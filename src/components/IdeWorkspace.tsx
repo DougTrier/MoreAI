@@ -540,6 +540,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [notesUnread,      setNotesUnread]      = useState(0);
   const [newLessonText,    setNewLessonText]    = useState('');
 
+  // ── C2 / COE toggle ──────────────────────────────────────────────────────────
+  const [coeActive, setCoeActive] = useState<boolean>(() => {
+    try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
+  });
+
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
       m.id === msgId
@@ -1070,6 +1075,23 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       .then(msgs => setNotesUnread(msgs.filter((m: any) => !m.dismissed).length))
       .catch(() => {});
   }, []);
+
+  // C2: Persist COE toggle and push ambient context to backend when active
+  useEffect(() => {
+    try { localStorage.setItem('coe_active', String(coeActive)); } catch {}
+  }, [coeActive]);
+
+  useEffect(() => {
+    if (!coeActive) return;
+    const sid = agentSessionIdRef.current;
+    if (!sid) return;
+    invoke('update_workspace_context', {
+      sessionId: sid,
+      activeFile: activeFile?.name ?? null,
+      activeLine: null,
+      webview2Url: null,
+    }).catch(() => {});
+  }, [activeFile, coeActive]);
   // Live elapsed timer — ticks every second while agent is running
   useEffect(() => {
     if (!agentRunning) return;
@@ -2083,6 +2105,16 @@ Rules:
     agentCleanupRef.current = cleanup;
 
     try {
+      // Push initial workspace context before the loop starts (COE ambient awareness)
+      if (coeActive) {
+        invoke('update_workspace_context', {
+          sessionId,
+          activeFile: activeFile?.name ?? null,
+          activeLine: null,
+          webview2Url: null,
+        }).catch(() => {});
+      }
+
       await invoke('execute_agent_loop', {
         input: {
           workspace_path:        workspacePath,
@@ -2095,6 +2127,7 @@ Rules:
           allow_write:           agentAllowWrite,
           allow_terminal:        agentAllowTerminal,
           max_tool_calls:        agentMaxToolCalls,
+          coe_active:            coeActive,
         },
       });
     } catch (e: any) {
@@ -2235,6 +2268,31 @@ Rules:
       await invoke('dismiss_peer_message', { id });
       loadNotesData();
     } catch (e) { console.error('dismiss_peer_message failed:', e); }
+  };
+
+  const markAsScar = async (id: string) => {
+    try {
+      await invoke('mark_as_scar', { lessonId: id, scarDate: null });
+      loadNotesData();
+    } catch (e) { console.error('mark_as_scar failed:', e); }
+  };
+
+  const unmarkScar = async (id: string) => {
+    try {
+      await invoke('unmark_scar', { lessonId: id });
+      loadNotesData();
+    } catch (e) { console.error('unmark_scar failed:', e); }
+  };
+
+  const openPhilosophy = async () => {
+    const wp = workspacePath || '';
+    try {
+      // Ensure the template exists, then open the file in Monaco
+      await invoke('create_philosophy_template', { workspacePath: wp });
+      const sep = wp.includes('/') && !wp.includes('\\') ? '/' : '\\';
+      const philPath = `${wp}${sep}.more_ai${sep}philosophy.md`;
+      setActiveFile({ name: 'philosophy.md', path: philPath, is_dir: false, size: null });
+    } catch (e) { console.error('create_philosophy_template failed:', e); }
   };
 
   return (
@@ -3152,6 +3210,16 @@ Rules:
             </div>
             {agentSubMode === 'agent' && (
               <div className={`ide-agent-perms${agentAllowWrite ? ' ide-agent-perms--write-on' : ''}`}>
+                {/* C2: COE Toggle — Cognitive Operating Environment */}
+                <button
+                  className={`ide-coe-toggle${coeActive ? ' ide-coe-toggle--active' : ''}`}
+                  onClick={() => setCoeActive(v => !v)}
+                  title={coeActive
+                    ? 'COE active — agent knows your current file and browser state on every turn. Click to disable.'
+                    : 'Enable COE — Cognitive Operating Environment. Agent will track your active file and browser in real time.'}
+                >
+                  {coeActive ? '⚡ COE' : '○ COE'}
+                </button>
                 {agentAllowWrite && (
                   <span className="ide-agent-write-warning" title="The agent can modify files in your workspace">
                     ⚠ WRITE MODE
@@ -3398,40 +3466,87 @@ Rules:
               </div>
             )}
 
-            {/* ── Long-term lessons ── */}
+            {/* ── Design Philosophy ── */}
+            <div className="ide-notes-section">
+              <div className="ide-notes-section-hdr" style={{ display: 'flex', alignItems: 'center' }}>
+                📜 Design Philosophy
+                <button
+                  className="ide-notes-philosophy-btn"
+                  onClick={openPhilosophy}
+                  title="Open or create .more_ai/philosophy.md — governing values injected at every agent session"
+                >
+                  Edit
+                </button>
+              </div>
+              <div className="ide-notes-philosophy-hint">
+                Governing values in <code>.more_ai/philosophy.md</code> are injected at every agent session when COE is active.
+              </div>
+            </div>
+
+            {/* ── Long-term lessons (scars first) ── */}
             <div className="ide-notes-section">
               <div className="ide-notes-section-hdr">🧠 Long-Term Lessons</div>
-              {notesLessons.length === 0 ? (
+
+              {/* Operational Scars — permanent, never decay, shown first */}
+              {notesLessons.filter((l: any) => l.is_scar).map((l: any) => (
+                <div key={l.id} className="ide-notes-scar">
+                  <div className="ide-notes-scar-badge">⚠️ Operational Scar</div>
+                  <div className="ide-notes-scar-text">{l.lesson}</div>
+                  <div className="ide-notes-scar-meta">
+                    {l.scar_date && (
+                      <span className="ide-notes-scar-date" title="Date of incident">📅 {l.scar_date}</span>
+                    )}
+                    <span title="Confidence locked at 100% — scars never decay">🔒 Permanent</span>
+                    <button
+                      className="ide-notes-unscar-btn"
+                      onClick={() => unmarkScar(l.id)}
+                      title="Remove scar designation — reverts to a regular lesson"
+                    >
+                      Unmark
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {/* Regular lessons */}
+              {notesLessons.filter((l: any) => !l.is_scar).length === 0 && notesLessons.filter((l: any) => l.is_scar).length === 0 && (
                 <div className="ide-notes-empty">
                   No lessons yet. They're auto-created when the same finding appears in 3+ sessions, or you can add one manually below.
                 </div>
-              ) : (
-                notesLessons.map((l: any) => (
-                  <div key={l.id} className="ide-notes-lesson">
-                    <div className="ide-notes-lesson-text">{l.lesson}</div>
-                    <div className="ide-notes-lesson-meta">
-                      <span
-                        className="ide-notes-confidence"
-                        style={{ '--conf': l.confidence_score } as React.CSSProperties}
-                        title={`Confirmed ${l.times_confirmed}×${l.times_contradicted > 0 ? ` · Contradicted ${l.times_contradicted}×` : ''}`}
-                      >
-                        {Math.round((l.confidence_score ?? 0.7) * 100)}%
-                      </span>
-                      <span className="ide-notes-confirms" title="Times confirmed">✓{l.times_confirmed}</span>
-                      {(l.times_contradicted ?? 0) > 0 && (
-                        <span className="ide-notes-contradicted" title="Times contradicted">✗{l.times_contradicted}</span>
-                      )}
-                      <button
-                        className="ide-notes-retire-btn"
-                        onClick={() => retireLesson(l.id)}
-                        title="Retire this lesson (mark inactive)"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                ))
               )}
+              {notesLessons.filter((l: any) => !l.is_scar).map((l: any) => (
+                <div key={l.id} className="ide-notes-lesson">
+                  <div className="ide-notes-lesson-text">{l.lesson}</div>
+                  <div className="ide-notes-lesson-meta">
+                    <span
+                      className="ide-notes-confidence"
+                      style={{ '--conf': l.confidence_score } as React.CSSProperties}
+                      title={`Confirmed ${l.times_confirmed}×${l.times_contradicted > 0 ? ` · Contradicted ${l.times_contradicted}×` : ''}`}
+                    >
+                      {Math.round((l.confidence_score ?? 0.7) * 100)}%
+                    </span>
+                    <span className="ide-notes-confirms" title="Times confirmed">✓{l.times_confirmed}</span>
+                    {(l.times_contradicted ?? 0) > 0 && (
+                      <span className="ide-notes-contradicted" title="Times contradicted">✗{l.times_contradicted}</span>
+                    )}
+                    <button
+                      className="ide-notes-scar-btn"
+                      onClick={() => markAsScar(l.id)}
+                      title="Elevate to Operational Scar — constitutional constraint that can never repeat"
+                    >
+                      ⚠️ Scar
+                    </button>
+                    <button
+                      className="ide-notes-retire-btn"
+                      onClick={() => retireLesson(l.id)}
+                      title="Retire this lesson (mark inactive)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+
               {/* Manual lesson entry */}
               <div className="ide-notes-add-lesson">
                 <input
