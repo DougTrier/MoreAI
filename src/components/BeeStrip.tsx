@@ -1230,27 +1230,29 @@ export default function BeeStrip() {
   };
 
   // ── Derived brain label — shown in indicator row + push-to-talk title ───────
+  // `trigger` is the exact wake-word phrase shown inline so the user always
+  // knows how to call that model by voice: "OK BitNet -", "OK Claude -", etc.
   const brainLabel = (() => {
     const id = activeBrainId;
-    if (!id || id === 'dugbee_local') return null;  // null = DugBee-only mode, no indicator needed
-    if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet (local)' };
-    if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude' };
-    if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT' };
-    if (id === 'google_api')     return { icon: '🔮', name: 'Gemini' };
-    if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek' };
-    if (id === 'groq_api')       return { icon: '⚡', name: 'Groq' };
-    if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral' };
-    if (id === 'xai_api')        return { icon: '✦', name: 'Grok' };
-    if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
+    if (!id || id === 'dugbee_local') return null;  // null = DugBee-only mode
+    if (id === 'bitnet')         return { icon: '⚡',  name: 'BitNet (local)', trigger: 'OK BitNet -' };
+    if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude',         trigger: 'OK Claude -' };
+    if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT',        trigger: 'OK ChatGPT -' };
+    if (id === 'google_api')     return { icon: '🔮', name: 'Gemini',         trigger: 'OK Gemini -' };
+    if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek',       trigger: 'OK DeepSeek -' };
+    if (id === 'groq_api')       return { icon: '⚡',  name: 'Groq',           trigger: 'OK Groq -' };
+    if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral',        trigger: 'OK Mistral -' };
+    if (id === 'xai_api')        return { icon: '✦',  name: 'Grok',           trigger: 'OK Grok -' };
+    if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter',     trigger: 'OK OpenRouter -' };
     if (id.startsWith('ollama_')) {
       const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
-      return { icon: '🦙', name: `Ollama · ${model}` };
+      return { icon: '🦙', name: `Ollama · ${model}`, trigger: 'OK Ollama -' };
     }
     // CLI bridge apps
-    if (id === 'claude_cli')     return { icon: '🖥️', name: 'Claude CLI' };
-    if (id === 'chatgpt_cli')    return { icon: '🖥️', name: 'ChatGPT CLI' };
+    if (id === 'claude_cli')   return { icon: '🖥️', name: 'Claude CLI',  trigger: 'OK Claude -' };
+    if (id === 'chatgpt_cli')  return { icon: '🖥️', name: 'ChatGPT CLI', trigger: 'OK ChatGPT -' };
     // Catalog API model (UUID) — show generic
-    return { icon: '🤖', name: 'API Model' };
+    return { icon: '🤖', name: 'API Model', trigger: '' };
   })();
 
   // ── Derived ─────────────────────────────────────────────────────────────────
@@ -1672,6 +1674,11 @@ export default function BeeStrip() {
               <span className="bee-brain-icon">{brainLabel.icon}</span>
               <span className="bee-brain-name">{brainLabel.name}</span>
               <span className="bee-brain-live">LIVE</span>
+              {brainLabel.trigger && (
+                <span className="bee-brain-trigger" title="Say this to route directly to this brain">
+                  {brainLabel.trigger}
+                </span>
+              )}
             </>
           ) : (
             <>

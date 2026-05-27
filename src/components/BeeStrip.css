@@ -1029,6 +1029,22 @@
   50%       { opacity: 0.5; }
 }
 
+/* ── Trigger word hint (shown inline after LIVE badge) ── */
+.bee-brain-trigger {
+  font-size: 0.58rem;
+  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  font-style: italic;
+  color: rgba(255,255,255,0.38);
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 3px;
+  padding: 1px 5px;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+  user-select: all;
+  cursor: text;
+}
+
 /* ── Voice log toggle + clear buttons (inside bee-brain-row) ── */
 .bee-log-toggle {
   margin-left: auto;
