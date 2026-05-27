@@ -104,6 +104,65 @@ interface AgentMessage {
   toolCalls?: AgentToolCall[];
 }
 
+/** B3-2: Map a tool name to a human-readable phase label for the stats bar. */
+function toolNameToPhase(tool: string): string {
+  if (['git_status', 'git_diff', 'get_diagnostics', 'query_ledger'].includes(tool)) return '🔍 Orienting';
+  if (['outline_file', 'list_dir', 'grep'].includes(tool)) return '🗺 Mapping';
+  if (tool === 'read_file') return '📖 Reading';
+  if (tool === 'write_file') return '✍ Writing';
+  if (tool === 'run_command') return '⚡ Running';
+  if (['agent_note', 'post_agent_note', 'message_next_agent'].includes(tool)) return '📝 Noting';
+  if (['webview2_navigate', 'webview2_screenshot', 'webview2_extract_text'].includes(tool)) return '🌐 Browsing';
+  return '🔧 Working';
+}
+
+/** K1-2: Parse <uncertain> tags in agent text and render amber inline callouts. */
+function renderAgentText(text: string): React.ReactNode {
+  const regex = /<uncertain(?:\s+reason=['"]([^'"<>]*?)['"])?>([\s\S]*?)<\/uncertain>/g;
+  const parts: React.ReactNode[] = [];
+  let lastIdx = 0;
+  let match;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIdx) parts.push(text.slice(lastIdx, match.index));
+    const reason = match[1] ?? '';
+    const content = match[2] ?? '';
+    parts.push(
+      <span key={key++} className="agent-uncertain" title={reason ? `Low confidence: ${reason}` : 'Low confidence'}>
+        ⚠ <em>{content}</em>
+      </span>
+    );
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < text.length) parts.push(text.slice(lastIdx));
+  if (parts.length === 0) return text;
+  if (parts.length === 1 && typeof parts[0] === 'string') return parts[0] as string;
+  return <>{parts}</>;
+}
+
+/** B3-3: Group consecutive tool calls of the same type. Groups of > 3 get a collapsed header. */
+type ToolCallItem =
+  | { kind: 'single'; tc: AgentToolCall }
+  | { kind: 'group'; toolName: string; calls: AgentToolCall[]; groupKey: string };
+
+function groupToolCalls(calls: AgentToolCall[], msgId: string): ToolCallItem[] {
+  const result: ToolCallItem[] = [];
+  let i = 0;
+  while (i < calls.length) {
+    const name = calls[i].tool_name;
+    let j = i + 1;
+    while (j < calls.length && calls[j].tool_name === name) j++;
+    const count = j - i;
+    if (count > 3) {
+      result.push({ kind: 'group', toolName: name, calls: calls.slice(i, j), groupKey: `${msgId}:${name}:${i}` });
+    } else {
+      for (let k = i; k < j; k++) result.push({ kind: 'single', tc: calls[k] });
+    }
+    i = j;
+  }
+  return result;
+}
+
 function parseFileWrites(text: string): Omit<ParsedFileWrite, 'applied'>[] {
   const results: Omit<ParsedFileWrite, 'applied'>[] = [];
   const regex = /\[FILE:\s*([^\]\n]+)\]\s*\n```\w*\n([\s\S]*?)```/g;
@@ -532,6 +591,23 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [catalogPricing, setCatalogPricing] = useState<Record<string, { in: number; out: number }>>({});
   // Track the model_name used in the current/last run for cost calculation
   const [agentModelName, setAgentModelName] = useState<string>('');
+
+  // ── B2-1: Plan-First mode ────────────────────────────────────────────────────
+  const [planFirst, setPlanFirst] = useState<boolean>(() => {
+    try { return localStorage.getItem('agent_plan_first') === 'true'; } catch { return false; }
+  });
+  /** True after a plan-only response completes — shows Proceed / Edit Plan buttons. */
+  const [planAwaitingApproval, setPlanAwaitingApproval] = useState(false);
+  /** Set before handlePlanProceed's auto-submit to suppress plan_first on the execution run. */
+  const skipPlanForNextSend = useRef(false);
+  /** Set by handlePlanProceed to trigger a send after promptText state update. */
+  const autoSubmitAgentRef = useRef(false);
+
+  // ── B3-2: Current agent action phase (derived from last tool name received) ──
+  const [agentCurrentPhase, setAgentCurrentPhase] = useState<string>('');
+
+  // ── B3-3: Expanded state for grouped tool-call sections ──────────────────────
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
@@ -1052,6 +1128,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
+  useEffect(() => { localStorage.setItem('agent_plan_first', String(planFirst)); }, [planFirst]);
+  // B2-1: Auto-submit after handlePlanProceed sets promptText (Proceed button)
+  useEffect(() => {
+    if (autoSubmitAgentRef.current) {
+      autoSubmitAgentRef.current = false;
+      handleSendAgentLoop();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptText]);
   // Clean up agent event listeners on unmount
   useEffect(() => () => { agentCleanupRef.current?.(); }, []);
   // B1-1: Load model pricing from api_catalog once on mount
@@ -1975,6 +2060,29 @@ Rules:
     setPromptText('');
     setSendError(null);
 
+    // B2-2: Auto-detect audit/review prompts → enable Plan First automatically
+    const PLAN_KEYWORDS = ['audit', 'review', 'analyze', 'analyse', 'scan', 'inspect', 'assess'];
+    const autoAuditDetected = PLAN_KEYWORDS.some(kw => userText.toLowerCase().includes(kw));
+    if (autoAuditDetected && !planFirst) {
+      setPlanFirst(true);
+    }
+
+    // E2-4: Budget auto-scaling — short questions get a smaller budget so they don't burn 500 calls
+    const AUDIT_KW = ['audit', 'review', 'analyze', 'analyse', 'scan', 'inspect', 'assess', 'find bugs', 'find issues'];
+    const WRITE_KW = ['write', 'implement', 'create', 'add', 'fix', 'refactor', 'modify', 'update'];
+    const isAuditPrompt = AUDIT_KW.some(kw => userText.toLowerCase().includes(kw));
+    const isWritePrompt = !isAuditPrompt && WRITE_KW.some(kw => userText.toLowerCase().includes(kw));
+    const isShortQuery = userText.length < 80 && !isAuditPrompt && !isWritePrompt;
+    const scaledBudget = isShortQuery
+      ? Math.min(20, agentMaxToolCalls)
+      : isWritePrompt
+        ? Math.min(50, agentMaxToolCalls)
+        : agentMaxToolCalls;
+
+    // B2-1: Determine if this send is a plan run or execution run
+    const shouldPlanFirst = (planFirst || autoAuditDetected) && !skipPlanForNextSend.current;
+    if (skipPlanForNextSend.current) skipPlanForNextSend.current = false;
+
     // ── Mid-run inject path ───────────────────────────────────────────────
     // If a loop is already running, inject the message instead of starting a new loop.
     if (agentRunning) {
@@ -2007,6 +2115,8 @@ Rules:
     setAgentTotalOut(0);
     setAgentToolCallCount(0);
     setAgentNoteCount(0);
+    setAgentCurrentPhase('');
+    setPlanAwaitingApproval(false);
     setAgentRunning(true);
 
     // Add a visual run-separator if continuing a prior session
@@ -2046,6 +2156,8 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         setAgentToolCallCount(n => n + 1);
         if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
+        // B3-2: Update current phase from the latest tool call
+        setAgentCurrentPhase(toolNameToPhase(ev.payload.tool_name));
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
@@ -2071,9 +2183,13 @@ Rules:
           } : m
         ));
       }),
-      listen<{ session_id: string; tool_calls_made: number }>('agent:done', ev => {
+      listen<{ session_id: string; tool_calls_made: number; turns_made: number }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
         setAgentRunning(false);
+        // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
+        if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
+          setPlanAwaitingApproval(true);
+        }
         cleanup();
       }),
       listen<{ session_id: string; message: string }>('agent:error', ev => {
@@ -2126,8 +2242,9 @@ Rules:
           continuation_messages: continuationMessages,
           allow_write:           agentAllowWrite,
           allow_terminal:        agentAllowTerminal,
-          max_tool_calls:        agentMaxToolCalls,
+          max_tool_calls:        scaledBudget,
           coe_active:            coeActive,
+          plan_first:            shouldPlanFirst,
         },
       });
     } catch (e: any) {
@@ -2135,6 +2252,20 @@ Rules:
       setAgentRunning(false);
       cleanup();
     }
+  };
+
+  /** B2-1: Proceed after a plan-first response — auto-sends the execution prompt. */
+  const handlePlanProceed = () => {
+    setPlanAwaitingApproval(false);
+    skipPlanForNextSend.current = true;   // execution run — no planning instruction
+    setPromptText('✅ Proceed. Execute the plan exactly as described.');
+    autoSubmitAgentRef.current = true;    // triggers auto-send via the promptText effect
+  };
+
+  /** B2-1: Edit Plan — dismisses approval bar, lets user modify the plan in the textarea. */
+  const handlePlanEdit = () => {
+    setPlanAwaitingApproval(false);
+    setPromptText('Modify the plan as follows: ');
   };
 
   /** Stop the running agent loop — saves a snapshot so the next send continues. */
@@ -3220,6 +3351,16 @@ Rules:
                 >
                   {coeActive ? '⚡ COE' : '○ COE'}
                 </button>
+                {/* B2-1: Plan First toggle */}
+                <button
+                  className={`ide-plan-first-toggle${planFirst ? ' ide-plan-first-toggle--active' : ''}`}
+                  onClick={() => setPlanFirst(v => !v)}
+                  title={planFirst
+                    ? 'Plan First ON — agent will write a full plan before executing any tools. Click to disable.'
+                    : 'Enable Plan First — agent shows its approach for approval before using any tools.'}
+                >
+                  {planFirst ? '🗺 Plan' : '○ Plan'}
+                </button>
                 {agentAllowWrite && (
                   <span className="ide-agent-write-warning" title="The agent can modify files in your workspace">
                     ⚠ WRITE MODE
@@ -3266,6 +3407,13 @@ Rules:
             {agentRunning ? (
               <>
                 <span className="ide-agent-stats-dot" />
+                {/* B3-2: Current phase pill */}
+                {agentCurrentPhase && (
+                  <>
+                    <span className="ide-agent-phase-pill">{agentCurrentPhase}</span>
+                    <span className="ide-agent-stats-sep">·</span>
+                  </>
+                )}
                 <span className="ide-agent-stats-item" title="Total elapsed time">
                   ⏱ {agentElapsedSecs < 60
                     ? `${agentElapsedSecs}s`
@@ -3361,6 +3509,22 @@ Rules:
                 })()}
               </>
             )}
+          </div>
+        )}
+
+        {/* B2-1: Plan approval bar — shown after a plan-only response completes */}
+        {planAwaitingApproval && !agentRunning && (
+          <div className="ide-plan-approval-bar">
+            <span className="ide-plan-approval-label">🗺 Plan ready — approve to execute:</span>
+            <button className="ide-plan-proceed-btn" onClick={handlePlanProceed}>
+              ✅ Proceed
+            </button>
+            <button className="ide-plan-edit-btn" onClick={handlePlanEdit}>
+              ✏ Edit Plan
+            </button>
+            <button className="ide-plan-dismiss-btn" onClick={() => setPlanAwaitingApproval(false)}>
+              ✕
+            </button>
           </div>
         )}
 
@@ -3690,54 +3854,115 @@ Rules:
                   )}
                   {msg.text && (
                     <p style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
-                      {msg.text}
+                      {/* K1-2: Parse <uncertain> tags into amber callouts */}
+                      {renderAgentText(msg.text)}
                       {agentRunning && msg.role === 'assistant' && msg.text === '' && msg.toolCalls?.length === 0 && (
                         <span className="ide-typing-cursor">▌</span>
                       )}
                     </p>
                   )}
-                  {/* Tool calls */}
-                  {(msg.toolCalls ?? []).map(tc => (
-                    <div key={tc.call_id} className="agent-tool-call">
-                      <button
-                        className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
-                        onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
-                      >
-                        <span className="agent-tool-call-icon">
-                          {tc.tool_name === 'read_file'   ? '📄' :
-                           tc.tool_name === 'write_file'  ? '✏️' :
-                           tc.tool_name === 'list_dir'    ? '📁' :
-                           tc.tool_name === 'grep'        ? '🔍' :
-                           tc.tool_name === 'run_command' ? '⚡' : '🔧'}
-                        </span>
-                        <span className="agent-tool-call-name">{tc.tool_name}</span>
-                        {tc.result !== undefined ? (
-                          <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
-                            {tc.is_error ? '✗' : '✓'}
-                          </span>
-                        ) : (
-                          <span className="agent-tool-call-status agent-tool-call-status--running">…</span>
-                        )}
-                        <span className="agent-tool-call-chevron">{tc.expanded ? '▼' : '▶'}</span>
-                      </button>
-                      {tc.expanded && (
-                        <div className="agent-tool-call-body">
-                          <div className="agent-tool-call-input">
-                            <span className="agent-tool-call-label">Input</span>
-                            <pre className="agent-tool-call-pre">{
-                              (() => { try { return JSON.stringify(JSON.parse(tc.input), null, 2); } catch { return tc.input; } })()
-                            }</pre>
-                          </div>
-                          {tc.result !== undefined && (
-                            <div className={`agent-tool-call-result${tc.is_error ? ' agent-tool-call-result--error' : ''}`}>
-                              <span className="agent-tool-call-label">{tc.is_error ? 'Error' : 'Result'}{tc.truncated ? ' (truncated)' : ''}</span>
-                              <pre className="agent-tool-call-pre">{tc.result}</pre>
+                  {/* B3-3: Tool calls — grouped when > 3 consecutive same-type calls */}
+                  {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item) => {
+                    if (item.kind === 'single') {
+                      const tc = item.tc;
+                      return (
+                        <div key={tc.call_id} className="agent-tool-call">
+                          <button
+                            className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
+                            onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
+                          >
+                            <span className="agent-tool-call-icon">
+                              {tc.tool_name === 'read_file'   ? '📄' :
+                               tc.tool_name === 'write_file'  ? '✏️' :
+                               tc.tool_name === 'list_dir'    ? '📁' :
+                               tc.tool_name === 'grep'        ? '🔍' :
+                               tc.tool_name === 'run_command' ? '⚡' : '🔧'}
+                            </span>
+                            <span className="agent-tool-call-name">{tc.tool_name}</span>
+                            {tc.result !== undefined ? (
+                              <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
+                                {tc.is_error ? '✗' : '✓'}
+                              </span>
+                            ) : (
+                              <span className="agent-tool-call-status agent-tool-call-status--running">…</span>
+                            )}
+                            <span className="agent-tool-call-chevron">{tc.expanded ? '▼' : '▶'}</span>
+                          </button>
+                          {tc.expanded && (
+                            <div className="agent-tool-call-body">
+                              <div className="agent-tool-call-input">
+                                <span className="agent-tool-call-label">Input</span>
+                                <pre className="agent-tool-call-pre">{
+                                  (() => { try { return JSON.stringify(JSON.parse(tc.input), null, 2); } catch { return tc.input; } })()
+                                }</pre>
+                              </div>
+                              {tc.result !== undefined && (
+                                <div className={`agent-tool-call-result${tc.is_error ? ' agent-tool-call-result--error' : ''}`}>
+                                  <span className="agent-tool-call-label">{tc.is_error ? 'Error' : 'Result'}{tc.truncated ? ' (truncated)' : ''}</span>
+                                  <pre className="agent-tool-call-pre">{tc.result}</pre>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  ))}
+                      );
+                    }
+                    // Grouped calls
+                    const { toolName, calls: grpCalls, groupKey } = item;
+                    const isExpanded = expandedGroups[groupKey] ?? false;
+                    const doneCount = grpCalls.filter(c => c.result !== undefined).length;
+                    const errCount  = grpCalls.filter(c => c.is_error).length;
+                    const icon = toolName === 'read_file' ? '📄' : toolName === 'write_file' ? '✏️' :
+                                 toolName === 'grep' ? '🔍' : toolName === 'list_dir' ? '📁' : '🔧';
+                    return (
+                      <div key={groupKey} className="agent-tool-group">
+                        <button
+                          className={`agent-tool-group-header${errCount > 0 ? ' agent-tool-group-header--error' : ''}`}
+                          onClick={() => setExpandedGroups(prev => ({ ...prev, [groupKey]: !isExpanded }))}
+                        >
+                          <span className="agent-tool-call-icon">{icon}</span>
+                          <span className="agent-tool-call-name">{toolName}</span>
+                          <span className="agent-tool-group-count">× {grpCalls.length}</span>
+                          {errCount > 0 && <span className="agent-tool-call-status agent-tool-call-status--error">{errCount} err</span>}
+                          {errCount === 0 && doneCount === grpCalls.length && <span className="agent-tool-call-status agent-tool-call-status--ok">✓ all</span>}
+                          {doneCount < grpCalls.length && <span className="agent-tool-call-status agent-tool-call-status--running">…</span>}
+                          <span className="agent-tool-call-chevron">{isExpanded ? '▼' : '▶'}</span>
+                        </button>
+                        {isExpanded && grpCalls.map(tc => (
+                          <div key={tc.call_id} className="agent-tool-call agent-tool-call--nested">
+                            <button
+                              className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
+                              onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
+                            >
+                              <span className="agent-tool-call-name" style={{ paddingLeft: '1rem' }}>
+                                {(() => { try { const p = JSON.parse(tc.input); return p.path || p.pattern || tc.tool_name; } catch { return tc.tool_name; } })()}
+                              </span>
+                              {tc.result !== undefined ? (
+                                <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
+                                  {tc.is_error ? '✗' : '✓'}
+                                </span>
+                              ) : <span className="agent-tool-call-status agent-tool-call-status--running">…</span>}
+                              <span className="agent-tool-call-chevron">{tc.expanded ? '▼' : '▶'}</span>
+                            </button>
+                            {tc.expanded && (
+                              <div className="agent-tool-call-body">
+                                <div className="agent-tool-call-input">
+                                  <span className="agent-tool-call-label">Input</span>
+                                  <pre className="agent-tool-call-pre">{(() => { try { return JSON.stringify(JSON.parse(tc.input), null, 2); } catch { return tc.input; } })()}</pre>
+                                </div>
+                                {tc.result !== undefined && (
+                                  <div className={`agent-tool-call-result${tc.is_error ? ' agent-tool-call-result--error' : ''}`}>
+                                    <span className="agent-tool-call-label">{tc.is_error ? 'Error' : 'Result'}{tc.truncated ? ' (truncated)' : ''}</span>
+                                    <pre className="agent-tool-call-pre">{tc.result}</pre>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
                   {/* Running indicator — when last assistant message has no text yet */}
                   {agentRunning && msg.role === 'assistant' && !msg.text && (msg.toolCalls ?? []).length === 0 && (
                     <span className="ide-typing-cursor" style={{ marginTop: '0.5rem', display: 'inline-block' }}>▌</span>
