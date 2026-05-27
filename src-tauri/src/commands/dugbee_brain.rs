@@ -40,12 +40,25 @@ pub enum BrainType {
     BitNet { model: String },
     /// Anthropic Claude via direct_key_anthropic
     Anthropic { model: String },
-    /// OpenAI GPT via direct_key_openai
+    /// OpenAI GPT via direct_key_openai (OpenAI-compat, base: api.openai.com)
     OpenAI { model: String },
     /// Any Ollama local model
     Ollama { model: String },
     /// Desktop app CLI bridge (Claude Code CLI, etc.)
     DesktopBridge { app: String },
+    /// Google Gemini via direct_key_google (OpenAI-compat endpoint)
+    Google { model: String },
+    /// DeepSeek via direct_key_deepseek (OpenAI-compat)
+    DeepSeek { model: String },
+    /// Groq via direct_key_groq (OpenAI-compat)
+    Groq { model: String },
+    /// Mistral via direct_key_mistral (OpenAI-compat)
+    Mistral { model: String },
+    /// xAI Grok via direct_key_xai (OpenAI-compat)
+    #[serde(rename = "xai")]
+    XAI { model: String },
+    /// OpenRouter via openrouter_api_key (OpenAI-compat)
+    OpenRouter { model: String },
 }
 
 impl BrainType {
@@ -57,6 +70,12 @@ impl BrainType {
             BrainType::OpenAI { .. }        => "ChatGPT",
             BrainType::Ollama { .. }        => "Local Model",
             BrainType::DesktopBridge { .. } => "Desktop Bridge",
+            BrainType::Google { .. }        => "Gemini",
+            BrainType::DeepSeek { .. }      => "DeepSeek",
+            BrainType::Groq { .. }          => "Groq",
+            BrainType::Mistral { .. }       => "Mistral",
+            BrainType::XAI { .. }           => "Grok",
+            BrainType::OpenRouter { .. }    => "OpenRouter",
         }
     }
 
@@ -222,7 +241,7 @@ pub struct TalkToEntry {
     /// Display name shown in the dropdown
     pub label: String,
     pub icon: String,
-    /// "local" | "api"
+    /// "local" | "cli" | "api"
     pub group: String,
     /// Currently selectable (false = grayed, no key / not running)
     pub available: bool,
@@ -230,6 +249,10 @@ pub struct TalkToEntry {
     pub recommended: bool,
     /// Short tooltip shown on hover
     pub hint: String,
+    /// Cost model: "free" | "metered" | "subscription"
+    pub cost_class: String,
+    /// True if this brain works fully offline (no internet required)
+    pub offline: bool,
 }
 
 /// Static brain inventory cache — populated by dugbee_discover_brains()
@@ -375,6 +398,12 @@ fn estimate_cost_per_call(brain: &BrainType) -> f64 {
         BrainType::Anthropic { .. }    => 0.003,
         BrainType::OpenAI { model }    if model.contains("gpt-4o") => 0.005,
         BrainType::OpenAI { .. }       => 0.002,
+        BrainType::Google { .. }       => 0.004,
+        BrainType::DeepSeek { .. }     => 0.001,
+        BrainType::Groq { .. }         => 0.001,
+        BrainType::Mistral { .. }      => 0.003,
+        BrainType::XAI { .. }          => 0.005,
+        BrainType::OpenRouter { .. }   => 0.003,
         _ => 0.0,
     }
 }
@@ -707,9 +736,38 @@ pub async fn query_brain_long_form(input: &str, brain: &BrainType) -> Result<Str
         BrainType::OpenAI { model } => query_openai_long(input, model).await,
         BrainType::Ollama { model } => query_ollama_long(input, model).await,
         BrainType::DesktopBridge { app } => {
-            // Bridge has no system-prompt override — use as-is, result may be shorter
             app_bridge::query_bridge(app, "", input).await
         }
+        BrainType::Google { model } => query_openai_compat_long(
+            input, model,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "direct_key_google",
+        ).await,
+        BrainType::DeepSeek { model } => query_openai_compat_long(
+            input, model,
+            "https://api.deepseek.com/v1/chat/completions",
+            "direct_key_deepseek",
+        ).await,
+        BrainType::Groq { model } => query_openai_compat_long(
+            input, model,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "direct_key_groq",
+        ).await,
+        BrainType::Mistral { model } => query_openai_compat_long(
+            input, model,
+            "https://api.mistral.ai/v1/chat/completions",
+            "direct_key_mistral",
+        ).await,
+        BrainType::XAI { model } => query_openai_compat_long(
+            input, model,
+            "https://api.x.ai/v1/chat/completions",
+            "direct_key_xai",
+        ).await,
+        BrainType::OpenRouter { model } => query_openai_compat_long(
+            input, model,
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter_api_key",
+        ).await,
     }
 }
 
@@ -836,6 +894,114 @@ async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> 
         .to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Generic OpenAI-compatible query helpers (used for Google, DeepSeek, Groq,
+// Mistral, xAI, OpenRouter — all share the same request/response shape)
+// ---------------------------------------------------------------------------
+
+/// Short voice response via any OpenAI-compatible endpoint.
+async fn query_openai_compat_brain(
+    input: &str,
+    model: &str,
+    base_url: &str,
+    key_ref: &str,
+) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+
+    let api_key = key_store::retrieve_key(key_ref)
+        .await
+        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
+    if api_key.is_empty() {
+        return Err(format!("No API key configured for {key_ref}"));
+    }
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 200,
+        "messages": [
+            { "role": "system", "content": VOICE_SYSTEM_PROMPT_GENERIC },
+            { "role": "user",   "content": input }
+        ]
+    });
+
+    let resp = client
+        .post(base_url)
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("API error {status}: {body}"));
+    }
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Parse failed: {e}"))?;
+    let text = json["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("I couldn't get a response right now.")
+        .to_string();
+    Ok(truncate_to_spoken_limit(text, 100))
+}
+
+/// Long-form document response via any OpenAI-compatible endpoint.
+async fn query_openai_compat_long(
+    input: &str,
+    model: &str,
+    base_url: &str,
+    key_ref: &str,
+) -> Result<String, String> {
+    use crate::key_store;
+    use serde_json::json;
+
+    let api_key = key_store::retrieve_key(key_ref)
+        .await
+        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
+    if api_key.is_empty() {
+        return Err(format!("No API key configured for {key_ref}"));
+    }
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "model": model,
+        "max_tokens": 1500,
+        "messages": [
+            { "role": "system", "content": WRITING_SYSTEM_PROMPT },
+            { "role": "user",   "content": input }
+        ]
+    });
+
+    let resp = client
+        .post(base_url)
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("API error {status}: {body}"));
+    }
+
+    let json: serde_json::Value = resp.json().await
+        .map_err(|e| format!("Parse failed: {e}"))?;
+    Ok(json["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("Draft unavailable.")
+        .to_string())
+}
+
 /// Query the brain with a voice-optimized prompt.
 /// Returns the spoken response (already truncated to ≤100 words).
 pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, String> {
@@ -849,6 +1015,36 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
             let result = app_bridge::query_bridge(app, VOICE_SYSTEM_PROMPT_GENERIC, input).await?;
             Ok(truncate_to_spoken_limit(result, 100))
         }
+        BrainType::Google { model } => query_openai_compat_brain(
+            input, model,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "direct_key_google",
+        ).await,
+        BrainType::DeepSeek { model } => query_openai_compat_brain(
+            input, model,
+            "https://api.deepseek.com/v1/chat/completions",
+            "direct_key_deepseek",
+        ).await,
+        BrainType::Groq { model } => query_openai_compat_brain(
+            input, model,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "direct_key_groq",
+        ).await,
+        BrainType::Mistral { model } => query_openai_compat_brain(
+            input, model,
+            "https://api.mistral.ai/v1/chat/completions",
+            "direct_key_mistral",
+        ).await,
+        BrainType::XAI { model } => query_openai_compat_brain(
+            input, model,
+            "https://api.x.ai/v1/chat/completions",
+            "direct_key_xai",
+        ).await,
+        BrainType::OpenRouter { model } => query_openai_compat_brain(
+            input, model,
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter_api_key",
+        ).await,
     }
 }
 
@@ -1180,6 +1376,12 @@ fn brain_to_pref_json(brain: &BrainType) -> String {
         BrainType::OpenAI { model }                 => format!("{{\"OpenAI\":{{\"model\":\"{model}\"}}}}"),
         BrainType::Ollama { model }                 => format!("{{\"Ollama\":{{\"model\":\"{model}\"}}}}"),
         BrainType::DesktopBridge { app }            => format!("{{\"DesktopBridge\":{{\"app\":\"{app}\"}}}}"),
+        BrainType::Google { model }                 => format!("{{\"Google\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::DeepSeek { model }               => format!("{{\"DeepSeek\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Groq { model }                   => format!("{{\"Groq\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Mistral { model }                => format!("{{\"Mistral\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::XAI { model }                    => format!("{{\"XAI\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::OpenRouter { model }             => format!("{{\"OpenRouter\":{{\"model\":\"{model}\"}}}}"),
     }
 }
 
@@ -1188,22 +1390,23 @@ fn brain_from_pref_json(s: &str) -> BrainType {
     let s = s.trim();
     if s == "None"   { return BrainType::None; }
     if s == "BitNet" { return BrainType::BitNet { model: "bitnet".to_string() }; }
-    // Simple manual parse for the common cases — avoids a serde dependency here.
-    if s.contains("Anthropic") {
-        let model = extract_json_str_field(s, "model")
-            .unwrap_or_else(|| "claude-sonnet-4-6".to_string());
-        return BrainType::Anthropic { model };
+    // Simple manual parse for all provider cases.
+    let model_from = |default: &str| -> String {
+        extract_json_str_field(s, "model").unwrap_or_else(|| default.to_string())
+    };
+    if s.contains("Anthropic")  { return BrainType::Anthropic  { model: model_from("claude-sonnet-4-6") }; }
+    if s.contains("OpenRouter") { return BrainType::OpenRouter  { model: model_from("auto") }; }
+    if s.contains("OpenAI")     { return BrainType::OpenAI      { model: model_from("gpt-4o") }; }
+    if s.contains("Google")     { return BrainType::Google      { model: model_from("gemini-2.5-pro") }; }
+    if s.contains("DeepSeek")   { return BrainType::DeepSeek    { model: model_from("deepseek-chat") }; }
+    if s.contains("Groq")       { return BrainType::Groq        { model: model_from("llama-3.3-70b-versatile") }; }
+    if s.contains("Mistral")    { return BrainType::Mistral     { model: model_from("mistral-large-latest") }; }
+    if s.contains("XAI")        { return BrainType::XAI         { model: model_from("grok-3") }; }
+    if s.contains("DesktopBridge") {
+        let app = extract_json_str_field(s, "app").unwrap_or_default();
+        return BrainType::DesktopBridge { app };
     }
-    if s.contains("OpenAI") {
-        let model = extract_json_str_field(s, "model")
-            .unwrap_or_else(|| "gpt-4o".to_string());
-        return BrainType::OpenAI { model };
-    }
-    if s.contains("Ollama") {
-        let model = extract_json_str_field(s, "model")
-            .unwrap_or_else(|| "llama3".to_string());
-        return BrainType::Ollama { model };
-    }
+    if s.contains("Ollama") { return BrainType::Ollama { model: model_from("llama3") }; }
     BrainType::None
 }
 
@@ -1835,7 +2038,11 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
     // OpenRouter
     let openrouter_key = key_store::retrieve_key("direct_key_openrouter").await
         .unwrap_or_default();
-    if !openrouter_key.is_empty() {
+    // Also try legacy key name
+    let openrouter_key2 = if openrouter_key.is_empty() {
+        key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default()
+    } else { openrouter_key.clone() };
+    if !openrouter_key2.is_empty() {
         brains.push(BrainAvailability {
             id: "openrouter_api".to_string(),
             label: "OpenRouter (multi-model)".to_string(),
@@ -1849,6 +2056,106 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             capability_score: 8,
             requires_approval: true,
             status_note: "OpenRouter key configured — routes to best available model".to_string(),
+            score: 0,
+            recommended: false,
+        });
+    }
+    // Google Gemini
+    let google_key = key_store::retrieve_key("direct_key_google").await.unwrap_or_default();
+    if !google_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "google_api".to_string(),
+            label: "Gemini (Google)".to_string(),
+            icon: "🔮".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::High,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Fast,
+            capability_score: 9,
+            requires_approval: true,
+            status_note: "Google API key configured — Gemini 2.5 Pro".to_string(),
+            score: 0,
+            recommended: false,
+        });
+    }
+    // DeepSeek
+    let deepseek_key = key_store::retrieve_key("direct_key_deepseek").await.unwrap_or_default();
+    if !deepseek_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "deepseek_api".to_string(),
+            label: "DeepSeek".to_string(),
+            icon: "🌊".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::MediumHigh,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Medium,
+            capability_score: 8,
+            requires_approval: true,
+            status_note: "DeepSeek API key configured — deepseek-chat".to_string(),
+            score: 0,
+            recommended: false,
+        });
+    }
+    // Groq
+    let groq_key = key_store::retrieve_key("direct_key_groq").await.unwrap_or_default();
+    if !groq_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "groq_api".to_string(),
+            label: "Groq (fast inference)".to_string(),
+            icon: "⚡".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::MediumHigh,
+            privacy: Privacy::Public,
+            latency: LatencyClass::VeryFast,
+            capability_score: 7,
+            requires_approval: true,
+            status_note: "Groq API key configured — llama-3.3-70b-versatile".to_string(),
+            score: 0,
+            recommended: false,
+        });
+    }
+    // Mistral
+    let mistral_key = key_store::retrieve_key("direct_key_mistral").await.unwrap_or_default();
+    if !mistral_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "mistral_api".to_string(),
+            label: "Mistral".to_string(),
+            icon: "🌬️".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::MediumHigh,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Fast,
+            capability_score: 8,
+            requires_approval: true,
+            status_note: "Mistral API key configured — mistral-large-latest".to_string(),
+            score: 0,
+            recommended: false,
+        });
+    }
+    // xAI Grok
+    let xai_key = key_store::retrieve_key("direct_key_xai").await.unwrap_or_default();
+    if !xai_key.is_empty() {
+        brains.push(BrainAvailability {
+            id: "xai_api".to_string(),
+            label: "Grok (xAI)".to_string(),
+            icon: "✦".to_string(),
+            available: true,
+            escalation_class: "api".to_string(),
+            cost_class: CostClass::Metered,
+            reliability: Reliability::MediumHigh,
+            privacy: Privacy::Public,
+            latency: LatencyClass::Fast,
+            capability_score: 8,
+            requires_approval: true,
+            status_note: "xAI API key configured — grok-3".to_string(),
             score: 0,
             recommended: false,
         });
@@ -1947,15 +2254,12 @@ pub fn dugbee_get_brain_inventory() -> Vec<BrainAvailability> {
     brain_inventory().read().unwrap().clone()
 }
 
-/// Fresh scan → returns the "Talk TO:" dropdown list, ordered:
-///   1. BitNet (always first — local, no key)
-///   2. Ollama models (best-for-RAM first, others below)
-///   3. API models with keys (Claude, ChatGPT, OpenRouter…)
-///   4. Bridge models last
-/// API models without keys are included but marked available=false.
+/// Fresh scan → returns the "Talk TO:" dropdown list in 3 groups:
+///   group="local"  — BitNet + Ollama (always pinned, no key required)
+///   group="cli"    — Desktop bridge apps detected on this PC
+///   group="api"    — One flagship entry per provider where a key is present
 #[command]
 pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
-    // Do a live scan so the list is always fresh
     let brains = scan_available_brains().await;
     // Update inventory cache while we're here
     {
@@ -1963,54 +2267,78 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
         *inv = brains.clone();
     }
 
-    // Split into groups preserving order from scan (BitNet first, then Ollama, then API)
     let mut local: Vec<TalkToEntry> = Vec::new();
-    let mut api: Vec<TalkToEntry> = Vec::new();
+    let mut cli:   Vec<TalkToEntry> = Vec::new();
+    let mut api:   Vec<TalkToEntry> = Vec::new();
 
     for b in &brains {
-        let group = if b.escalation_class == "local" { "local" } else { "api" };
-        let entry = TalkToEntry {
-            id: b.id.clone(),
-            label: friendly_label(&b.id, &b.label),
-            icon: b.icon.clone(),
-            group: group.to_string(),
-            available: b.available,
-            recommended: b.recommended,
-            hint: b.status_note.clone(),
+        let group = match b.escalation_class.as_str() {
+            "local"  => "local",
+            "bridge" => "cli",
+            _        => "api",
         };
-        if b.escalation_class == "local" {
-            local.push(entry);
-        } else {
-            api.push(entry);
+        let cost_class = match b.cost_class {
+            CostClass::Free         => "free",
+            CostClass::Subscription => "subscription",
+            CostClass::Metered      => "metered",
+        };
+        let offline = b.escalation_class == "local";
+        let entry = TalkToEntry {
+            id:          b.id.clone(),
+            label:       friendly_label(&b.id, &b.label),
+            icon:        b.icon.clone(),
+            group:       group.to_string(),
+            available:   b.available,
+            recommended: b.recommended,
+            hint:        b.status_note.clone(),
+            cost_class:  cost_class.to_string(),
+            offline,
+        };
+        match group {
+            "local" => local.push(entry),
+            "cli"   => cli.push(entry),
+            _       => api.push(entry),
         }
     }
 
-    // Sort local: BitNet first, then recommended Ollama, then others by capability desc
+    // LOCAL: BitNet always first, recommended Ollama next
     local.sort_by(|a, b| {
         let a_bit = if a.id == "bitnet" { 0 } else { 1 };
         let b_bit = if b.id == "bitnet" { 0 } else { 1 };
-        a_bit.cmp(&b_bit)
-            .then_with(|| b.recommended.cmp(&a.recommended))
+        a_bit.cmp(&b_bit).then_with(|| b.recommended.cmp(&a.recommended))
     });
 
-    // Sort API: available (keyed) before unavailable, then alphabetical
-    api.sort_by(|a, b| b.available.cmp(&a.available).then(a.label.cmp(&b.label)));
+    // CLI: alphabetical by label
+    cli.sort_by(|a, b| a.label.cmp(&b.label));
+
+    // API: only include entries where available=true (key is present); sort alphabetically
+    api.retain(|e| e.available);
+    api.sort_by(|a, b| a.label.cmp(&b.label));
 
     let mut result = local;
+    result.extend(cli);
     result.extend(api);
     result
 }
 
 /// Convert a raw brain id + label into a user-friendly short name for the dropdown.
 fn friendly_label(id: &str, label: &str) -> String {
-    if id == "bitnet" { return "BitNet (local)".to_string(); }
-    if id == "anthropic_api" { return "Claude (Anthropic)".to_string(); }
-    if id == "openai_api" { return "ChatGPT (OpenAI)".to_string(); }
-    if id == "openrouter_api" { return "OpenRouter".to_string(); }
-    if let Some(model) = id.strip_prefix("ollama_") {
-        return format!("Ollama · {}", model.replace('_', ":"));
+    match id {
+        "bitnet"         => "BitNet (local)".to_string(),
+        "anthropic_api"  => "Claude (Anthropic)".to_string(),
+        "openai_api"     => "ChatGPT (OpenAI)".to_string(),
+        "openrouter_api" => "OpenRouter".to_string(),
+        "google_api"     => "Gemini (Google)".to_string(),
+        "deepseek_api"   => "DeepSeek".to_string(),
+        "groq_api"       => "Groq · Llama 3.3".to_string(),
+        "mistral_api"    => "Mistral Large".to_string(),
+        "xai_api"        => "Grok (xAI)".to_string(),
+        id if id.starts_with("ollama_") => {
+            let model = id.strip_prefix("ollama_").unwrap_or(id).replace('_', ":");
+            format!("Ollama · {model}")
+        }
+        _ => label.to_string(),
     }
-    label.to_string()
 }
 
 /// Query a desktop app bridge directly by bridge ID

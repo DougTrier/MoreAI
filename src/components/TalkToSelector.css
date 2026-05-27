@@ -1,4 +1,4 @@
-/* TalkToSelector.css — "Talk TO:" brain selector in the app header */
+/* TalkToSelector.css — "Talk TO:" DugBee brain selector */
 
 .tts-wrap {
   display: flex;
@@ -50,10 +50,22 @@
 .tts-name    { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tts-chevron { font-size: 0.58rem; opacity: 0.8; flex-shrink: 0; }
 
+/* Session active dot in button */
+.tts-session-dot {
+  font-size: 0.55rem;
+  color: #4ade80;
+  flex-shrink: 0;
+  animation: tts-pulse 2s ease-in-out infinite;
+}
+@keyframes tts-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+
 /* ── Dropdown menu ── */
 .tts-menu {
-  min-width: 230px;
-  max-height: 340px;
+  min-width: 260px;
+  max-height: 400px;
   overflow-y: auto;
   background: #1a1f2e;
   border: 1px solid rgba(249,115,22,0.50);
@@ -62,6 +74,26 @@
   padding: 6px 0;
 }
 
+/* ── Session banner ── */
+.tts-session-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 6px;
+  background: rgba(74,222,128,0.08);
+  border-bottom: 1px solid rgba(74,222,128,0.15);
+  font-size: 0.70rem;
+  color: #86efac;
+  font-weight: 600;
+}
+.tts-session-banner .tts-session-dot {
+  font-size: 0.60rem;
+  color: #4ade80;
+  flex-shrink: 0;
+  animation: tts-pulse 2s ease-in-out infinite;
+}
+
+/* ── Group labels ── */
 .tts-group-label {
   font-size: 0.60rem;
   font-weight: 700;
@@ -71,7 +103,14 @@
   text-transform: uppercase;
   user-select: none;
 }
+.tts-empty-hint {
+  font-size: 0.72rem;
+  color: #4b5563;
+  padding: 4px 14px 6px;
+  font-style: italic;
+}
 
+/* ── Menu items ── */
 .tts-item {
   display: flex;
   align-items: center;
@@ -91,14 +130,60 @@
 .tts-item--dim                   { opacity: 0.45; cursor: not-allowed; }
 .tts-item--rec                   { color: #fde68a; }
 .tts-item-icon  { font-size: 1rem; flex-shrink: 0; }
-.tts-item-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.tts-item-label { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* ── Per-item badge cluster ── */
+.tts-item-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ── Cost badge ── */
+.tts-cost-badge {
+  display: inline-block;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  border-radius: 3px;
+  padding: 1px 5px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.tts-cost-badge--free {
+  background: rgba(74,222,128,0.18);
+  color: #4ade80;
+}
+.tts-cost-badge--metered {
+  background: rgba(251,191,36,0.15);
+  color: #fbbf24;
+}
+.tts-cost-badge--subscription {
+  background: rgba(99,102,241,0.18);
+  color: #a5b4fc;
+}
+
+/* ── Offline badge ── */
+.tts-offline-badge {
+  display: inline-block;
+  font-size: 0.57rem;
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 1px 5px;
+  background: rgba(34,197,94,0.12);
+  color: #86efac;
+  white-space: nowrap;
+}
+
+/* Recommended + active badges */
 .tts-badge {
   font-size: 0.60rem; font-weight: 700;
   color: #fbbf24; background: rgba(251,191,36,0.15);
   border-radius: 4px; padding: 1px 5px; white-space: nowrap;
 }
 .tts-lock  { font-size: 0.75rem; opacity: 0.6; }
-.tts-check { color: #4ade80; font-size: 0.85rem; }
+.tts-check { color: #4ade80; font-size: 0.85rem; flex-shrink: 0; }
 
 /* ── Footer (Refresh + Edit List) ── */
 .tts-footer {
@@ -123,7 +208,7 @@
 .tts-refresh:hover:not(:disabled) { background: rgba(255,255,255,0.07); color: #e2e8f0; }
 .tts-refresh:disabled              { opacity: 0.5; cursor: default; }
 
-/* Edit List button */
+/* Edit DugBee API List button */
 .tts-edit-list-btn {
   background: none;
   border: 1px solid rgba(249,115,22,0.30);

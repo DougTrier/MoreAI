@@ -1,13 +1,19 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 //
-// TalkToSelector.tsx — "Talk TO:" brain selector
-// ================================================
-// Standalone component rendered in the app header below the token meters.
-// Manages its own state; calls dugbee_brain_set_default on selection.
+// TalkToSelector.tsx — "Talk TO:" DugBee brain selector  BYOB — Bring Your Own Brain
+// ======================================================================================
+// 3-section dropdown:
+//   LOCAL       — BitNet + Ollama (always pinned, offline capable, free)
+//   CLI AGENTS  — desktop bridge apps detected on this PC (subscription)
+//   API MODELS  — one flagship per provider where a key is present (metered)
 //
-// "Edit List" opens TalkToEditModal — the full API catalog table where the
-// user can toggle any online_api model on/off. Selected models are persisted
-// in localStorage 'bee_talk_to_api_model_ids' and merged into the dropdown.
+// Visual enhancements:
+//   • cost badge: free / metered / sub
+//   • offline badge: ⚡ for local brains
+//   • recommended star badge for best-fit Ollama
+//   • session state: shows active brain in button + "● active" indicator
+//
+// Brain routing uses serde internally-tagged format: { type: 'anthropic', model: '...' }
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,10 +26,26 @@ interface TalkToEntry {
   id: string;
   label: string;
   icon: string;
-  group: string;
+  group: string;       // "local" | "cli" | "api" | "catalog"
   available: boolean;
   recommended: boolean;
   hint: string;
+  cost_class: string;  // "free" | "metered" | "subscription"
+  offline: boolean;
+}
+
+interface BrainSession {
+  brain: Record<string, unknown>;
+  started_ms: number;
+  turn_count: number;
+  last_input: string;
+  hard: boolean;
+  label: string;
+}
+
+interface BrainState {
+  session: BrainSession | null;
+  session_active: boolean;
 }
 
 const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
@@ -41,6 +63,39 @@ const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
 };
 const providerIcon = (pt: ProviderType) => PROVIDER_ICONS[pt] ?? '🤖';
 
+// ── Brain argument builders — serde(tag="type", rename_all="snake_case") ──
+function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string, unknown> {
+  const catalogModel = catalogModels.find(m => m.id === id);
+  if (catalogModel) {
+    const pt = catalogModel.provider_type;
+    if (pt === 'anthropic')  return { type: 'anthropic',   model: catalogModel.model_name };
+    if (pt === 'google')     return { type: 'google',      model: catalogModel.model_name };
+    if (pt === 'deepseek')   return { type: 'deep_seek',   model: catalogModel.model_name };
+    if (pt === 'groq')       return { type: 'groq',        model: catalogModel.model_name };
+    if (pt === 'mistral')    return { type: 'mistral',     model: catalogModel.model_name };
+    if (pt === 'xai')        return { type: 'xai',         model: catalogModel.model_name };
+    if (pt === 'openrouter') return { type: 'open_router', model: catalogModel.model_name };
+    return { type: 'open_ai', model: catalogModel.model_name };
+  }
+  switch (id) {
+    case 'anthropic_api':  return { type: 'anthropic',   model: 'claude-sonnet-4-6' };
+    case 'openai_api':     return { type: 'open_ai',     model: 'gpt-4o' };
+    case 'google_api':     return { type: 'google',      model: 'gemini-2.5-pro' };
+    case 'deepseek_api':   return { type: 'deep_seek',   model: 'deepseek-chat' };
+    case 'groq_api':       return { type: 'groq',        model: 'llama-3.3-70b-versatile' };
+    case 'mistral_api':    return { type: 'mistral',     model: 'mistral-large-latest' };
+    case 'xai_api':        return { type: 'xai',         model: 'grok-3' };
+    case 'openrouter_api': return { type: 'open_router', model: 'auto' };
+    case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
+  }
+  if (id.startsWith('ollama_')) {
+    const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
+    return { type: 'ollama', model };
+  }
+  return { type: 'desktop_bridge', app: id };
+}
+
+// ── localStorage helpers — DugBee's catalog selection, separate from Chat ──
 function loadApiModelIds(): Set<string> {
   try {
     const raw = localStorage.getItem('bee_talk_to_api_model_ids');
@@ -51,6 +106,15 @@ function saveApiModelIds(ids: Set<string>) {
   try { localStorage.setItem('bee_talk_to_api_model_ids', JSON.stringify([...ids])); } catch {}
 }
 
+// ── Cost badge component ──
+function CostBadge({ costClass, inline }: { costClass: string; inline?: boolean }) {
+  const cls = `tts-cost-badge tts-cost-badge--${costClass}${inline ? ' tts-cost-badge--inline' : ''}`;
+  if (costClass === 'free')         return <span className={cls}>FREE</span>;
+  if (costClass === 'metered')      return <span className={cls}>METERED</span>;
+  if (costClass === 'subscription') return <span className={cls}>SUB</span>;
+  return null;
+}
+
 export default function TalkToSelector() {
   const [list, setList]               = useState<TalkToEntry[]>([]);
   const [open, setOpen]               = useState(false);
@@ -58,14 +122,27 @@ export default function TalkToSelector() {
   const [active, setActive]           = useState<string>('');
   const [loading, setLoading]         = useState(false);
   const [menuPos, setMenuPos]         = useState({ top: 0, left: 0 });
+  const [sessionState, setSessionState] = useState<BrainState | null>(null);
 
-  // IDs of catalog API models the user added via Edit List
   const [selectedApiModelIds, setSelectedApiModelIds] = useState<Set<string>>(loadApiModelIds);
-  // Full ModelRecord for selected catalog models (to build TalkToEntry + brain arg)
   const [catalogModels, setCatalogModels] = useState<ModelRecord[]>([]);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRef  = useRef<HTMLButtonElement>(null);
+
+  // Poll session state every 5 s so the button reflects active brain
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const s = await invoke<BrainState>('dugbee_brain_get_state');
+        if (alive) setSessionState(s);
+      } catch { /* not critical */ }
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
 
   // Load catalog models whenever selectedApiModelIds changes
   useEffect(() => {
@@ -81,7 +158,7 @@ export default function TalkToSelector() {
       const data = await invoke<TalkToEntry[]>('dugbee_get_talk_to_list');
       setList(data);
       const saved = (() => { try { return localStorage.getItem('bee_talk_to_active') ?? ''; } catch { return ''; } })();
-      const first = data.find(e => e.available);
+      const first = data.find(e => e.group === 'local');
       setActive(saved && data.some(e => e.id === saved) ? saved : (first?.id ?? ''));
     } catch (e) {
       console.error('[TalkTo] load failed', e);
@@ -108,7 +185,6 @@ export default function TalkToSelector() {
     return () => clearTimeout(tid);
   }, [open]);
 
-  // Toggle a single catalog API model on/off
   const handleToggleApiModel = useCallback((id: string) => {
     setSelectedApiModelIds(prev => {
       const next = new Set(prev);
@@ -119,7 +195,6 @@ export default function TalkToSelector() {
     });
   }, []);
 
-  // Add every model ID in the catalog to the list
   const handleSelectAll = useCallback((ids: string[]) => {
     setSelectedApiModelIds(prev => {
       const next = new Set([...prev, ...ids]);
@@ -128,7 +203,6 @@ export default function TalkToSelector() {
     });
   }, []);
 
-  // Remove all catalog models from the list
   const handleClearAll = useCallback(() => {
     const empty = new Set<string>();
     saveApiModelIds(empty);
@@ -139,44 +213,19 @@ export default function TalkToSelector() {
     setActive(entry.id);
     setOpen(false);
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
-
-    let brainArg: Record<string, unknown>;
-
-    // Check if this is a catalog API model selected via Edit List
-    const catalogModel = catalogModels.find(m => m.id === entry.id);
-    if (catalogModel) {
-      if (catalogModel.provider_type === 'anthropic') {
-        brainArg = { Anthropic: { model: catalogModel.model_name } };
-      } else {
-        // OpenAI-compatible: openai, deepseek, groq, mistral, xai, together, openrouter, etc.
-        brainArg = { OpenAI: { model: catalogModel.model_name } };
-      }
-    } else if (entry.id === 'bitnet') {
-      brainArg = { BitNet: { model: 'bitnet' } };
-    } else if (entry.id.startsWith('ollama_')) {
-      const model = entry.id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
-      brainArg = { Ollama: { model } };
-    } else if (entry.id === 'anthropic_api') {
-      brainArg = { Anthropic: { model: 'claude-sonnet-4-6' } };
-    } else if (entry.id === 'openai_api') {
-      brainArg = { OpenAI: { model: 'gpt-4o' } };
-    } else if (entry.id === 'openrouter_api') {
-      brainArg = { OpenAI: { model: 'openrouter' } };
-    } else if (entry.group === 'api') {
-      brainArg = { DesktopBridge: { app: entry.id } };
-    } else {
-      brainArg = { BitNet: { model: 'bitnet' } };
-    }
-
+    const brainArg = brainForEntry(entry.id, catalogModels);
     try {
       await invoke('dugbee_brain_set_default', { brain: brainArg });
       await invoke('dugbee_brain_set_auto_escalate', { enabled: true, threshold: 0.65 });
+      // Refresh session state immediately after switch
+      const s = await invoke<BrainState>('dugbee_brain_get_state');
+      setSessionState(s);
     } catch (e) {
-      console.error('[TalkTo] set brain failed', e);
+      console.error('[TalkTo] set brain failed', e, brainArg);
     }
   }, [catalogModels]);
 
-  // Build TalkToEntry objects from catalog ModelRecord selections
+  // Build catalog entries from Edit List selection
   const catalogEntries: TalkToEntry[] = catalogModels.map(m => ({
     id: m.id,
     label: m.display_name,
@@ -185,13 +234,20 @@ export default function TalkToSelector() {
     available: m.enabled,
     recommended: false,
     hint: m.model_name,
+    cost_class: 'metered',
+    offline: false,
   }));
 
-  const activeEntry = [...list, ...catalogEntries].find(e => e.id === active);
   const localEntries  = list.filter(e => e.group === 'local');
-  const bridgeEntries = list.filter(e => e.group === 'api');
-  // Catalog entries go in their own group (or merged into CLOUD)
-  const allCloudEntries = [...bridgeEntries, ...catalogEntries];
+  const cliEntries    = list.filter(e => e.group === 'cli');
+  const apiEntries    = list.filter(e => e.group === 'api');
+  const allApiEntries = [...apiEntries, ...catalogEntries];
+
+  const allEntries  = [...list, ...catalogEntries];
+  const activeEntry = allEntries.find(e => e.id === active);
+
+  const sessionActive = sessionState?.session_active ?? false;
+  const sessionLabel  = sessionState?.session?.label ?? '';
 
   return (
     <div className="tts-wrap" ref={wrapRef}>
@@ -203,7 +259,7 @@ export default function TalkToSelector() {
           if (!open) {
             const r = btnRef.current?.getBoundingClientRect();
             if (r) {
-              const menuWidth = 230;
+              const menuWidth = 260;
               const left = Math.max(8, r.right - menuWidth);
               setMenuPos({ top: r.bottom + 4, left });
             }
@@ -217,6 +273,9 @@ export default function TalkToSelector() {
       >
         <span className="tts-icon">{activeEntry?.icon ?? '🤖'}</span>
         <span className="tts-name">{activeEntry?.label ?? (loading ? 'Scanning…' : 'Choose…')}</span>
+        {sessionActive && (
+          <span className="tts-session-dot" title={`Session active with ${sessionLabel}`}>●</span>
+        )}
         <span className="tts-chevron">{open ? '▲' : '▼'}</span>
       </button>
 
@@ -226,8 +285,18 @@ export default function TalkToSelector() {
           style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 2147483647 }}
           role="listbox"
         >
-          {localEntries.length > 0 && (
-            <div className="tts-group-label">— LOCAL —</div>
+          {/* ── SESSION BANNER — only when a session is active ── */}
+          {sessionActive && (
+            <div className="tts-session-banner">
+              <span className="tts-session-dot">●</span>
+              {sessionLabel} active · {sessionState?.session?.turn_count ?? 0} turn{(sessionState?.session?.turn_count ?? 0) !== 1 ? 's' : ''}
+            </div>
+          )}
+
+          {/* ── LOCAL: BitNet + Ollama — always pinned ── */}
+          <div className="tts-group-label">— LOCAL —</div>
+          {localEntries.length === 0 && (
+            <div className="tts-empty-hint">No local models found</div>
           )}
           {localEntries.map(e => (
             <button
@@ -240,15 +309,45 @@ export default function TalkToSelector() {
             >
               <span className="tts-item-icon">{e.icon}</span>
               <span className="tts-item-label">{e.label}</span>
-              {e.recommended && <span className="tts-badge">★ Best fit</span>}
+              <span className="tts-item-badges">
+                <CostBadge costClass={e.cost_class} inline />
+                {e.offline && <span className="tts-offline-badge">⚡ offline</span>}
+                {e.recommended && <span className="tts-badge">★ Best fit</span>}
+              </span>
               {e.id === active && <span className="tts-check">✓</span>}
             </button>
           ))}
 
-          {allCloudEntries.length > 0 && (
-            <div className="tts-group-label">— CLOUD —</div>
+          {/* ── CLI AGENTS: auto-detected desktop bridge apps ── */}
+          {cliEntries.length > 0 && (
+            <>
+              <div className="tts-group-label">— CLI AGENTS —</div>
+              {cliEntries.map(e => (
+                <button
+                  key={e.id}
+                  className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
+                  onClick={() => select(e)}
+                  title={e.hint}
+                  role="option"
+                  aria-selected={e.id === active}
+                >
+                  <span className="tts-item-icon">{e.icon}</span>
+                  <span className="tts-item-label">{e.label}</span>
+                  <span className="tts-item-badges">
+                    <CostBadge costClass={e.cost_class} inline />
+                  </span>
+                  {e.id === active && <span className="tts-check">✓</span>}
+                </button>
+              ))}
+            </>
           )}
-          {allCloudEntries.map(e => (
+
+          {/* ── API MODELS: keyed providers ── */}
+          <div className="tts-group-label">— API MODELS —</div>
+          {allApiEntries.length === 0 && (
+            <div className="tts-empty-hint">No API keys configured</div>
+          )}
+          {allApiEntries.map(e => (
             <button
               key={e.id}
               className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
@@ -259,10 +358,14 @@ export default function TalkToSelector() {
             >
               <span className="tts-item-icon">{e.icon}</span>
               <span className="tts-item-label">{e.label}</span>
+              <span className="tts-item-badges">
+                <CostBadge costClass={e.cost_class} inline />
+              </span>
               {e.id === active && <span className="tts-check">✓</span>}
             </button>
           ))}
 
+          {/* ── Footer ── */}
           <div className="tts-footer">
             <button className="tts-refresh" onClick={load} disabled={loading}>
               {loading ? 'Scanning…' : '↻ Refresh'}
@@ -271,14 +374,14 @@ export default function TalkToSelector() {
               className="tts-edit-list-btn"
               onClick={() => { setOpen(false); setEditModalOpen(true); }}
             >
-              ✎ Edit List
+              ✎ Edit DugBee API List
             </button>
           </div>
         </div>,
         document.body
       )}
 
-      {/* ── Full catalog modal — portaled to body to escape header stacking context ── */}
+      {/* ── Full catalog modal ── */}
       {editModalOpen && createPortal(
         <TalkToEditModal
           selectedIds={selectedApiModelIds}
