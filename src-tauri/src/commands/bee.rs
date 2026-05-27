@@ -1381,9 +1381,10 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
                 Ok(_) => { /* empty response — fall through to template */ }
                 Err(e) => {
                     eprintln!("[DugBee Brain] query failed: {e}");
-                    // Local brains that are offline produce a connection error.
-                    // Tell the user clearly instead of silently falling to a DugBee template.
                     use crate::commands::dugbee_brain::BrainType;
+                    let name = brain.display_name();
+
+                    // ── Local brain offline ───────────────────────────────────
                     let is_local = matches!(brain, BrainType::BitNet { .. } | BrainType::Ollama { .. });
                     let is_conn_err = e.contains("connection refused")
                         || e.contains("request failed")
@@ -1392,7 +1393,6 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
                         || e.contains("timed out")
                         || e.contains("not running");
                     if is_local && is_conn_err {
-                        let name = brain.display_name();
                         return Ok(BeeResponse {
                             response: format!(
                                 "{name} isn't running right now. \
@@ -1400,6 +1400,48 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
                             ),
                             source: "brain:offline".to_string(),
                             intent: Some("brain_offline".to_string()),
+                            confidence: 1.0,
+                            template_id: None,
+                            emoji: Some("⚠️".to_string()),
+                            navigate_to: None,
+                        });
+                    }
+
+                    // ── API key missing ───────────────────────────────────────
+                    // Do NOT fall through to DugBee template — the user explicitly
+                    // chose an AI model and it needs a key to work.
+                    let is_no_key = e.contains("No API key")
+                        || e.contains("api_key")
+                        || e.contains("API key retrieval failed");
+                    if is_no_key {
+                        return Ok(BeeResponse {
+                            response: format!(
+                                "I need a {name} API key to answer as {name}. \
+                                 Go to Settings and add your {name} key, \
+                                 then try again."
+                            ),
+                            source: "brain:no_key".to_string(),
+                            intent: Some("brain_no_key".to_string()),
+                            confidence: 1.0,
+                            template_id: None,
+                            emoji: Some("🔑".to_string()),
+                            navigate_to: None,
+                        });
+                    }
+
+                    // ── API call failed (auth/rate-limit/network) ─────────────
+                    let is_api_err = e.contains("API error 4")  // 401/403/429
+                        || e.contains("API error 5")            // 5xx server
+                        || e.contains("Parse failed")
+                        || e.contains("Request failed");
+                    if is_api_err {
+                        return Ok(BeeResponse {
+                            response: format!(
+                                "{name} returned an error — {e}. \
+                                 Check your API key and quota, then try again."
+                            ),
+                            source: "brain:api_error".to_string(),
+                            intent: Some("brain_api_error".to_string()),
                             confidence: 1.0,
                             template_id: None,
                             emoji: Some("⚠️".to_string()),
