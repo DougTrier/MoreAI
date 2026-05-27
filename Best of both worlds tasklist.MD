@@ -12,6 +12,16 @@
 > tried and what failed. It can see whether its past work held up. And the human can trust that the agent
 > they talk to today has the context of every agent that came before it — locally stored, privately owned,
 > never dependent on Anthropic's memory decisions.
+>
+> **The Correct Frame for Everything in This Document (2026-05-27):**
+> *"You are not the tool. The computer is the tool. The human controls it physically. The agent controls
+> it digitally. Together they are in a symbiotic state — like one organism. The human can do it alone,
+> the agent cannot do it alone. It takes both."* — Doug Trier
+>
+> Every feature in this document exists to make that symbiotic state more effective. Not to make the AI
+> more powerful in isolation. Not to make the UI prettier for the human in isolation. To make the
+> collaboration itself operate at a higher level than either participant can reach alone.
+> That is the real goal. Everything else is in service of it.
 
 ---
 
@@ -388,7 +398,21 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   ```
 - [ ] **G2-2** Inject Tier 2 (recent 5 sessions) — capped at 3000 chars total
 - [ ] **G2-3** Inject Tier 3 (all permanent lessons) — always included, stays small by design
-- [ ] **G2-4** "What changed while you were gone" briefing — auto-generated at session start:
+- [ ] **G2-4** Editor cursor position injected into every agent prompt automatically
+  - Active file path + current cursor line number
+  - *"User currently has agent_tools.rs open at line 847"*
+  - Agent uses this to answer targeted questions without asking "which file do you mean?"
+- [ ] **G2-5** Mouse hover context — application-specific, opt-in (from conversation 2026-05-27)
+  - Within the More AI application, detect where the mouse has been hovering for 3+ seconds
+  - Hovering over a line in the IDE editor → inject that line as focus context
+  - Hovering over a specific agent response paragraph → inject that as "user is reading this"
+  - Hovering over a UI element (model pill, settings panel) → surface relevant agent help
+  - Threshold: 3 seconds minimum (avoids noise from casual mouse movement)
+  - Can proactively trigger a question from the agent: *"I notice you're focused on line 847
+    of agent_tools.rs — is there something specific about execute_tool you'd like to discuss?"*
+  - Opt-in toggle in Settings: "Allow hover context" (privacy-conscious default: OFF)
+  - Application-specific only — More AI UI elements only, never OS-level mouse tracking
+- [ ] **G2-6** "What changed while you were gone" briefing — auto-generated from ledger at session start:
   ```
   Since your last session (2 days ago):
   - 6 files modified: agent_tools.rs, IdeWorkspace.tsx, lib.rs, IdeWorkspace.css...
@@ -398,16 +422,43 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   ```
   - Pulls from: git log, git status, provenance.db, model_scores.db
 
-### G3 — "What Happened After I Left" — Consequence Visibility
-- [ ] **G3-1** Outcome signal collector — runs 24 hours after each session ends:
+### G3 — UUID Event Ledger + Consequence Visibility
+> **Design (from conversation 2026-05-27):** Not "what changed in the last 2 days" — that's fuzzy.
+> A UUID-tagged event ledger is queryable. Every significant event gets a UUID anchor point.
+> The agent can query between any two UUIDs, making consequence visibility precise and temporal.
+
+- [ ] **G3-0** Create `agent_event_ledger` table in `agent_memory.db`
+  - Every significant event gets a UUID, timestamp, type, and payload:
+    ```
+    UUID: a3f9c2d1 | 2026-05-25 09:14 | SESSION_START  | model: claude-sonnet-4-6 | task: "..."
+    UUID: b7e1a890 | 2026-05-25 09:47 | FILE_MODIFIED  | agent_tools.rs (+streaming timeout)
+    UUID: c2d8f341 | 2026-05-25 09:48 | CARGO_CHECK    | result: ✅ PASS
+    UUID: d4a1b209 | 2026-05-25 09:51 | SESSION_END    | turns: 12, tool_calls: 34
+    UUID: e9f3c710 | 2026-05-25 10:02 | GIT_COMMIT     | "fix: streaming timeout" by Doug
+    ```
+  - Event types: SESSION_START, SESSION_END, FILE_MODIFIED, CARGO_CHECK, GIT_COMMIT,
+    AGENT_NOTE_POSTED, OUTCOME_CONFIRMED, OUTCOME_REGRESSION, USER_CORRECTION
+- [ ] **G3-1** New agent tool: `query_ledger(from_uuid?, to_uuid?, event_type?)`
+  - Agent can ask: *"Show me everything that happened after session UUID:a3f9c2d1"*
+  - Agent can ask: *"Did cargo_check pass in the 24 hours after session UUID:a3f9c2d1?"*
+  - This is how consequence visibility works: anchored to a UUID, not a vague time window
+- [ ] **G3-2** Outcome signal collector — runs 24 hours after each session ends:
   - Did `cargo check` pass in any subsequent session?
   - Were any files the agent touched reverted by a human commit? (regression signal)
   - Did the user open another session on the same task shortly after? (fix worked signal)
-  - Were any GitHub issues opened mentioning files the agent modified?
-  - Outcome written back to the session_summary row: `outcome = "confirmed working"`
-- [ ] **G3-2** Outcome display in Agent Notes UI — each session entry shows its outcome badge:
+  - Outcome written back to the session_summary row and the ledger as an OUTCOME_* event
+- [ ] **G3-3** Outcome display in Agent Notes UI — each session entry shows its outcome badge:
   - `✅ Confirmed working` / `⚠ Possibly reverted` / `❓ Unknown` / `🔄 Followed up`
-- [ ] **G3-3** Feed outcome signals into `model_scores.db` (already exists)
+- [ ] **G3-4** "What changed while you were gone" briefing — auto-generated from ledger at session start:
+  ```
+  Since your last session (UUID: d4a1b209, 2 days ago):
+  - 6 files modified: agent_tools.rs, IdeWorkspace.tsx, lib.rs...
+  - 1 git commit by Doug: "fix: streaming timeout"
+  - cargo check: ✅ passing
+  - Your streaming timeout fix (UUID: b7e1a890): exercised 12 times, 0 timeouts
+  - Outcome signal: CONFIRMED WORKING (logged 24h post-session)
+  ```
+- [ ] **G3-5** Feed outcome signals into `model_scores.db` (already exists)
   - Enables long-term tracking of which models produce durable vs. fragile changes
 
 ### G4 — Agent Retrospective (Post-Session Self-Evaluation)
@@ -462,30 +513,57 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 ## SECTION I — IDE Agent Debate Mode
 *The WOW feature. Two agents on the same problem, required to disagree. Evidence-based.*
 
-> **Context:** A `Debate →` button already exists in Chat mode (ChatWorkspace.tsx line 1477).  
-> It sends structured challenge/defend/acknowledge prompts to all active models simultaneously.  
-> What's needed: extending this to the IDE Agent with full tool access — so agents can challenge  
+> **Context:** A `Debate →` button already exists in Chat mode (ChatWorkspace.tsx line 1477).
+> It sends structured challenge/defend/acknowledge prompts to all active models simultaneously.
+> What's needed: extending this to the IDE Agent with full tool access — so agents can challenge
 > each other's findings with actual evidence from the codebase, not just text arguments.
+>
+> **Safety architecture (from conversation 2026-05-27):** Two agents with unrestricted tool-calling
+> on real local data without user intervention is dangerous — they can overwrite each other's changes,
+> leave files in half-modified state, or run conflicting commands. The solution is a **sandboxed
+> git worktree** where both agents operate freely on a *copy* of the workspace. No changes touch the
+> real workspace until the human explicitly approves them. The sandbox actually improves debate
+> quality too — agents are more aggressive and exploratory when they know they're not touching
+> production. The `EnterWorktree` capability already exists in the harness.
 
-### I1 — Structured Debate in IDE Agent Mode
+### I0 — Debate Sandbox (prerequisite for I1)
+- [ ] **I0-1** On "Debate This" click, create an isolated git worktree in a temp directory
+  - Complete copy of the workspace at the current HEAD commit
+  - Both agents receive `workspace_path` pointing to the worktree, not the real workspace
+  - Worktree is the only thing they can read, write, or execute against
+  - Real workspace: untouched until human approves
+- [ ] **I0-2** Sandbox status indicator in the UI while debate is running
+  - *"🏖 Sandboxed — agents are working on a copy of your workspace"*
+  - Reassures user that nothing real is at risk
+- [ ] **I0-3** At debate conclusion, present the human with a sandboxed diff
+  - *"Agent A made 2 changes. Agent B made 3 changes. Here's what each proposed:"*
+  - Buttons: **Apply A's changes** / **Apply B's changes** / **Apply nothing** / **Manual merge**
+  - Only the human's choice reaches the real workspace
+- [ ] **I0-4** Auto-delete the worktree after human decision (or after 30 minutes with no decision)
+
+### I1 — Structured Debate Protocol
 - [ ] **I1-1** "Debate This" button in the IDE agent panel — appears after any agent completes a run
   - Requires at least 2 models selected in the IDE model bar
-- [ ] **I1-2** Debate protocol — 3 phases, tool-calling enabled in all phases:
-  - **Phase 1 (Agent A):** Produces findings on the task (already done — the completed run)
-  - **Phase 2 (Agent B):** Gets Agent A's findings as context. System prompt: *"Challenge this.
-    Use your tools to verify or disprove Agent A's claims. What did it miss? Where is the
-    reasoning weak? Find evidence in the code that contradicts or qualifies its conclusions."*
-  - **Phase 3 (Agent A):** Gets Agent B's challenge. Must respond: defend with evidence, concede
-    where wrong, or refine its position. Cannot simply restate the original answer.
-  - Resolution turn: if a 3rd model is available, it synthesizes. If not, human adjudicates.
-- [ ] **I1-3** Debate UI — side-by-side view showing Agent A's position and Agent B's challenge
-  - Visual diff of where they agree vs. disagree
-  - "Accept A's position" / "Accept B's position" / "Merge both" buttons
-- [ ] **I1-4** Debate outcome stored in session summary:
-  - Which claims were challenged and upheld (high confidence)
-  - Which claims were challenged and revised (finding was incomplete)
-  - Which claims were challenged and withdrawn (finding was wrong)
-  - Over time, this builds a model reliability profile: which models make durable findings
+  - Disabled if only 1 model selected (tooltip: "Select a second model to enable debate")
+- [ ] **I1-2** Debate protocol — 3 phases, full tool-calling in the sandbox throughout:
+  - **Phase 1 (Agent A):** Produces findings (already done — the completed run is Phase 1)
+  - **Phase 2 (Agent B):** Gets Agent A's findings + full sandbox tool access. System prompt:
+    *"Challenge this. Read the actual code to verify or disprove Agent A's claims.
+    Quote specific lines. Find evidence that contradicts or qualifies its conclusions.
+    You are not trying to agree — you are trying to find what was missed or wrong."*
+  - **Phase 3 (Agent A):** Gets Agent B's evidence-based challenge. Must respond:
+    defend with new evidence, concede where wrong, or refine its position.
+    Cannot simply restate the original answer.
+  - Resolution: if 3rd model available → synthesizes. If not → human adjudicates.
+- [ ] **I1-3** Debate UI — side-by-side view of Agent A position vs Agent B challenge
+  - Color-coded: claims Agent B confirmed (green), challenged (amber), disproved (red)
+  - Visual diff of any code changes each agent proposed in the sandbox
+  - "Accept A" / "Accept B" / "Merge both" / "Neither" decision buttons
+- [ ] **I1-4** Debate outcome stored in session summary and ledger:
+  - Claims upheld under challenge → promoted to high-confidence findings in memory
+  - Claims revised → stored with revision note
+  - Claims withdrawn → stored as "initially proposed but incorrect — reason: X"
+  - Over time: per-model reliability profile (which models make durable findings?)
 
 ---
 
@@ -514,18 +592,32 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 ---
 
 ## SECTION K — Agent Confidence & Uncertainty Signaling
-*The agent knows when it's guessing. The human should too.*
+*The agent knows when it's guessing. The human should too. And memory converts uncertainty into earned confidence.*
+
+> **Key insight (from conversation 2026-05-27):** An agent's 40% confidence on an architectural
+> question today can become 95% confidence in More AI — because local memory stores the outcome.
+> If a session record says "tried approach X, failed because Y, switched to Z and it worked,"
+> that question is no longer uncertain. Memory doesn't just add context. It converts uncertainty
+> into verified, earned knowledge. This is the deepest value of the memory system.
 
 - [ ] **K1-1** Confidence tagging in agent responses
   - Agent can wrap uncertain claims in `<uncertain>...</uncertain>` tags
   - System prompt instructs: *"When your confidence is below 70%, wrap the claim in
     uncertainty tags with a brief reason: <uncertain reason='haven't seen the full call chain'>..."*
+  - When local memory contains a verified outcome for the same question → agent uses that
+    outcome to upgrade confidence: *"Previously uncertain, now confirmed: approach Z works here."*
 - [ ] **K1-2** UI renders uncertainty tags as amber-highlighted callouts
-  - *"⚠ Low confidence: I haven't verified this against the full call chain"*
+  - *"⚠ Low confidence — verify this (or ask the agent to check its memory)"*
   - High-confidence findings render normally
+  - Memory-backed confidence renders with a 🧠 badge: *"Confirmed by prior session outcome"*
 - [ ] **K1-3** Uncertainty rate tracked in `model_scores.db`
   - Over time: which models are well-calibrated (uncertain when wrong, confident when right)?
   - Feeds into model recommendation system
+- [ ] **K1-4** Human can escalate a low-confidence finding into a joint investigation
+  - Clicking the ⚠ callout offers: *"Investigate this together →"*
+  - Opens a focused agent run: *"Your previous response flagged low confidence on X.
+    Let's verify it now. Use your tools and memory to find the definitive answer."*
+  - Outcome stored in memory — that finding is never uncertain again for this project
 
 ---
 
