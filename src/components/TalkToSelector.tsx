@@ -224,8 +224,8 @@ export default function TalkToSelector() {
       setStartingId(entry.id);
       try {
         await invoke('dugbee_start_local_brain', { brainId: entry.id });
-        // Poll until it responds (max 30 s)
-        const deadline = Date.now() + 30_000;
+        // Poll until it responds (max 45 s — allow time for auto-heal file move)
+        const deadline = Date.now() + 45_000;
         let up = false;
         while (Date.now() < deadline) {
           await new Promise(r => setTimeout(r, 1500));
@@ -239,8 +239,18 @@ export default function TalkToSelector() {
             }
           } catch { /* keep polling */ }
         }
-        if (!up) console.warn('[TalkTo] local brain did not come online within 30 s:', entry.id);
+        if (!up) {
+          // Still offline — update badge to show failure reason
+          setList(prev => prev.map(e =>
+            e.id === entry.id ? { ...e, hint: 'Did not come online within 45 s — check the BitNet panel for details' } : e
+          ));
+        }
       } catch (e) {
+        // Surface the Rust error (engine not found, model not found, etc.) to the user
+        const msg = typeof e === 'string' ? e : (e as { message?: string })?.message ?? String(e);
+        setList(prev => prev.map(item =>
+          item.id === entry.id ? { ...item, hint: `Start failed: ${msg}` } : item
+        ));
         console.error('[TalkTo] start_local_brain failed', e);
       } finally {
         setStartingId(null);
