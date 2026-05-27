@@ -34,6 +34,8 @@ use walkdir::WalkDir;
 use regex::Regex;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::AppState;
 use crate::commands::audit_chain::{append_internal, AppendEntryInput};
@@ -48,6 +50,16 @@ const MAX_GREP_LINE_LEN:   usize = 300;      // truncate long matched lines
 const RESULT_PREVIEW:      usize = 2_000;    // chars sent in tool_result event
 const DEFAULT_MAX_TURNS:   u32   = 500;      // default budget per loop run
 const HARD_MAX_TURNS:      u32   = 5_000;    // absolute ceiling — prevents infinite loops
+const MAX_DIFF_OUTPUT:     usize = 30_000;   // 30 KB cap for git diff output
+const MAX_DIAG_OUTPUT:     usize = 20_000;   // 20 KB cap for compiler diagnostics
+const DIAG_TIMEOUT_SECS:   u64   = 90;       // max seconds for cargo check / tsc
+const MAX_AGENT_NOTES:     usize = 50;       // max session notes via agent_note
+
+/// Tools that are safe to run in parallel — pure reads with no shared-state mutation.
+/// These never touch `agent_notes`, `file_cache`, or the filesystem writes.
+const PARALLEL_SAFE_TOOLS: &[&str] = &[
+    "outline_file", "grep", "git_status", "git_diff", "get_diagnostics", "list_dir",
+];
 
 // Context management — prevents token explosion on long audit runs
 /// If total serialized message chars exceed this, prune old tool results.
@@ -89,6 +101,39 @@ impl AgentInjectState {
         }
     }
 }
+
+// ── Per-session cancel flags ──────────────────────────────────────────────────
+
+/// Managed state that holds a per-session cancellation flag.
+/// When the user clicks "Stop", the frontend invokes `cancel_agent_loop`,
+/// which sets the flag to true.  The running loop checks it at the start
+/// of every iteration and exits cleanly (emitting a snapshot first).
+pub struct AgentCancelState {
+    pub flags: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+}
+
+impl AgentCancelState {
+    pub fn new() -> Self {
+        AgentCancelState {
+            flags: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+/// Stop a running agent loop for the given session.  Safe to call at any time —
+/// if no loop is running the flag is simply set and cleared on next run start.
+#[tauri::command]
+pub async fn cancel_agent_loop(
+    cancel_state: State<'_, AgentCancelState>,
+    session_id: String,
+) -> Result<(), String> {
+    let flags = cancel_state.flags.lock().await;
+    if let Some(flag) = flags.get(&session_id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 
 // ── Event payloads ────────────────────────────────────────────────────────────
 
@@ -418,14 +463,41 @@ fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: us
     }
 }
 
+// ── Model output token budgets (C5-1) ────────────────────────────────────────
+
+/// Returns the max output tokens to request for a given model.
+/// Prevents truncation on models that support long output (e.g. Claude 4 → 64K).
+fn model_max_output_tokens(model_name: &str) -> u32 {
+    let n = model_name.to_lowercase();
+    // Claude 4 family and Claude 3.7 support 64 K output
+    if n.contains("claude-sonnet-4") || n.contains("claude-opus-4")
+       || n.contains("claude-haiku-4") || n.contains("claude-3-7")
+    {
+        64_000
+    // Claude 3.5 / older: 8 K
+    } else if n.contains("claude") {
+        8_192
+    // OpenAI GPT-4.1 / GPT-4o: 16 K
+    } else if n.contains("gpt-4.1") || n.contains("gpt-4o") {
+        16_384
+    // OpenAI reasoning models (o1 / o3 / o4): 32 K
+    } else if n.starts_with("o1") || n.starts_with("o3") || n.starts_with("o4") {
+        32_768
+    // Default: 8 K
+    } else {
+        8_192
+    }
+}
+
 // ── execute_agent_loop ────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn execute_agent_loop(
-    app:          AppHandle,
-    state:        State<'_, AppState>,
-    inject_state: State<'_, AgentInjectState>,
-    input:        AgentLoopInput,
+    app:           AppHandle,
+    state:         State<'_, AppState>,
+    inject_state:  State<'_, AgentInjectState>,
+    cancel_state:  State<'_, AgentCancelState>,
+    input:         AgentLoopInput,
 ) -> Result<(), String> {
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
     // Queries the same governance_state table that verify_governance_internal writes to.
@@ -498,15 +570,7 @@ pub async fn execute_agent_loop(
     };
 
     // ── Build initial message list ──────────────────────────────────────────
-    let sys = input.system_prompt.clone().unwrap_or_else(|| {
-        format!(
-            "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
-             Use your tools to read files, search code, and investigate before answering. \
-             Always ground your answers in actual file contents — do not guess. \
-             Before each tool call, briefly state in 1-2 sentences what you are about to look for and why. \
-             Be thorough and verbose — explain your reasoning as you go."
-        )
-    });
+    // (sys prompt is built below, after audit-task detection)
 
     // If continuation_messages is provided, seed from the prior run's full message array
     // and append the new user prompt on top.  Otherwise, build fresh from scratch.
@@ -530,6 +594,46 @@ pub async fn execute_agent_loop(
         queues.remove(&sid);
     }
 
+    // ── Register a fresh cancel flag for this session ───────────────────────
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut flags = cancel_state.flags.lock().await;
+        flags.insert(sid.clone(), cancel_flag.clone());
+    }
+
+    // ── Smart system prompt — audit-aware ──────────────────────────────────
+    // Detect audit/review tasks and inject a structured efficiency protocol.
+    let prompt_lower = input.prompt.to_lowercase();
+    let is_audit_task = ["audit", "review", "check for", "analyze", "scan", "inspect",
+                          "what's wrong", "find bugs", "find issues", "what problems"]
+        .iter().any(|kw| prompt_lower.contains(kw));
+
+    let sys = input.system_prompt.clone().unwrap_or_else(|| {
+        let base = format!(
+            "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
+             Use your tools to read files, search code, and investigate before answering. \
+             Always ground your answers in actual file contents — do not guess. \
+             Before each tool call, briefly state in 1-2 sentences what you are about to look for and why. \
+             Be thorough and verbose — explain your reasoning as you go."
+        );
+        if is_audit_task {
+            format!("{base}\n\n\
+                ## Efficient Audit Protocol — follow this order:\n\
+                1. git_status first — see exactly which files changed recently\n\
+                2. git_diff — read what specifically changed (the diff is the audit target)\n\
+                3. get_diagnostics — let the compiler surface real errors immediately\n\
+                4. outline_file before read_file — scan structure (10× cheaper), only read bodies if needed\n\
+                5. agent_note after each finding — notes survive context pruning; raw file dumps don't\n\
+                6. Do NOT read every file — focus on what diagnostics, git, and grep tell you matters\n\
+                7. Produce a structured report: Errors → Warnings → Code Quality → Recommendations")
+        } else {
+            base
+        }
+    });
+
+    // ── Model-aware output token budget (C5-1) ─────────────────────────────
+    let max_tokens = model_max_output_tokens(&model_name);
+
     // ── Agent loop ─────────────────────────────────────────────────────────
     let mut tool_calls_made: u32 = 0;
     let mut turns_made:      u32 = 0;
@@ -537,6 +641,8 @@ pub async fn execute_agent_loop(
     let mut total_output:    u64 = 0;
     // File-read deduplication: path → (content, turn_first_read)
     let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
+    // Session working memory — survives context pruning; injected into sys prompt each turn
+    let mut agent_notes: Vec<String> = Vec::new();
 
     loop {
         // ── Check inject queue ────────────────────────────────────────────
@@ -582,6 +688,22 @@ pub async fn execute_agent_loop(
             }
         }
 
+        // ── Check cancel flag ─────────────────────────────────────────────
+        // The user clicked Stop — save a snapshot and exit cleanly so the next
+        // run can continue from exactly where we left off.
+        if cancel_flag.load(Ordering::Relaxed) {
+            let snapshot = serde_json::to_string(&messages).unwrap_or_default();
+            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
+            let _ = app.emit("agent:error", EvError {
+                session_id: sid.clone(),
+                message: "Agent stopped by user. Click Send again to continue from where it left off.".to_string(),
+            });
+            // Clean up cancel flag
+            let mut flags = cancel_state.flags.lock().await;
+            flags.remove(&sid);
+            return Ok(());
+        }
+
         if tool_calls_made >= budget {
             let msg = format!(
                 "Tool call budget ({budget}) reached. Stopping to prevent runaway execution."
@@ -592,13 +714,28 @@ pub async fn execute_agent_loop(
             return Ok(());
         }
 
+        // ── Build effective system prompt (notes injected each turn) ─────
+        // agent_note calls accumulate in agent_notes; they are prepended to the
+        // system prompt so findings survive context pruning of old tool results.
+        let effective_sys = if agent_notes.is_empty() {
+            sys.clone()
+        } else {
+            format!(
+                "{sys}\n\n---\n## Your Working Notes (from agent_note — survive context pruning)\n{}",
+                agent_notes.iter().enumerate()
+                    .map(|(i, n)| format!("{}. {n}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.
         // StreamResult carries the accumulated text + tool calls + token counts.
         let stream_result = if is_anthropic {
-            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
+            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
         } else {
-            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &sys, &messages, &tools).await
+            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
         };
 
         let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out, reasoning_content } = match stream_result {
@@ -657,6 +794,11 @@ pub async fn execute_agent_loop(
                 total_input_tokens:  total_input,
                 total_output_tokens: total_output,
             });
+            // Clean up cancel flag
+            {
+                let mut flags = cancel_state.flags.lock().await;
+                flags.remove(&sid);
+            }
             return Ok(());
         }
 
@@ -694,71 +836,143 @@ pub async fn execute_agent_loop(
         // Collect tool results for batch append
         let mut anthropic_results: Vec<serde_json::Value> = Vec::new(); // only used in anthropic mode
 
-        for (call_id, tool_name, tool_input) in &tool_uses {
-            tool_calls_made += 1;
+        // ── C2-1: Parallel tool execution ────────────────────────────────────
+        // If ALL tool calls in this batch are read-only (no cache mutation, no
+        // writes, no notes), run them concurrently via join_all for 3–5× speedup.
+        // Sequential path handles read_file (cache), write_file, run_command, agent_note.
+        let all_parallel_safe = tool_uses.len() > 1
+            && tool_uses.iter().all(|(_, name, _)| PARALLEL_SAFE_TOOLS.contains(&name.as_str()));
 
-            // Emit tool_call event
-            let _ = app.emit("agent:tool_call", EvToolCall {
-                session_id: sid.clone(),
-                call_id: call_id.clone(),
-                tool_name: tool_name.clone(),
-                tool_input_json: tool_input.to_string(),
-            });
+        if all_parallel_safe {
+            // Emit all tool_call events first to keep UI ordering correct
+            for (call_id, tool_name, tool_input) in &tool_uses {
+                tool_calls_made += 1;
+                let _ = app.emit("agent:tool_call", EvToolCall {
+                    session_id: sid.clone(),
+                    call_id: call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    tool_input_json: tool_input.to_string(),
+                });
+            }
 
-            // Execute — with file-read deduplication for read_file
-            let result = if tool_name == "read_file" {
-                let rel_path = tool_input["path"].as_str().unwrap_or("").to_string();
-                if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
-                    // Return cached content with a header — avoids re-tokenising the full file
-                    Ok(format!(
-                        "[Cached read from turn {first_turn} — identical content served to preserve context]\n{content}",
-                        content = cached_content
-                    ))
-                } else {
-                    let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid, &app).await;
-                    if let Ok(ref content) = res {
-                        file_cache.insert(rel_path, (content.clone(), turns_made));
-                    }
-                    res
+            // Clone shared data for the async move blocks
+            let pool_clone = (*state.pool).clone();
+            let app_clone  = app.clone();
+            let futs: Vec<_> = tool_uses.iter().map(|(_, tool_name, tool_input)| {
+                let pool       = pool_clone.clone();
+                let app        = app_clone.clone();
+                let ws         = ws.clone();
+                let sid        = sid.clone();
+                let tool_name  = tool_name.clone();
+                let tool_input = tool_input.clone();
+                async move {
+                    let mut dummy_notes: Vec<String> = Vec::new();
+                    execute_tool(&tool_name, &tool_input, &ws, allow_write, allow_terminal,
+                                 &pool, &sid, &app, &mut dummy_notes).await
                 }
-            } else {
-                execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal, &*state.pool, &sid, &app).await
-            };
+            }).collect();
 
-            let (result_text, is_error) = match result {
-                Ok(s) => (s, false),
-                Err(e) => (e, true),
-            };
+            let par_results: Vec<Result<String, String>> = futures::future::join_all(futs).await;
 
-            let truncated = result_text.len() > RESULT_PREVIEW;
-            let preview = if truncated {
-                format!("{}…", &result_text[..RESULT_PREVIEW])
-            } else {
-                result_text.clone()
-            };
+            // Emit results and build messages in the original call order
+            for ((call_id, _, _), result) in tool_uses.iter().zip(par_results.into_iter()) {
+                let (result_text, is_error) = match result {
+                    Ok(s)  => (s, false),
+                    Err(e) => (e, true),
+                };
+                let truncated = result_text.len() > RESULT_PREVIEW;
+                let preview = if truncated {
+                    format!("{}…", &result_text[..RESULT_PREVIEW])
+                } else {
+                    result_text.clone()
+                };
+                let _ = app.emit("agent:tool_result", EvToolResult {
+                    session_id: sid.clone(),
+                    call_id: call_id.clone(),
+                    result_preview: preview,
+                    truncated,
+                    is_error,
+                });
+                if is_anthropic {
+                    anthropic_results.push(json!({
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": result_text
+                    }));
+                } else {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": result_text
+                    }));
+                }
+            }
+        } else {
+            // Sequential path — read_file cache, writes, run_command, agent_note
+            for (call_id, tool_name, tool_input) in &tool_uses {
+                tool_calls_made += 1;
 
-            // Emit tool_result event
-            let _ = app.emit("agent:tool_result", EvToolResult {
-                session_id: sid.clone(),
-                call_id: call_id.clone(),
-                result_preview: preview,
-                truncated,
-                is_error,
-            });
+                let _ = app.emit("agent:tool_call", EvToolCall {
+                    session_id: sid.clone(),
+                    call_id: call_id.clone(),
+                    tool_name: tool_name.clone(),
+                    tool_input_json: tool_input.to_string(),
+                });
 
-            // Append result to messages
-            if is_anthropic {
-                anthropic_results.push(json!({
-                    "type": "tool_result",
-                    "tool_use_id": call_id,
-                    "content": result_text
-                }));
-            } else {
-                messages.push(json!({
-                    "role": "tool",
-                    "tool_call_id": call_id,
-                    "content": result_text
-                }));
+                // Execute — with file-read deduplication for read_file
+                let result = if tool_name == "read_file" {
+                    let rel_path = tool_input["path"].as_str().unwrap_or("").to_string();
+                    if let Some((cached_content, first_turn)) = file_cache.get(&rel_path) {
+                        Ok(format!(
+                            "[Cached read from turn {first_turn} — identical content served to preserve context]\n{content}",
+                            content = cached_content
+                        ))
+                    } else {
+                        let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
+                                               &*state.pool, &sid, &app, &mut agent_notes).await;
+                        if let Ok(ref content) = res {
+                            file_cache.insert(rel_path, (content.clone(), turns_made));
+                        }
+                        res
+                    }
+                } else {
+                    execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
+                                 &*state.pool, &sid, &app, &mut agent_notes).await
+                };
+
+                let (result_text, is_error) = match result {
+                    Ok(s)  => (s, false),
+                    Err(e) => (e, true),
+                };
+
+                let truncated = result_text.len() > RESULT_PREVIEW;
+                let preview = if truncated {
+                    format!("{}…", &result_text[..RESULT_PREVIEW])
+                } else {
+                    result_text.clone()
+                };
+
+                let _ = app.emit("agent:tool_result", EvToolResult {
+                    session_id: sid.clone(),
+                    call_id: call_id.clone(),
+                    result_preview: preview,
+                    truncated,
+                    is_error,
+                });
+
+                if is_anthropic {
+                    anthropic_results.push(json!({
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": result_text
+                    }));
+                } else {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": result_text
+                    }));
+                }
             }
         }
 
@@ -788,6 +1002,7 @@ async fn execute_tool(
     pool:            &sqlx::SqlitePool,
     session_id:      &str,
     app:             &AppHandle,
+    notes:           &mut Vec<String>,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
@@ -1096,6 +1311,159 @@ async fn execute_tool(
             result_str
         }
 
+        // ── outline_file — skeleton without bodies ────────────────────────
+        "outline_file" => {
+            let rel = tool_input["path"].as_str()
+                .ok_or_else(|| "outline_file: 'path' required".to_string())?;
+            let full = resolve_path(workspace_path, rel)?;
+            let content = std::fs::read_to_string(&full)
+                .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+            Ok(extract_outline(&content, rel))
+        }
+
+        // ── git_status — what changed? ────────────────────────────────────
+        "git_status" => {
+            let out = std::process::Command::new("git")
+                .args(["status", "--short", "--porcelain"])
+                .current_dir(workspace_path)
+                .output()
+                .map_err(|e| format!("git status failed: {e}. Is git installed?"))?;
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if !out.status.success() {
+                return Err(format!("git status error: {stderr}"));
+            }
+            if stdout.trim().is_empty() {
+                Ok("Working tree is clean — no uncommitted changes.".to_string())
+            } else {
+                let file_count = stdout.trim().lines().count();
+                Ok(format!("{file_count} changed file(s):\n{stdout}"))
+            }
+        }
+
+        // ── git_diff — what exactly changed? ─────────────────────────────
+        "git_diff" => {
+            let base = tool_input["base"].as_str().unwrap_or("HEAD");
+            let path_filter = tool_input["path"].as_str();
+
+            // Stat summary first (always cheap)
+            let stat = std::process::Command::new("git")
+                .args(["diff", base, "--stat"])
+                .current_dir(workspace_path)
+                .output()
+                .map_err(|e| format!("git diff --stat failed: {e}"))?;
+            let stat_str = String::from_utf8_lossy(&stat.stdout).to_string();
+
+            // Full diff — capped at MAX_DIFF_OUTPUT
+            let mut diff_args = vec!["diff".to_string(), base.to_string()];
+            if let Some(p) = path_filter { diff_args.push("--".to_string()); diff_args.push(p.to_string()); }
+            let diff_out = std::process::Command::new("git")
+                .args(&diff_args)
+                .current_dir(workspace_path)
+                .output()
+                .map_err(|e| format!("git diff failed: {e}"))?;
+
+            if !diff_out.status.success() {
+                let err = String::from_utf8_lossy(&diff_out.stderr).to_string();
+                return Err(format!("git diff error: {err}"));
+            }
+
+            let diff_full = String::from_utf8_lossy(&diff_out.stdout).to_string();
+            let truncated = diff_full.len() > MAX_DIFF_OUTPUT;
+            let diff_preview: String = diff_full.chars().take(MAX_DIFF_OUTPUT).collect();
+
+            let mut result = format!("=== git diff {base} ===\n\n{stat_str}\n{diff_preview}");
+            if truncated {
+                result.push_str(&format!(
+                    "\n\n[DIFF TRUNCATED — {} total bytes, showing first {MAX_DIFF_OUTPUT}. \
+                     Pass a 'path' argument to narrow scope.]",
+                    diff_full.len()
+                ));
+            } else if diff_preview.trim().is_empty() {
+                result = format!("No differences found between working tree and '{base}'.");
+            }
+            Ok(result)
+        }
+
+        // ── get_diagnostics — let the compiler find bugs ──────────────────
+        "get_diagnostics" => {
+            let tool_hint = tool_input["tool"].as_str();
+            let cargo_toml = std::path::Path::new(workspace_path).join("Cargo.toml");
+            let tsconfig   = std::path::Path::new(workspace_path).join("tsconfig.json");
+            let pkg_json   = std::path::Path::new(workspace_path).join("package.json");
+
+            let use_rust = tool_hint == Some("rust")
+                || (tool_hint.is_none() && cargo_toml.exists());
+            let use_ts   = tool_hint == Some("typescript")
+                || (tool_hint.is_none() && !use_rust && (tsconfig.exists() || pkg_json.exists()));
+
+            if !use_rust && !use_ts {
+                return Err(
+                    "Cannot auto-detect project type. \
+                     Specify tool='rust' or tool='typescript'."
+                        .to_string(),
+                );
+            }
+
+            let ws = workspace_path.to_string();
+            let kind = if use_rust { "rust" } else { "typescript" }.to_string();
+            let raw = tokio::time::timeout(
+                std::time::Duration::from_secs(DIAG_TIMEOUT_SECS),
+                tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
+                    let out = if kind == "rust" {
+                        // --message-format short → compact one-line-per-error format
+                        std::process::Command::new("cargo")
+                            .args(["check", "--message-format", "short"])
+                            .current_dir(&ws)
+                            .output()
+                            .map_err(|e| format!("cargo check failed to start: {e}. Is Rust/Cargo installed?"))?
+                    } else {
+                        // Windows: npx.cmd; Unix: npx
+                        let npx = if cfg!(target_os = "windows") { "npx.cmd" } else { "npx" };
+                        std::process::Command::new(npx)
+                            .args(["tsc", "--noEmit", "--pretty", "false"])
+                            .current_dir(&ws)
+                            .output()
+                            .map_err(|e| format!("tsc failed to start: {e}. Is Node.js installed?"))?
+                    };
+                    let combined = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    Ok((out.status.success(), combined))
+                }),
+            )
+            .await
+            .map_err(|_| format!("get_diagnostics timed out after {DIAG_TIMEOUT_SECS}s"))?
+            .map_err(|e| format!("diagnostics task error: {e}"))??;
+
+            let (ok, combined) = raw;
+            let truncated = combined.len() > MAX_DIAG_OUTPUT;
+            let preview: String = combined.chars().take(MAX_DIAG_OUTPUT).collect();
+            let suffix = if truncated { "\n[OUTPUT TRUNCATED]" } else { "" };
+
+            if ok {
+                Ok(format!("✅ Diagnostics passed — no errors.\n{preview}{suffix}"))
+            } else {
+                Ok(format!("❌ Diagnostics found issues:\n{preview}{suffix}"))
+            }
+        }
+
+        // ── agent_note — working memory that survives context pruning ─────
+        "agent_note" => {
+            let note = tool_input["note"].as_str()
+                .ok_or_else(|| "agent_note: 'note' required".to_string())?;
+            if notes.len() >= MAX_AGENT_NOTES {
+                return Err(format!(
+                    "Note limit ({MAX_AGENT_NOTES}) reached. \
+                     Consolidate existing notes before adding more."
+                ));
+            }
+            notes.push(note.to_string());
+            Ok(format!("📝 Note saved ({}/{MAX_AGENT_NOTES} total).", notes.len()))
+        }
+
         other => Err(format!("Unknown tool: '{other}'")),
     }
 }
@@ -1162,6 +1530,119 @@ fn openai_chat_url(base: &str) -> String {
     }
 }
 
+// ── outline_file helper ───────────────────────────────────────────────────────
+
+/// Extract function/struct/class declarations from a source file without the
+/// bodies.  Returns a compact skeleton — typically 5–10 % of the full file size
+/// — so the agent can understand a file's structure in one cheap tool call
+/// instead of reading 50 KB of source.
+fn extract_outline(content: &str, path: &str) -> String {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let mut out: Vec<String> = Vec::new();
+
+    match ext.as_str() {
+        "rs" => {
+            for line in content.lines() {
+                let t = line.trim();
+                if t.starts_with("//") { continue; }
+                let is_decl =
+                    t.starts_with("pub fn ")          || t.starts_with("pub async fn ")  ||
+                    t.starts_with("pub(crate) fn ")   || t.starts_with("async fn ")      ||
+                    t.starts_with("fn ")              || t.starts_with("pub struct ")     ||
+                    t.starts_with("struct ")          || t.starts_with("pub enum ")      ||
+                    t.starts_with("enum ")            || t.starts_with("pub trait ")     ||
+                    t.starts_with("trait ")           || t.starts_with("impl ")          ||
+                    t.starts_with("pub impl ")        || t.starts_with("pub mod ")       ||
+                    t.starts_with("mod ")             || t.starts_with("pub const ")     ||
+                    t.starts_with("pub static ")      || t.starts_with("pub type ")      ||
+                    t.starts_with("type ");
+                if is_decl {
+                    // Trim to just the signature — stop at opening brace or semicolon
+                    let sig = if let Some(b) = t.find('{') {
+                        t[..b].trim_end()
+                    } else if let Some(s) = t.find(';') {
+                        &t[..=s]
+                    } else {
+                        t
+                    };
+                    let sig = if sig.len() > 140 { &sig[..140] } else { sig };
+                    out.push(format!("  {sig}"));
+                }
+            }
+        }
+        "ts" | "tsx" | "js" | "jsx" => {
+            for line in content.lines() {
+                let t = line.trim();
+                if t.starts_with("//") || t.starts_with('*') { continue; }
+                let is_decl =
+                    t.starts_with("export function ")         || t.starts_with("export async function ") ||
+                    t.starts_with("export default function ")  || t.starts_with("function ")              ||
+                    t.starts_with("async function ")           || t.starts_with("export class ")          ||
+                    t.starts_with("class ")                    || t.starts_with("export interface ")      ||
+                    t.starts_with("interface ")                || t.starts_with("export type ")           ||
+                    t.starts_with("type ")                     || t.starts_with("export enum ")           ||
+                    t.starts_with("enum ")                     ||
+                    // Arrow-function constants exported at module level
+                    (t.starts_with("export const ") && (t.contains("=>") || t.contains("= async"))) ||
+                    (t.starts_with("export default ") && t.contains("=>"));
+                if is_decl {
+                    let sig = if let Some(b) = t.find('{') {
+                        t[..b].trim_end()
+                    } else {
+                        t
+                    };
+                    let sig = if sig.len() > 140 { &sig[..140] } else { sig };
+                    out.push(format!("  {sig}"));
+                }
+            }
+        }
+        "py" => {
+            let mut depth = 0usize;
+            for line in content.lines() {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') { continue; }
+                let indent = line.len() - line.trim_start().len();
+                if t.starts_with("def ") || t.starts_with("async def ") || t.starts_with("class ") {
+                    let sig = if let Some(c) = t.find(':') { &t[..c] } else { t };
+                    let prefix = "  ".repeat(indent / 4);
+                    out.push(format!("{prefix}{sig}"));
+                    depth = indent;
+                }
+            }
+            let _ = depth; // suppress unused warning
+        }
+        "go" => {
+            for line in content.lines() {
+                let t = line.trim();
+                if t.starts_with("//") { continue; }
+                if t.starts_with("func ") || t.starts_with("type ") || t.starts_with("var ") {
+                    let sig = if let Some(b) = t.find('{') { t[..b].trim_end() } else { t };
+                    out.push(format!("  {sig}"));
+                }
+            }
+        }
+        _ => {
+            // Unknown file type — return first 30 lines as preview
+            return content.lines().take(30).collect::<Vec<_>>().join("\n");
+        }
+    }
+
+    if out.is_empty() {
+        format!("(No top-level declarations found in {path}. Use read_file to see full content.)")
+    } else {
+        format!(
+            "// Outline of {path} — {} declaration(s). Use read_file to see bodies.\n{}",
+            out.len(),
+            out.join("\n")
+        )
+    }
+}
+
 // ── Tool definitions ──────────────────────────────────────────────────────────
 
 fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json::Value {
@@ -1222,6 +1703,91 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                     }
                 },
                 "required": ["pattern"]
+            }
+        }),
+        // ── New efficiency tools — always available (no permission flags required) ──
+        json!({
+            "name": "outline_file",
+            "description": "Return only the top-level declarations of a source file (functions, \
+                structs, classes, interfaces, types) WITHOUT the bodies. \
+                This is 5-10× cheaper than read_file and gives you the file's full \
+                structure at a glance. ALWAYS call outline_file before read_file on \
+                any file you haven't seen yet. Supports: .rs, .ts, .tsx, .js, .jsx, .py, .go.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to workspace root"
+                    }
+                },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "git_status",
+            "description": "Show which files have been modified, added, or deleted since the \
+                last commit (git status --short). Call this FIRST on any audit or review \
+                task — it tells you exactly which files to focus on.",
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }),
+        json!({
+            "name": "git_diff",
+            "description": "Show the unified diff of changes against a base ref. \
+                Defaults to HEAD (uncommitted changes). For PR reviews pass the base \
+                branch name. Output is capped at 30 KB; use 'path' to narrow scope.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "base": {
+                        "type": "string",
+                        "description": "Git ref to diff against, e.g. 'HEAD', 'main', 'origin/main'. Default: HEAD"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Limit diff to a specific file or directory (optional)"
+                    }
+                },
+                "required": []
+            }
+        }),
+        json!({
+            "name": "get_diagnostics",
+            "description": "Run the project's compiler/type-checker and return all errors and \
+                warnings. Auto-detects Rust (cargo check) or TypeScript (tsc --noEmit). \
+                Call this EARLY in any audit — it tells you what's actually broken \
+                without you having to guess from reading code. Takes up to 90 seconds.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "enum": ["rust", "typescript"],
+                        "description": "Override auto-detection. Omit to let the tool decide."
+                    }
+                },
+                "required": []
+            }
+        }),
+        json!({
+            "name": "agent_note",
+            "description": "Save a finding or conclusion to your session working memory. \
+                Notes survive context pruning and are visible on every subsequent turn. \
+                Use this to record: bugs found, files reviewed, decisions made, items remaining. \
+                Think of it as your audit notebook. Max 50 notes per session.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "note": {
+                        "type": "string",
+                        "description": "The note text to save, e.g. 'BUG: agent_tools.rs:412 prune_old_tool_results skips Anthropic user turns'"
+                    }
+                },
+                "required": ["note"]
             }
         }),
     ];
@@ -1310,11 +1876,12 @@ async fn call_anthropic_stream(
     system:     &str,
     messages:   &[serde_json::Value],
     tools:      &serde_json::Value,
+    max_tokens: u32,
 ) -> Result<StreamResult, String> {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
     let body = json!({
         "model": model_name,
-        "max_tokens": 8192,
+        "max_tokens": max_tokens,
         "system": system,
         "tools": tools,
         "messages": messages,
@@ -1347,7 +1914,25 @@ async fn call_anthropic_stream(
         std::collections::HashMap::new();
     let mut tool_uses: Vec<(String, String, serde_json::Value)> = Vec::new();
 
-    while let Some(event_result) = stream.next().await {
+    // Per-chunk inactivity timeout: if no SSE bytes arrive for 120 seconds,
+    // the provider has gone silent (network drop, rate-limit stall, API bug).
+    // Return a recoverable error so the loop emits agent:error and the user
+    // can retry — rather than hanging silently until the app is restarted.
+    loop {
+        let maybe = tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            stream.next(),
+        ).await;
+
+        let event_result = match maybe {
+            Err(_) => return Err(
+                "Anthropic stream timed out — no data received for 120 s. \
+                 Check your network connection or API provider status, then retry."
+                    .to_string()
+            ),
+            Ok(None) => break, // stream ended cleanly
+            Ok(Some(r)) => r,
+        };
         let event = event_result.map_err(|e| format!("Anthropic SSE error: {e}"))?;
         let ev_type = event.event.as_str();
         if ev_type == "message_stop" || event.data == "[DONE]" { break; }
@@ -1425,6 +2010,7 @@ async fn call_openai_stream(
     system:     &str,
     messages:   &[serde_json::Value],
     tools:      &serde_json::Value,
+    max_tokens: u32,
 ) -> Result<StreamResult, String> {
     let url = openai_chat_url(base_url);
 
@@ -1449,10 +2035,10 @@ async fn call_openai_stream(
         "stream_options": { "include_usage": true }
     });
     if is_openai_native {
-        // Minimum 16 000 so reasoning models have budget to think AND respond.
-        body["max_completion_tokens"] = serde_json::json!(16000_u32);
+        // Use model-aware max_tokens — reasoning models need extra budget to think AND respond
+        body["max_completion_tokens"] = serde_json::json!(max_tokens);
     } else {
-        body["max_tokens"] = serde_json::json!(8192_u32);
+        body["max_tokens"] = serde_json::json!(max_tokens);
     }
 
     let mut req = client.post(&url).header("content-type", "application/json");
@@ -1480,7 +2066,23 @@ async fn call_openai_stream(
     let mut tool_map: std::collections::HashMap<usize, (String, String, String)> =
         std::collections::HashMap::new();
 
-    while let Some(event_result) = stream.next().await {
+    // Per-chunk inactivity timeout: if no SSE bytes arrive for 120 seconds,
+    // the provider has gone silent. Return a recoverable error.
+    loop {
+        let maybe = tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            stream.next(),
+        ).await;
+
+        let event_result = match maybe {
+            Err(_) => return Err(
+                "API stream timed out — no data received for 120 s. \
+                 Check your network connection or API provider status, then retry."
+                    .to_string()
+            ),
+            Ok(None) => break, // stream ended cleanly
+            Ok(Some(r)) => r,
+        };
         let event = event_result.map_err(|e| format!("OpenAI SSE error: {e}"))?;
         if event.data == "[DONE]" { break; }
 
