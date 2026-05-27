@@ -626,6 +626,243 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 
 ---
 
+## SECTION L — Synchronization Metrics
+*Quantitative measurement of collaboration quality — the "FPS" of a Cognitive Operating Environment.*
+
+> **ChatGPT (2026-05-27):** "This may actually be the single biggest missing system. You discussed
+> synchronization quality, but it is not yet architecturally implemented. The COE currently cannot
+> measure how synchronized collaboration actually is. This becomes your equivalent of FPS in games,
+> latency in networking, or throughput in distributed systems."
+
+Synchronization quality is the core health metric of the COE. Without it, all the other systems are
+producing outputs that we cannot measure. With it, we can see whether the human-AI collaboration
+is improving session over session — and which improvements actually moved the needle.
+
+- [ ] **L1-1** Define the Synchronization Score (SyncScore 0–100) per session
+  - Composite of: clarification count (fewer = better), reorientation events, context reacquisition
+    frequency, divergence incidents, workflow interruption rate, friction density
+  - Stored as `sync_score` on `session_summaries` in `agent_memory.db`
+  - Displayed in Agent Notes panel after session ends: "Session sync quality: 78/100"
+- [ ] **L1-2** Track clarification loops — agent asks for clarification or human corrects the agent
+  - Every mid-run injection that starts with "no," "wait," "actually," "I meant," or "that's wrong"
+    is classified as a clarification event
+  - Stored in `agent_event_ledger` as `CLARIFICATION_EVENT`
+  - Running count shown in stats bar for sessions with ≥ 2 clarification events
+- [ ] **L1-3** Track reorientation events — when the agent abandons its current direction
+  - Detected when: agent uses `search_index` or `git_diff` after > 10 tool calls on the same file
+    cluster (pattern: agent went deep, pivoted, and started fresh)
+  - Logged as `REORIENTATION_EVENT` in ledger with turn number
+- [ ] **L1-4** SyncScore trend display in Agent Notes UI
+  - Last 5 sessions shown as a sparkline: "↗ Improving (68 → 73 → 78)"
+  - Allows the human to see whether their collaboration style with the agent is improving over time
+  - Sessions with low SyncScore (< 50) marked with ⚠ for review
+
+---
+
+## SECTION M — Cognitive Momentum Tracking
+*The session has rhythm. The COE should preserve it — not interrupt it.*
+
+> **ChatGPT (2026-05-27):** "High-performing engineering sessions have rhythm. When momentum is high
+> → compress responses, increase autonomy. When momentum collapses → slow down, summarize, reorient,
+> reduce noise. This is a major future layer. Backtracking detection, hesitation analysis, repeated
+> reopen patterns, clarification-loop metrics, context-switch density, momentum collapse detection."
+
+The COE already detects stalls (B5-2 at 90s). This section is about detecting the *pattern* of
+a session — whether it is building forward or cycling in place.
+
+- [ ] **M1-1** Momentum score per session — computed from tool call velocity and direction
+  - Forward signals: each new file touched for the first time, successful `write_file`, new `agent_note`
+  - Friction signals: re-reading the same file (already detected by C4-3), re-running same command,
+    using `search_index` after already reading that file, injected mid-run corrections
+  - `momentum_score` stored per-session in `session_summaries`
+- [ ] **M1-2** Backtracking detection — same file opened > 3 times in one session
+  - Already tracked partially via `file_cache` — extend to count re-read hits per file
+  - When a file has been read > 3 times, emit `workspace:backtrack` event with the file path
+  - Frontend shows a subtle indicator in stats bar: "🔁 3× IdeWorkspace.tsx"
+  - Agent system prompt gets a note: "[Momentum note: you have re-read X 3 times — consider using
+    search_index or agent_note to avoid re-reading]"
+- [ ] **M1-3** Clarification-loop density — ratio of corrections to tool calls
+  - High ratio (> 1 correction per 10 tool calls) = collaboration friction
+  - Agent receives adaptive system prompt hint when friction is high:
+    "[Momentum: 2 corrections received in last 8 turns — consider confirming your interpretation
+    before proceeding with more tool calls]"
+- [ ] **M1-4** Momentum-adaptive response compression
+  - When `momentum_score` is high (fast-moving session with few backtracks):
+    agent responses are shortened — key finding first, details collapsed
+  - When momentum is low (multiple backtracks, corrections, re-reads):
+    agent produces a summary reorientation: "Here is what I know so far, here is what I'm unsure
+    about, here is my next step — does that match your goal?"
+  - Implemented as a flag in the system prompt per turn: `[Momentum: HIGH — be brief]` or
+    `[Momentum: LOW — summarize and reorient before continuing]`
+
+---
+
+## SECTION N — Divergence Detection
+*The most common cause of failed collaboration is unspoken model divergence.*
+
+> **ChatGPT (2026-05-27):** "The system detects collaboration divergence. Then surfaces: 'Possible
+> synchronization drift detected. You and the agent appear focused on different abstraction layers.'
+> That is extraordinarily useful. Because many failed collaborations happen due to unspoken model
+> divergence."
+
+The human thinks they are debugging a runtime crash. The agent is auditing the architecture.
+Both are making progress on the wrong problem. This section makes that visible.
+
+- [ ] **N1-1** Detect agent vs. human focus layer divergence
+  - Human focus signals: which file the user has open (C2 ambient context), recent cursor position,
+    any file they manually opened in the IDE editor during the session
+  - Agent focus signals: which files the agent has been reading and writing in the last 5 tool calls
+  - Divergence = human is focused on files the agent has not touched in > 15 turns
+  - Logged as `DIVERGENCE_EVENT` in ledger when detected
+- [ ] **N1-2** Surface divergence in the IDE as a non-blocking notification
+  - Appears in the stats bar below the running indicator: "⚡ Possible focus drift —
+    agent working on src-tauri/, you have IdeWorkspace.tsx open"
+  - Dismissible; does not interrupt the agent loop
+  - Human can click "Realign →" to inject a message: "I want to focus on [active file].
+    Can you redirect to that?"
+- [ ] **N1-3** Agent-side divergence awareness in system prompt
+  - When a `DIVERGENCE_EVENT` is detected, inject into the next agent turn:
+    "[Attention: the user currently has {human_file} open. Your last 5 tool calls have been in
+    {agent_files}. Confirm whether this is intentional or whether you should redirect.]"
+  - Agent can then either continue (intentional) or pivot (course correction)
+
+---
+
+## SECTION O — Cognitive Load Estimation
+*The best collaborators regulate cognitive pressure. The COE should too.*
+
+> **ChatGPT (2026-05-27):** "The environment estimates human cognitive saturation. Signals: long
+> pauses, prompt rewrites, excessive tab switching, repeated rereading, escalating clarification
+> requests, or rapid context switching. Now the COE adapts: shorter responses, visual summaries,
+> reduced interruptions, deferred suggestions, or architecture condensation."
+
+This is exclusively about protecting the human from overwhelm — not about the agent.
+The COE is a collaborative environment. Collaboration requires reading the other participant's state.
+
+- [ ] **O1-1** Detect user saturation signals in the frontend
+  - Signal 1: Prompt rewrite — user types, clears, retypes > 2 times before sending (tracked via
+    textarea onChange events; cleared on send)
+  - Signal 2: Long hesitation — prompt text sits unchanged in the textarea for > 120s without sending
+  - Signal 3: Escalating correction density — > 2 clarification injections in the last 8 turns
+  - Signal 4: Rapid context switching — user opens > 4 different files in < 30s during agent run
+  - Saturation state stored as `saturation_level: 'normal' | 'elevated' | 'overloaded'`
+    in React state; not persisted
+- [ ] **O1-2** Adaptive agent verbosity when overloaded
+  - When `saturation_level === 'elevated'`, inject into system prompt:
+    "[User context: the user may be experiencing high cognitive load. Keep responses concise.
+    Lead with the conclusion. Defer elaboration unless asked.]"
+  - When `saturation_level === 'overloaded'`, inject:
+    "[User context: high cognitive load detected. Produce a single-paragraph summary only.
+    No bullet lists. No tool call logs. Offer to continue with more detail when they're ready.]"
+- [ ] **O1-3** Defer non-urgent agent suggestions when overloaded
+  - Agent-generated suggestions that are not required for the current task (style recommendations,
+    non-critical cleanup suggestions, optional improvements) are held back and displayed only after
+    the session ends if `saturation_level` reached 'overloaded' at any point
+  - Held suggestions appear in Agent Notes panel under "Deferred suggestions from last session"
+
+---
+
+## SECTION P — Longitudinal Project Personality
+*Projects develop temperament. The agent should adapt to it.*
+
+> **ChatGPT (2026-05-27):** "Projects themselves develop personalities. Examples: highly
+> experimental, conservative, safety-critical, velocity-focused, research-oriented, deterministic,
+> audit-heavy, performance-obsessed. The COE should gradually infer the personality of the project.
+> That changes how agents reason, how much risk they tolerate, how much verification they require,
+> and how aggressively they propose changes."
+
+This is distinct from user preferences (philosophy.md) and from model behavior.
+It is a property of the *project itself* — inferred from evidence, not declared.
+
+- [ ] **P1-1** Infer project temperament from session history
+  - Signals: ratio of `audit` prompts to `write` prompts, average session length, frequency of
+    `git_diff` calls, frequency of `get_diagnostics` calls, times human applied write-mode,
+    number of scars accumulated, average `sync_score`, frequency of plan-first mode usage
+  - Output: a `ProjectTemperament` struct stored in `.more_ai/project_personality.json`:
+    ```json
+    {
+      "temperament": "conservative",
+      "confidence": 0.78,
+      "signals": {
+        "audit_to_write_ratio": 2.3,
+        "avg_diagnostics_per_session": 4.1,
+        "scar_count": 3,
+        "plan_first_rate": 0.82
+      },
+      "inferred_at": "2026-05-27"
+    }
+    ```
+  - Temperament options: `experimental | conservative | safety-critical | velocity-focused |
+    audit-heavy | exploratory`
+  - Computed at session end; requires ≥ 5 sessions before reporting (not enough data otherwise)
+- [ ] **P1-2** Temperament-driven agent behavior adjustment
+  - `conservative` → agent uses `get_diagnostics` before every `write_file`; asks for confirmation
+    on any structural change; flags uncertainty more frequently
+  - `velocity-focused` → agent compresses planning, shortens pre-write validation, prefers
+    direct implementation over multi-step investigation
+  - `audit-heavy` → agent auto-enables structured audit format, produces higher-detail reports,
+    uses `search_index` before every file cluster it reads
+  - `safety-critical` → agent never uses `write_file` without proposing a rollback plan first;
+    explicitly asks human to verify every significant change
+  - Injected into system prompt as: "[Project temperament: conservative. Prioritize verification
+    over speed. Always run diagnostics before writing.]"
+- [ ] **P1-3** Human can override or correct the inferred temperament
+  - Settings → IDE Agent → Project Personality
+  - Shows current inferred temperament + confidence + top signals
+  - Dropdown to override: "Actually this project is ___"
+  - Override stored in `project_personality.json` and takes precedence over inference
+
+---
+
+## SECTION Q — Trust Calibration Engine (Domain-Level)
+*Not just "which model is better overall" but "where is each model historically reliable for THIS project."*
+
+> **ChatGPT (2026-05-27):** "The COE should learn where the agent is historically reliable and
+> where it is historically weak. Example: strong on Rust concurrency, weak on GPU drivers,
+> unreliable on CSS layout, highly accurate on SQL migrations, inconsistent on security assumptions.
+> Now confidence becomes evidence-weighted. The environment understands not just 'what the AI knows'
+> but 'where collaboration quality is historically strongest.'"
+
+This extends `model_scores.db` with domain tagging. Every run is tagged with the primary
+subsystem/language/task-domain. Over time, per-domain reliability profiles emerge per model.
+
+- [ ] **Q1-1** Add domain tagging to `model_runs` in `model_scores.db`
+  - Schema upgrade: `ALTER TABLE model_runs ADD COLUMN domain TEXT` (e.g. "rust", "typescript",
+    "css", "sql", "security", "architecture", "debugging", "refactor", "documentation")
+  - Domain inferred from: file types read/written in the session, task prompt keywords, which tools
+    were called (grep pattern content, write_file extension)
+  - `detect_run_domain()` helper in `agent_tools.rs` at session end: returns primary domain string
+- [ ] **Q1-2** Per-model domain reliability profile
+  - New view `model_domain_reliability` in `model_scores.db`:
+    ```sql
+    SELECT model_name, domain,
+           COUNT(*) AS runs,
+           AVG(success) AS success_rate,
+           AVG(audit_score) AS avg_audit_score,
+           SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END) AS thumbs_up,
+           SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END) AS thumbs_down
+    FROM model_runs
+    LEFT JOIN agent_response_ratings USING (...)
+    GROUP BY model_name, domain
+    HAVING COUNT(*) >= 3
+    ```
+  - Feeds the agent capability card shown in IDE model picker (A2-1 badges will evolve from static
+    name-matching to evidence-based reliability for this specific project)
+- [ ] **Q1-3** Surface domain reliability in the IDE model picker
+  - When a model has ≥ 5 runs in a domain that matches the current workspace (detected from file
+    types), show domain-specific reliability: "Claude Sonnet — 94% success on Rust for this project"
+  - Shown as a sub-line below the model name in the online picker
+  - Only appears when evidence is available (≥ 3 runs in matching domain); otherwise falls back
+    to the static `modelCapabilityBadge()` from A2-1
+- [ ] **Q1-4** Evidence-weighted confidence injection into system prompt
+  - When domain reliability data exists for the active model + current workspace domain:
+    inject into system prompt: "[Trust profile for this session domain (rust): you have an 89%
+    success rate across 23 sessions here. Areas of historical weakness: CSS transitions (62% in 4
+    runs). Areas of strength: async Rust (94% in 11 runs).]"
+  - Agent uses this to calibrate its own certainty before making domain-specific claims
+
+---
+
 ## UPDATED PRIORITY BUILD ORDER
 
 ### Sprint 1 — Foundation (unchanged)
@@ -693,11 +930,27 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 51. `F3-1` ✅ Thumbs rating on agent messages — 👍/👎 on completed assistant messages; stored in `agent_response_ratings` (model_scores.db)
 52. `H1-4` ✅ `post_agent_note` agent tool — permanently writes to `long_term_lessons`; recalled in future sessions; 4 note types
 
-### Sprint 8 — Intelligence & Debate
-53. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
-54. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
-55. `J1-1` through `J1-3` — Dynamic tool authoring
-56. Session history · First-run wizard · Semantic search · Feedback loop
+### Sprint 8 — Collaboration Intelligence (COE Phase 2)
+*The new sections from the ChatGPT COE analysis. These turn the IDE from a capable tool into a genuine Cognitive Operating Environment.*
+
+53. `L1-1` + `L1-2` — SyncScore per session + clarification loop detection
+54. `L1-3` + `L1-4` — Reorientation events + SyncScore trend sparkline in Notes panel
+55. `M1-1` + `M1-2` — Momentum score + backtracking detection (extends file_cache)
+56. `M1-3` + `M1-4` — Clarification-loop density + momentum-adaptive response compression
+57. `N1-1` through `N1-3` — Divergence detection: human vs. agent focus layer; non-blocking notification; agent-side awareness
+58. `O1-1` through `O1-3` — Cognitive load signals; adaptive verbosity; deferred suggestions panel
+
+### Sprint 9 — Project Intelligence
+59. `P1-1` through `P1-3` — Project temperament inference + behavior adjustment + manual override
+60. `Q1-1` + `Q1-2` — Domain tagging in model_runs + per-model domain reliability profile
+61. `Q1-3` + `Q1-4` — Domain reliability in model picker + evidence-weighted trust injection into system prompt
+62. `K1-3` + `K1-4` — Uncertainty rate in model_scores.db + escalate-to-joint-investigation UI
+
+### Sprint 10 — Intelligence & Debate
+63. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
+64. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
+65. `J1-1` through `J1-3` — Dynamic tool authoring
+66. Session history · First-run wizard · Semantic search · Feedback loop
 
 ---
 
