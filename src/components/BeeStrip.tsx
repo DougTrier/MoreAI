@@ -97,9 +97,9 @@ const STRIP_H_MIN     = 88;
 const STRIP_H_MAX     = 220;
 const STRIP_H_DEFAULT = 100;
 
-const CTRL_W_MIN     = 160;
-const CTRL_W_MAX     = 460;
-const CTRL_W_DEFAULT = 270;
+const CTRL_W_MIN     = 300;   // wide enough for input + all buttons
+const CTRL_W_MAX     = 600;   // can expand far left for comfort
+const CTRL_W_DEFAULT = 420;   // comfortable starting width
 
 // Spring physics
 const SPRING        = 0.018;
@@ -298,11 +298,17 @@ export default function BeeStrip() {
   useEffect(() => { localStorage.setItem('bee_strip_height', String(stripHeight)); }, [stripHeight]);
   useEffect(() => { localStorage.setItem('bee_ctrl_width',  String(ctrlWidth));   }, [ctrlWidth]);
 
-  // One-time cleanup: remove the stale 'bee_wake_word_enabled' key that was
-  // written by the old 📶 strip toggle. If it was 'true', it would make
-  // wakeWordEnabled initialise as true and crash WebView2 on the next load.
+  // One-time cleanup: remove stale keys + migrate old narrow ctrl width to new default.
   useEffect(() => {
     try { localStorage.removeItem('bee_wake_word_enabled'); } catch { /* ignore */ }
+    // If saved width was below the new minimum (was 160–270), reset it to the new default
+    try {
+      const saved = parseInt(localStorage.getItem('bee_ctrl_width') ?? '', 10);
+      if (!isNaN(saved) && saved < CTRL_W_MIN) {
+        localStorage.setItem('bee_ctrl_width', String(CTRL_W_DEFAULT));
+        setCtrlWidth(CTRL_W_DEFAULT);
+      }
+    } catch { /* ignore */ }
   }, []);
 
   // ── Core state ─────────────────────────────────────────────────────────────

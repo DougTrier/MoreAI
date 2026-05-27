@@ -225,62 +225,87 @@
 
 /* ── Controls panel — RIGHT side, user-resizable ──────────────────────────────
    Width set by inline style.  flex-shrink:0 prevents flex from overriding it.
+   flex-direction:column stacks the input-row and brain-row vertically.
    z-index:2 keeps the input interactive above the bee floater.
    ─────────────────────────────────────────────────────────────────────────── */
 .bee-controls {
   flex-shrink: 0;
   /* width set by inline style */
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
   position: relative;
   z-index: 2;
   padding: 0 14px 0 0;
+  height: 100%;
+  box-sizing: border-box;
 }
 
 /* ── Width drag handle — left edge of controls ───────────────────────────────
-   Thin vertical strip on the LEFT of the controls panel.
-   Drag LEFT = wider panel; drag RIGHT = narrower.
+   Prominent amber grip strip. Drag LEFT = wider; drag RIGHT = narrower.
+   Shows ‹‹ chevrons and lights up on hover so users know it's draggable.
    ─────────────────────────────────────────────────────────────────────────── */
 .bee-resize-w {
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
-  width: 8px;
+  width: 14px;           /* wider hit area */
   cursor: ew-resize;
   z-index: 20;
   background: transparent;
   transition: background 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .bee-resize-w:hover {
-  background: rgba(255, 193, 7, 0.10);
+  background: rgba(249, 115, 22, 0.08);
 }
-/* Grip line indicator */
+/* Three grip dots on the handle */
+.bee-resize-w::before {
+  content: '⋮';
+  font-size: 1rem;
+  color: rgba(249, 115, 22, 0.30);
+  transition: color 0.15s;
+  line-height: 1;
+  letter-spacing: -2px;
+  position: absolute;
+  left: 2px;
+}
+.bee-resize-w:hover::before {
+  color: rgba(249, 115, 22, 0.80);
+}
+/* Solid amber left border — always-visible hint that this edge is draggable */
 .bee-resize-w::after {
   content: '';
   position: absolute;
-  left: 2px;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 0;
+  top: 20%;
+  height: 60%;
   width: 3px;
-  height: 40px;
-  border-radius: 2px;
-  background: rgba(255, 193, 7, 0.22);
-  transition: background 0.15s, height 0.15s;
+  border-radius: 0 2px 2px 0;
+  background: rgba(249, 115, 22, 0.35);
+  transition: background 0.15s, top 0.15s, height 0.15s;
 }
 .bee-resize-w:hover::after {
-  background: rgba(255, 193, 7, 0.55);
-  height: 56px;
+  background: rgba(249, 115, 22, 0.80);
+  top: 10%;
+  height: 80%;
 }
 
 /* ── Input row inside controls ───────────────────────────────────────────── */
 .bee-input-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-left: 10px;  /* clearance from the width drag handle */
+  gap: 5px;
+  padding-left: 16px;  /* clearance from the wider drag handle */
+  padding-right: 2px;
   width: 100%;
   min-width: 0;
+  flex: 1;             /* fills column space above brain-row */
+  box-sizing: border-box;
 }
 
 .bee-input-wrap {
@@ -952,17 +977,19 @@
   text-transform: uppercase;
 }
 
-/* ── Brain routing indicator row — always visible below controls ── */
+/* ── Brain routing indicator row — pinned bottom of controls ── */
 .bee-brain-row {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px 4px;
+  padding: 3px 10px 4px 16px;  /* left-pad matches input-row handle clearance */
   border-top: 1px solid rgba(255,255,255,0.06);
   background: rgba(0,0,0,0.18);
   font-size: 0.64rem;
   min-height: 20px;
   flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 .bee-brain-arrow {
   color: #6b7280;
