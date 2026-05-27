@@ -436,6 +436,11 @@ pub struct AgentLoopInput {
     /// Values: "elevated" or "overloaded" — absent means normal.
     /// Injected into the effective system prompt to adapt agent verbosity.
     pub user_context_hint: Option<String>,
+    /// Q1-4: Evidence-weighted trust profile for this session's domain.
+    /// Built by the frontend from historical model_runs data before the session starts.
+    /// Example: "[Trust: 89% success on rust across 23 sessions — lean on experience]"
+    /// Injected once at session start into the base system prompt.
+    pub domain_trust_hint: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -953,8 +958,51 @@ pub async fn execute_agent_loop(
     // C1-2: Inject workspace map summary (if index has been built)
     let workspace_map = load_workspace_summary(&ws);
 
-    // Append memory context + peer messages + workspace map to the system prompt
-    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}");
+    // P1-2: Read project personality and build temperament injection block
+    let temperament_block = if let Some(personality) = agent_memory::read_project_personality(&ws) {
+        if let Some(t) = personality["temperament"].as_str() {
+            let hint = match t {
+                "conservative" =>
+                    "Prioritize verification over speed. Run diagnostics before any write_file. \
+                     Flag uncertainty more frequently. Ask for confirmation on structural changes.",
+                "safety-critical" =>
+                    "Never use write_file without proposing a rollback plan first. \
+                     Explicitly ask the human to verify every significant change. \
+                     Treat every file write as a potential point of failure.",
+                "velocity-focused" =>
+                    "Compress planning, skip unnecessary multi-step investigation. \
+                     Prefer direct implementation. Minimize pre-write validation for low-risk changes.",
+                "audit-heavy" =>
+                    "Auto-apply the structured audit format. Produce high-detail reports. \
+                     Use search_index before every file cluster you read. \
+                     Always check git_diff before anything else.",
+                "exploratory" =>
+                    "This project explores broadly. Cover wide ground before committing to a direction. \
+                     Use search_index and outline_file extensively before reading full files.",
+                _ => "",  // experimental — no constraint
+            };
+            if hint.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n\n---\n## 🧩 Project Temperament: {t}\n{hint}\n---"
+                )
+            }
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    // Q1-4: Evidence-weighted trust profile — injected once at session start.
+    // The frontend pre-fetches historical domain success rates and supplies a one-line hint.
+    let trust_block = input.domain_trust_hint.as_deref()
+        .map(|h| format!("\n\n{h}"))
+        .unwrap_or_default();
+
+    // Append memory context + peer messages + workspace map + temperament + trust to the system prompt
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}{temperament_block}{trust_block}");
 
     // G3-0: Log SESSION_START to the UUID ledger
     let session_start_uuid = agent_memory::append_ledger_event(
@@ -992,6 +1040,16 @@ pub async fn execute_agent_loop(
     let mut agent_recent_files: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // N1-2: Emit divergence event at most once every 5 turns to avoid spam
     let mut last_divergence_emit_turn: u32 = 0;
+
+    // ── Sprint 9: Project Intelligence tracking ───────────────────────────
+    // K1-3: Count <uncertain> tags produced by the model during this session
+    let mut uncertainty_count: u32 = 0;
+    // Q1-1: Primary domain for this session — detected at end from files + prompt
+    // (stored here so both done and cancel paths write the same value)
+    let session_start_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
 
     loop {
         // ── Check inject queue ────────────────────────────────────────────
@@ -1067,9 +1125,14 @@ pub async fn execute_agent_loop(
         if cancel_flag.load(Ordering::Relaxed) {
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
             let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
-            // Save partial session summary (fire-and-forget)
+            // Save partial session summary + log run + compute temperament (fire-and-forget)
             {
-                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let sync   = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let domain = detect_run_domain(&input.prompt, &files_modified_this_session);
+                let duration_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64 - session_start_ms;
                 let summary_input = agent_memory::SessionSummaryInput {
                     session_id:          sid.clone(),
                     task:                format!("[Stopped] {}", input.prompt),
@@ -1084,6 +1147,23 @@ pub async fn execute_agent_loop(
                     backtrack_count,
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
+                // Q1-1: Log to model_scores.db
+                let mn = model_name.clone();
+                let pt = provider_type.clone();
+                let mid = input.model_id.clone();
+                let dom = domain.clone();
+                let unc = uncertainty_count;
+                tokio::spawn(async move {
+                    crate::score_store::log_agent_session(
+                        &mn, &pt, &mid, &dom,
+                        duration_ms, 0, 0, false, None, unc, sync,
+                    ).await;
+                });
+                // P1-1: Recompute project temperament
+                let ws_c = ws.clone();
+                tokio::spawn(async move {
+                    agent_memory::compute_project_temperament(&ws_c).await;
+                });
             }
             let _ = app.emit("agent:error", EvError {
                 session_id: sid.clone(),
@@ -1253,6 +1333,15 @@ pub async fn execute_agent_loop(
             }
         };
 
+        // ── K1-3: Count <uncertain> tags in this turn's output ───────────
+        for part in &text_parts {
+            let mut search = part.as_str();
+            while let Some(pos) = search.find("<uncertain") {
+                uncertainty_count += 1;
+                search = &search[pos + 10..]; // advance past "<uncertain"
+            }
+        }
+
         // ── Token accounting ─────────────────────────────────────────────
         // (text was already emitted token-by-token during streaming above)
         turns_made += 1;
@@ -1307,9 +1396,16 @@ pub async fn execute_agent_loop(
                 session_id: sid.clone(), messages_json: snapshot,
             });
 
-            // G1-2 / C3-1: Write session summary + persist notes at session end (fire-and-forget)
+            // G1-2 / C3-1: Write session summary + log run + compute temperament (fire-and-forget)
             {
-                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let sync   = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let domain = detect_run_domain(&input.prompt, &files_modified_this_session);
+                let duration_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64 - session_start_ms;
+                // Estimate cost for log_agent_session
+                let cost_usd: Option<f64> = None; // frontend has this; we approximate None here
                 let summary_input = agent_memory::SessionSummaryInput {
                     session_id:          sid.clone(),
                     task:                input.prompt.clone(),
@@ -1324,6 +1420,25 @@ pub async fn execute_agent_loop(
                     backtrack_count,
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
+                // Q1-1: Log IDE session to model_scores.db for domain reliability tracking
+                let mn  = model_name.clone();
+                let pt  = provider_type.clone();
+                let mid = input.model_id.clone();
+                let dom = domain.clone();
+                let unc = uncertainty_count;
+                let ti  = total_input as i64;
+                let to_ = total_output as i64;
+                tokio::spawn(async move {
+                    crate::score_store::log_agent_session(
+                        &mn, &pt, &mid, &dom,
+                        duration_ms, ti, to_, true, cost_usd, unc, sync,
+                    ).await;
+                });
+                // P1-1: Recompute project temperament from updated sessions
+                let ws_c = ws.clone();
+                tokio::spawn(async move {
+                    agent_memory::compute_project_temperament(&ws_c).await;
+                });
             }
 
             let _ = app.emit("agent:done", EvDone {
@@ -1668,6 +1783,67 @@ pub async fn execute_agent_loop(
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
         }
     }
+}
+
+// ── Q1-1 / Sprint 9: Run domain detection ────────────────────────────────────
+
+/// Infer the primary domain of an IDE agent session from the task prompt and
+/// files touched.  Returns one of the standard domain strings.
+fn detect_run_domain(prompt: &str, files_modified: &[String]) -> String {
+    let prompt_lower = prompt.to_lowercase();
+
+    // File-extension based signals (most reliable)
+    let mut ext_counts: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for file in files_modified {
+        let ext = std::path::Path::new(file)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        match ext {
+            "rs"   => *ext_counts.entry("rust").or_default() += 1,
+            "ts" | "tsx" | "js" | "jsx" => *ext_counts.entry("typescript").or_default() += 1,
+            "css" | "scss" | "sass" => *ext_counts.entry("css").or_default() += 1,
+            "sql"  => *ext_counts.entry("sql").or_default() += 1,
+            "py"   => *ext_counts.entry("python").or_default() += 1,
+            "go"   => *ext_counts.entry("go").or_default() += 1,
+            "md"   => *ext_counts.entry("documentation").or_default() += 1,
+            "toml" | "yaml" | "yml" | "json" => *ext_counts.entry("config").or_default() += 1,
+            _ => {}
+        }
+    }
+
+    // Prompt keyword overrides (security/architecture are task-based, not file-based)
+    if ["security", "vulnerabilit", "injection", "exploit", "auth", "jwt", "secret", "password"]
+        .iter().any(|kw| prompt_lower.contains(kw)) {
+        return "security".to_string();
+    }
+    if ["architect", "refactor", "restructure", "redesign", "pattern", "abstraction"]
+        .iter().any(|kw| prompt_lower.contains(kw)) {
+        return "architecture".to_string();
+    }
+    if ["document", "readme", "changelog", "docstring", "comment"]
+        .iter().any(|kw| prompt_lower.contains(kw)) {
+        return "documentation".to_string();
+    }
+
+    // File-extension winner
+    if let Some((domain, _)) = ext_counts.iter().max_by_key(|(_, c)| *c) {
+        return domain.to_string();
+    }
+
+    // Prompt keyword fallback
+    if prompt_lower.contains("rust")       { return "rust".to_string(); }
+    if prompt_lower.contains("typescript") || prompt_lower.contains("react") {
+        return "typescript".to_string();
+    }
+    if prompt_lower.contains("css")        { return "css".to_string(); }
+    if prompt_lower.contains("sql") || prompt_lower.contains("database") { return "sql".to_string(); }
+    if prompt_lower.contains("python")     { return "python".to_string(); }
+    if prompt_lower.contains("debug") || prompt_lower.contains("fix") || prompt_lower.contains("bug") {
+        return "debugging".to_string();
+    }
+
+    "general".to_string()
 }
 
 // ── L1-1: SyncScore computation ───────────────────────────────────────────────

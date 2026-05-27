@@ -176,8 +176,10 @@ function modelCapabilityBadge(modelName: string): CapBadge | null {
   return null;
 }
 
-/** K1-2: Parse <uncertain> tags in agent text and render amber inline callouts. */
-function renderAgentText(text: string): React.ReactNode {
+/** K1-2 / K1-4: Parse <uncertain> tags in agent text and render amber inline callouts.
+ *  K1-4: When onInvestigate is supplied, an "Investigate →" button appears on each callout.
+ *  Clicking it prefills the prompt with a verification request for that uncertain claim. */
+function renderAgentText(text: string, onInvestigate?: (content: string) => void): React.ReactNode {
   const regex = /<uncertain(?:\s+reason=['"]([^'"<>]*?)['"])?>([\s\S]*?)<\/uncertain>/g;
   const parts: React.ReactNode[] = [];
   let lastIdx = 0;
@@ -190,6 +192,18 @@ function renderAgentText(text: string): React.ReactNode {
     parts.push(
       <span key={key++} className="agent-uncertain" title={reason ? `Low confidence: ${reason}` : 'Low confidence'}>
         ⚠ <em>{content}</em>
+        {onInvestigate && (
+          <button
+            className="agent-uncertain-investigate"
+            title="Pre-fill a follow-up prompt to verify this claim with tools and memory"
+            onClick={e => {
+              e.stopPropagation();
+              onInvestigate(content.trim());
+            }}
+          >
+            Investigate →
+          </button>
+        )}
       </span>
     );
     lastIdx = match.index + match[0].length;
@@ -803,6 +817,16 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [divergenceBanner,    setDivergenceBanner] = useState<string | null>(null);
   // L1-1: SyncScore from last completed session
   const [lastSyncScore,       setLastSyncScore]    = useState<number | null>(null);
+
+  // ── Sprint 9: Project Intelligence ───────────────────────────────────────────
+  // Q1-2 / Q1-3: Domain reliability profiles — keyed by model_name
+  interface DomainProfile { domain: string; total_runs: number; success_rate: number; avg_tokens: number; }
+  const [domainProfiles, setDomainProfiles] = useState<Record<string, DomainProfile>>({});
+  // Q1-1: Dominant programming domain detected from workspace file extensions
+  const [workspaceDomain, setWorkspaceDomain] = useState<string>('general');
+  // P1-3: Project personality — inferred temperament + signals
+  interface ProjectPersonality { temperament: string; confidence: number; signals: { reason: string; weight: number }[]; human_override?: string; }
+  const [projectPersonality, setProjectPersonality] = useState<ProjectPersonality | null>(null);
 
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
@@ -1712,16 +1736,26 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     }).then(setBoundaryEval).catch(console.error);
   }, [activeIdeModelIds.join(','), contextFiles]);
 
+  // Q1-1 / Q1-3: Detect workspace domain and load domain reliability profiles for active models
+  useEffect(() => {
+    const domain = detectWorkspaceDomainFromEntries(rootEntries);
+    setWorkspaceDomain(domain);
+    const modelNames = activeIdeModels.map(m => m.model_name).filter(Boolean);
+    if (modelNames.length > 0) {
+      loadDomainProfiles(domain, modelNames);
+    }
+  }, [rootEntries, activeIdeModels.map(m => m.id).join(',')]);
+
   const handleAddContext = () => {
     if (!activeFile || fileError || !fileContent) return;
-    
+
     // Prevent duplicates
     if (!contextFiles.some(f => f.name === activeFile.name)) {
-      setContextFiles([...contextFiles, { 
-        name: activeFile.name, 
+      setContextFiles([...contextFiles, {
+        name: activeFile.name,
         path: activeFile.path,
         size: activeFile.size || fileContent.length,
-        content: fileContent 
+        content: fileContent
       }]);
     }
   };
@@ -2538,6 +2572,23 @@ Rules:
       // O1-3: Build user_context_hint from current cognitive load level
       const userContextHint = saturationLevel !== 'normal' ? saturationLevel : null;
 
+      // Q1-4: Evidence-weighted trust injection — build from historical domain profile for the
+      // primary model in this session (the model_id resolved above).
+      let domainTrustHint: string | null = null;
+      {
+        const primaryModel = allModels.find(m => m.id === modelId);
+        if (primaryModel) {
+          const profile = domainProfiles[primaryModel.model_name];
+          if (profile && profile.total_runs >= 5) {
+            const pct = Math.round(profile.success_rate * 100);
+            domainTrustHint =
+              `[Trust profile for this session domain (${workspaceDomain}): ` +
+              `${pct}% success rate across ${profile.total_runs} sessions — ` +
+              `${pct >= 85 ? 'lean on your experience here' : pct >= 65 ? 'proceed carefully in this domain' : 'be especially thorough — past accuracy is lower here'}]`;
+          }
+        }
+      }
+
       await invoke('execute_agent_loop', {
         input: {
           workspace_path:        workspacePath,
@@ -2553,6 +2604,7 @@ Rules:
           coe_active:            coeActive,
           plan_first:            shouldPlanFirst,
           user_context_hint:     userContextHint,
+          domain_trust_hint:     domainTrustHint,
         },
       });
     } catch (e: any) {
@@ -2650,6 +2702,63 @@ Rules:
     setTimeout(() => setIdeSaved(false), 2000);
   };
 
+  // ── Sprint 9: Project Intelligence helpers ───────────────────────────────────
+
+  /** Q1-1: Infer dominant programming domain from root-level workspace file extensions. */
+  const detectWorkspaceDomainFromEntries = useCallback((entries: FileEntry[]): string => {
+    const extCounts: Record<string, number> = {};
+    for (const e of entries) {
+      if (e.is_dir) continue;
+      const ext = e.name.split('.').pop()?.toLowerCase() ?? '';
+      extCounts[ext] = (extCounts[ext] ?? 0) + 1;
+    }
+    const domainMap: Record<string, string> = {
+      rs: 'rust', ts: 'typescript', tsx: 'typescript', js: 'typescript', jsx: 'typescript',
+      py: 'python', sql: 'sql', css: 'css', go: 'general', java: 'general',
+    };
+    let best = 'general';
+    let bestCount = 0;
+    for (const [ext, count] of Object.entries(extCounts)) {
+      if ((domainMap[ext] ?? 'general') !== 'general' && count > bestCount) {
+        bestCount = count;
+        best = domainMap[ext];
+      }
+    }
+    return best;
+  }, []);
+
+  /** Q1-2 / Q1-3: Fetch domain reliability profile for all currently active models. */
+  const loadDomainProfiles = useCallback(async (domain: string, modelNames: string[]) => {
+    const results: Record<string, DomainProfile> = {};
+    await Promise.all(
+      modelNames.map(async mn => {
+        try {
+          const p = await invoke<DomainProfile | null>('get_model_domain_profile', { modelName: mn, domain });
+          if (p) results[mn] = p;
+        } catch { /* not an error — model may have no runs yet */ }
+      })
+    );
+    setDomainProfiles(prev => ({ ...prev, ...results }));
+  }, []);
+
+  /** P1-3: Load project personality from disk. */
+  const loadProjectPersonality = useCallback(async () => {
+    if (!workspacePath) return;
+    try {
+      const p = await invoke<ProjectPersonality | null>('get_project_personality', { workspacePath });
+      setProjectPersonality(p ?? null);
+    } catch { setProjectPersonality(null); }
+  }, [workspacePath]);
+
+  /** P1-3: Apply a human override to the project temperament. */
+  const applyTemperamentOverride = async (temperament: string) => {
+    if (!workspacePath) return;
+    try {
+      await invoke('set_project_temperament_override', { workspacePath, temperament });
+      await loadProjectPersonality();
+    } catch (e) { console.error('set_project_temperament_override failed:', e); }
+  };
+
   // ── H1-1 / H2-1: Notes panel helpers ─────────────────────────────────────────
   const loadNotesData = async () => {
     try {
@@ -2670,6 +2779,9 @@ Rules:
           }
         } catch {}
       }
+
+      // P1-3: Load project personality whenever Notes panel opens
+      loadProjectPersonality();
 
       // Working memory: load for the current agent session ID
       const sid = agentSessionIdRef.current;
@@ -2838,6 +2950,17 @@ Rules:
                                   )}
                                 </div>
                                 <span className="chat-online-model-id">{m.model_name}</span>
+                                {/* Q1-3: Domain reliability sub-line */}
+                                {(() => {
+                                  const p = domainProfiles[m.model_name];
+                                  if (!p || p.total_runs < 5) return null;
+                                  const pct = Math.round(p.success_rate * 100);
+                                  return (
+                                    <span className="ide-domain-reliability" title={`Based on ${p.total_runs} sessions in this workspace domain`}>
+                                      {pct}% on {p.domain} ({p.total_runs} sessions)
+                                    </span>
+                                  );
+                                })()}
                               </td>
                               <td className="ide-online-td">
                                 <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
@@ -2945,6 +3068,17 @@ Rules:
                                     )}
                                   </div>
                                   <div className="ide-online-model-id">{m.model_name}</div>
+                                  {/* Q1-3: Domain reliability sub-line */}
+                                  {(() => {
+                                    const p = domainProfiles[m.model_name];
+                                    if (!p || p.total_runs < 5) return null;
+                                    const pct = Math.round(p.success_rate * 100);
+                                    return (
+                                      <span className="ide-domain-reliability" title={`Based on ${p.total_runs} sessions in this workspace domain`}>
+                                        {pct}% on {p.domain} ({p.total_runs} sessions)
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </td>
@@ -4068,6 +4202,68 @@ Rules:
               </div>
             )}
 
+            {/* ── P1-3: Project Personality — inferred temperament ── */}
+            {(() => {
+              const TEMPERAMENTS = ['experimental', 'conservative', 'safety-critical', 'velocity-focused', 'audit-heavy', 'exploratory'];
+              const TEMPERAMENT_EMOJI: Record<string, string> = {
+                experimental: '🧪', conservative: '🛡', 'safety-critical': '🔒',
+                'velocity-focused': '⚡', 'audit-heavy': '🔍', exploratory: '🌎',
+              };
+              return (
+                <div className="ide-notes-personality">
+                  <div className="ide-notes-section-hdr" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    🧠 Project Temperament
+                    {projectPersonality?.human_override && (
+                      <span className="ide-personality-override-badge" title="This temperament was set by you (active for 30 days)">Manual override</span>
+                    )}
+                  </div>
+                  {projectPersonality ? (
+                    <>
+                      <div className="ide-personality-row">
+                        <span className="ide-personality-emoji">
+                          {TEMPERAMENT_EMOJI[projectPersonality.temperament] ?? '🧠'}
+                        </span>
+                        <span className="ide-personality-name">{projectPersonality.temperament}</span>
+                        <span className="ide-personality-conf" title="Statistical confidence from session history">
+                          {Math.round((projectPersonality.confidence ?? 0) * 100)}%
+                        </span>
+                      </div>
+                      {projectPersonality.signals && projectPersonality.signals.length > 0 && (
+                        <div className="ide-personality-signals">
+                          {projectPersonality.signals.slice(0, 3).map((s, i) => (
+                            <span key={i} className="ide-personality-signal">{s.reason}</span>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="ide-notes-empty">
+                      Temperament is inferred automatically after 5+ sessions. Run the agent a few times to build up history.
+                    </div>
+                  )}
+                  {/* Override dropdown */}
+                  <div className="ide-personality-override">
+                    <span className="ide-personality-override-label">Override:</span>
+                    <select
+                      className="ide-personality-override-select"
+                      value={projectPersonality?.human_override ?? ''}
+                      onChange={e => {
+                        const v = e.target.value;
+                        if (v) applyTemperamentOverride(v);
+                      }}
+                    >
+                      <option value="">— auto-detect —</option>
+                      {TEMPERAMENTS.map(t => (
+                        <option key={t} value={t}>
+                          {TEMPERAMENT_EMOJI[t]} {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* ── Peer messages (highest priority — actionable) ── */}
             {notesPeerMsgs.filter(m => !m.dismissed).length > 0 && (
               <div className="ide-notes-section">
@@ -4367,8 +4563,13 @@ Rules:
                     }
                     return (
                       <p style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
-                        {/* K1-2: Parse <uncertain> tags into amber callouts */}
-                        {renderAgentText(msg.text)}
+                        {/* K1-2 / K1-4: Parse <uncertain> tags into amber callouts with Investigate → */}
+                        {renderAgentText(msg.text, (content) => {
+                          setPromptText(
+                            `Your previous response flagged low confidence on: "${content}". ` +
+                            `Let's verify it now. Use your tools and memory to find the definitive answer.`
+                          );
+                        })}
                         {agentRunning && msg.role === 'assistant' && msg.text === '' && msg.toolCalls?.length === 0 && (
                           <span className="ide-typing-cursor">▌</span>
                         )}

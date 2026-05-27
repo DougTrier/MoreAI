@@ -1059,6 +1059,176 @@ pub async fn what_changed_briefing(workspace_path: &str) -> String {
     format!("\n\n---\n{}\n---", lines.join("\n"))
 }
 
+// ── P1-1 / Sprint 9: Project Temperament Inference ───────────────────────────
+
+/// Temperament options — inferred from session history signals.
+/// Written to `.more_ai/project_personality.json` after each session.
+pub const TEMPERAMENTS: &[&str] = &[
+    "experimental",
+    "conservative",
+    "safety-critical",
+    "velocity-focused",
+    "audit-heavy",
+    "exploratory",
+];
+
+/// Compute project temperament from accumulated session history and write
+/// `.more_ai/project_personality.json`. Requires ≥ 5 sessions.
+/// Called fire-and-forget at the end of every agent session.
+pub async fn compute_project_temperament(workspace_path: &str) {
+    let pool = get_memory_pool();
+    if workspace_path.is_empty() { return; }
+
+    // Need at least 5 sessions before we can make meaningful inferences
+    let session_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_summaries WHERE workspace_path = ?"
+    )
+    .bind(workspace_path)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+
+    if session_count < 5 { return; }
+
+    // Gather signals from the last 20 sessions for this workspace
+    let rows = sqlx::query(
+        "SELECT task, turn_count, tool_call_count, sync_score
+         FROM session_summaries
+         WHERE workspace_path = ?
+         ORDER BY date DESC
+         LIMIT 20"
+    )
+    .bind(workspace_path)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let total = rows.len() as f64;
+    if total < 1.0 { return; }
+
+    let mut audit_count   = 0u32;
+    let mut write_count   = 0u32;
+    let mut total_sync    = 0u32;
+    let mut total_tools   = 0u32;
+
+    for row in &rows {
+        let task:       String = row.try_get("task").unwrap_or_default();
+        let tool_count: i64    = row.try_get("tool_call_count").unwrap_or(0);
+        let sync:       i64    = row.try_get("sync_score").unwrap_or(50);
+
+        let task_lower = task.to_lowercase();
+        if ["audit", "review", "check", "analyze", "scan", "inspect", "find bugs"]
+            .iter().any(|kw| task_lower.contains(kw)) {
+            audit_count += 1;
+        }
+        if ["write", "implement", "add", "create", "build", "fix", "refactor"]
+            .iter().any(|kw| task_lower.contains(kw)) {
+            write_count += 1;
+        }
+        total_sync  += sync as u32;
+        total_tools += tool_count as u32;
+    }
+
+    let scar_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM long_term_lessons WHERE active = 1 AND is_scar = 1"
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+
+    let audit_to_write_ratio = if write_count > 0 {
+        audit_count as f64 / write_count as f64
+    } else {
+        audit_count as f64
+    };
+    let avg_sync_score   = total_sync as f64 / total;
+    let avg_tool_calls   = total_tools as f64 / total;
+
+    // Vote on temperament — highest vote wins
+    let mut votes: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+
+    if audit_to_write_ratio > 2.0 { *votes.entry("audit-heavy").or_default() += 3; }
+    if scar_count >= 3 { *votes.entry("safety-critical").or_default() += 3; }
+    if avg_sync_score < 60.0 { *votes.entry("conservative").or_default() += 2; }
+    if avg_tool_calls > 80.0 { *votes.entry("exploratory").or_default() += 2; }
+    if avg_tool_calls < 20.0 { *votes.entry("velocity-focused").or_default() += 2; }
+    if audit_to_write_ratio < 0.5 && avg_tool_calls > 30.0 {
+        *votes.entry("experimental").or_default() += 1;
+    }
+    *votes.entry("experimental").or_default() += 0; // ensure it exists as fallback
+
+    let temperament = votes.iter()
+        .max_by_key(|(_, v)| *v)
+        .map(|(k, _)| *k)
+        .unwrap_or("experimental");
+
+    let total_votes: u32 = votes.values().sum();
+    let win_votes = votes.get(temperament).copied().unwrap_or(0);
+    let confidence = if total_votes > 0 {
+        (win_votes as f64 / total_votes as f64).min(1.0)
+    } else {
+        0.5
+    };
+
+    let personality = serde_json::json!({
+        "temperament": temperament,
+        "confidence":  (confidence * 100.0).round() as u32,
+        "signals": {
+            "audit_to_write_ratio":  (audit_to_write_ratio * 10.0).round() / 10.0,
+            "avg_sync_score":        avg_sync_score.round() as u32,
+            "avg_tool_calls":        avg_tool_calls.round() as u32,
+            "scar_count":            scar_count,
+            "session_count":         session_count,
+        },
+        "inferred_at": chrono::Utc::now().format("%Y-%m-%d").to_string(),
+    });
+
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir  = format!("{workspace_path}{sep}.more_ai");
+    let path = format!("{dir}{sep}project_personality.json");
+
+    // Read existing to preserve any human override
+    let existing: Option<serde_json::Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
+    // If a human override exists and was set within the last 30 days, respect it
+    let should_write = match &existing {
+        Some(v) if v.get("human_override").and_then(|o| o.as_bool()) == Some(true) => {
+            // Check override date
+            let override_date = v["inferred_at"].as_str().unwrap_or("");
+            let days_old = chrono::Utc::now()
+                .signed_duration_since(
+                    chrono::NaiveDate::parse_from_str(override_date, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                        .map(|dt| chrono::DateTime::from_naive_utc_and_offset(dt, chrono::Utc))
+                        .unwrap_or_else(chrono::Utc::now)
+                )
+                .num_days();
+            days_old > 30 // override expires after 30 days → re-infer
+        }
+        _ => true,
+    };
+
+    if should_write {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(json_str) = serde_json::to_string_pretty(&personality) {
+            let _ = std::fs::write(&path, json_str);
+        }
+    }
+}
+
+/// Read the current project personality from `.more_ai/project_personality.json`.
+/// Returns None if the file doesn't exist or has < 5 sessions (not enough data).
+pub fn read_project_personality(workspace_path: &str) -> Option<serde_json::Value> {
+    if workspace_path.is_empty() { return None; }
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let path = format!("{workspace_path}{sep}.more_ai{sep}project_personality.json");
+    let content = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str(&content).ok()
+}
+
 // ── Lesson contradiction (for future outcome signals) ─────────────────────────
 
 /// Mark a lesson as contradicted. Drops confidence_score by 0.20.
@@ -1338,6 +1508,41 @@ pub async fn dismiss_peer_message(id: String) -> Result<(), String> {
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// P1-3: Read the current project personality JSON for the Notes panel UI.
+#[tauri::command]
+pub async fn get_project_personality(workspace_path: String) -> Result<Option<serde_json::Value>, String> {
+    Ok(read_project_personality(&workspace_path))
+}
+
+/// P1-3: Human override of the inferred temperament.
+/// Sets `human_override: true` so the inference engine respects the choice for 30 days.
+#[tauri::command]
+pub async fn set_project_temperament_override(
+    workspace_path: String,
+    temperament:    String,
+) -> Result<(), String> {
+    if !crate::agent_memory::TEMPERAMENTS.contains(&temperament.as_str()) {
+        return Err(format!("Unknown temperament: {temperament}"));
+    }
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir  = format!("{workspace_path}{sep}.more_ai");
+    let path = format!("{dir}{sep}project_personality.json");
+
+    // Build override JSON
+    let personality = serde_json::json!({
+        "temperament":   temperament,
+        "confidence":    100,
+        "human_override": true,
+        "signals":       {},
+        "inferred_at":   chrono::Utc::now().format("%Y-%m-%d").to_string(),
+    });
+
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let json_str = serde_json::to_string_pretty(&personality).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json_str).map_err(|e| e.to_string())?;
     Ok(())
 }
 

@@ -2210,6 +2210,11 @@ pub fn run() {
             agent_memory::create_philosophy_template,
             // F3-1: Agent response ratings (👍 / 👎)
             score_store::rate_agent_response,
+            // Q1-2 / Sprint 9: Domain reliability profile
+            score_store::get_model_domain_profile,
+            // P1-3 / Sprint 9: Project personality
+            agent_memory::get_project_personality,
+            agent_memory::set_project_temperament_override,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD
