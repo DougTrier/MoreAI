@@ -79,6 +79,7 @@ pub const EV_OUTCOME_CONFIRMED:  &str = "OUTCOME_CONFIRMED";
 pub const EV_OUTCOME_REGRESSION: &str = "OUTCOME_REGRESSION";
 pub const EV_USER_CORRECTION:    &str = "USER_CORRECTION";
 pub const EV_GIT_COMMIT:         &str = "GIT_COMMIT";
+pub const EV_PEER_MESSAGE:       &str = "PEER_MESSAGE";
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -118,6 +119,27 @@ pub struct LongTermLesson {
     pub last_validated:    Option<String>,
     pub created_at:        String,
     pub active:            bool,
+}
+
+/// A Tier-1 working memory note with structured type tag.
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct WorkingNote {
+    pub id:         String,
+    pub session_id: String,
+    pub note:       String,
+    /// One of: "note" | "warning" | "lesson" | "discovery" | "reminder" | "confirmed"
+    pub note_type:  String,
+    pub created_at: String,
+}
+
+/// A peer message left by a previous agent session for the next one to act on.
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct PeerMessage {
+    pub id:           String,
+    pub content:      String,
+    pub from_session: Option<String>,
+    pub created_at:   String,
+    pub dismissed:    bool,
 }
 
 /// Input to write_session_summary — collected by the agent loop at session end.
@@ -223,6 +245,18 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
         "CREATE INDEX IF NOT EXISTS idx_ledger_session  ON agent_event_ledger(session_id)",
         "CREATE INDEX IF NOT EXISTS idx_ledger_type     ON agent_event_ledger(event_type)",
         "CREATE INDEX IF NOT EXISTS idx_ledger_created  ON agent_event_ledger(created_at DESC)",
+
+        // ── H2-1: Peer messages (agent → next agent) ──────────────────────────
+        // Content written by one session, visible to the next.
+        // Dismissed after the next agent acknowledges it.
+        "CREATE TABLE IF NOT EXISTS peer_messages (
+            id           TEXT PRIMARY KEY,
+            content      TEXT NOT NULL,
+            from_session TEXT,
+            created_at   TEXT NOT NULL,
+            dismissed    INTEGER NOT NULL DEFAULT 0
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_pm_dismissed ON peer_messages(dismissed)",
     ];
 
     for stmt in ddl {
@@ -231,6 +265,16 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
             .await
             .map_err(|e| format!("Schema DDL failed: {e}\nSQL: {stmt}"))?;
     }
+
+    // ── H1-2: Add note_type column to working_memory (upgrade path for existing DBs) ──
+    // SQLite does not support ADD COLUMN IF NOT EXISTS — we issue the ALTER TABLE
+    // and silently ignore the error when the column already exists.
+    let _ = sqlx::query(
+        "ALTER TABLE working_memory ADD COLUMN note_type TEXT NOT NULL DEFAULT 'note'"
+    )
+    .execute(&pool)
+    .await;
+    // (Error "duplicate column name: note_type" is expected on existing DBs — ignored above)
 
     println!("[agent_memory] Database initialized: {}", db_path.display());
     Ok(pool)
@@ -327,18 +371,27 @@ pub async fn query_ledger(
 // ── Working memory ────────────────────────────────────────────────────────────
 
 /// Store a Tier-1 working memory note (from agent_note tool call).
-/// Also appends to the ledger. Fire-and-forget.
+/// Convenience wrapper — uses note_type = "note". Fire-and-forget.
 pub async fn store_working_memory(session_id: &str, note: &str) {
+    store_working_memory_typed(session_id, note, "note").await;
+}
+
+/// Store a Tier-1 working memory note with explicit type (H1-2).
+/// note_type: "note" | "warning" | "lesson" | "discovery" | "reminder" | "confirmed"
+/// Also appends to the ledger. Fire-and-forget.
+pub async fn store_working_memory_typed(session_id: &str, note: &str, note_type: &str) {
     let id  = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let pool = get_memory_pool();
 
     let _ = sqlx::query(
-        "INSERT INTO working_memory (id, session_id, note, created_at) VALUES (?, ?, ?, ?)"
+        "INSERT INTO working_memory (id, session_id, note, note_type, created_at)
+         VALUES (?, ?, ?, ?, ?)"
     )
     .bind(&id)
     .bind(session_id)
     .bind(note)
+    .bind(note_type)
     .bind(&now)
     .execute(pool)
     .await;
@@ -346,8 +399,119 @@ pub async fn store_working_memory(session_id: &str, note: &str) {
     let _ = append_ledger_event(
         Some(session_id),
         EV_AGENT_NOTE_POSTED,
-        Some(serde_json::json!({ "note": note })),
+        Some(serde_json::json!({ "note": note, "note_type": note_type })),
     ).await;
+}
+
+// ── H1-3: Context-aware note surfacing ───────────────────────────────────────
+
+/// Get active long-term lessons that mention the given file path.
+/// Used to prepend relevant warnings/lessons to read_file / outline_file results.
+pub async fn get_notes_for_file(file_path: &str) -> Vec<String> {
+    if file_path.is_empty() { return Vec::new(); }
+    let pool = get_memory_pool();
+
+    // Extract the bare filename for a looser search (e.g. "lib.rs" matches "src-tauri/src/lib.rs")
+    let filename = std::path::Path::new(file_path)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| file_path.to_string());
+
+    let like_path     = format!("%{file_path}%");
+    let like_filename = format!("%{filename}%");
+
+    let rows = sqlx::query(
+        "SELECT lesson FROM long_term_lessons
+         WHERE active = 1
+           AND (files_relevant LIKE ? OR lesson LIKE ? OR lesson LIKE ?)
+         ORDER BY confidence_score DESC
+         LIMIT 5"
+    )
+    .bind(&like_path)
+    .bind(&like_path)
+    .bind(&like_filename)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.iter()
+        .map(|r| r.try_get::<String, _>("lesson").unwrap_or_default())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+// ── H2-1: Peer messages ───────────────────────────────────────────────────────
+
+/// Store a peer message for the next agent session to see.
+/// Returns the new message UUID.
+pub async fn store_peer_message(content: &str, from_session: Option<&str>) -> String {
+    let id  = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let pool = get_memory_pool();
+
+    let _ = sqlx::query(
+        "INSERT INTO peer_messages (id, content, from_session, created_at, dismissed)
+         VALUES (?, ?, ?, ?, 0)"
+    )
+    .bind(&id)
+    .bind(content)
+    .bind(from_session)
+    .bind(&now)
+    .execute(pool)
+    .await;
+
+    let _ = append_ledger_event(
+        from_session,
+        EV_PEER_MESSAGE,
+        Some(serde_json::json!({ "content": content })),
+    ).await;
+
+    id
+}
+
+/// Fetch all undismissed peer messages, newest first.
+pub async fn get_pending_peer_messages() -> Vec<PeerMessage> {
+    let pool = get_memory_pool();
+
+    let rows = sqlx::query(
+        "SELECT id, content, from_session, created_at, dismissed
+         FROM peer_messages
+         WHERE dismissed = 0
+         ORDER BY created_at DESC
+         LIMIT 20"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.iter().map(|r| PeerMessage {
+        id:           r.try_get("id").unwrap_or_default(),
+        content:      r.try_get("content").unwrap_or_default(),
+        from_session: r.try_get("from_session").ok().flatten(),
+        created_at:   r.try_get("created_at").unwrap_or_default(),
+        dismissed:    r.try_get::<i64, _>("dismissed").unwrap_or(0) != 0,
+    }).collect()
+}
+
+/// Build the peer messages system prompt block.
+/// Returns an empty string if there are no pending messages.
+pub async fn build_peer_message_context() -> String {
+    let msgs = get_pending_peer_messages().await;
+    if msgs.is_empty() { return String::new(); }
+
+    let lines: Vec<String> = msgs.iter().enumerate().map(|(i, m)| {
+        let ts = m.created_at.split('T').next().unwrap_or(&m.created_at);
+        let from = m.from_session.as_deref().map(|s| &s[..s.len().min(8)]).unwrap_or("agent");
+        format!("{}. [{}|{}] {}", i + 1, ts, from, m.content)
+    }).collect();
+
+    format!(
+        "\n\n---\n## ✉ Messages From Previous Agent Sessions\n\
+         A prior session left you these notes. Read them now and decide how to act:\n\
+         {}\n\
+         (Use `dismiss_peer_message` when done, or handle them in your work.)\n---",
+        lines.join("\n")
+    )
 }
 
 // ── Session summary ───────────────────────────────────────────────────────────
@@ -934,6 +1098,71 @@ pub async fn retire_long_term_lesson(lesson_id: String) -> Result<(), String> {
     let pool = get_memory_pool();
     sqlx::query("UPDATE long_term_lessons SET active = 0 WHERE id = ?")
         .bind(&lesson_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Fetch working memory (Tier-1 notes) for a specific session (H1-1).
+#[tauri::command]
+pub async fn get_working_memory(session_id: String) -> Result<Vec<WorkingNote>, String> {
+    let pool = get_memory_pool();
+
+    let rows = sqlx::query(
+        "SELECT id, session_id, note, note_type, created_at
+         FROM working_memory
+         WHERE session_id = ?
+         ORDER BY created_at ASC"
+    )
+    .bind(&session_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.iter().map(|r| WorkingNote {
+        id:         r.try_get("id").unwrap_or_default(),
+        session_id: r.try_get("session_id").unwrap_or_default(),
+        note:       r.try_get("note").unwrap_or_default(),
+        note_type:  r.try_get("note_type").unwrap_or_else(|_| "note".to_string()),
+        created_at: r.try_get("created_at").unwrap_or_default(),
+    }).collect();
+
+    Ok(result)
+}
+
+/// List all undismissed peer messages (H2-1 — for the Notes panel).
+#[tauri::command]
+pub async fn list_peer_messages() -> Result<Vec<PeerMessage>, String> {
+    let pool = get_memory_pool();
+
+    let rows = sqlx::query(
+        "SELECT id, content, from_session, created_at, dismissed
+         FROM peer_messages
+         ORDER BY dismissed ASC, created_at DESC
+         LIMIT 50"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.iter().map(|r| PeerMessage {
+        id:           r.try_get("id").unwrap_or_default(),
+        content:      r.try_get("content").unwrap_or_default(),
+        from_session: r.try_get("from_session").ok().flatten(),
+        created_at:   r.try_get("created_at").unwrap_or_default(),
+        dismissed:    r.try_get::<i64, _>("dismissed").unwrap_or(0) != 0,
+    }).collect();
+
+    Ok(result)
+}
+
+/// Mark a peer message as dismissed (H2-1).
+#[tauri::command]
+pub async fn dismiss_peer_message(id: String) -> Result<(), String> {
+    let pool = get_memory_pool();
+    sqlx::query("UPDATE peer_messages SET dismissed = 1 WHERE id = ?")
+        .bind(&id)
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;

@@ -533,6 +533,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // Track the model_name used in the current/last run for cost calculation
   const [agentModelName, setAgentModelName] = useState<string>('');
 
+  // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
+  const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
+  const [notesWorkingMem,  setNotesWorkingMem]  = useState<any[]>([]);
+  const [notesPeerMsgs,    setNotesPeerMsgs]    = useState<any[]>([]);
+  const [notesUnread,      setNotesUnread]      = useState(0);
+  const [newLessonText,    setNewLessonText]    = useState('');
+
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
       m.id === msgId
@@ -1055,6 +1062,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setCatalogPricing(map);
       })
       .catch(() => {}); // pricing is optional — never block
+  }, []);
+
+  // H2-1: Load unread peer-message count on mount (drives the badge on the Notes tab)
+  useEffect(() => {
+    invoke<any[]>('list_peer_messages')
+      .then(msgs => setNotesUnread(msgs.filter((m: any) => !m.dismissed).length))
+      .catch(() => {});
   }, []);
   // Live elapsed timer — ticks every second while agent is running
   useEffect(() => {
@@ -2164,6 +2178,65 @@ Rules:
     setTimeout(() => setIdeSaved(false), 2000);
   };
 
+  // ── H1-1 / H2-1: Notes panel helpers ─────────────────────────────────────────
+  const loadNotesData = async () => {
+    try {
+      const [lessons, peers] = await Promise.all([
+        invoke<any[]>('list_long_term_lessons'),
+        invoke<any[]>('list_peer_messages'),
+      ]);
+      setNotesLessons(lessons);
+      setNotesPeerMsgs(peers);
+      setNotesUnread(peers.filter((m: any) => !m.dismissed).length);
+
+      // Working memory: load for the current agent session ID
+      const sid = agentSessionIdRef.current;
+      if (sid) {
+        const wm = await invoke<any[]>('get_working_memory', { sessionId: sid });
+        setNotesWorkingMem(wm);
+      } else {
+        setNotesWorkingMem([]);
+      }
+    } catch (err) {
+      console.error('[Notes] loadNotesData failed:', err);
+    }
+  };
+
+  const noteTypeEmoji = (type: string): string => {
+    const map: Record<string, string> = {
+      warning: '⚠',
+      lesson: '💡',
+      discovery: '🔍',
+      reminder: '📌',
+      confirmed: '✅',
+      note: '📝',
+    };
+    return map[type] ?? '📝';
+  };
+
+  const retireLesson = async (id: string) => {
+    try {
+      await invoke('retire_long_term_lesson', { lessonId: id });
+      loadNotesData();
+    } catch (e) { console.error('retire_long_term_lesson failed:', e); }
+  };
+
+  const addLesson = async () => {
+    if (!newLessonText.trim()) return;
+    try {
+      await invoke('add_long_term_lesson', { lesson: newLessonText.trim() });
+      setNewLessonText('');
+      loadNotesData();
+    } catch (e) { console.error('add_long_term_lesson failed:', e); }
+  };
+
+  const dismissPeer = async (id: string) => {
+    try {
+      await invoke('dismiss_peer_message', { id });
+      loadNotesData();
+    } catch (e) { console.error('dismiss_peer_message failed:', e); }
+  };
+
   return (
     <div className="ide-container" data-testid="ide-workspace">
       {govValid === false && (
@@ -3230,6 +3303,15 @@ Rules:
               className={`ide-terminal-tab${rightTab === 'ai' ? ' active' : ''}`}
               onClick={() => setRightTab('ai')}
             >{isConductorMode ? '🎼 CONDUCTOR' : '🤖 AI'}</button>
+            <button
+              className={`ide-terminal-tab${rightTab === 'notes' ? ' active' : ''}`}
+              onClick={() => { setRightTab('notes'); loadNotesData(); }}
+            >
+              📝 NOTES
+              {notesUnread > 0 && (
+                <span className="ide-notes-unread-badge">{notesUnread}</span>
+              )}
+            </button>
             {loadedModules.filter(m => m.metadata.panel === 'right_tab').map(m => (
               <button
                 key={m.metadata.id}
@@ -3259,7 +3341,7 @@ Rules:
         </div>
 
         {/* Right-tab modules */}
-        {rightTab !== 'ai' && (() => {
+        {rightTab !== 'ai' && rightTab !== 'notes' && (() => {
           const mod = loadedModules.find(m => m.metadata.id === rightTab);
           if (!mod) return null;
           const runtimeProps: ModuleRuntimeProps = {
@@ -3274,6 +3356,117 @@ Rules:
           };
           return <div className="ide-module-panel"><mod.Component {...runtimeProps} /></div>;
         })()}
+
+        {/* H1-1 / H2-1: Notes panel */}
+        {rightTab === 'notes' && (
+          <div className="ide-notes-panel">
+
+            {/* ── Peer messages (highest priority — actionable) ── */}
+            {notesPeerMsgs.filter(m => !m.dismissed).length > 0 && (
+              <div className="ide-notes-section">
+                <div className="ide-notes-section-hdr">✉ From Previous Agent Session</div>
+                {notesPeerMsgs.filter(m => !m.dismissed).map((pm: any) => (
+                  <div key={pm.id} className="ide-notes-peer-msg">
+                    <div className="ide-notes-peer-msg-text">{pm.content}</div>
+                    <div className="ide-notes-peer-msg-meta">
+                      <span>{pm.created_at?.split('T')[0]}</span>
+                      <button className="ide-notes-dismiss-btn" onClick={() => dismissPeer(pm.id)}>
+                        ✓ Dismiss
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* ── Session working notes ── */}
+            {notesWorkingMem.length > 0 && (
+              <div className="ide-notes-section">
+                <div className="ide-notes-section-hdr">📝 Session Notes ({notesWorkingMem.length})</div>
+                {notesWorkingMem.map((n: any) => (
+                  <div key={n.id} className={`ide-notes-item ide-notes-type-${n.note_type ?? 'note'}`}>
+                    <span className="ide-notes-type-tag">{noteTypeEmoji(n.note_type ?? 'note')}</span>
+                    <span className="ide-notes-item-text">{n.note}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {notesWorkingMem.length === 0 && agentSessionIdRef.current && (
+              <div className="ide-notes-section">
+                <div className="ide-notes-section-hdr">📝 Session Notes</div>
+                <div className="ide-notes-empty">No notes yet this session. The agent posts notes with the <code>agent_note</code> tool.</div>
+              </div>
+            )}
+
+            {/* ── Long-term lessons ── */}
+            <div className="ide-notes-section">
+              <div className="ide-notes-section-hdr">🧠 Long-Term Lessons</div>
+              {notesLessons.length === 0 ? (
+                <div className="ide-notes-empty">
+                  No lessons yet. They're auto-created when the same finding appears in 3+ sessions, or you can add one manually below.
+                </div>
+              ) : (
+                notesLessons.map((l: any) => (
+                  <div key={l.id} className="ide-notes-lesson">
+                    <div className="ide-notes-lesson-text">{l.lesson}</div>
+                    <div className="ide-notes-lesson-meta">
+                      <span
+                        className="ide-notes-confidence"
+                        style={{ '--conf': l.confidence_score } as React.CSSProperties}
+                        title={`Confirmed ${l.times_confirmed}×${l.times_contradicted > 0 ? ` · Contradicted ${l.times_contradicted}×` : ''}`}
+                      >
+                        {Math.round((l.confidence_score ?? 0.7) * 100)}%
+                      </span>
+                      <span className="ide-notes-confirms" title="Times confirmed">✓{l.times_confirmed}</span>
+                      {(l.times_contradicted ?? 0) > 0 && (
+                        <span className="ide-notes-contradicted" title="Times contradicted">✗{l.times_contradicted}</span>
+                      )}
+                      <button
+                        className="ide-notes-retire-btn"
+                        onClick={() => retireLesson(l.id)}
+                        title="Retire this lesson (mark inactive)"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+              {/* Manual lesson entry */}
+              <div className="ide-notes-add-lesson">
+                <input
+                  className="ide-notes-add-input"
+                  placeholder="Add a permanent lesson manually…"
+                  value={newLessonText}
+                  onChange={e => setNewLessonText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && newLessonText.trim()) addLesson(); }}
+                />
+                <button
+                  className="ide-notes-add-btn"
+                  onClick={addLesson}
+                  disabled={!newLessonText.trim()}
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+
+            {/* ── Dismissed peer messages (collapsed) ── */}
+            {notesPeerMsgs.filter(m => m.dismissed).length > 0 && (
+              <div className="ide-notes-section ide-notes-section--faded">
+                <div className="ide-notes-section-hdr">✓ Dismissed Messages ({notesPeerMsgs.filter(m => m.dismissed).length})</div>
+                {notesPeerMsgs.filter(m => m.dismissed).map((pm: any) => (
+                  <div key={pm.id} className="ide-notes-peer-msg ide-notes-peer-msg--dismissed">
+                    <div className="ide-notes-peer-msg-text">{pm.content}</div>
+                    <div className="ide-notes-peer-msg-meta">
+                      <span>{pm.created_at?.split('T')[0]}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ── Conductor Files (swarm / orchestra mode only) ──
              Box sits above the chat history; drag the handle below it to resize.

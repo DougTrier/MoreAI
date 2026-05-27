@@ -2196,6 +2196,10 @@ pub fn run() {
             agent_memory::query_agent_ledger,
             agent_memory::add_long_term_lesson,
             agent_memory::retire_long_term_lesson,
+            // H1-1 / H2-1: Sprint 3 — working memory & peer messages
+            agent_memory::get_working_memory,
+            agent_memory::list_peer_messages,
+            agent_memory::dismiss_peer_message,
             // ARCH-001: Agent command policy CRUD
             commands::agent_policy::list_agent_policies,
             commands::agent_policy::add_agent_policy,

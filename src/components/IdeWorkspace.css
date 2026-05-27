@@ -2113,3 +2113,259 @@
   border-left: 2px solid rgba(34, 211, 238, 0.3);
 }
 
+/* ══════════════════════════════════════════════════════════════════════════════
+   H1-1 / H2-1 — Agent Notes Panel
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* Unread badge on the NOTES tab button */
+.ide-notes-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* Scrollable notes panel container */
+.ide-notes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow-y: auto;
+  flex: 1;
+  padding: 0 0 12px;
+}
+
+/* Section within the notes panel */
+.ide-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.ide-notes-section--faded {
+  opacity: 0.5;
+}
+
+.ide-notes-section-hdr {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-dim, #6b7280);
+  margin-bottom: 4px;
+}
+
+/* Empty state text */
+.ide-notes-empty {
+  font-size: 0.78rem;
+  color: var(--color-text-dim, #6b7280);
+  font-style: italic;
+  line-height: 1.5;
+}
+
+/* ── Peer messages ── */
+.ide-notes-peer-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(234, 179, 8, 0.08);
+  border: 1px solid rgba(234, 179, 8, 0.25);
+}
+
+.ide-notes-peer-msg--dismissed {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.ide-notes-peer-msg-text {
+  font-size: 0.82rem;
+  color: var(--color-text-primary, #e2e8f0);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ide-notes-peer-msg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.68rem;
+  color: var(--color-text-dim, #6b7280);
+}
+
+.ide-notes-dismiss-btn {
+  background: none;
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 0.68rem;
+  color: #4ade80;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.ide-notes-dismiss-btn:hover {
+  background: rgba(74, 222, 128, 0.12);
+}
+
+/* ── Session working notes (H1-2 typed notes) ── */
+.ide-notes-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border-left: 3px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-text-secondary, #9ca3af);
+}
+
+.ide-notes-item-text {
+  flex: 1;
+  word-break: break-word;
+}
+
+.ide-notes-type-warning  { border-left-color: rgba(239, 68, 68, 0.6);  background: rgba(239, 68, 68, 0.05); }
+.ide-notes-type-lesson   { border-left-color: rgba(234, 179, 8, 0.5);  background: rgba(234, 179, 8, 0.04); }
+.ide-notes-type-discovery{ border-left-color: rgba(34, 211, 238, 0.5); background: rgba(34, 211, 238, 0.04); }
+.ide-notes-type-reminder { border-left-color: rgba(139, 92, 246, 0.5); background: rgba(139, 92, 246, 0.04); }
+.ide-notes-type-confirmed{ border-left-color: rgba(74, 222, 128, 0.5); background: rgba(74, 222, 128, 0.04); }
+.ide-notes-type-note     { border-left-color: rgba(156, 163, 175, 0.3); }
+
+.ide-notes-type-tag {
+  font-size: 0.85em;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* ── Long-term lessons ── */
+.ide-notes-lesson {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ide-notes-lesson-text {
+  font-size: 0.82rem;
+  color: var(--color-text-primary, #e2e8f0);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.ide-notes-lesson-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.68rem;
+  color: var(--color-text-dim, #6b7280);
+}
+
+/* Confidence score pill — color shifts green→yellow→red via CSS custom property */
+.ide-notes-confidence {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 0.65rem;
+  background: rgba(74, 222, 128, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.25);
+}
+
+.ide-notes-confirms {
+  color: #4ade80;
+}
+
+.ide-notes-contradicted {
+  color: #ef4444;
+}
+
+.ide-notes-retire-btn {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: rgba(156, 163, 175, 0.5);
+  cursor: pointer;
+  font-size: 0.75rem;
+  padding: 2px 4px;
+  border-radius: 3px;
+  line-height: 1;
+  transition: color 0.15s, background 0.15s;
+}
+
+.ide-notes-retire-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* Manual lesson add row */
+.ide-notes-add-lesson {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ide-notes-add-input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  color: var(--color-text-primary, #e2e8f0);
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.ide-notes-add-input:focus {
+  border-color: rgba(34, 211, 238, 0.4);
+}
+
+.ide-notes-add-input::placeholder {
+  color: var(--color-text-dim, #6b7280);
+  font-style: italic;
+}
+
+.ide-notes-add-btn {
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  color: #22d3ee;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.ide-notes-add-btn:hover:not(:disabled) {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: rgba(34, 211, 238, 0.45);
+}
+
+.ide-notes-add-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
