@@ -2267,6 +2267,21 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
         *inv = brains.clone();
     }
 
+    // ── Always first: DugBee's own built-in skills, no external AI model ──────
+    // Selecting this makes DugBee answer from its template/skill engine only.
+    // No API call, no local model, fully offline, free forever.
+    let dugbee_only = TalkToEntry {
+        id:          "dugbee_local".to_string(),
+        label:       "DugBee Local TTS".to_string(),
+        icon:        "🐝".to_string(),
+        group:       "dugbee".to_string(),
+        available:   true,
+        recommended: false,
+        hint:        "DugBee answers from its own built-in skills — no AI model consulted. Fully offline.".to_string(),
+        cost_class:  "free".to_string(),
+        offline:     true,
+    };
+
     let mut local: Vec<TalkToEntry> = Vec::new();
     let mut cli:   Vec<TalkToEntry> = Vec::new();
     let mut api:   Vec<TalkToEntry> = Vec::new();
@@ -2315,7 +2330,8 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     api.retain(|e| e.available);
     api.sort_by(|a, b| a.label.cmp(&b.label));
 
-    let mut result = local;
+    let mut result = vec![dugbee_only];
+    result.extend(local);
     result.extend(cli);
     result.extend(api);
     result

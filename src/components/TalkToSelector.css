@@ -93,6 +93,13 @@
   animation: tts-pulse 2s ease-in-out infinite;
 }
 
+/* ── Section divider ── */
+.tts-section-divider {
+  height: 1px;
+  background: rgba(255,255,255,0.07);
+  margin: 4px 0;
+}
+
 /* ── Group labels ── */
 .tts-group-label {
   font-size: 0.60rem;
@@ -127,6 +134,13 @@
 }
 .tts-item:hover:not(:disabled)  { background: rgba(249,115,22,0.14); color: #fff; }
 .tts-item--active                { background: rgba(249,115,22,0.18); color: #fed7aa; }
+/* DugBee Local TTS — special first-option styling */
+.tts-item--dugbee {
+  background: rgba(234,179,8,0.06);
+  border-bottom: none;
+}
+.tts-item--dugbee:hover { background: rgba(234,179,8,0.14); }
+.tts-item--dugbee.tts-item--active { background: rgba(234,179,8,0.16); color: #fde68a; }
 .tts-item--dim                   { opacity: 0.45; cursor: not-allowed; }
 .tts-item--rec                   { color: #fde68a; }
 .tts-item-icon  { font-size: 1rem; flex-shrink: 0; }
