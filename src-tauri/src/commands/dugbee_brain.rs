@@ -1367,11 +1367,23 @@ pub fn dugbee_brain_set_config(config: BrainConfig) {
 
 /// Set just the default brain (convenience command for UI toggle).
 /// Also persists the choice to `dugbee_preferences` so it survives restarts.
+///
+/// IMPORTANT: Clears any active session when the brain changes so that
+/// `select_brain_for_input` (which prioritises session brain) does not keep
+/// routing to the previously selected brain.  This mirrors the user's
+/// explicit intent: "I switched brains — talk to the new one now."
 #[command]
 pub fn dugbee_brain_set_default(brain: BrainType) {
     {
         let mut state = brain_state().write().unwrap();
+        // Only clear the session when the brain is actually changing.
+        // Switching from None→None (DugBee re-selected) doesn't need a reset.
+        let brain_changed = state.config.default_brain != brain;
         state.config.default_brain = brain.clone();
+        if brain_changed {
+            state.session       = None;
+            state.handoff_state = HandoffSessionState::LocalActive;
+        }
     }
     // Fire-and-forget persistence — use AppState pool if available
     tauri::async_runtime::spawn(async move {
