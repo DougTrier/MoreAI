@@ -800,14 +800,42 @@ export default function BeeStrip() {
       const brainId   = WAKE_WORD_BRAIN_IDS[modelKey];
       const brainArg  = brainId ? brainArgForWakeWordId(brainId) : null;
       if (brainId && brainArg) {
-        // Override the active brain — set it in Rust + sync the UI
+        // Only override the Rust brain if the current selection is different.
+        // If the user already has e.g. "deepseek-v4-flash" selected and says
+        // "OK DeepSeek - …", we keep their catalog model — just enable escalation.
+        const wakeType = (brainArg as Record<string, string>).type ?? '';
+        let needsBrainSwitch = true;
         try {
-          await invoke('dugbee_brain_set_default', { brain: brainArg });
+          await invoke('dugbee_brain_get_state');
+          // If there's already a session active with the same provider, don't override
+          const currentId = (() => { try { return localStorage.getItem('bee_talk_to_active') ?? ''; } catch { return ''; } })();
+          // Same top-level provider type means no switch needed
+          if (currentId && currentId !== 'dugbee_local') {
+            // Map active ids to their brain type string
+            const idToType: Record<string, string> = {
+              deepseek_api: 'deep_seek', anthropic_api: 'anthropic',
+              openai_api: 'open_ai', google_api: 'google',
+              groq_api: 'groq', mistral_api: 'mistral',
+              xai_api: 'xai', openrouter_api: 'open_router',
+              bitnet: 'bit_net',
+            };
+            const currentType = idToType[currentId] ?? (currentId.startsWith('ollama_') ? 'ollama' : '');
+            if (currentType && currentType === wakeType) needsBrainSwitch = false;
+          }
+        } catch { /* non-fatal — fall through to switch */ }
+
+        if (needsBrainSwitch) {
+          try {
+            await invoke('dugbee_brain_set_default', { brain: brainArg });
+          } catch (e) { console.warn('[BeeStrip] wake-word brain set failed:', e); }
+          try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
+          window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
+          setActiveBrainId(brainId);
+        }
+        // Always ensure auto-escalate is on with zero threshold for wake word
+        try {
           await invoke('dugbee_brain_set_auto_escalate', { enabled: true, threshold: 0.0 });
-        } catch (e) { console.warn('[BeeStrip] wake-word brain set failed:', e); }
-        try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
-        window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
-        setActiveBrainId(brainId);
+        } catch (e) { console.warn('[BeeStrip] wake-word escalate set failed:', e); }
 
         // For local brains: if the server isn't running, start it before asking
         const isLocal = brainId === 'bitnet' || brainId.startsWith('ollama_');
