@@ -112,28 +112,69 @@ const CTRL_W_MAX     = 600;   // can expand far left for comfort
 const CTRL_W_DEFAULT = 420;   // comfortable starting width
 
 // ── Wake-word → brain ID map ─────────────────────────────────────────────────
-// "OK Claude - question" or "Hey BitNet - question" routes directly.
-// Keys are lowercase model names; values are the stable brain IDs used by
-// TalkToSelector and the brainForWakeWord() serde builder below.
+// Supports single-word AND multi-word model names so every natural way a user
+// might say a model name is covered: "OK Chat GPT", "Hey Open AI", "OK Deep Seek"
+// etc.  Keys are the normalized (lowercase, spaces preserved) model phrase.
+// The wake-word regex captures up to 3 words so all spaced variants work.
 const WAKE_WORD_BRAIN_IDS: Record<string, string> = {
-  dugbee:      'dugbee_local',
-  bitnet:      'bitnet',
-  claude:      'anthropic_api',
-  anthropic:   'anthropic_api',
-  chatgpt:     'openai_api',
-  gpt:         'openai_api',
-  openai:      'openai_api',
-  gemini:      'google_api',
-  google:      'google_api',
-  deepseek:    'deepseek_api',
-  groq:        'groq_api',
-  mistral:     'mistral_api',
-  grok:        'xai_api',
-  xai:         'xai_api',
-  openrouter:  'openrouter_api',
-  ollama:      'ollama_default',
-  llama:       'ollama_default',
-  antigravity: 'antigravity',   // CLI bridge
+  // ── DugBee built-in ──────────────────────────────────────────────────
+  'dugbee':           'dugbee_local',
+
+  // ── BitNet (local) ───────────────────────────────────────────────────
+  'bitnet':           'bitnet',
+  'bit net':          'bitnet',
+
+  // ── Anthropic / Claude ───────────────────────────────────────────────
+  'claude':           'anthropic_api',
+  'anthropic':        'anthropic_api',
+
+  // ── OpenAI / ChatGPT ─────────────────────────────────────────────────
+  'chatgpt':          'openai_api',
+  'chat gpt':         'openai_api',
+  'gpt':              'openai_api',
+  'gpt 4':            'openai_api',
+  'gpt4':             'openai_api',
+  'gpt 4o':           'openai_api',
+  'gpt4o':            'openai_api',
+  'openai':           'openai_api',
+  'open ai':          'openai_api',
+
+  // ── Google / Gemini ──────────────────────────────────────────────────
+  'gemini':           'google_api',
+  'google':           'google_api',
+  'google gemini':    'google_api',
+  'google ai':        'google_api',
+
+  // ── DeepSeek ─────────────────────────────────────────────────────────
+  'deepseek':         'deepseek_api',
+  'deep seek':        'deepseek_api',
+
+  // ── Groq ─────────────────────────────────────────────────────────────
+  'groq':             'groq_api',
+
+  // ── Mistral ──────────────────────────────────────────────────────────
+  'mistral':          'mistral_api',
+  'mistral ai':       'mistral_api',
+
+  // ── xAI / Grok ───────────────────────────────────────────────────────
+  'grok':             'xai_api',
+  'xai':              'xai_api',
+  'x ai':             'xai_api',
+
+  // ── OpenRouter ───────────────────────────────────────────────────────
+  'openrouter':       'openrouter_api',
+  'open router':      'openrouter_api',
+
+  // ── Ollama / local models ─────────────────────────────────────────────
+  'ollama':           'ollama_default',
+  'llama':            'ollama_default',
+  'local':            'ollama_default',
+  'local model':      'ollama_default',
+  'local ai':         'ollama_default',
+
+  // ── CLI / Desktop bridges ─────────────────────────────────────────────
+  'antigravity':      'antigravity',
+  'anti gravity':     'antigravity',
 };
 
 /** Build the serde-tagged BrainType argument for a wake-word brain ID. */
@@ -720,13 +761,21 @@ export default function BeeStrip() {
       }
     }
 
-    // ── Wake-word routing — "OK Claude - question" / "Hey BitNet - question" ──
-    // The model name in the phrase overrides whatever is in the TALK TO: dropdown.
-    // Format: (ok|hey|hi) <modelName> [-–—,]? <question>
+    // ── Wake-word routing ────────────────────────────────────────────────────
+    // "OK Claude - question"  /  "Hey Chat GPT - question"  /
+    // "Hi Open AI - question"  /  "OK Deep Seek - question"  etc.
+    //
+    // The model phrase (1–3 words) overrides the TALK TO: dropdown for this query.
+    // A separator (dash, em-dash, comma) is REQUIRED between the model name and the
+    // question so "Hey there, how are you?" is NOT accidentally intercepted.
+    // Supported prefixes: ok, okay, hey, hi, hello
+    // Supported model phrases: see WAKE_WORD_BRAIN_IDS above (includes spaced variants)
     let activeText = trimmed;
-    const wakeMatch = trimmed.match(/^(?:ok|okay|hey|hi)\s+(\w+)\s*[-–—,]?\s*(.+)/i);
+    const wakeMatch = trimmed.match(
+      /^(?:ok|okay|hey|hi|hello)\s+([\w]+(?:\s+[\w]+){0,2})\s*[-–—,]\s*(.+)/i
+    );
     if (wakeMatch) {
-      const modelKey  = wakeMatch[1].toLowerCase();
+      const modelKey  = wakeMatch[1].toLowerCase().trim();
       const question  = wakeMatch[2].trim();
       const brainId   = WAKE_WORD_BRAIN_IDS[modelKey];
       const brainArg  = brainId ? brainArgForWakeWordId(brainId) : null;
