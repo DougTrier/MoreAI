@@ -3032,3 +3032,86 @@
   color: var(--color-text-muted);
   font-style: italic;
 }
+
+/* ── Sprint 8: Collaboration Intelligence ── */
+
+/* M1-2 / N1-2: Backtrack and divergence banners */
+.ide-collab-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  flex-shrink: 0;
+  animation: fadeInDown 0.25s ease;
+}
+.ide-collab-banner--backtrack {
+  background: rgba(251, 191, 36, 0.10);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.30);
+  color: #fbbf24;
+}
+.ide-collab-banner--divergence {
+  background: rgba(167, 139, 250, 0.10);
+  border-bottom: 1px solid rgba(167, 139, 250, 0.30);
+  color: #a78bfa;
+}
+.ide-collab-banner-close {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.6;
+  font-size: 0.75rem;
+  padding: 0 2px;
+  line-height: 1;
+}
+.ide-collab-banner-close:hover { opacity: 1; }
+
+@keyframes fadeInDown {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* L1-1: SyncScore display in Notes panel */
+.ide-notes-sync-score {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.ide-notes-sync-label {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.ide-notes-sync-value {
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 28px;
+}
+.ide-notes-sync-bar {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ide-notes-sync-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.4s ease;
+}
+.ide-notes-sync-hint {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}

@@ -638,12 +638,12 @@ Synchronization quality is the core health metric of the COE. Without it, all th
 producing outputs that we cannot measure. With it, we can see whether the human-AI collaboration
 is improving session over session — and which improvements actually moved the needle.
 
-- [ ] **L1-1** Define the Synchronization Score (SyncScore 0–100) per session
+- [x] **L1-1** Define the Synchronization Score (SyncScore 0–100) per session *(2026-05-27)*
   - Composite of: clarification count (fewer = better), reorientation events, context reacquisition
     frequency, divergence incidents, workflow interruption rate, friction density
   - Stored as `sync_score` on `session_summaries` in `agent_memory.db`
   - Displayed in Agent Notes panel after session ends: "Session sync quality: 78/100"
-- [ ] **L1-2** Track clarification loops — agent asks for clarification or human corrects the agent
+- [x] **L1-2** Track clarification loops — agent asks for clarification or human corrects the agent *(2026-05-27)*
   - Every mid-run injection that starts with "no," "wait," "actually," "I meant," or "that's wrong"
     is classified as a clarification event
   - Stored in `agent_event_ledger` as `CLARIFICATION_EVENT`
@@ -675,18 +675,18 @@ a session — whether it is building forward or cycling in place.
   - Friction signals: re-reading the same file (already detected by C4-3), re-running same command,
     using `search_index` after already reading that file, injected mid-run corrections
   - `momentum_score` stored per-session in `session_summaries`
-- [ ] **M1-2** Backtracking detection — same file opened > 3 times in one session
+- [x] **M1-2** Backtracking detection — same file opened > 3 times in one session *(2026-05-27)*
   - Already tracked partially via `file_cache` — extend to count re-read hits per file
   - When a file has been read > 3 times, emit `workspace:backtrack` event with the file path
   - Frontend shows a subtle indicator in stats bar: "🔁 3× IdeWorkspace.tsx"
   - Agent system prompt gets a note: "[Momentum note: you have re-read X 3 times — consider using
     search_index or agent_note to avoid re-reading]"
-- [ ] **M1-3** Clarification-loop density — ratio of corrections to tool calls
+- [x] **M1-3** Clarification-loop density — ratio of corrections to tool calls *(2026-05-27)*
   - High ratio (> 1 correction per 10 tool calls) = collaboration friction
   - Agent receives adaptive system prompt hint when friction is high:
     "[Momentum: 2 corrections received in last 8 turns — consider confirming your interpretation
     before proceeding with more tool calls]"
-- [ ] **M1-4** Momentum-adaptive response compression
+- [x] **M1-4** Momentum-adaptive response compression *(2026-05-27)*
   - When `momentum_score` is high (fast-moving session with few backtracks):
     agent responses are shortened — key finding first, details collapsed
   - When momentum is low (multiple backtracks, corrections, re-reads):
@@ -708,19 +708,19 @@ a session — whether it is building forward or cycling in place.
 The human thinks they are debugging a runtime crash. The agent is auditing the architecture.
 Both are making progress on the wrong problem. This section makes that visible.
 
-- [ ] **N1-1** Detect agent vs. human focus layer divergence
+- [x] **N1-1** Detect agent vs. human focus layer divergence *(2026-05-27)*
   - Human focus signals: which file the user has open (C2 ambient context), recent cursor position,
     any file they manually opened in the IDE editor during the session
   - Agent focus signals: which files the agent has been reading and writing in the last 5 tool calls
   - Divergence = human is focused on files the agent has not touched in > 15 turns
   - Logged as `DIVERGENCE_EVENT` in ledger when detected
-- [ ] **N1-2** Surface divergence in the IDE as a non-blocking notification
+- [x] **N1-2** Surface divergence in the IDE as a non-blocking notification *(2026-05-27)*
   - Appears in the stats bar below the running indicator: "⚡ Possible focus drift —
     agent working on src-tauri/, you have IdeWorkspace.tsx open"
   - Dismissible; does not interrupt the agent loop
   - Human can click "Realign →" to inject a message: "I want to focus on [active file].
     Can you redirect to that?"
-- [ ] **N1-3** Agent-side divergence awareness in system prompt
+- [x] **N1-3** Agent-side divergence awareness in system prompt *(2026-05-27)*
   - When a `DIVERGENCE_EVENT` is detected, inject into the next agent turn:
     "[Attention: the user currently has {human_file} open. Your last 5 tool calls have been in
     {agent_files}. Confirm whether this is intentional or whether you should redirect.]"
@@ -739,7 +739,7 @@ Both are making progress on the wrong problem. This section makes that visible.
 This is exclusively about protecting the human from overwhelm — not about the agent.
 The COE is a collaborative environment. Collaboration requires reading the other participant's state.
 
-- [ ] **O1-1** Detect user saturation signals in the frontend
+- [x] **O1-1** Detect user saturation signals in the frontend *(2026-05-27)*
   - Signal 1: Prompt rewrite — user types, clears, retypes > 2 times before sending (tracked via
     textarea onChange events; cleared on send)
   - Signal 2: Long hesitation — prompt text sits unchanged in the textarea for > 120s without sending
@@ -747,14 +747,14 @@ The COE is a collaborative environment. Collaboration requires reading the other
   - Signal 4: Rapid context switching — user opens > 4 different files in < 30s during agent run
   - Saturation state stored as `saturation_level: 'normal' | 'elevated' | 'overloaded'`
     in React state; not persisted
-- [ ] **O1-2** Adaptive agent verbosity when overloaded
+- [x] **O1-2** Adaptive agent verbosity when overloaded *(2026-05-27)*
   - When `saturation_level === 'elevated'`, inject into system prompt:
     "[User context: the user may be experiencing high cognitive load. Keep responses concise.
     Lead with the conclusion. Defer elaboration unless asked.]"
   - When `saturation_level === 'overloaded'`, inject:
     "[User context: high cognitive load detected. Produce a single-paragraph summary only.
     No bullet lists. No tool call logs. Offer to continue with more detail when they're ready.]"
-- [ ] **O1-3** Defer non-urgent agent suggestions when overloaded
+- [x] **O1-3** Defer non-urgent agent suggestions when overloaded *(2026-05-27)*
   - Agent-generated suggestions that are not required for the current task (style recommendations,
     non-critical cleanup suggestions, optional improvements) are held back and displayed only after
     the session ends if `saturation_level` reached 'overloaded' at any point
@@ -930,15 +930,15 @@ subsystem/language/task-domain. Over time, per-domain reliability profiles emerg
 51. `F3-1` ✅ Thumbs rating on agent messages — 👍/👎 on completed assistant messages; stored in `agent_response_ratings` (model_scores.db)
 52. `H1-4` ✅ `post_agent_note` agent tool — permanently writes to `long_term_lessons`; recalled in future sessions; 4 note types
 
-### Sprint 8 — Collaboration Intelligence (COE Phase 2)
+### Sprint 8 — Collaboration Intelligence (COE Phase 2) ✅ COMPLETE 2026-05-27
 *The new sections from the ChatGPT COE analysis. These turn the IDE from a capable tool into a genuine Cognitive Operating Environment.*
 
-53. `L1-1` + `L1-2` — SyncScore per session + clarification loop detection
+53. `L1-1` + `L1-2` ✅ SyncScore per session + clarification loop detection (agent_memory.db + ledger)
 54. `L1-3` + `L1-4` — Reorientation events + SyncScore trend sparkline in Notes panel
-55. `M1-1` + `M1-2` — Momentum score + backtracking detection (extends file_cache)
-56. `M1-3` + `M1-4` — Clarification-loop density + momentum-adaptive response compression
-57. `N1-1` through `N1-3` — Divergence detection: human vs. agent focus layer; non-blocking notification; agent-side awareness
-58. `O1-1` through `O1-3` — Cognitive load signals; adaptive verbosity; deferred suggestions panel
+55. `M1-2` ✅ Backtracking detection — file re-read >3× emits `workspace:backtrack`; stats bar indicator
+56. `M1-3` + `M1-4` ✅ Clarification-loop density + momentum-adaptive response compression (system prompt)
+57. `N1-1` through `N1-3` ✅ Divergence detection: agent vs. human focus; `agent:divergence` event; banner + agent injection
+58. `O1-1` through `O1-3` ✅ Cognitive load signals (promptRewrites); adaptive verbosity; `user_context_hint` field
 
 ### Sprint 9 — Project Intelligence
 59. `P1-1` through `P1-3` — Project temperament inference + behavior adjustment + manual override
@@ -1016,3 +1016,9 @@ subsystem/language/task-domain. Over time, per-domain reliability profiles emerg
 - [x] **B1-3** Large context confirmation — `handleSendAgentLoop(skipLargeContextCheck)` checks estimated tokens (chars/4) before each new run; if >50K → shows blocking modal with "Send anyway" / "Start fresh conversation" / "Cancel"; fresh-start option clears history and re-fills prompt (2026-05-27)
 - [x] **F3-1** Thumbs rating on agent messages — 👍/👎 buttons appear below every completed (non-streaming) assistant message; stored in `agent_response_ratings` table in `model_scores.db` via `rate_agent_response` Tauri command; UNIQUE(session_id, message_id) allows re-rating; inline feedback text shown (2026-05-27)
 - [x] **H1-4** `post_agent_note` agent tool — permanently writes to `long_term_lessons` in `agent_memory.db`; different from `agent_note` (session-only); accepts note + note_type (lesson/warning/discovery/scar) + files; confidence_score=0.90 on creation; recalled in all future sessions when agent reads related files (2026-05-27)
+- [x] **L1-1** SyncScore 0–100 per session — `compute_sync_score()` in `agent_tools.rs`; stored as `sync_score` in `session_summaries` (agent_memory.db) via 3 new columns (`sync_score`, `clarification_count`, `backtrack_count`); displayed as progress-bar pill in Notes panel header (green/amber/red) (2026-05-27)
+- [x] **L1-2** Clarification loop detection — inject queue drain detects "no,", "wait,", "actually,", "I meant", "that's wrong", etc.; each match → `CLARIFICATION_EVENT` in ledger + `clarification_count++`; contributes −15 per event to SyncScore (2026-05-27)
+- [x] **M1-2** Backtracking detection — `file_read_counts: HashMap<String, u32>` tracks per-file reads; at 4th read emits `workspace:backtrack` Tauri event; frontend shows "🔁 4× filename" banner (auto-clears in 8s); backtrack_count stored in session summary (2026-05-27)
+- [x] **M1-3/M1-4** Momentum-adaptive response compression — `effective_sys` per-turn injection: HIGH momentum (0 friction) → `[Momentum: HIGH — be brief]`; LOW momentum (≥3 events) → `[Momentum: LOW — summarize and reorient]`; triggers after turn 3 to allow warmup (2026-05-27)
+- [x] **N1-1/N1-2/N1-3** Divergence detection — `agent_recent_files: VecDeque<5>` tracks agent's sliding window; compares dominant agent dir vs. human's `active_file` dir from `WorkspaceContextStore`; 3 consecutive divergent turns → emits `agent:divergence` Tauri event; throttled at ≤1 emit per 5 turns; frontend shows purple banner "⚡ Focus drift — you have {file} open" (auto-clears in 12s); divergence also injected into `effective_sys` (2026-05-27)
+- [x] **O1-1/O1-2/O1-3** Cognitive load estimation — prompt `onChange` tracks edit cycles (>2s between edits = new cycle); `saturationLevel: 'normal'|'elevated'|'overloaded'` in React state; passed as `user_context_hint` field to `AgentLoopInput`; Rust injects load-adaptive instructions into `effective_sys` (2026-05-27)

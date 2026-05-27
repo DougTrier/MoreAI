@@ -793,6 +793,17 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // ── B1-3: Large context confirmation gate ────────────────────────────────────
   const [largeContextPending, setLargeContextPending] = useState<string | null>(null);
 
+  // ── Sprint 8: Collaboration Intelligence ─────────────────────────────────────
+  // O1-1/O1-2: Cognitive load estimation signals
+  const promptRewriteCountRef = useRef(0);         // times user edits prompt before sending
+  const lastPromptChangeRef   = useRef<number>(0);
+  const [saturationLevel,     setSaturationLevel] = useState<'normal' | 'elevated' | 'overloaded'>('normal');
+  // M1-2 / N1-2: backtrack and divergence banners
+  const [backtrackBanner,     setBacktrackBanner]  = useState<string | null>(null);
+  const [divergenceBanner,    setDivergenceBanner] = useState<string | null>(null);
+  // L1-1: SyncScore from last completed session
+  const [lastSyncScore,       setLastSyncScore]    = useState<number | null>(null);
+
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
   const [notesWorkingMem,  setNotesWorkingMem]  = useState<any[]>([]);
@@ -2404,9 +2415,15 @@ Rules:
     // Legacy history fallback (used when no snapshot is available)
     const history = agentMessages.slice(-20).map(m => ({ role: m.role as 'user' | 'assistant', content: m.text }));
 
+    // Clear Sprint 8 banners on each new run
+    setBacktrackBanner(null);
+    setDivergenceBanner(null);
+    setSaturationLevel('normal');
+    promptRewriteCountRef.current = 0;
+
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
         setAgentMessages(prev => prev.map(m =>
@@ -2487,8 +2504,24 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         // The Rust side confirms the inject was spliced in — nothing extra needed
       }),
+      // M1-2: Backtrack event — agent re-read a file more than 3 times
+      listen<{ session_id: string; file: string; read_count: number }>('workspace:backtrack', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        const fname = ev.payload.file.split(/[/\\]/).pop() ?? ev.payload.file;
+        setBacktrackBanner(`🔁 ${ev.payload.read_count}× ${fname}`);
+        // Auto-clear after 8 seconds
+        setTimeout(() => setBacktrackBanner(null), 8000);
+      }),
+      // N1-2: Divergence event — agent focus diverged from human's active file
+      listen<{ session_id: string; human_file: string; agent_files: string[]; turns: number }>('agent:divergence', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        const humanFname = ev.payload.human_file.split(/[/\\]/).pop() ?? ev.payload.human_file;
+        setDivergenceBanner(`⚡ Focus drift — you have ${humanFname} open`);
+        // Auto-clear after 12 seconds
+        setTimeout(() => setDivergenceBanner(null), 12000);
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -2501,6 +2534,9 @@ Rules:
           webview2Url: null,
         }).catch(() => {});
       }
+
+      // O1-3: Build user_context_hint from current cognitive load level
+      const userContextHint = saturationLevel !== 'normal' ? saturationLevel : null;
 
       await invoke('execute_agent_loop', {
         input: {
@@ -2516,6 +2552,7 @@ Rules:
           max_tool_calls:        scaledBudget,
           coe_active:            coeActive,
           plan_first:            shouldPlanFirst,
+          user_context_hint:     userContextHint,
         },
       });
     } catch (e: any) {
@@ -2623,6 +2660,16 @@ Rules:
       setNotesLessons(lessons);
       setNotesPeerMsgs(peers);
       setNotesUnread(peers.filter((m: any) => !m.dismissed).length);
+
+      // L1-1: Load SyncScore from the most recent completed session for this workspace
+      if (workspacePath) {
+        try {
+          const sessions = await invoke<any[]>('list_session_summaries', { workspacePath, limit: 1 });
+          if (sessions.length > 0 && typeof sessions[0].sync_score === 'number') {
+            setLastSyncScore(sessions[0].sync_score as number);
+          }
+        } catch {}
+      }
 
       // Working memory: load for the current agent session ID
       const sid = agentSessionIdRef.current;
@@ -3855,6 +3902,22 @@ Rules:
           </div>
         )}
 
+        {/* Sprint 8: M1-2 Backtrack banner — file re-read >3× */}
+        {backtrackBanner && ideMode === 'manual' && agentSubMode === 'agent' && (
+          <div className="ide-collab-banner ide-collab-banner--backtrack" title="Agent re-read this file many times — possible looping">
+            {backtrackBanner}
+            <button className="ide-collab-banner-close" onClick={() => setBacktrackBanner(null)}>✕</button>
+          </div>
+        )}
+
+        {/* Sprint 8: N1-2 Divergence banner — agent focus differs from human's active file */}
+        {divergenceBanner && ideMode === 'manual' && agentSubMode === 'agent' && (
+          <div className="ide-collab-banner ide-collab-banner--divergence" title="Agent is working in a different area than you're focused on">
+            {divergenceBanner}
+            <button className="ide-collab-banner-close" onClick={() => setDivergenceBanner(null)}>✕</button>
+          </div>
+        )}
+
         {/* B1-3: Large-context confirmation dialog */}
         {largeContextPending !== null && (
           <div className="ide-large-ctx-overlay">
@@ -3973,6 +4036,37 @@ Rules:
         {/* H1-1 / H2-1: Notes panel */}
         {rightTab === 'notes' && (
           <div className="ide-notes-panel">
+
+            {/* ── L1-1: SyncScore — collaboration quality from last session ── */}
+            {lastSyncScore !== null && (
+              <div className="ide-notes-sync-score" title="Collaboration quality score from the last completed session (0–100). High = smooth; low = many corrections or backtracks.">
+                <span className="ide-notes-sync-label">Sync Score</span>
+                <span
+                  className="ide-notes-sync-value"
+                  style={{
+                    color: lastSyncScore >= 80 ? '#4ade80'
+                         : lastSyncScore >= 50 ? '#fbbf24'
+                         : '#f87171',
+                  }}
+                >
+                  {lastSyncScore}
+                </span>
+                <span className="ide-notes-sync-bar">
+                  <span
+                    className="ide-notes-sync-fill"
+                    style={{
+                      width: `${lastSyncScore}%`,
+                      background: lastSyncScore >= 80 ? '#4ade80'
+                                : lastSyncScore >= 50 ? '#fbbf24'
+                                : '#f87171',
+                    }}
+                  />
+                </span>
+                <span className="ide-notes-sync-hint">
+                  {lastSyncScore >= 80 ? 'Excellent' : lastSyncScore >= 50 ? 'Fair' : 'Low — agent needed corrections'}
+                </span>
+              </div>
+            )}
 
             {/* ── Peer messages (highest priority — actionable) ── */}
             {notesPeerMsgs.filter(m => !m.dismissed).length > 0 && (
@@ -4580,7 +4674,24 @@ Rules:
             }
             rows={4}
             value={promptText}
-            onChange={(e) => setPromptText(e.target.value)}
+            onChange={(e) => {
+              setPromptText(e.target.value);
+              // O1-1: Cognitive load tracking — count prompt rewrites (edits after first char)
+              if (e.target.value.length > 0 && promptText.length > 0) {
+                const now = Date.now();
+                if (now - lastPromptChangeRef.current > 2000) {
+                  // More than 2 seconds since last change — counts as a new rewrite cycle
+                  promptRewriteCountRef.current += 1;
+                  // O1-2: Update saturation level based on rewrite density
+                  if (promptRewriteCountRef.current >= 4) {
+                    setSaturationLevel('overloaded');
+                  } else if (promptRewriteCountRef.current >= 2) {
+                    setSaturationLevel('elevated');
+                  }
+                }
+                lastPromptChangeRef.current = now;
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
