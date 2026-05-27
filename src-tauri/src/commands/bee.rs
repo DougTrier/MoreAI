@@ -1381,6 +1381,31 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
                 Ok(_) => { /* empty response — fall through to template */ }
                 Err(e) => {
                     eprintln!("[DugBee Brain] query failed: {e}");
+                    // Local brains that are offline produce a connection error.
+                    // Tell the user clearly instead of silently falling to a DugBee template.
+                    use crate::commands::dugbee_brain::BrainType;
+                    let is_local = matches!(brain, BrainType::BitNet { .. } | BrainType::Ollama { .. });
+                    let is_conn_err = e.contains("connection refused")
+                        || e.contains("request failed")
+                        || e.contains("os error 111")
+                        || e.contains("os error 10061")
+                        || e.contains("timed out")
+                        || e.contains("not running");
+                    if is_local && is_conn_err {
+                        let name = brain.display_name();
+                        return Ok(BeeResponse {
+                            response: format!(
+                                "{name} isn't running right now. \
+                                 Click it in the TALK TO menu — it will start automatically."
+                            ),
+                            source: "brain:offline".to_string(),
+                            intent: Some("brain_offline".to_string()),
+                            confidence: 1.0,
+                            template_id: None,
+                            emoji: Some("⚠️".to_string()),
+                            navigate_to: None,
+                        });
+                    }
                 }
             }
         }

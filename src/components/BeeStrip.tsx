@@ -450,6 +450,8 @@ export default function BeeStrip() {
   const [activeBrainId, setActiveBrainId] = useState<string>(() => {
     try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
   });
+  // Real liveness: true=server responding, false=offline, null=still checking
+  const [brainServerLive, setBrainServerLive] = useState<boolean | null>(null);
   const [showDiag, setShowDiag]       = useState(false);
   const [diagData, setDiagData]       = useState<Record<string, unknown> | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
@@ -589,6 +591,23 @@ export default function BeeStrip() {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
+
+  // ── Real brain liveness polling ───────────────────────────────────────────
+  // Ping the selected brain's server every 5 s so the bee-brain-row badge
+  // shows actual status (green=live, red=offline) not just "selected".
+  useEffect(() => {
+    let alive = true;
+    const ping = async (id: string) => {
+      if (!id || id === 'dugbee_local') { if (alive) setBrainServerLive(null); return; }
+      try {
+        const live = await invoke<boolean>('dugbee_ping_brain', { brainId: id });
+        if (alive) setBrainServerLive(live);
+      } catch { if (alive) setBrainServerLive(null); }
+    };
+    ping(activeBrainId);
+    const timer = setInterval(() => ping(activeBrainId), 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [activeBrainId]);
 
   // (conversation mode + wake word persist effects removed with SpeechRecognition)
 
@@ -788,6 +807,37 @@ export default function BeeStrip() {
         try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
         window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
         setActiveBrainId(brainId);
+
+        // For local brains: if the server isn't running, start it before asking
+        const isLocal = brainId === 'bitnet' || brainId.startsWith('ollama_');
+        if (isLocal) {
+          try {
+            const alive = await invoke<boolean>('dugbee_ping_brain', { brainId });
+            if (!alive) {
+              setBeeState('thinking');
+              setResponseText(`⏳ Starting ${modelKey} server — just a moment…`);
+              await invoke('dugbee_start_local_brain', { brainId });
+              // Poll until up or 30 s timeout
+              const deadline = Date.now() + 30_000;
+              let up = false;
+              while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 1500));
+                const nowAlive = await invoke<boolean>('dugbee_ping_brain', { brainId });
+                setBrainServerLive(nowAlive);
+                if (nowAlive) { up = true; break; }
+              }
+              if (!up) {
+                setResponseText(`⚠️ ${modelKey} server didn't start in time. Is the engine installed?`);
+                setBeeState('alert');
+                setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 4000);
+                return;
+              }
+            } else {
+              setBrainServerLive(true);
+            }
+          } catch { /* ping/start errors are non-fatal — let query fail naturally */ }
+        }
+
         // Continue with just the question, not the full "OK Claude - question" string
         activeText = question;
       }
@@ -1235,24 +1285,24 @@ export default function BeeStrip() {
   const brainLabel = (() => {
     const id = activeBrainId;
     if (!id || id === 'dugbee_local') return null;  // null = DugBee-only mode
-    if (id === 'bitnet')         return { icon: '⚡',  name: 'BitNet (local)', trigger: 'OK BitNet -' };
-    if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude',         trigger: 'OK Claude -' };
-    if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT',        trigger: 'OK ChatGPT -' };
-    if (id === 'google_api')     return { icon: '🔮', name: 'Gemini',         trigger: 'OK Gemini -' };
-    if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek',       trigger: 'OK DeepSeek -' };
-    if (id === 'groq_api')       return { icon: '⚡',  name: 'Groq',           trigger: 'OK Groq -' };
-    if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral',        trigger: 'OK Mistral -' };
-    if (id === 'xai_api')        return { icon: '✦',  name: 'Grok',           trigger: 'OK Grok -' };
-    if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter',     trigger: 'OK OpenRouter -' };
+    if (id === 'bitnet')         return { icon: '⚡',  name: 'BitNet (local)', trigger: 'OK BitNet -',    isLocal: true };
+    if (id === 'anthropic_api')  return { icon: '🎭', name: 'Claude',         trigger: 'OK Claude -',    isLocal: false };
+    if (id === 'openai_api')     return { icon: '🤖', name: 'ChatGPT',        trigger: 'OK ChatGPT -',   isLocal: false };
+    if (id === 'google_api')     return { icon: '🔮', name: 'Gemini',         trigger: 'OK Gemini -',    isLocal: false };
+    if (id === 'deepseek_api')   return { icon: '🌊', name: 'DeepSeek',       trigger: 'OK DeepSeek -',  isLocal: false };
+    if (id === 'groq_api')       return { icon: '⚡',  name: 'Groq',           trigger: 'OK Groq -',      isLocal: false };
+    if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral',        trigger: 'OK Mistral -',   isLocal: false };
+    if (id === 'xai_api')        return { icon: '✦',  name: 'Grok',           trigger: 'OK Grok -',      isLocal: false };
+    if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter',     trigger: 'OK OpenRouter -',isLocal: false };
     if (id.startsWith('ollama_')) {
       const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
-      return { icon: '🦙', name: `Ollama · ${model}`, trigger: 'OK Ollama -' };
+      return { icon: '🦙', name: `Ollama · ${model}`, trigger: 'OK Ollama -', isLocal: true };
     }
     // CLI bridge apps
-    if (id === 'claude_cli')   return { icon: '🖥️', name: 'Claude CLI',  trigger: 'OK Claude -' };
-    if (id === 'chatgpt_cli')  return { icon: '🖥️', name: 'ChatGPT CLI', trigger: 'OK ChatGPT -' };
+    if (id === 'claude_cli')   return { icon: '🖥️', name: 'Claude CLI',  trigger: 'OK Claude -',    isLocal: false };
+    if (id === 'chatgpt_cli')  return { icon: '🖥️', name: 'ChatGPT CLI', trigger: 'OK ChatGPT -',   isLocal: false };
     // Catalog API model (UUID) — show generic
-    return { icon: '🤖', name: 'API Model', trigger: '' };
+    return { icon: '🤖', name: 'API Model', trigger: '', isLocal: false };
   })();
 
   // ── Derived ─────────────────────────────────────────────────────────────────
@@ -1673,7 +1723,16 @@ export default function BeeStrip() {
               <span className="bee-brain-arrow">🐝 →</span>
               <span className="bee-brain-icon">{brainLabel.icon}</span>
               <span className="bee-brain-name">{brainLabel.name}</span>
-              <span className="bee-brain-live">LIVE</span>
+              {/* Real status badge — pings the actual server for local brains */}
+              {brainLabel.isLocal ? (
+                brainServerLive === null
+                  ? <span className="bee-brain-live bee-brain-live--checking">…</span>
+                  : brainServerLive
+                    ? <span className="bee-brain-live">LIVE</span>
+                    : <span className="bee-brain-live bee-brain-live--offline">OFFLINE</span>
+              ) : (
+                <span className="bee-brain-live">LIVE</span>
+              )}
               {brainLabel.trigger && (
                 <span className="bee-brain-trigger" title="Say this to route directly to this brain">
                   {brainLabel.trigger}

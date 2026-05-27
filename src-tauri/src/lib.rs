@@ -2235,6 +2235,7 @@ pub fn run() {
             commands::dugbee_brain::dugbee_discover_brains,
             commands::dugbee_brain::dugbee_get_brain_inventory,
             commands::dugbee_brain::dugbee_get_talk_to_list,
+            commands::dugbee_brain::dugbee_ping_brain,
             commands::dugbee_brain::dugbee_start_local_brain,
             commands::dugbee_brain::dugbee_bridge_query,
             // D2: Shell Skill Registry — governed tier-based execution

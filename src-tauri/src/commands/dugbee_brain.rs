@@ -2337,6 +2337,35 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     result
 }
 
+/// Quick liveness check for a local brain — returns true if the server is reachable.
+/// For API/bridge brains always returns true (we can't cheaply ping them).
+/// Timeout: 500 ms so it feels instant in the UI.
+#[command]
+pub async fn dugbee_ping_brain(brain_id: String) -> bool {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(500))
+        .build()
+        .unwrap_or_default();
+    match brain_id.as_str() {
+        "bitnet" => {
+            let port = crate::commands::port_registry::get_port("BitNet Server").unwrap_or(7880);
+            client
+                .get(format!("http://127.0.0.1:{port}/health"))
+                .send().await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false)
+        }
+        id if id.starts_with("ollama_") => {
+            client
+                .get("http://127.0.0.1:11434/api/tags")
+                .send().await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false)
+        }
+        _ => true, // API / bridge brains — assume live
+    }
+}
+
 /// Attempt to start a local brain's backing server.
 /// Returns Ok(()) immediately if the server is already running or if start was
 /// triggered successfully.  Returns Err if the engine binary is missing.
