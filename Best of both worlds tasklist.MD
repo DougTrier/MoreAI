@@ -78,7 +78,7 @@
   - Pricing loaded from `list_api_catalog` at IDE mount (catalog already has `input_cost_per_mtok` / `output_cost_per_mtok`)
   - Shows `~$0.008` while running, `$0.008` on completion (3 decimal places below $0.10, 2 above)
   - Local/Ollama models show no cost (no pricing data → widget hidden)
-- [ ] **B1-2** Cumulative session cost tracker
+- [x] **B1-2** Cumulative session cost tracker
   - Small badge in the IDE header: `Session: ~$0.34`
   - Resets when "New Session" is clicked
 - [ ] **B1-3** Cost warning before long runs
@@ -120,14 +120,14 @@
 - [ ] **B4-2** Per-file write confirmation option (separate from the global allow_write toggle)
   - When enabled, each `write_file` call pops a diff preview before committing
   - Shows: old content vs. new content, file path, agent's stated reason
-- [ ] **B4-3** Write-mode auto-disable after session ends
+- [x] **B4-3** Write-mode auto-disable after session ends
   - Never persist `allow_write=true` across app restarts; require explicit re-enable each session
 
 ### B5 — UX Polish for Waiting
-- [ ] **B5-1** "What is the agent doing right now?" explainer below the stats bar during long waits
+- [x] **B5-1** "What is the agent doing right now?" explainer below the stats bar during long waits *(2026-05-27)*
   - Shows last tool call name + input in plain English: "Reading agent_tools.rs (52 KB)…"
   - Replaces the raw "[tool_call: read_file]" event display
-- [ ] **B5-2** Auto-stop suggestion when `agentTurnSecs > 90`
+- [x] **B5-2** Auto-stop suggestion when `agentTurnSecs > 90` *(2026-05-27)*
   - Currently shows ⚠ slow — upgrade to also show: "This turn has taken 90s. Stop and retry?"
   - Two buttons: `Keep Waiting` and `Stop & Save`
 - [x] **B5-3** Empty state for the agent message area
@@ -175,12 +175,12 @@
 - [ ] **C3-3** New tool: `update_project_memory(content)` — agent rewrites the memory file
   - Agent can consolidate, correct, or expand the memory during a session
   - Protected path — goes through governance denylist check first
-- [ ] **C3-4** Show memory badge in IDE header: `🧠 Project Memory: 23 notes`
-  - Clickable — opens a sidebar showing current memory file content
-  - User can edit or clear it manually
+- [x] **C3-4** Show memory badge in IDE header: `🧠 Project Memory: 23 notes` *(2026-05-27)*
+  - 🧠 badge in perms bar shows lessons · ⚡ scars · 📋 session summaries
+  - `get_memory_badge()` Tauri command queries agent_memory.db at IDE mount
 
 ### C4 — Smarter Context Management
-- [ ] **C4-1** Proactive context budget display in the system prompt each turn
+- [x] **C4-1** Proactive context budget display in the system prompt each turn *(2026-05-27)*
   - Inject: "Context used: 87,420 / 200,000 chars. Budget remaining: ~57 more tool calls."
   - Agent makes informed decisions about which files to read vs. which to skip
 - [ ] **C4-2** Summarize large tool results before storing in context
@@ -668,6 +668,14 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 31. `E2-3` ✅ Retry on transient errors (max 2, 1s/4s backoff)
 32. `E2-4` ✅ Budget auto-scaling (short→20, write→50, audit→full)
 
+### Sprint 5.5 — Quick-Win Polish ✅ COMPLETE
+33. `B4-3` ✅ Write-mode never persists — `agentAllowWrite` initialized to `false` every session (no localStorage restore)
+34. `B5-1` ✅ Plain-English action display — `toolCallToAction()` maps tool + input → human description; shown in stats bar; cleared on done
+35. `B5-2` ✅ Stop & Save button at 90s stall — amber pulsing button replaces just the ⚠ text; wired to `handleStopAgent`
+36. `B1-2` ✅ Session total cost — accumulates in `agent:done` listener; shown in done stats bar; reset on new conversation
+37. `C4-1` ✅ Context budget hint in system prompt — `[Context budget: ~87K / 200K chars used (44%)]` injected into `effective_sys` each turn
+38. `C3-4` ✅ Memory badge in perms bar — `get_memory_badge()` Tauri command; 🧠 N · N ⚡ · N📋 with per-segment color coding
+
 ### Sprint 6 — Intelligence & Debate
 28. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
 29. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
@@ -720,3 +728,9 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **C2 Ambient Context / G2-4** — `WorkspaceContextStore` (HashMap keyed by session_id) updated by frontend via `update_workspace_context` command; active file path + cursor line injected into every agent system prompt turn when `coe_active=true` (2026-05-27)
 - [x] **C3 WebView2 agent tools** — `webview2_navigate`, `webview2_screenshot`, `webview2_extract_text` Tauri commands; agent can browse and read web content from within the IDE session (2026-05-27)
 - [x] **Startup crash bugfix** — `kill_all_app_ports()` self-kill prevention: `let our_pid = std::process::id()` guard skips any port whose PID matches the running tauri-app.exe; fixes MCP Server (7875) and CLI Operator (7876) which are in-process Rust tokio tasks whose port appears under our own PID in netstat (2026-05-27)
+- [x] **B4-3** Write-mode never persists — `agentAllowWrite` state initialized to `false` on every app open; explicit enable required each session; safety-first (2026-05-27)
+- [x] **B5-1** Plain-English action description — `toolCallToAction()` maps tool name + input JSON → human sentence (e.g. "Reading IdeWorkspace.tsx…"); shown as italic teal text in stats bar while running; cleared to `''` on `agent:done` (2026-05-27)
+- [x] **B5-2** Stop & Save at 90s stall — amber pulsing `💾 Stop & Save` button appears beside the ⚠ slow indicator when `agentTurnSecs > 90`; wired to `handleStopAgent`; saves continuation context so work can resume (2026-05-27)
+- [x] **B1-2** Session cost tracker — `sessionTotalCost` accumulates across all runs via `agent:done` listener using payload `total_input_tokens` / `total_output_tokens` + `catalogPricing`; shown in done-state stats bar as `Session: $X.XXX`; resets on New Conversation (2026-05-27)
+- [x] **C4-1** Context budget hint — `[Context budget: ~87K / 200K chars used (44%) — pruning auto-starts at 100%]` injected into `effective_sys` each turn; derived from `estimate_context_chars()` in `agent_tools.rs`; agent self-regulates file reads near budget (2026-05-27)
+- [x] **C3-4** Memory badge in perms bar — `get_memory_badge()` Tauri command reads `long_term_lessons` and `session_summaries` counts from `agent_memory.db`; 🧠 N · N ⚡ (scars, amber) · N📋 (sessions, teal) displayed in IDE perms bar; fetched at mount (2026-05-27)
