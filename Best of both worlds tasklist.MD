@@ -615,10 +615,10 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **K1-2** UI renders uncertainty tags as amber inline callouts *(2026-05-27)*
   - `renderAgentText()` parser replaces `<uncertain>` blocks with amber underlined spans
   - Hover tooltip shows the reason; ⚠ prefix distinguishes from confident text
-- [ ] **K1-3** Uncertainty rate tracked in `model_scores.db`
+- [x] **K1-3** Uncertainty rate tracked in `model_scores.db` *(2026-05-27)*
   - Over time: which models are well-calibrated (uncertain when wrong, confident when right)?
   - Feeds into model recommendation system
-- [ ] **K1-4** Human can escalate a low-confidence finding into a joint investigation
+- [x] **K1-4** Human can escalate a low-confidence finding into a joint investigation *(2026-05-27)*
   - Clicking the ⚠ callout offers: *"Investigate this together →"*
   - Opens a focused agent run: *"Your previous response flagged low confidence on X.
     Let's verify it now. Use your tools and memory to find the definitive answer."*
@@ -806,9 +806,9 @@ It is a property of the *project itself* — inferred from evidence, not declare
     explicitly asks human to verify every significant change
   - Injected into system prompt as: "[Project temperament: conservative. Prioritize verification
     over speed. Always run diagnostics before writing.]"
-- [ ] **P1-3** Human can override or correct the inferred temperament
-  - Settings → IDE Agent → Project Personality
-  - Shows current inferred temperament + confidence + top signals
+- [x] **P1-3** Human can override or correct the inferred temperament *(2026-05-27)*
+  - Notes panel → 🧠 Project Temperament section (no Settings page needed — lives beside the feature)
+  - Shows current inferred temperament + confidence % + top 3 signals
   - Dropdown to override: "Actually this project is ___"
   - Override stored in `project_personality.json` and takes precedence over inference
 
@@ -826,13 +826,13 @@ It is a property of the *project itself* — inferred from evidence, not declare
 This extends `model_scores.db` with domain tagging. Every run is tagged with the primary
 subsystem/language/task-domain. Over time, per-domain reliability profiles emerge per model.
 
-- [ ] **Q1-1** Add domain tagging to `model_runs` in `model_scores.db`
+- [x] **Q1-1** Add domain tagging to `model_runs` in `model_scores.db` *(2026-05-27)*
   - Schema upgrade: `ALTER TABLE model_runs ADD COLUMN domain TEXT` (e.g. "rust", "typescript",
     "css", "sql", "security", "architecture", "debugging", "refactor", "documentation")
   - Domain inferred from: file types read/written in the session, task prompt keywords, which tools
     were called (grep pattern content, write_file extension)
   - `detect_run_domain()` helper in `agent_tools.rs` at session end: returns primary domain string
-- [ ] **Q1-2** Per-model domain reliability profile
+- [x] **Q1-2** Per-model domain reliability profile *(2026-05-27)*
   - New view `model_domain_reliability` in `model_scores.db`:
     ```sql
     SELECT model_name, domain,
@@ -848,13 +848,13 @@ subsystem/language/task-domain. Over time, per-domain reliability profiles emerg
     ```
   - Feeds the agent capability card shown in IDE model picker (A2-1 badges will evolve from static
     name-matching to evidence-based reliability for this specific project)
-- [ ] **Q1-3** Surface domain reliability in the IDE model picker
+- [x] **Q1-3** Surface domain reliability in the IDE model picker *(2026-05-27)*
   - When a model has ≥ 5 runs in a domain that matches the current workspace (detected from file
     types), show domain-specific reliability: "Claude Sonnet — 94% success on Rust for this project"
   - Shown as a sub-line below the model name in the online picker
   - Only appears when evidence is available (≥ 3 runs in matching domain); otherwise falls back
     to the static `modelCapabilityBadge()` from A2-1
-- [ ] **Q1-4** Evidence-weighted confidence injection into system prompt
+- [x] **Q1-4** Evidence-weighted confidence injection into system prompt *(2026-05-27)*
   - When domain reliability data exists for the active model + current workspace domain:
     inject into system prompt: "[Trust profile for this session domain (rust): you have an 89%
     success rate across 23 sessions here. Areas of historical weakness: CSS transitions (62% in 4
@@ -940,11 +940,11 @@ subsystem/language/task-domain. Over time, per-domain reliability profiles emerg
 57. `N1-1` through `N1-3` ✅ Divergence detection: agent vs. human focus; `agent:divergence` event; banner + agent injection
 58. `O1-1` through `O1-3` ✅ Cognitive load signals (promptRewrites); adaptive verbosity; `user_context_hint` field
 
-### Sprint 9 — Project Intelligence
-59. `P1-1` through `P1-3` — Project temperament inference + behavior adjustment + manual override
-60. `Q1-1` + `Q1-2` — Domain tagging in model_runs + per-model domain reliability profile
-61. `Q1-3` + `Q1-4` — Domain reliability in model picker + evidence-weighted trust injection into system prompt
-62. `K1-3` + `K1-4` — Uncertainty rate in model_scores.db + escalate-to-joint-investigation UI
+### Sprint 9 — Project Intelligence ✅ COMPLETE 2026-05-27
+59. `P1-1` through `P1-3` ✅ Project temperament inference + behavior adjustment + manual override in Notes panel
+60. `Q1-1` + `Q1-2` ✅ Domain tagging in model_runs + per-model domain reliability profile (`get_model_domain_profile`)
+61. `Q1-3` + `Q1-4` ✅ Domain reliability sub-line in model pickers + evidence-weighted trust injected into system prompt
+62. `K1-3` + `K1-4` ✅ Uncertainty rate tracked in model_scores.db + "Investigate →" button on ⚠ uncertain callouts
 
 ### Sprint 10 — Intelligence & Debate
 63. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)

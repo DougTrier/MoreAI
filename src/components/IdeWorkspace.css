@@ -2707,9 +2707,11 @@
   border-radius: 0;
 }
 
-/* K1-2: Uncertain claim callouts */
+/* K1-2 / K1-4: Uncertain claim callouts */
 .agent-uncertain {
-  display: inline;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2rem;
   background: rgba(245, 158, 11, 0.12);
   border-bottom: 1.5px solid rgba(245, 158, 11, 0.5);
   border-radius: 2px;
@@ -3114,4 +3116,118 @@
   font-size: 0.68rem;
   color: var(--color-text-muted);
   white-space: nowrap;
+}
+
+/* ── Sprint 9: Project Intelligence ── */
+
+/* K1-4: Investigate → button on uncertain callouts */
+.agent-uncertain-investigate {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  height: 1.3em;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 3px;
+  color: #fbbf24;
+  font-size: 0.78em;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1;
+  transition: background 0.15s, border-color 0.15s;
+  vertical-align: middle;
+}
+.agent-uncertain-investigate:hover {
+  background: rgba(245, 158, 11, 0.32);
+  border-color: rgba(245, 158, 11, 0.7);
+}
+
+/* Q1-3: Domain reliability sub-line in model picker */
+.ide-domain-reliability {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.7rem;
+  color: #4ade80;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* P1-3: Project Personality section in Notes panel */
+.ide-notes-personality {
+  padding: 8px 12px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(99, 102, 241, 0.04);
+}
+.ide-personality-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.ide-personality-emoji {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.ide-personality-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-text);
+  text-transform: capitalize;
+  letter-spacing: 0.02em;
+}
+.ide-personality-conf {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ide-personality-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+.ide-personality-signal {
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  border-radius: 3px;
+  color: var(--color-text-muted);
+}
+.ide-personality-override-badge {
+  font-size: 0.62rem;
+  padding: 1px 5px;
+  background: rgba(251, 191, 36, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 3px;
+  color: #fbbf24;
+  font-weight: 600;
+}
+.ide-personality-override {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ide-personality-override-label {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+}
+.ide-personality-override-select {
+  flex: 1;
+  font-size: 0.7rem;
+  padding: 2px 4px;
+  background: var(--color-bg-elevated, #1a1a1a);
+  color: var(--color-text);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  cursor: pointer;
+  appearance: auto;
+}
+.ide-personality-override-select:focus {
+  outline: none;
+  border-color: rgba(99, 102, 241, 0.5);
 }

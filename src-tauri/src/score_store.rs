@@ -510,6 +510,10 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
         "ALTER TABLE colosseum_matches ADD COLUMN rounds_won    INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE colosseum_matches ADD COLUMN rounds_lost   INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE colosseum_matches ADD COLUMN rounds_pushed INTEGER NOT NULL DEFAULT 0",
+        // Q1-1 / Sprint 9: Domain tagging + K1-3: uncertainty tracking on model_runs
+        "ALTER TABLE model_runs ADD COLUMN domain           TEXT    NOT NULL DEFAULT 'general'",
+        "ALTER TABLE model_runs ADD COLUMN uncertainty_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE model_runs ADD COLUMN sync_score       INTEGER NOT NULL DEFAULT 0",
     ];
     for stmt in upgrades {
         let _ = sqlx::query(stmt).execute(&pool).await; // ignore "duplicate column" errors
@@ -1271,3 +1275,126 @@ pub async fn set_role_threshold(role: &str, min_score: f64) -> Result<(), String
     .map_err(|e| format!("set_role_threshold failed: {e}"))?;
     Ok(())
 }
+
+// ── Q1-1 / K1-3 / Sprint 9: IDE Agent Session logging ─────────────────────────
+
+/// Log a completed IDE agent session run into model_runs.
+/// Called at agent:done and agent:cancel.  Fire-and-forget via tokio::spawn.
+pub async fn log_agent_session(
+    model_name:        &str,
+    provider_type:     &str,
+    catalog_id:        &str,  // model UUID from the models table
+    domain:            &str,
+    duration_ms:       i64,
+    input_tokens:      i64,
+    output_tokens:     i64,
+    success:           bool,
+    cost_usd:          Option<f64>,
+    uncertainty_count: u32,
+    sync_score:        u32,
+) {
+    let pool = get_score_pool();
+    let id           = Uuid::new_v4().to_string();
+    let started_at   = chrono::Utc::now().to_rfc3339();
+    let success_int: i64 = if success { 1 } else { 0 };
+
+    let result = sqlx::query(
+        "INSERT INTO model_runs
+             (id, catalog_id, provider_type, model_name, task_type, started_at,
+              duration_ms, input_tokens, output_tokens, success, cost_usd,
+              domain, uncertainty_count, sync_score)
+         VALUES (?, ?, ?, ?, 'ide_agent', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&id)
+    .bind(catalog_id)
+    .bind(provider_type)
+    .bind(model_name)
+    .bind(&started_at)
+    .bind(duration_ms)
+    .bind(input_tokens)
+    .bind(output_tokens)
+    .bind(success_int)
+    .bind(cost_usd)
+    .bind(domain)
+    .bind(uncertainty_count as i64)
+    .bind(sync_score as i64)
+    .execute(pool)
+    .await;
+
+    if let Err(e) = result {
+        eprintln!("[More AI] score_store: log_agent_session failed for {model_name}: {e}");
+    }
+}
+
+// ── Q1-2 / Sprint 9: Per-model domain reliability profile ─────────────────────
+
+/// Return domain reliability stats for a specific model_name + domain.
+/// Only meaningful when run_count >= 3.  Returns JSON with keys:
+///   model_name, domain, run_count, success_rate, thumbs_up, thumbs_down
+#[tauri::command]
+pub async fn get_model_domain_profile(
+    model_name: String,
+    domain:     String,
+) -> Result<serde_json::Value, String> {
+    let pool = get_score_pool();
+
+    // Aggregate from model_runs (ide_agent task_type only)
+    let row = sqlx::query(
+        "SELECT
+             model_name,
+             domain,
+             COUNT(*)                           AS run_count,
+             ROUND(AVG(CAST(success AS REAL)) * 100, 1) AS success_rate,
+             ROUND(AVG(CAST(uncertainty_count AS REAL)), 1) AS avg_uncertainty,
+             ROUND(AVG(CAST(sync_score AS REAL)), 1) AS avg_sync_score
+         FROM model_runs
+         WHERE model_name = ? AND domain = ? AND task_type = 'ide_agent'
+         GROUP BY model_name, domain"
+    )
+    .bind(&model_name)
+    .bind(&domain)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // Thumbs from agent_response_ratings
+    let thumbs = sqlx::query(
+        "SELECT
+             SUM(CASE WHEN rating =  1 THEN 1 ELSE 0 END) AS thumbs_up,
+             SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END) AS thumbs_down
+         FROM agent_response_ratings
+         WHERE model_name = ?"
+    )
+    .bind(&model_name)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let thumbs_up:   i64 = thumbs.as_ref().and_then(|r| r.try_get("thumbs_up").ok()).unwrap_or(0);
+    let thumbs_down: i64 = thumbs.as_ref().and_then(|r| r.try_get("thumbs_down").ok()).unwrap_or(0);
+
+    match row {
+        None => Ok(serde_json::json!({
+            "model_name": model_name,
+            "domain": domain,
+            "run_count": 0,
+            "success_rate": null,
+            "avg_uncertainty": null,
+            "avg_sync_score": null,
+            "thumbs_up": thumbs_up,
+            "thumbs_down": thumbs_down,
+        })),
+        Some(r) => Ok(serde_json::json!({
+            "model_name":      r.try_get::<String, _>("model_name").unwrap_or_default(),
+            "domain":          r.try_get::<String, _>("domain").unwrap_or_default(),
+            "run_count":       r.try_get::<i64, _>("run_count").unwrap_or(0),
+            "success_rate":    r.try_get::<f64, _>("success_rate").ok(),
+            "avg_uncertainty": r.try_get::<f64, _>("avg_uncertainty").ok(),
+            "avg_sync_score":  r.try_get::<f64, _>("avg_sync_score").ok(),
+            "thumbs_up":       thumbs_up,
+            "thumbs_down":     thumbs_down,
+        })),
+    }
+}
+
