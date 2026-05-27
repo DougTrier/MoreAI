@@ -247,6 +247,8 @@ pub fn run() {
             app_handle.manage(commands::agent_tools::AgentInjectState::new());
             // Agent cancel flags — per-session stop button support
             app_handle.manage(commands::agent_tools::AgentCancelState::new());
+            // C2: COE ambient workspace context store — updated by frontend, read each turn
+            app_handle.manage(commands::agent_tools::WorkspaceContextStore::new());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -2200,6 +2202,12 @@ pub fn run() {
             agent_memory::get_working_memory,
             agent_memory::list_peer_messages,
             agent_memory::dismiss_peer_message,
+            // C1 / Scars / Philosophy: Sprint 4
+            agent_memory::mark_as_scar,
+            agent_memory::unmark_scar,
+            agent_memory::create_philosophy_template,
+            // C2: COE ambient workspace context
+            commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD
             commands::agent_policy::list_agent_policies,
             commands::agent_policy::add_agent_policy,

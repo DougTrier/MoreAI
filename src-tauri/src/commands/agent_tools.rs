@@ -39,6 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::AppState;
 use crate::commands::audit_chain::{append_internal, AppendEntryInput};
+use crate::commands::ai_webview;
 use crate::key_store::retrieve_key;
 use crate::agent_memory;
 
@@ -86,6 +87,54 @@ const WRITE_DENYLIST: &[&str] = &[
 ];
 
 // ── Per-session message injection queue ──────────────────────────────────────
+
+// ── C2: Live workspace context store (COE ambient awareness) ─────────────────
+
+/// Snapshot of what the human is currently focused on in the IDE.
+/// Updated by the frontend via `update_workspace_context` whenever `activeFile`
+/// or other ambient state changes. The agent loop reads this on every turn when
+/// COE is active to inject current human focus into the effective system prompt.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct WorkspaceContextSnapshot {
+    pub active_file:  Option<String>,
+    pub active_line:  Option<u32>,
+    pub webview2_url: Option<String>,
+    pub updated_at:   String,
+}
+
+/// Managed state: per-session ambient workspace context.
+pub struct WorkspaceContextStore {
+    pub contexts: Arc<tokio::sync::Mutex<std::collections::HashMap<String, WorkspaceContextSnapshot>>>,
+}
+
+impl WorkspaceContextStore {
+    pub fn new() -> Self {
+        WorkspaceContextStore {
+            contexts: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+/// Called by the frontend whenever the active file, cursor position, or WebView2
+/// URL changes — keeps the agent's situational awareness current.
+#[tauri::command]
+pub async fn update_workspace_context(
+    ctx_store:   tauri::State<'_, WorkspaceContextStore>,
+    session_id:  String,
+    active_file: Option<String>,
+    active_line: Option<u32>,
+    webview2_url: Option<String>,
+) -> Result<(), String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut map = ctx_store.contexts.lock().await;
+    map.insert(session_id, WorkspaceContextSnapshot {
+        active_file,
+        active_line,
+        webview2_url,
+        updated_at: now,
+    });
+    Ok(())
+}
 
 /// Managed state that holds a per-session queue of messages injected by the
 /// user while an agent loop is already running.  The loop checks this queue
@@ -329,6 +378,9 @@ pub struct AgentLoopInput {
     /// When supplied, the loop seeds from this instead of building fresh from `history`.
     /// The new `prompt` is appended as the next user turn on top of it.
     pub continuation_messages: Option<Vec<serde_json::Value>>,
+    /// C2: Cognitive Operating Environment — when true, active file and browser URL are
+    /// injected into the effective system prompt on every turn.
+    pub coe_active: Option<bool>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -498,6 +550,7 @@ pub async fn execute_agent_loop(
     state:         State<'_, AppState>,
     inject_state:  State<'_, AgentInjectState>,
     cancel_state:  State<'_, AgentCancelState>,
+    ctx_store:     State<'_, WorkspaceContextStore>,
     input:         AgentLoopInput,
 ) -> Result<(), String> {
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
@@ -521,6 +574,7 @@ pub async fn execute_agent_loop(
     let ws    = input.workspace_path.clone();
     let allow_write    = input.allow_write.unwrap_or(false);
     let allow_terminal = input.allow_terminal.unwrap_or(false);
+    let coe_active     = input.coe_active.unwrap_or(false);
     // 0 means "unlimited" from the frontend — clamp to HARD_MAX_TURNS.
     let raw_budget = input.max_tool_calls.unwrap_or(DEFAULT_MAX_TURNS);
     let budget = if raw_budget == 0 { HARD_MAX_TURNS } else { raw_budget.min(HARD_MAX_TURNS) };
@@ -753,20 +807,54 @@ pub async fn execute_agent_loop(
             return Ok(());
         }
 
-        // ── Build effective system prompt (notes injected each turn) ─────
+        // ── Build effective system prompt (notes + COE ambient context each turn) ─
         // agent_note calls accumulate in agent_notes; they are prepended to the
         // system prompt so findings survive context pruning of old tool results.
-        let effective_sys = if agent_notes.is_empty() {
-            sys.clone()
+        // C2: When COE is active, also inject current human workspace state.
+        let notes_block = if agent_notes.is_empty() {
+            String::new()
         } else {
             format!(
-                "{sys}\n\n---\n## Your Working Notes (from agent_note — survive context pruning)\n{}",
+                "\n\n---\n## Your Working Notes (from agent_note — survive context pruning)\n{}",
                 agent_notes.iter().enumerate()
                     .map(|(i, n)| format!("{}. {n}", i + 1))
                     .collect::<Vec<_>>()
                     .join("\n")
             )
         };
+
+        // C2: COE ambient context — where the human is right now (live)
+        let ambient_block = if coe_active {
+            let ctx_map = ctx_store.contexts.lock().await;
+            if let Some(ctx) = ctx_map.get(&sid) {
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(ref f) = ctx.active_file {
+                    if !f.is_empty() {
+                        parts.push(format!("Active file: {f}"));
+                    }
+                }
+                if let Some(l) = ctx.active_line {
+                    parts.push(format!("Cursor at line: {l}"));
+                }
+                if let Some(ref u) = ctx.webview2_url {
+                    if !u.is_empty() {
+                        parts.push(format!("Browser open at: {u}"));
+                    }
+                }
+                if parts.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n\n---\n## 🔴 COE — Human Current Focus (live, recency wins)\n{}\n---",
+                        parts.join("\n"))
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let effective_sys = format!("{sys}{notes_block}{ambient_block}");
 
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.
@@ -1601,6 +1689,21 @@ async fn execute_tool(
             Ok(format!("{emoji} Note saved ({}/{MAX_AGENT_NOTES} total): {note}", notes.len()))
         }
 
+        // ── WebView2 — shared browser tools (C3) ──────────────────────────────────
+        "webview_navigate" => {
+            let url = tool_input["url"].as_str()
+                .ok_or_else(|| "webview_navigate: 'url' required".to_string())?;
+            ai_webview::agent_webview_navigate(app, url).await
+        }
+
+        "webview_get_content" => {
+            ai_webview::agent_webview_get_content(app).await
+        }
+
+        "webview_get_url" => {
+            Ok(ai_webview::agent_webview_get_url(app))
+        }
+
         // ── message_next_agent — leave a note for the next agent session (H2-1) ──
         "message_next_agent" => {
             let message = tool_input["message"].as_str()
@@ -1973,6 +2076,47 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                     }
                 },
                 "required": ["note"]
+            }
+        }),
+        // ── WebView2 browser tools (C3) ───────────────────────────────────────
+        json!({
+            "name": "webview_navigate",
+            "description": "Open a URL in the shared AI WebView browser window. \
+                Both you and the user can see this browser simultaneously — it is \
+                the shared browsing context of the Cognitive Operating Environment. \
+                Supports any HTTP/HTTPS URL. Non-URL strings are treated as Bing searches. \
+                After navigating, wait briefly then call webview_get_content to read the page.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "URL or search query, e.g. 'https://docs.rs/tokio' or 'tauri v2 webview events'"
+                    }
+                },
+                "required": ["url"]
+            }
+        }),
+        json!({
+            "name": "webview_get_content",
+            "description": "Read the full text content of the currently open AI WebView page. \
+                Returns: URL, title, word count, and page text (up to 50K chars). \
+                Call webview_navigate first if the browser is not yet open. \
+                Use this to: read documentation, inspect API references, check rendered output.",
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }),
+        json!({
+            "name": "webview_get_url",
+            "description": "Get the current URL and page title of the AI WebView without reading full content. \
+                Lightweight status check — use before webview_get_content to verify you're on the right page.",
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
             }
         }),
         json!({

@@ -109,16 +109,20 @@ pub struct SessionSummary {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
 pub struct LongTermLesson {
-    pub id:                String,
-    pub lesson:            String,
-    pub source_session:    Option<String>,
-    pub times_confirmed:   i64,
+    pub id:                 String,
+    pub lesson:             String,
+    pub source_session:     Option<String>,
+    pub times_confirmed:    i64,
     pub times_contradicted: i64,
-    pub confidence_score:  f64,
-    pub files_relevant:    Option<String>, // JSON array
-    pub last_validated:    Option<String>,
-    pub created_at:        String,
-    pub active:            bool,
+    pub confidence_score:   f64,
+    pub files_relevant:     Option<String>, // JSON array
+    pub last_validated:     Option<String>,
+    pub created_at:         String,
+    pub active:             bool,
+    /// Operational scars — non-decaying catastrophic event memory.
+    /// is_scar = true → confidence never decays, surfaces with ⚠️ SCAR prefix.
+    pub is_scar:            bool,
+    pub scar_date:          Option<String>,
 }
 
 /// A Tier-1 working memory note with structured type tag.
@@ -275,6 +279,21 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
     .execute(&pool)
     .await;
     // (Error "duplicate column name: note_type" is expected on existing DBs — ignored above)
+
+    // ── Operational Scars: non-decaying institutional survival memory ─────────
+    // Scars are catastrophic events that must never repeat — they never decay.
+    // Constitutional (not informational): "this once corrupted state" = scar.
+    let _ = sqlx::query(
+        "ALTER TABLE long_term_lessons ADD COLUMN is_scar INTEGER NOT NULL DEFAULT 0"
+    )
+    .execute(&pool)
+    .await;
+    let _ = sqlx::query(
+        "ALTER TABLE long_term_lessons ADD COLUMN scar_date TEXT"
+    )
+    .execute(&pool)
+    .await;
+    // (Errors expected on existing DBs — ignored)
 
     println!("[agent_memory] Database initialized: {}", db_path.display());
     Ok(pool)
@@ -744,10 +763,41 @@ pub async fn inject_memory_context(workspace_path: &str) -> String {
     let pool = get_memory_pool();
     let mut parts: Vec<String> = Vec::new();
 
+    // ── Operational Scars (constitutional — never decay, always surface first) ──
+    let scars: Vec<(String, Option<String>)> = sqlx::query(
+        "SELECT lesson, scar_date FROM long_term_lessons
+         WHERE active = 1 AND is_scar = 1
+         ORDER BY created_at ASC"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .iter()
+    .map(|r| (
+        r.try_get::<String, _>("lesson").unwrap_or_default(),
+        r.try_get::<Option<String>, _>("scar_date").ok().flatten(),
+    ))
+    .collect();
+
+    if !scars.is_empty() {
+        let block = scars.iter().enumerate()
+            .map(|(i, (lesson, date))| {
+                let date_str = date.as_deref().map(|d| format!(" [{d}]")).unwrap_or_default();
+                format!("{}. ⚠️ SCAR{date_str}: {lesson}", i + 1)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        parts.push(format!(
+            "### ⚠️ OPERATIONAL SCARS — Non-Negotiable. These must NEVER repeat:\n{block}\n\
+             These are constitutional constraints — not preferences. Treat any action that risks \
+             repeating a scar as a hard stop."
+        ));
+    }
+
     // ── Tier 3: Permanent lessons ──────────────────────────────────────────────
     let lessons: Vec<String> = sqlx::query(
         "SELECT lesson FROM long_term_lessons
-         WHERE active = 1
+         WHERE active = 1 AND is_scar = 0
          ORDER BY confidence_score DESC, times_confirmed DESC
          LIMIT 10"
     )
@@ -800,8 +850,23 @@ pub async fn inject_memory_context(workspace_path: &str) -> String {
         parts.push(lines.join("\n\n"));
     }
 
-    // ── Project memory file (C3-2) ─────────────────────────────────────────────
+    // ── C1: Design Philosophy Layer (.more_ai/philosophy.md) ──────────────────
+    // Human-authored architectural values. Never decays. Injected before lessons
+    // so the agent's value system is established before tactical knowledge.
     let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let phil_path = format!("{workspace_path}{sep}.more_ai{sep}philosophy.md");
+    if let Ok(phil_content) = std::fs::read_to_string(&phil_path) {
+        if !phil_content.trim().is_empty() {
+            let capped: String = phil_content.chars().take(3_000).collect();
+            parts.push(format!(
+                "### Project Design Philosophy (.more_ai/philosophy.md):\n{capped}\n\
+                 These are the governing values of this project. They override convenience, \
+                 speed, or any conflicting heuristic. When in doubt, apply them."
+            ));
+        }
+    }
+
+    // ── Project memory file (C3-2) ─────────────────────────────────────────────
     let pm_path = format!("{workspace_path}{sep}.more_ai{sep}project_memory.md");
     if let Ok(pm_content) = std::fs::read_to_string(&pm_path) {
         if !pm_content.trim().is_empty() {
@@ -1047,9 +1112,80 @@ pub async fn list_long_term_lessons() -> Result<Vec<serde_json::Value>, String> 
         "confidence_score":   r.try_get::<f64, _>("confidence_score").unwrap_or(0.7),
         "last_validated":     r.try_get::<Option<String>, _>("last_validated").ok().flatten(),
         "created_at":         r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "is_scar":            r.try_get::<i64, _>("is_scar").unwrap_or(0) != 0,
+        "scar_date":          r.try_get::<Option<String>, _>("scar_date").ok().flatten(),
     })).collect();
 
     Ok(result)
+}
+
+/// Mark a lesson as an Operational Scar — it will never decay and always surfaces first.
+/// Use for catastrophic events: data corruption, migration failures, security incidents.
+#[tauri::command]
+pub async fn mark_as_scar(lesson_id: String, scar_date: Option<String>) -> Result<(), String> {
+    let pool = get_memory_pool();
+    let date = scar_date.unwrap_or_else(|| {
+        chrono::Utc::now().format("%Y-%m-%d").to_string()
+    });
+    sqlx::query(
+        "UPDATE long_term_lessons
+         SET is_scar = 1, scar_date = ?, confidence_score = 1.0, active = 1
+         WHERE id = ?"
+    )
+    .bind(&date)
+    .bind(&lesson_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Remove the scar designation from a lesson (it reverts to a normal lesson).
+#[tauri::command]
+pub async fn unmark_scar(lesson_id: String) -> Result<(), String> {
+    let pool = get_memory_pool();
+    sqlx::query("UPDATE long_term_lessons SET is_scar = 0, scar_date = NULL WHERE id = ?")
+        .bind(&lesson_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Write a new philosophy.md template if none exists in the workspace.
+/// Returns the template text so the frontend can show it for editing.
+#[tauri::command]
+pub async fn create_philosophy_template(workspace_path: String) -> Result<String, String> {
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir  = format!("{workspace_path}{sep}.more_ai");
+    let path = format!("{dir}{sep}philosophy.md");
+
+    if std::path::Path::new(&path).exists() {
+        return std::fs::read_to_string(&path).map_err(|e| e.to_string());
+    }
+
+    let template = format!(
+        "# Project Design Philosophy — {}\n\
+         # Edit this file to capture your architectural values.\n\
+         # The agent reads it at the start of every session.\n\n\
+         ## Purpose\n\
+         <!-- One sentence: what is this project for? -->\n\n\
+         ## Non-Negotiable Priorities (in order)\n\
+         1. <!-- e.g. Auditability over convenience -->\n\
+         2. <!-- e.g. Real connections, no mocks, ever -->\n\
+         3. <!-- e.g. Zero warnings before any commit -->\n\n\
+         ## Rejected Approaches (and why)\n\
+         - <!-- e.g. Runtime pip install in production: rejected — offline installer is the product promise -->\n\n\
+         ## Tolerated Risks\n\
+         - <!-- e.g. Deferred graceful migration for minor schema additions on fresh installs -->\n\n\
+         ## The Real Target\n\
+         <!-- What are we actually optimizing for? e.g. Lower entropy collaboration -->\n",
+        workspace_path.split(sep).last().unwrap_or("this project")
+    );
+
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &template).map_err(|e| e.to_string())?;
+    Ok(template)
 }
 
 /// Query the UUID event ledger.

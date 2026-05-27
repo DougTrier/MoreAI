@@ -2369,3 +2369,148 @@
   cursor: not-allowed;
 }
 
+/* ── COE Toggle button (Cognitive Operating Environment) ──────────────────── */
+.ide-coe-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
+  background: rgba(245, 158, 11, 0.06);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  color: rgba(245, 158, 11, 0.55);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.ide-coe-toggle:hover {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: rgba(245, 158, 11, 0.8);
+}
+
+/* Active — amber glow with slow pulse */
+@keyframes coe-pulse {
+  0%, 100% { box-shadow: 0 0 6px 1px rgba(245, 158, 11, 0.35), 0 0 14px 3px rgba(245, 158, 11, 0.15); }
+  50%       { box-shadow: 0 0 10px 3px rgba(245, 158, 11, 0.55), 0 0 22px 6px rgba(245, 158, 11, 0.25); }
+}
+
+.ide-coe-toggle--active {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fbbf24;
+  animation: coe-pulse 2.4s ease-in-out infinite;
+}
+
+.ide-coe-toggle--active:hover {
+  animation-play-state: paused;
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(245, 158, 11, 0.75);
+}
+
+/* ── Operational Scars — constitutional non-decaying lessons ─────────────── */
+.ide-notes-scar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 3px solid rgba(239, 68, 68, 0.8);
+  background: rgba(239, 68, 68, 0.07);
+  margin-bottom: 4px;
+}
+
+.ide-notes-scar-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(239, 68, 68, 0.9);
+  text-transform: uppercase;
+}
+
+.ide-notes-scar-text {
+  font-size: 0.82rem;
+  color: var(--color-text-primary, #e2e8f0);
+  line-height: 1.4;
+}
+
+.ide-notes-scar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--color-text-dim, #6b7280);
+}
+
+.ide-notes-scar-date {
+  color: rgba(239, 68, 68, 0.6);
+}
+
+.ide-notes-unscar-btn {
+  margin-left: auto;
+  background: none;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 4px;
+  color: rgba(239, 68, 68, 0.55);
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ide-notes-unscar-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: rgba(239, 68, 68, 0.9);
+}
+
+/* "Mark as scar" button on a regular lesson */
+.ide-notes-scar-btn {
+  margin-left: 6px;
+  background: none;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: 4px;
+  color: rgba(239, 68, 68, 0.45);
+  font-size: 0.65rem;
+  padding: 1px 5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+
+.ide-notes-scar-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: rgba(239, 68, 68, 0.9);
+}
+
+/* Philosophy section header button */
+.ide-notes-philosophy-btn {
+  margin-left: auto;
+  background: none;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 4px;
+  color: rgba(139, 92, 246, 0.7);
+  font-size: 0.67rem;
+  padding: 1px 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ide-notes-philosophy-btn:hover {
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(139, 92, 246, 0.55);
+  color: rgba(139, 92, 246, 1.0);
+}
+
+.ide-notes-philosophy-hint {
+  font-size: 0.74rem;
+  color: var(--color-text-dim, #6b7280);
+  line-height: 1.5;
+  font-style: italic;
+}
+
