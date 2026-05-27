@@ -381,6 +381,9 @@ pub struct AgentLoopInput {
     /// C2: Cognitive Operating Environment — when true, active file and browser URL are
     /// injected into the effective system prompt on every turn.
     pub coe_active: Option<bool>,
+    /// B2-1: When true, agent is instructed to produce a plan before using any tools.
+    /// The frontend shows Proceed / Edit Plan buttons after the first (plan-only) response.
+    pub plan_first: Option<bool>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -663,6 +666,8 @@ pub async fn execute_agent_loop(
                           "what's wrong", "find bugs", "find issues", "what problems"]
         .iter().any(|kw| prompt_lower.contains(kw));
 
+    let plan_first = input.plan_first.unwrap_or(false);
+
     let sys = input.system_prompt.clone().unwrap_or_else(|| {
         let base = format!(
             "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
@@ -671,7 +676,7 @@ pub async fn execute_agent_loop(
              Before each tool call, briefly state in 1-2 sentences what you are about to look for and why. \
              Be thorough and verbose — explain your reasoning as you go."
         );
-        if is_audit_task {
+        let mut prompt = if is_audit_task {
             format!("{base}\n\n\
                 ## Efficient Audit Protocol — follow this order:\n\
                 1. git_status first — see exactly which files changed recently\n\
@@ -683,7 +688,21 @@ pub async fn execute_agent_loop(
                 7. Produce a structured report: Errors → Warnings → Code Quality → Recommendations")
         } else {
             base
+        };
+        // K1-1: Confidence tagging — agent signals low-confidence claims inline
+        prompt.push_str("\n\n## Confidence Tagging (use when uncertain)\n\
+            When your confidence in a claim is below 70%, wrap it in `<uncertain reason='...'>...</uncertain>` tags.\n\
+            Example: <uncertain reason='have not seen the full call chain'>This may be recursive</uncertain>\n\
+            High-confidence claims backed by file evidence need no special markup.");
+        // B2-1: Plan-First mode — agent must plan before executing any tools
+        if plan_first {
+            prompt.push_str("\n\n## \u{1f5fa} Plan-First Mode (REQUIRED)\n\
+                Before calling ANY tools, write your full approach under the heading '## \u{1f5fa} My Plan'.\n\
+                Include: (1) numbered list of every action, (2) which tools in what order, (3) estimated tool count ~N.\n\
+                Your plan is the ONLY thing in your first response \u{2014} do NOT call any tools yet.\n\
+                Stop after the plan. The human will approve before you execute.");
         }
+        prompt
     });
 
     // ── Model-aware output token budget (C5-1) ─────────────────────────────
@@ -859,11 +878,29 @@ pub async fn execute_agent_loop(
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.
         // StreamResult carries the accumulated text + tool calls + token counts.
-        let stream_result = if is_anthropic {
+        // E2-3: Retry on transient 5xx / connection-reset (max 2 retries, exponential backoff).
+        let mut stream_result = if is_anthropic {
             call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
         } else {
             call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
         };
+        for retry_num in 1u32..=2 {
+            let is_transient = match &stream_result {
+                Ok(_) => false,
+                Err(e) => e.contains("connection reset") || e.contains(" 503") || e.contains(" 502")
+                       || e.contains("524") || e.contains("timed out") || e.contains("timeout"),
+            };
+            if !is_transient { break; }
+            let retry_msg = format!("Network hiccup \u{2014} retrying ({retry_num}/2)\u{2026}");
+            let _ = app.emit("agent:status", json!({ "session_id": &sid, "message": retry_msg }));
+            let delay_secs = if retry_num == 1 { 1u64 } else { 4 };
+            tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+            stream_result = if is_anthropic {
+                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+            } else {
+                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+            };
+        }
 
         let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out, reasoning_content } = match stream_result {
             Ok(r) => r,
@@ -888,6 +925,20 @@ pub async fn execute_agent_loop(
             total_input,
             total_output,
         });
+
+        // E2-2: Crash checkpoint — persist full messages snapshot every 10 turns.
+        // Lets the next session detect an interrupted run and offer to resume.
+        if turns_made % 10 == 0 {
+            let snap_json = serde_json::to_string(&messages).unwrap_or_default();
+            let ws_clone = ws.clone();
+            tokio::spawn(async move {
+                let cp = std::path::PathBuf::from(&ws_clone).join(".more_ai").join("checkpoint.json");
+                if let Some(parent) = cp.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                let _ = tokio::fs::write(&cp, snap_json).await;
+            });
+        }
 
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {

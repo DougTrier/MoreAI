@@ -402,8 +402,8 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   ```
 - [x] **G2-2** Inject Tier 2 (recent 5 sessions) — capped at 300 chars per summary
 - [x] **G2-3** Inject Tier 3 (active lessons, sorted by confidence DESC) — always included, stays small by design
-- [ ] **G2-4** Editor cursor position injected into every agent prompt automatically
-  - Active file path + current cursor line number
+- [x] **G2-4** Active file + cursor line injected into every agent prompt via COE ambient context *(2026-05-27)*
+  - WorkspaceContextStore tracks active file path + current cursor line; injected at every agent turn when `coe_active=true`
   - *"User currently has agent_tools.rs open at line 847"*
   - Agent uses this to answer targeted questions without asking "which file do you mean?"
 - [ ] **G2-5** Mouse hover context — application-specific, opt-in (from conversation 2026-05-27)
@@ -481,18 +481,18 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 *Agents leaving knowledge for each other. Institutional memory that no single session can hold.*
 
 ### H1 — Agent Notes Forum (Tab on Chat / Plan Page)
-- [ ] **H1-1** New "Agent Notes" tab on the Chat/Plan page
+- [x] **H1-1** New "Agent Notes" tab on the Chat/Plan page *(built as 📝 NOTES tab in IDE right panel, 2026-05-27)*
   - Each agent (model) has its own notes column — like a forum with one thread per model
   - Notes show: author model, date, task context, note text, files relevant
   - Human can read, pin, edit, or delete any note
   - All agents read ALL notes at session start (not just their own model's notes)
-- [ ] **H1-2** Structured note types with visual tags:
+- [x] **H1-2** Structured note types with visual tags: *(2026-05-27)*
   - `⚠ WARNING` — "Don't do X, it causes Y"
   - `💡 LESSON` — "I learned that in this project, X means Y"
   - `🔍 DISCOVERY` — "I found that file X does something unexpected"
   - `📌 REMINDER` — "Always check X before doing Y in this codebase"
   - `✅ CONFIRMED` — "Approach X was validated and works"
-- [ ] **H1-3** Context-aware note surfacing in the IDE (the "librarian" feature)
+- [x] **H1-3** Context-aware note surfacing in the IDE (the "librarian" feature) *(2026-05-27)*
   - When agent opens a file → notes tagged with that file float to top of agent context
   - When agent is about to call `write_file` → warnings tagged with write operations surface
   - When agent greps for a symbol → notes mentioning that symbol are surfaced
@@ -503,13 +503,13 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
   - Requires human confirmation before posting (one-click "Post this note?" dialog)
 
 ### H2 — Inter-Session Agent Messaging
-- [ ] **H2-1** "To the next agent" message at session end
+- [x] **H2-1** "To the next agent" message at session end *(2026-05-27)*
   - Optional: after agent:done, agent is asked "Is there anything you want to tell the next agent?"
   - Agent writes a direct professional note: peer-to-peer, not general notes
   - Example: *"To whoever works on this next: execute_tool takes notes: &mut Vec<String> now.
     Don't forget to pass it through. I made this mistake and got a compile error."*
   - Stored separately from general forum notes — displayed first at next session start
-- [ ] **H2-2** "Unread messages" badge in IDE header when inter-agent messages are waiting
+- [x] **H2-2** "Unread messages" badge in IDE header when inter-agent messages are waiting *(2026-05-27)*
   - Cleared after agent reads them at session start
 
 ---
@@ -640,26 +640,34 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 13. `G3-0` ✅ UUID event ledger table with indices
 14. `G3-1` ✅ `query_ledger` agent tool + Tauri commands for UI
 
-### Sprint 3 — Agent-to-Agent Communication
-13. `H1-1` Agent Notes forum tab (Chat/Plan page)
-14. `H1-2` Structured note types with visual tags
-15. `H1-3` Context-aware note surfacing in IDE
-16. `H2-1` "To the next agent" inter-session messaging
-17. `G4-1` Post-session agent retrospective
-18. `G3-1` Outcome signal collector (24h post-session)
+### Sprint 3 — Agent-to-Agent Communication ✅ COMPLETE
+13. `H1-1` ✅ Agent Notes forum (built as 📝 NOTES tab in IDE right panel)
+14. `H1-2` ✅ Structured note types with visual tags (WARNING / LESSON / DISCOVERY / REMINDER / CONFIRMED)
+15. `H1-3` ✅ Context-aware note surfacing in IDE (librarian — file open, write-mode, symbol grep triggers)
+16. `H2-1` ✅ "To the next agent" inter-session messaging · `H2-2` ✅ Unread badge in IDE header
+17. `G4-1` Post-session agent retrospective *(deferred)*
+18. `G3-2` Outcome signal collector (24h post-session) *(deferred)*
 
-### Sprint 4 — Transparency & Plan
-19. `B2-1` Plan-first mode · `B3-2` Phase display · `B3-3` Collapsible tool groups
-20. `K1-1` Confidence tagging · `K1-2` Uncertainty UI
-21. `E2-2` Crash checkpoint · `E2-3` Retry on transient errors
+### Sprint 4 — COE (Cognitive Operating Environment) ✅ COMPLETE
+19. ✅ COE toggle — amber glow / pulse animation, activates ambient context injection per turn
+20. ✅ C1 Design Philosophy Layer — `create_philosophy_template` + `read_philosophy_file` commands; `philosophy.md` injected into agent system prompt when present
+21. ✅ Operational Scars — `is_scar` flag on `long_term_lessons`; `mark_as_scar` / `unmark_scar` commands; permanent confidence=1.0, never decays; red scar UI with ⚠ Operational Scar badge
+22. ✅ C2 Ambient Context — `WorkspaceContextStore` (active file + cursor line) updated by frontend, injected at every agent turn when `coe_active=true` (closes G2-4)
+23. ✅ C3 WebView2 agent tools — `webview2_navigate`, `webview2_screenshot`, `webview2_extract_text` Tauri commands
+24. ✅ Startup crash bugfix — `kill_all_app_ports()` `our_pid` guard prevents self-kill of in-process MCP / CLI Operator ports (7875/7876)
 
-### Sprint 5 — Intelligence & Debate
-22. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
-23. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
-24. `J1-1` through `J1-3` — Dynamic tool authoring
+### Sprint 5 — Transparency & Plan
+25. `B2-1` Plan-first mode · `B3-2` Phase display · `B3-3` Collapsible tool groups
+26. `K1-1` Confidence tagging · `K1-2` Uncertainty UI
+27. `E2-2` Crash checkpoint · `E2-3` Retry on transient errors
 
-### Sprint 6 — World Class Polish
-25. Session history · First-run wizard · Structured audit output · Semantic search · Feedback loop
+### Sprint 6 — Intelligence & Debate
+28. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
+29. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
+30. `J1-1` through `J1-3` — Dynamic tool authoring
+
+### Sprint 7 — World Class Polish
+31. Session history · First-run wizard · Structured audit output · Semantic search · Feedback loop
 
 ---
 
@@ -690,3 +698,11 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **G2-6** "What changed while you were gone" briefing — ledger events + git log since last session (2026-05-27)
 - [x] **G3-0/G3-1** UUID event ledger — SESSION_START/END/FILE_MODIFIED/AGENT_NOTE + `query_ledger` tool (2026-05-27)
 - [x] **C3-1/C3-2** `.more_ai/project_memory.md` — persisted from agent_notes + injected at session start (2026-05-27)
+- [x] **H1-1/H1-2/H1-3** Agent Notes forum (📝 NOTES tab in IDE right panel) — structured note types (WARNING/LESSON/DISCOVERY/REMINDER/CONFIRMED) + context-aware surfacing — librarian surfaces relevant notes on file open, write-mode, and symbol grep (2026-05-27)
+- [x] **H2-1/H2-2** Inter-agent messaging — "to the next agent" peer note at session end + unread badge in IDE header; stored in `peer_messages` table, dismissed after agent reads at session start (2026-05-27)
+- [x] **COE toggle** — amber glow/pulse animation (`@keyframes coe-pulse`, 2.4s ease-in-out); activates COE ambient context injection at every agent turn (2026-05-27)
+- [x] **C1 Design Philosophy Layer** — `create_philosophy_template` + `read_philosophy_file` Tauri commands; `philosophy.md` written to `.more_ai/` and injected into agent system prompt when present; Edit button in Notes panel opens file in IDE editor (2026-05-27)
+- [x] **Operational Scars** — `is_scar` boolean on `long_term_lessons`; `mark_as_scar` / `unmark_scar` Tauri commands; scar confidence pinned to 1.0 permanently, never decays; surfaces first in memory injection with constitutional warning; red scar UI with ⚠ Operational Scar badge + 🔒 Permanent label (2026-05-27)
+- [x] **C2 Ambient Context / G2-4** — `WorkspaceContextStore` (HashMap keyed by session_id) updated by frontend via `update_workspace_context` command; active file path + cursor line injected into every agent system prompt turn when `coe_active=true` (2026-05-27)
+- [x] **C3 WebView2 agent tools** — `webview2_navigate`, `webview2_screenshot`, `webview2_extract_text` Tauri commands; agent can browse and read web content from within the IDE session (2026-05-27)
+- [x] **Startup crash bugfix** — `kill_all_app_ports()` self-kill prevention: `let our_pid = std::process::id()` guard skips any port whose PID matches the running tauri-app.exe; fixes MCP Server (7875) and CLI Operator (7876) which are in-process Rust tokio tasks whose port appears under our own PID in netstat (2026-05-27)
