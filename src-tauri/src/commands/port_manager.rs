@@ -173,11 +173,21 @@ pub fn kill_all_app_ports() -> usize {
         .map(|(p, _, _, _)| *p)
         .collect();
 
+    // Never kill our own process — MCP Server (7875) and CLI Operator (7876)
+    // are in-process Rust servers whose netstat PID IS tauri-app.exe itself.
+    // Without this guard, the cleanup finds those ports bound by our own PID
+    // and calls taskkill /F /PID <our_pid>, terminating the app mid-startup.
+    let our_pid = std::process::id();
+
     let pids = get_occupied_pids();
     let mut killed = 0;
     for (port, pid) in &pids {
         if !exclusive_ports.contains(port) {
             continue; // skip convention ports — don't kill foreign processes
+        }
+        if *pid == our_pid {
+            tracing::debug!("[More AI] Port {port}: PID {pid} is our own process — skipping self-kill");
+            continue; // never kill ourselves
         }
         if kill_pid(*pid) {
             println!("[More AI] Killed PID {pid} on port {port}");
