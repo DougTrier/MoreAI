@@ -1,0 +1,941 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! agent_memory.rs — IDE Agent Memory System (agent_memory.db)
+//! =============================================================
+//! Three-tier local memory database for IDE agent sessions.
+//! Gives agents continuity of consequence — they arrive knowing the project,
+//! not rediscovering it. Stored locally, privately owned, never cloud-dependent.
+//!
+//! ARCHITECTURE
+//! ─────────────
+//! Mirrors how human operational memory actually functions:
+//!
+//!   Tier 1 — Working Memory (volatile, current session)
+//!     → Maps to `agent_note` tool calls during a run
+//!     → Flushed to Tier 2 summary at session end
+//!
+//!   Tier 2 — Session Summaries (episodic, 90-day retention)
+//!     → One row per completed session
+//!     → Human-readable, retained long enough for lessons to be extracted
+//!     → Auto-pruned after 90 days (AFTER lesson extraction)
+//!
+//!   Tier 3 — Long-Term Lessons (permanent, decay-weighted)
+//!     → Compressed project-specific insights
+//!     → confidence_score rises when confirmed, drops when contradicted
+//!     → Expired when confidence_score < 0.25 (active = 0)
+//!     → Auto-promoted when the same finding appears in 3+ summaries
+//!
+//!   UUID Event Ledger (G3-0)
+//!     → Every significant event gets a UUID anchor
+//!     → Enables precise consequence tracking: "what happened AFTER session X?"
+//!     → Powers the "what changed while you were gone" briefing
+//!
+//! PATTERN
+//! ────────
+//! Follows the same OnceLock pool pattern as `score_store.rs` and `key_store.rs`.
+//! One global MEMORY_POOL, initialized once at startup, static reference returned
+//! by get_memory_pool(). Never shares a pool with more_ai.db.
+//!
+//! -- EXPORTS --
+//!   init_agent_memory_db(app)               -> Result<SqlitePool, String>
+//!   set_memory_pool(pool)                   -> ()
+//!   get_memory_pool()                       -> &'static SqlitePool
+//!   store_working_memory(session_id, note)  -> ()  [fire-and-forget]
+//!   write_session_summary(input)            -> ()  [fire-and-forget]
+//!   inject_memory_context(workspace_path)   -> String  [sys prompt block]
+//!   append_ledger_event(event)              -> String  [returns UUID]
+//!   query_ledger(...)                       -> Vec<LedgerEvent>
+//!   what_changed_briefing(workspace_path)   -> String
+
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::Row;
+use std::str::FromStr;
+use std::sync::OnceLock;
+use tauri::Manager;
+use uuid::Uuid;
+
+// ── Global pool ───────────────────────────────────────────────────────────────
+
+static MEMORY_POOL: OnceLock<SqlitePool> = OnceLock::new();
+
+pub fn set_memory_pool(pool: SqlitePool) {
+    let _ = MEMORY_POOL.set(pool);
+}
+
+pub fn get_memory_pool() -> &'static SqlitePool {
+    MEMORY_POOL
+        .get()
+        .expect("[More AI] Agent memory DB pool accessed before initialization")
+}
+
+// ── Ledger event types ────────────────────────────────────────────────────────
+
+pub const EV_SESSION_START:      &str = "SESSION_START";
+pub const EV_SESSION_END:        &str = "SESSION_END";
+pub const EV_FILE_MODIFIED:      &str = "FILE_MODIFIED";
+pub const EV_CARGO_CHECK:        &str = "CARGO_CHECK";
+pub const EV_AGENT_NOTE_POSTED:  &str = "AGENT_NOTE_POSTED";
+pub const EV_OUTCOME_CONFIRMED:  &str = "OUTCOME_CONFIRMED";
+pub const EV_OUTCOME_REGRESSION: &str = "OUTCOME_REGRESSION";
+pub const EV_USER_CORRECTION:    &str = "USER_CORRECTION";
+pub const EV_GIT_COMMIT:         &str = "GIT_COMMIT";
+
+// ── Public types ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct LedgerEvent {
+    pub id:         String,
+    pub session_id: Option<String>,
+    pub event_type: String,
+    pub payload:    Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct SessionSummary {
+    pub session_id:      String,
+    pub date:            String,
+    pub task:            String,
+    pub model:           String,
+    pub files_modified:  Option<String>,  // JSON array
+    pub key_findings:    Option<String>,  // JSON array
+    pub outcome:         String,
+    pub summary:         String,
+    pub turn_count:      i64,
+    pub tool_call_count: i64,
+    pub created_at:      String,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct LongTermLesson {
+    pub id:                String,
+    pub lesson:            String,
+    pub source_session:    Option<String>,
+    pub times_confirmed:   i64,
+    pub times_contradicted: i64,
+    pub confidence_score:  f64,
+    pub files_relevant:    Option<String>, // JSON array
+    pub last_validated:    Option<String>,
+    pub created_at:        String,
+    pub active:            bool,
+}
+
+/// Input to write_session_summary — collected by the agent loop at session end.
+pub struct SessionSummaryInput {
+    pub session_id:      String,
+    pub task:            String,   // original prompt
+    pub model:           String,   // model_name used
+    pub files_modified:  Vec<String>,
+    pub key_findings:    Vec<String>, // agent_notes accumulated
+    pub turn_count:      u32,
+    pub tool_call_count: u32,
+    pub workspace_path:  String,
+}
+
+// ── Database initialization ───────────────────────────────────────────────────
+
+/// Open (or create) `agent_memory.db` in the app data directory.
+/// Creates all tables. Safe to call every startup — all DDL uses IF NOT EXISTS.
+pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+
+    std::fs::create_dir_all(&app_data_dir)
+        .map_err(|e| format!("Failed to create app data dir: {e}"))?;
+
+    let db_path = app_data_dir.join("agent_memory.db");
+
+    let connect_options = SqliteConnectOptions::from_str(&format!(
+        "sqlite://{}",
+        db_path.display()
+    ))
+    .map_err(|e| format!("Invalid agent memory DB path: {e}"))?
+    .create_if_missing(true)
+    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+    .foreign_keys(false);
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(connect_options)
+        .await
+        .map_err(|e| format!("Failed to open agent memory DB: {e}"))?;
+
+    let ddl: &[&str] = &[
+        // ── Tier 1: Working memory (current session agent_note calls) ──────────
+        "CREATE TABLE IF NOT EXISTS working_memory (
+            id         TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            note       TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_wm_session ON working_memory(session_id)",
+
+        // ── Tier 2: Session summaries (90-day episodic retention) ──────────────
+        "CREATE TABLE IF NOT EXISTS session_summaries (
+            session_id      TEXT PRIMARY KEY,
+            date            TEXT NOT NULL,
+            task            TEXT NOT NULL,
+            model           TEXT NOT NULL,
+            workspace_path  TEXT,
+            files_modified  TEXT,           -- JSON array of file paths
+            key_findings    TEXT,           -- JSON array of finding strings
+            outcome         TEXT NOT NULL DEFAULT 'unknown',
+            summary         TEXT NOT NULL,
+            turn_count      INTEGER NOT NULL DEFAULT 0,
+            tool_call_count INTEGER NOT NULL DEFAULT 0,
+            created_at      TEXT NOT NULL,
+            expires_at      TEXT NOT NULL   -- 90 days from created_at
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_ss_date       ON session_summaries(date DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_ss_workspace  ON session_summaries(workspace_path)",
+        "CREATE INDEX IF NOT EXISTS idx_ss_expires    ON session_summaries(expires_at)",
+
+        // ── Tier 3: Long-term lessons (permanent, decay-weighted) ──────────────
+        // confidence_score: 0.0–1.0
+        //   Initial:      0.70
+        //   +confirmed:   min(1.0, score + 0.10)
+        //   +contradicted:max(0.0, score - 0.20)
+        //   Expired when: confidence_score < 0.25 (active set to 0)
+        "CREATE TABLE IF NOT EXISTS long_term_lessons (
+            id                 TEXT PRIMARY KEY,
+            lesson             TEXT NOT NULL,
+            source_session     TEXT,        -- session_id that first produced this lesson
+            times_confirmed    INTEGER NOT NULL DEFAULT 1,
+            times_contradicted INTEGER NOT NULL DEFAULT 0,
+            confidence_score   REAL    NOT NULL DEFAULT 0.70,
+            files_relevant     TEXT,        -- JSON array of related file paths
+            last_validated     TEXT,        -- ISO timestamp of last confirmation / contradiction
+            created_at         TEXT NOT NULL,
+            active             INTEGER NOT NULL DEFAULT 1  -- 0 = expired/superseded
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_ltl_active ON long_term_lessons(active)",
+
+        // ── UUID Event Ledger (G3-0) ─────────────────────────────────────────
+        "CREATE TABLE IF NOT EXISTS agent_event_ledger (
+            id         TEXT PRIMARY KEY,   -- UUID
+            session_id TEXT,
+            event_type TEXT NOT NULL,
+            payload    TEXT,               -- JSON-encoded event data
+            created_at TEXT NOT NULL
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_ledger_session  ON agent_event_ledger(session_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ledger_type     ON agent_event_ledger(event_type)",
+        "CREATE INDEX IF NOT EXISTS idx_ledger_created  ON agent_event_ledger(created_at DESC)",
+    ];
+
+    for stmt in ddl {
+        sqlx::query(stmt)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("Schema DDL failed: {e}\nSQL: {stmt}"))?;
+    }
+
+    println!("[agent_memory] Database initialized: {}", db_path.display());
+    Ok(pool)
+}
+
+// ── Ledger operations ─────────────────────────────────────────────────────────
+
+/// Append an event to the UUID ledger. Returns the new event UUID.
+pub async fn append_ledger_event(
+    session_id: Option<&str>,
+    event_type: &str,
+    payload:    Option<serde_json::Value>,
+) -> String {
+    let id  = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let payload_str = payload.map(|v| v.to_string());
+
+    let pool = get_memory_pool();
+    let _ = sqlx::query(
+        "INSERT INTO agent_event_ledger (id, session_id, event_type, payload, created_at)
+         VALUES (?, ?, ?, ?, ?)"
+    )
+    .bind(&id)
+    .bind(session_id)
+    .bind(event_type)
+    .bind(&payload_str)
+    .bind(&now)
+    .execute(pool)
+    .await;
+
+    id
+}
+
+/// Query the event ledger between two optional UUID anchors.
+/// If from_uuid is None → from the beginning.
+/// If to_uuid is None → up to now.
+/// event_type filter is optional.
+pub async fn query_ledger(
+    from_uuid:  Option<&str>,
+    to_uuid:    Option<&str>,
+    event_type: Option<&str>,
+    limit:      i64,
+) -> Vec<LedgerEvent> {
+    let pool = get_memory_pool();
+
+    // Resolve anchor timestamps from UUIDs
+    let from_ts: Option<String> = if let Some(uid) = from_uuid {
+        sqlx::query_scalar("SELECT created_at FROM agent_event_ledger WHERE id = ?")
+            .bind(uid)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let to_ts: Option<String> = if let Some(uid) = to_uuid {
+        sqlx::query_scalar("SELECT created_at FROM agent_event_ledger WHERE id = ?")
+            .bind(uid)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+
+    let rows = sqlx::query(
+        "SELECT id, session_id, event_type, payload, created_at
+         FROM agent_event_ledger
+         WHERE (? IS NULL OR created_at >= ?)
+           AND (? IS NULL OR created_at <= ?)
+           AND (? IS NULL OR event_type = ?)
+         ORDER BY created_at ASC
+         LIMIT ?"
+    )
+    .bind(&from_ts).bind(&from_ts)
+    .bind(&to_ts).bind(&to_ts)
+    .bind(event_type).bind(event_type)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.iter().map(|r| LedgerEvent {
+        id:         r.try_get("id").unwrap_or_default(),
+        session_id: r.try_get("session_id").ok().flatten(),
+        event_type: r.try_get("event_type").unwrap_or_default(),
+        payload:    r.try_get("payload").ok().flatten(),
+        created_at: r.try_get("created_at").unwrap_or_default(),
+    }).collect()
+}
+
+// ── Working memory ────────────────────────────────────────────────────────────
+
+/// Store a Tier-1 working memory note (from agent_note tool call).
+/// Also appends to the ledger. Fire-and-forget.
+pub async fn store_working_memory(session_id: &str, note: &str) {
+    let id  = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let pool = get_memory_pool();
+
+    let _ = sqlx::query(
+        "INSERT INTO working_memory (id, session_id, note, created_at) VALUES (?, ?, ?, ?)"
+    )
+    .bind(&id)
+    .bind(session_id)
+    .bind(note)
+    .bind(&now)
+    .execute(pool)
+    .await;
+
+    let _ = append_ledger_event(
+        Some(session_id),
+        EV_AGENT_NOTE_POSTED,
+        Some(serde_json::json!({ "note": note })),
+    ).await;
+}
+
+// ── Session summary ───────────────────────────────────────────────────────────
+
+/// Write a Tier-2 session summary at session end.
+/// Also: persists agent_notes to .more_ai/project_memory.md in the workspace.
+/// Also: appends SESSION_END to the ledger.
+/// Fire-and-forget — called from agent:done handler.
+pub async fn write_session_summary(input: SessionSummaryInput) {
+    let pool = get_memory_pool();
+    let now  = chrono::Utc::now();
+    let now_str = now.to_rfc3339();
+    // 90-day expiry
+    let expires = (now + chrono::Duration::days(90)).to_rfc3339();
+    let date_str = now.format("%Y-%m-%d").to_string();
+
+    let findings_json = serde_json::to_string(&input.key_findings).unwrap_or_default();
+    let files_json    = serde_json::to_string(&input.files_modified).unwrap_or_default();
+
+    // Build a readable summary from the task + findings
+    let summary = if input.key_findings.is_empty() {
+        format!("Task: {}. {} turns, {} tool calls.", input.task, input.turn_count, input.tool_call_count)
+    } else {
+        let findings_preview = input.key_findings.iter().take(5)
+            .enumerate()
+            .map(|(i, f)| format!("{}. {f}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Task: {}. {} turns, {} tool calls.\nKey findings:\n{findings_preview}",
+            input.task, input.turn_count, input.tool_call_count
+        )
+    };
+
+    let _ = sqlx::query(
+        "INSERT INTO session_summaries
+           (session_id, date, task, model, workspace_path, files_modified, key_findings,
+            outcome, summary, turn_count, tool_call_count, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           key_findings    = excluded.key_findings,
+           files_modified  = excluded.files_modified,
+           summary         = excluded.summary,
+           turn_count      = excluded.turn_count,
+           tool_call_count = excluded.tool_call_count"
+    )
+    .bind(&input.session_id)
+    .bind(&date_str)
+    .bind(&input.task)
+    .bind(&input.model)
+    .bind(&input.workspace_path)
+    .bind(&files_json)
+    .bind(&findings_json)
+    .bind(&summary)
+    .bind(input.turn_count as i64)
+    .bind(input.tool_call_count as i64)
+    .bind(&now_str)
+    .bind(&expires)
+    .execute(pool)
+    .await;
+
+    // Append SESSION_END to ledger
+    let _ = append_ledger_event(
+        Some(&input.session_id),
+        EV_SESSION_END,
+        Some(serde_json::json!({
+            "task": input.task,
+            "model": input.model,
+            "turns": input.turn_count,
+            "tool_calls": input.tool_call_count,
+            "files_modified": input.files_modified,
+        })),
+    ).await;
+
+    // Auto-promote lessons: if the same finding text appears in 3+ recent summaries
+    // → promote it to long_term_lessons (or reinforce existing one)
+    promote_repeated_findings(pool, &input.key_findings, &input.session_id).await;
+
+    // Prune expired Tier-2 summaries (after the lessons have been extracted above)
+    let _ = sqlx::query("DELETE FROM session_summaries WHERE expires_at < ?")
+        .bind(&now_str)
+        .execute(pool)
+        .await;
+
+    // Persist agent_notes to .more_ai/project_memory.md in the workspace
+    if !input.key_findings.is_empty() && !input.workspace_path.is_empty() {
+        persist_project_memory(&input.workspace_path, &input.key_findings, &date_str).await;
+    }
+}
+
+/// Auto-promote: if a finding from this session matches an existing lesson text closely,
+/// increment its confirmation. Otherwise, check if it appeared in 2+ prior summaries
+/// and create a new lesson at confidence 0.70.
+async fn promote_repeated_findings(pool: &SqlitePool, findings: &[String], session_id: &str) {
+    if findings.is_empty() { return; }
+    let now = chrono::Utc::now().to_rfc3339();
+
+    for finding in findings {
+        let finding_lower = finding.to_lowercase();
+
+        // Check if an existing active lesson has overlapping text (50%+ token match)
+        let lessons: Vec<(String, String, f64, i64, i64)> = sqlx::query(
+            "SELECT id, lesson, confidence_score, times_confirmed, times_contradicted
+             FROM long_term_lessons WHERE active = 1"
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| (
+            r.try_get::<String, _>("id").unwrap_or_default(),
+            r.try_get::<String, _>("lesson").unwrap_or_default(),
+            r.try_get::<f64, _>("confidence_score").unwrap_or(0.70),
+            r.try_get::<i64, _>("times_confirmed").unwrap_or(1),
+            r.try_get::<i64, _>("times_contradicted").unwrap_or(0),
+        ))
+        .collect();
+
+        let mut matched_lesson_id: Option<String> = None;
+        for (lid, ltext, _, _, _) in &lessons {
+            if text_overlap_score(&finding_lower, &ltext.to_lowercase()) > 0.40 {
+                matched_lesson_id = Some(lid.clone());
+                break;
+            }
+        }
+
+        if let Some(lid) = matched_lesson_id {
+            // Reinforce existing lesson: raise confidence
+            let _ = sqlx::query(
+                "UPDATE long_term_lessons
+                 SET times_confirmed  = times_confirmed + 1,
+                     confidence_score = MIN(1.0, confidence_score + 0.10),
+                     last_validated   = ?
+                 WHERE id = ?"
+            )
+            .bind(&now)
+            .bind(&lid)
+            .execute(pool)
+            .await;
+        } else {
+            // Count how many prior summaries contain similar text
+            let prior_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM session_summaries
+                 WHERE session_id != ? AND key_findings LIKE ?"
+            )
+            .bind(session_id)
+            .bind(format!("%{}%", &finding[..finding.len().min(40)]))
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+
+            if prior_count >= 2 {
+                // Promote to long-term lesson
+                let new_id = Uuid::new_v4().to_string();
+                let _ = sqlx::query(
+                    "INSERT INTO long_term_lessons
+                       (id, lesson, source_session, times_confirmed, times_contradicted,
+                        confidence_score, last_validated, created_at, active)
+                     VALUES (?, ?, ?, 1, 0, 0.70, ?, ?, 1)"
+                )
+                .bind(&new_id)
+                .bind(finding)
+                .bind(session_id)
+                .bind(&now)
+                .bind(&now)
+                .execute(pool)
+                .await;
+            }
+        }
+    }
+
+    // Expire lessons whose confidence has dropped too low
+    let _ = sqlx::query(
+        "UPDATE long_term_lessons SET active = 0
+         WHERE confidence_score < 0.25 AND active = 1"
+    )
+    .execute(pool)
+    .await;
+}
+
+/// Very simple overlap heuristic: count shared lowercase words / max(len_a, len_b)
+fn text_overlap_score(a: &str, b: &str) -> f64 {
+    let words_a: std::collections::HashSet<&str> = a.split_whitespace().collect();
+    let words_b: std::collections::HashSet<&str> = b.split_whitespace().collect();
+    if words_a.is_empty() || words_b.is_empty() { return 0.0; }
+    let shared = words_a.intersection(&words_b).count();
+    shared as f64 / words_a.len().max(words_b.len()) as f64
+}
+
+// ── Project memory file (C3-1) ────────────────────────────────────────────────
+
+/// Persist key findings from this session to `.more_ai/project_memory.md`
+/// in the workspace. Human-readable, version-controlled, editable.
+async fn persist_project_memory(workspace_path: &str, findings: &[String], date_str: &str) {
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir = format!("{workspace_path}{sep}.more_ai");
+    let path = format!("{dir}{sep}project_memory.md");
+
+    let _ = std::fs::create_dir_all(&dir);
+
+    // Read existing content
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+
+    // Append new findings block
+    let new_block = format!(
+        "\n## Session {} findings\n{}\n",
+        date_str,
+        findings.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")
+    );
+
+    // Cap file at ~8000 chars to prevent unbounded growth
+    let combined = format!("{existing}{new_block}");
+    let capped = if combined.len() > 8_000 {
+        // Keep the header (first 200 chars) + the most recent content
+        let header = &combined[..combined.len().min(200)];
+        let tail   = &combined[combined.len().saturating_sub(7_800)..];
+        format!("{header}\n\n[... older entries truncated ...]\n\n{tail}")
+    } else {
+        combined
+    };
+
+    let _ = std::fs::write(&path, capped);
+}
+
+// ── Memory injection (G2-1) ───────────────────────────────────────────────────
+
+/// Build the memory injection block for the agent system prompt.
+/// Includes all three tiers. Capped to avoid bloating context.
+pub async fn inject_memory_context(workspace_path: &str) -> String {
+    let pool = get_memory_pool();
+    let mut parts: Vec<String> = Vec::new();
+
+    // ── Tier 3: Permanent lessons ──────────────────────────────────────────────
+    let lessons: Vec<String> = sqlx::query(
+        "SELECT lesson FROM long_term_lessons
+         WHERE active = 1
+         ORDER BY confidence_score DESC, times_confirmed DESC
+         LIMIT 10"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .iter()
+    .map(|r| r.try_get::<String, _>("lesson").unwrap_or_default())
+    .collect();
+
+    if !lessons.is_empty() {
+        let block = lessons.iter().enumerate()
+            .map(|(i, l)| format!("{}. {l}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        parts.push(format!("### Permanent Lessons (always apply to this project):\n{block}"));
+    }
+
+    // ── Tier 2: Recent sessions (last 5) ──────────────────────────────────────
+    let summaries: Vec<(String, String, String, i64)> = sqlx::query(
+        "SELECT date, task, summary, turn_count FROM session_summaries
+         WHERE (workspace_path = ? OR workspace_path IS NULL)
+         ORDER BY date DESC
+         LIMIT 5"
+    )
+    .bind(workspace_path)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .iter()
+    .map(|r| (
+        r.try_get::<String, _>("date").unwrap_or_default(),
+        r.try_get::<String, _>("task").unwrap_or_default(),
+        r.try_get::<String, _>("summary").unwrap_or_default(),
+        r.try_get::<i64, _>("turn_count").unwrap_or(0),
+    ))
+    .collect();
+
+    if !summaries.is_empty() {
+        let mut lines = vec!["### Recent Sessions (last 5):".to_string()];
+        for (date, task, summary, turns) in &summaries {
+            // Cap each summary at 300 chars
+            let sum_preview = if summary.len() > 300 {
+                format!("{}…", &summary[..300])
+            } else {
+                summary.clone()
+            };
+            lines.push(format!("[{date}] Task: {task} ({turns} turns)\n{sum_preview}"));
+        }
+        parts.push(lines.join("\n\n"));
+    }
+
+    // ── Project memory file (C3-2) ─────────────────────────────────────────────
+    let sep = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let pm_path = format!("{workspace_path}{sep}.more_ai{sep}project_memory.md");
+    if let Ok(pm_content) = std::fs::read_to_string(&pm_path) {
+        if !pm_content.trim().is_empty() {
+            let capped = if pm_content.len() > 2_000 {
+                format!("[Project memory truncated to last 2000 chars]\n{}",
+                    &pm_content[pm_content.len() - 2_000..])
+            } else {
+                pm_content
+            };
+            parts.push(format!("### Project Memory File (.more_ai/project_memory.md):\n{capped}"));
+        }
+    }
+
+    if parts.is_empty() {
+        return String::new();
+    }
+
+    format!(
+        "\n\n---\n## Your Memory of This Project\n\n{}\n\n\
+         Use this memory to avoid repeating past mistakes and to build on prior work.\n\
+         When a lesson contradicts something you're about to do, stop and explain why.\n---",
+        parts.join("\n\n")
+    )
+}
+
+// ── "What changed while you were gone" briefing (G2-6) ───────────────────────
+
+/// Generate a briefing about what happened since the last session.
+/// Pulls from: ledger events + git log.
+pub async fn what_changed_briefing(workspace_path: &str) -> String {
+    let pool = get_memory_pool();
+
+    // Find the last SESSION_END timestamp
+    let last_session_ts: Option<String> = sqlx::query_scalar(
+        "SELECT created_at FROM agent_event_ledger
+         WHERE event_type = 'SESSION_END'
+         ORDER BY created_at DESC LIMIT 1"
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let Some(ref last_ts) = last_session_ts else {
+        return String::new(); // First session — no briefing needed
+    };
+
+    // Get events since last session
+    let events: Vec<LedgerEvent> = sqlx::query(
+        "SELECT id, session_id, event_type, payload, created_at
+         FROM agent_event_ledger
+         WHERE created_at > ?
+         ORDER BY created_at ASC
+         LIMIT 50"
+    )
+    .bind(last_ts)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .iter()
+    .map(|r| LedgerEvent {
+        id:         r.try_get("id").unwrap_or_default(),
+        session_id: r.try_get("session_id").ok().flatten(),
+        event_type: r.try_get("event_type").unwrap_or_default(),
+        payload:    r.try_get("payload").ok().flatten(),
+        created_at: r.try_get("created_at").unwrap_or_default(),
+    })
+    .collect();
+
+    if events.is_empty() {
+        return String::new();
+    }
+
+    // Count events by type
+    let mut files_modified: Vec<String> = Vec::new();
+    let mut cargo_results: Vec<String> = Vec::new();
+    let mut git_commits: Vec<String>   = Vec::new();
+
+    for ev in &events {
+        match ev.event_type.as_str() {
+            EV_FILE_MODIFIED => {
+                if let Some(ref p) = ev.payload {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(p) {
+                        if let Some(f) = v["file"].as_str() {
+                            files_modified.push(f.to_string());
+                        }
+                    }
+                }
+            }
+            EV_CARGO_CHECK => {
+                if let Some(ref p) = ev.payload {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(p) {
+                        let result = v["result"].as_str().unwrap_or("unknown");
+                        cargo_results.push(result.to_string());
+                    }
+                }
+            }
+            EV_GIT_COMMIT => {
+                if let Some(ref p) = ev.payload {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(p) {
+                        let msg = v["message"].as_str().unwrap_or("").to_string();
+                        git_commits.push(msg);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Also pull recent git log from the workspace directly
+    let git_log = if !workspace_path.is_empty() {
+        let output = std::process::Command::new("git")
+            .args(["-C", workspace_path, "log", "--oneline", "-5",
+                   "--pretty=format:%h %s (%an)"])
+            .output();
+        match output {
+            Ok(o) if o.status.success() => {
+                String::from_utf8_lossy(&o.stdout).trim().to_string()
+            }
+            _ => String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    // Parse last session date from timestamp
+    let last_date = last_ts.split('T').next().unwrap_or(last_ts);
+
+    let mut lines = vec![
+        format!("### Since your last session ({last_date}):"),
+    ];
+
+    if !files_modified.is_empty() {
+        files_modified.dedup();
+        let preview = files_modified.iter().take(6)
+            .map(|f| f.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let extra = if files_modified.len() > 6 { format!(" (+{})", files_modified.len() - 6) } else { String::new() };
+        lines.push(format!("- {} file(s) modified: {preview}{extra}", files_modified.len()));
+    }
+
+    if !git_log.is_empty() {
+        lines.push(format!("- Recent git commits:\n{}", git_log.lines()
+            .map(|l| format!("  {l}"))
+            .collect::<Vec<_>>()
+            .join("\n")));
+    }
+
+    let last_cargo = cargo_results.last().cloned().unwrap_or_default();
+    if !last_cargo.is_empty() {
+        let emoji = if last_cargo.contains("PASS") || last_cargo.contains("pass") { "✅" } else { "❌" };
+        lines.push(format!("- Last cargo check: {emoji} {last_cargo}"));
+    }
+
+    if lines.len() <= 1 { return String::new(); }
+
+    format!("\n\n---\n{}\n---", lines.join("\n"))
+}
+
+// ── Lesson contradiction (for future outcome signals) ─────────────────────────
+
+/// Mark a lesson as contradicted. Drops confidence_score by 0.20.
+/// Called when an outcome signal shows the lesson was wrong.
+pub async fn contradict_lesson(lesson_id: &str) {
+    let pool = get_memory_pool();
+    let now  = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "UPDATE long_term_lessons
+         SET times_contradicted  = times_contradicted + 1,
+             confidence_score    = MAX(0.0, confidence_score - 0.20),
+             last_validated      = ?,
+             active              = CASE WHEN (confidence_score - 0.20) < 0.25 THEN 0 ELSE active END
+         WHERE id = ?"
+    )
+    .bind(&now)
+    .bind(lesson_id)
+    .execute(pool)
+    .await;
+}
+
+// ── Tauri commands ────────────────────────────────────────────────────────────
+
+/// List the last N session summaries for this workspace.
+#[tauri::command]
+pub async fn list_session_summaries(
+    workspace_path: String,
+    limit: Option<i64>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let pool  = get_memory_pool();
+    let limit = limit.unwrap_or(20).min(100);
+
+    let rows = sqlx::query(
+        "SELECT session_id, date, task, model, outcome, summary,
+                turn_count, tool_call_count, created_at
+         FROM session_summaries
+         WHERE workspace_path = ? OR workspace_path IS NULL
+         ORDER BY date DESC
+         LIMIT ?"
+    )
+    .bind(&workspace_path)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.iter().map(|r| serde_json::json!({
+        "session_id":      r.try_get::<String, _>("session_id").unwrap_or_default(),
+        "date":            r.try_get::<String, _>("date").unwrap_or_default(),
+        "task":            r.try_get::<String, _>("task").unwrap_or_default(),
+        "model":           r.try_get::<String, _>("model").unwrap_or_default(),
+        "outcome":         r.try_get::<String, _>("outcome").unwrap_or_default(),
+        "summary":         r.try_get::<String, _>("summary").unwrap_or_default(),
+        "turn_count":      r.try_get::<i64, _>("turn_count").unwrap_or(0),
+        "tool_call_count": r.try_get::<i64, _>("tool_call_count").unwrap_or(0),
+        "created_at":      r.try_get::<String, _>("created_at").unwrap_or_default(),
+    })).collect();
+
+    Ok(result)
+}
+
+/// List active long-term lessons.
+#[tauri::command]
+pub async fn list_long_term_lessons() -> Result<Vec<serde_json::Value>, String> {
+    let pool = get_memory_pool();
+
+    let rows = sqlx::query(
+        "SELECT id, lesson, times_confirmed, times_contradicted,
+                confidence_score, last_validated, created_at
+         FROM long_term_lessons
+         WHERE active = 1
+         ORDER BY confidence_score DESC, times_confirmed DESC"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.iter().map(|r| serde_json::json!({
+        "id":                 r.try_get::<String, _>("id").unwrap_or_default(),
+        "lesson":             r.try_get::<String, _>("lesson").unwrap_or_default(),
+        "times_confirmed":    r.try_get::<i64, _>("times_confirmed").unwrap_or(1),
+        "times_contradicted": r.try_get::<i64, _>("times_contradicted").unwrap_or(0),
+        "confidence_score":   r.try_get::<f64, _>("confidence_score").unwrap_or(0.7),
+        "last_validated":     r.try_get::<Option<String>, _>("last_validated").ok().flatten(),
+        "created_at":         r.try_get::<String, _>("created_at").unwrap_or_default(),
+    })).collect();
+
+    Ok(result)
+}
+
+/// Query the UUID event ledger.
+#[tauri::command]
+pub async fn query_agent_ledger(
+    from_uuid:  Option<String>,
+    to_uuid:    Option<String>,
+    event_type: Option<String>,
+    limit:      Option<i64>,
+) -> Result<Vec<LedgerEvent>, String> {
+    Ok(query_ledger(
+        from_uuid.as_deref(),
+        to_uuid.as_deref(),
+        event_type.as_deref(),
+        limit.unwrap_or(100).min(500),
+    ).await)
+}
+
+/// Add a lesson manually (human-authored).
+#[tauri::command]
+pub async fn add_long_term_lesson(lesson: String) -> Result<String, String> {
+    let pool = get_memory_pool();
+    let id   = Uuid::new_v4().to_string();
+    let now  = chrono::Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO long_term_lessons
+           (id, lesson, source_session, times_confirmed, times_contradicted,
+            confidence_score, last_validated, created_at, active)
+         VALUES (?, ?, NULL, 1, 0, 0.90, ?, ?, 1)"
+    )
+    .bind(&id)
+    .bind(&lesson)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(id)
+}
+
+/// Delete a lesson (sets active = 0).
+#[tauri::command]
+pub async fn retire_long_term_lesson(lesson_id: String) -> Result<(), String> {
+    let pool = get_memory_pool();
+    sqlx::query("UPDATE long_term_lessons SET active = 0 WHERE id = ?")
+        .bind(&lesson_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
