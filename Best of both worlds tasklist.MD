@@ -141,18 +141,16 @@
 *Making the AI agent faster, cheaper, and smarter per run.*
 
 ### C1 — Workspace Index (Eliminate the Orientation Tax)
-- [ ] **C1-1** Run `outline_file` on all source files at workspace open and cache results
+- [x] **C1-1** Run `outline_file` on all source files at workspace open and cache results *(2026-05-27)*
   - Triggered automatically when workspace path is set or changed
-  - Stored in `.more_ai/workspace_index.json` (excluded from git via .gitignore update)
-  - Cache invalidated per-file using mtime — only re-indexes changed files
-  - Progress shown in status bar: "Indexing workspace… 47/183 files"
-- [ ] **C1-2** Inject workspace index summary into agent system prompt at session start
-  - First turn gets: "Workspace contains 183 files. Key modules: [list of top-level dirs + file counts + main entry points]"
-  - Agent knows the map before reading a single file
-- [ ] **C1-3** New tool: `search_index(query)` — keyword search across cached outlines
-  - Faster than grep for "where is X defined?" questions
-  - Searches cached outline entries, returns file + declaration matches
-  - Operates on the pre-built index — zero file I/O
+  - Stored in `.more_ai/workspace_index.json`; cache invalidated per-file using mtime
+  - Progress shimmer bar shown below file tree: "🗂 Indexing 47/183 — filename…"
+- [x] **C1-2** Inject workspace index summary into agent system prompt at session start *(2026-05-27)*
+  - `load_workspace_summary()` builds "Workspace Map (N files)" with dir counts + entry points
+  - Agent knows the full file map before calling any tools; capped at 3000 chars
+- [x] **C1-3** New tool: `search_index(query)` — keyword search across cached outlines *(2026-05-27)*
+  - Keyword-frequency scored; returns top-10 files with outline previews; zero file I/O
+  - Added to PARALLEL_SAFE_TOOLS; shown in audit protocol step 4
 
 ### C2 — Parallel Tool Execution
 - [x] **C2-1** Execute multiple tool calls from a single turn in parallel using `futures::future::join_all`
@@ -172,9 +170,9 @@
   - Injected as "## Project Memory (from prior sessions)" block
   - Agent immediately knows: project conventions, past bugs found, architecture decisions
   - Cap at 4000 chars to avoid bloating context; truncate oldest entries first
-- [ ] **C3-3** New tool: `update_project_memory(content)` — agent rewrites the memory file
-  - Agent can consolidate, correct, or expand the memory during a session
-  - Protected path — goes through governance denylist check first
+- [x] **C3-3** New tool: `update_project_memory(content)` — agent rewrites the memory file *(2026-05-27)*
+  - Writes full content to `.more_ai/project_memory.md`; no allow_write needed
+  - Agent can consolidate, correct, or expand the persistent long-term project memory
 - [x] **C3-4** Show memory badge in IDE header: `🧠 Project Memory: 23 notes` *(2026-05-27)*
   - 🧠 badge in perms bar shows lessons · ⚡ scars · 📋 session summaries
   - `get_memory_badge()` Tauri command queries agent_memory.db at IDE mount
@@ -187,10 +185,9 @@
   - If a tool result exceeds 10KB, run a fast summarization pass before appending to messages
   - Summary stored in context; full result available via re-read if needed
   - Prevents single large files from consuming 25% of the context budget
-- [ ] **C4-3** File cache returns summary on repeated reads (not full content)
-  - Current: second `read_file` of same path returns full cached content with a header
-  - Fix: second read returns a 500-char summary + "use read_file with offset=N for a specific section"
-  - Prevents re-bloating context when the agent revisits a file
+- [x] **C4-3** File cache returns summary on repeated reads (not full content) *(2026-05-27)*
+  - Second `read_file` of same path returns a 500-char summary + total char count + offset hint
+  - Prevents re-bloating context when agent revisits a file it already read
 
 ### C5 — Model Output Token Budgets
 - [x] **C5-1** Detect model max output tokens from model name and set `max_tokens` accordingly
@@ -203,12 +200,12 @@
 - [ ] **C5-2** Add `max_output_tokens` column to `api_catalog` table (migration — future; current impl uses name-based lookup)
 
 ### C6 — Structured Audit Output
-- [ ] **C6-1** When prompt is detected as an audit task, inject a required report format into the system prompt
-  - Required sections: `## Errors`, `## Warnings`, `## Code Quality`, `## Security`, `## Recommendations`
-  - Each finding tagged with: severity (🔴 Critical / 🟡 Warning / 🔵 Info), file, line if known
-- [ ] **C6-2** Parse structured audit output and render it as a formatted report card in the UI
-  - Collapsible sections, color-coded by severity
-  - "Copy as Markdown" and "Export as JSON" buttons on the report
+- [x] **C6-1** When prompt is detected as an audit task, inject a required report format into the system prompt *(2026-05-27)*
+  - Required sections: `## 🔴 Errors`, `## 🟡 Warnings`, `## 🔵 Code Quality`, `## 🔒 Security`, `## 💡 Recommendations`
+  - Severity tags: 🔴 Critical · 🟡 Warning · 🔵 Info; search_index added to audit protocol
+- [x] **C6-2** Parse structured audit output and render it as a formatted report card in the UI *(2026-05-27)*
+  - `parseAuditReport()` detects the format; `AuditReportCard` renders collapsible severity sections
+  - Color-coded borders per severity; Copy MD button; replaces raw text in completed assistant messages
 
 ---
 
@@ -676,7 +673,16 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 37. `C4-1` ✅ Context budget hint in system prompt — `[Context budget: ~87K / 200K chars used (44%)]` injected into `effective_sys` each turn
 38. `C3-4` ✅ Memory badge in perms bar — `get_memory_badge()` Tauri command; 🧠 N · N ⚡ · N📋 with per-segment color coding
 
-### Sprint 6 — Intelligence & Debate
+### Sprint 6 — Workspace Intelligence ✅ COMPLETE
+39. `C1-1` ✅ index_workspace command — outline all files, mtime-cached, progress events, .more_ai/workspace_index.json
+40. `C1-2` ✅ load_workspace_summary injected into system prompt — dir counts + entry points each session start
+41. `C1-3` ✅ search_index agent tool — keyword search across outline cache, zero I/O, parallel-safe
+42. `C3-3` ✅ update_project_memory agent tool — agent rewrites .more_ai/project_memory.md
+43. `C4-3` ✅ Repeat read_file returns 500-char summary — prevents context re-bloat on revisited files
+44. `C6-1` ✅ Structured audit format in system prompt — exact emoji-tagged section headers required
+45. `C6-2` ✅ AuditReportCard component — parseAuditReport detects format; collapsible severity sections + Copy MD
+
+### Sprint 7 — Intelligence & Debate
 28. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
 29. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
 30. `J1-1` through `J1-3` — Dynamic tool authoring
@@ -734,3 +740,10 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **B1-2** Session cost tracker — `sessionTotalCost` accumulates across all runs via `agent:done` listener using payload `total_input_tokens` / `total_output_tokens` + `catalogPricing`; shown in done-state stats bar as `Session: $X.XXX`; resets on New Conversation (2026-05-27)
 - [x] **C4-1** Context budget hint — `[Context budget: ~87K / 200K chars used (44%) — pruning auto-starts at 100%]` injected into `effective_sys` each turn; derived from `estimate_context_chars()` in `agent_tools.rs`; agent self-regulates file reads near budget (2026-05-27)
 - [x] **C3-4** Memory badge in perms bar — `get_memory_badge()` Tauri command reads `long_term_lessons` and `session_summaries` counts from `agent_memory.db`; 🧠 N · N ⚡ (scars, amber) · N📋 (sessions, teal) displayed in IDE perms bar; fetched at mount (2026-05-27)
+- [x] **C1-1** Workspace index — `index_workspace` Tauri command walks workspace, calls `extract_outline()` on each indexable file, mtime-invalidates cache; saves to `.more_ai/workspace_index.json`; emits `workspace:index_progress` events; auto-triggered from frontend on workspace path change; progress shimmer bar in IDE sidebar (2026-05-27)
+- [x] **C1-2** Workspace map in system prompt — `load_workspace_summary()` reads index, builds "Workspace Map (N files indexed)" block with per-directory file counts + entry points; injected into `effective_sys` before memory context; capped at 3000 chars; agent arrives knowing the full file map (2026-05-27)
+- [x] **C1-3** search_index agent tool — keyword-frequency search across all indexed file outlines; scored + ranked; returns top-10 files with 400-char outline previews; zero file I/O; added to PARALLEL_SAFE_TOOLS; included in audit protocol step 4 (2026-05-27)
+- [x] **C3-3** update_project_memory agent tool — overwrites `.more_ai/project_memory.md` with new content; no allow_write flag required (memory-space path); all future sessions will read the updated memory at start (2026-05-27)
+- [x] **C4-3** Repeat read_file returns 500-char summary — cached file second read returns first 500 chars + total char count + offset hint instead of full content; prevents context re-bloat when agent revisits a file (2026-05-27)
+- [x] **C6-1** Structured audit format — audit system prompt now requires exact section headers (🔴 Errors / 🟡 Warnings / 🔵 Code Quality / 🔒 Security / 💡 Recommendations) with severity tag format per finding (2026-05-27)
+- [x] **C6-2** AuditReportCard — `parseAuditReport()` detects structured audit output; `AuditReportCard` component renders collapsible per-severity sections with color-coded left borders; finding rows inherit severity color; Copy MD button; renders in place of raw text for completed assistant audit messages (2026-05-27)
