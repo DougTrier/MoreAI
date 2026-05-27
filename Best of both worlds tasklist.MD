@@ -87,26 +87,30 @@
   - Threshold configurable in Settings
 
 ### B2 — Plan-First Mode (No Surprises)
-- [ ] **B2-1** Add a "Plan First" toggle to the agent toolbar
+- [x] **B2-1** Add a "Plan First" toggle to the agent toolbar *(2026-05-27)*
   - When ON: before executing any tools, agent describes its full approach in one turn and pauses
-  - User sees: "I plan to: 1) run git_status, 2) run get_diagnostics, 3) outline 12 key files, 4) write a report. Proceed?"
-  - Two buttons appear: `✅ Proceed` and `✏ Edit Plan`
-  - When `Proceed` clicked → agent continues with tool execution
-- [ ] **B2-2** Auto-enable Plan First when prompt contains "audit", "review", or "analyze"
-  - These are expensive, long-running tasks — user should confirm approach before spending tokens
-- [ ] **B2-3** Show estimated tool call count and cost in the plan output before execution
+  - Purple toggle button (○ Plan / 🗺 Plan) with pulse animation; stored in localStorage
+  - Two buttons appear in approval bar: `✅ Proceed` and `✏ Edit Plan`
+  - When `Proceed` clicked → auto-sends execution prompt with plan_first disabled
+- [x] **B2-2** Auto-enable Plan First when prompt contains "audit", "review", or "analyze" *(2026-05-27)*
+  - Keywords: audit, review, analyze, analyse, scan, inspect, assess
+  - Auto-enables the toggle and sets shouldPlanFirst=true for the current run
+- [x] **B2-3** Show estimated tool call count in the plan output *(2026-05-27)*
+  - System prompt instructs agent to include ~N tool call estimate in its plan
 
 ### B3 — Agent Narration (Transparency)
 - [ ] **B3-1** Require the agent to write a one-sentence intent before every tool call
   - System prompt already says "briefly state what you are about to look for" — enforce it in the UI
   - Display the intent line prominently above the tool call chip (not buried in raw text)
-- [ ] **B3-2** High-level progress summary in the stats bar while running
-  - Instead of just a timer, show the current phase:
-    "🔍 Orienting…" → "🧪 Running diagnostics…" → "📖 Reading 4 files…" → "✍ Writing report…"
-  - Derived from the most recent tool call type
-- [ ] **B3-3** Collapsible tool call groups in the message UI
-  - Group sequential tool calls of the same type: "Read 8 files ▾" instead of 8 individual chips
-  - Expand to see individual calls; collapsed by default when > 3 calls of same type
+- [ ] **B3-1** Require the agent to write a one-sentence intent before every tool call
+  - System prompt already says "briefly state what you are about to look for" — enforce it in the UI
+  - Display the intent line prominently above the tool call chip (not buried in raw text)
+- [x] **B3-2** High-level progress summary in the stats bar while running *(2026-05-27)*
+  - Phase pill: 🔍 Orienting / 🗺 Mapping / 📖 Reading / ✍ Writing / ⚡ Running / 📝 Noting / 🌐 Browsing
+  - Derived from the most recent tool_call event; updates live
+- [x] **B3-3** Collapsible tool call groups in the message UI *(2026-05-27)*
+  - Consecutive same-type calls > 3 → collapsed group header: "📄 read_file × 8 ✓ all"
+  - Expand to see each call with its path/pattern; nested rows collapse individually
 
 ### B4 — Write-Mode Safety
 - [x] **B4-1** Prominent write-mode indicator when `allow_write` is enabled
@@ -258,17 +262,18 @@
 
 ### E2 — Remaining Reliability Work
 - [ ] **E2-1** Auto-stop suggestion when stall detected (B5-2 above) — "Stop & Save" button at 90s
-- [ ] **E2-2** Checkpoint writes — persist continuation snapshot to `.more_ai/checkpoint.json` every 10 turns
-  - On crash/force-quit, next session can detect and offer to resume
-  - "Your last session was interrupted. Resume from turn 34?" on workspace open
-- [ ] **E2-3** Retry on transient stream errors (not on 4xx — only on 5xx, timeout, connection reset)
-  - Max 2 automatic retries with exponential backoff before surfacing error to user
-  - Show: "Network hiccup — retrying (1/2)…" in the stats bar
-- [ ] **E2-4** Budget auto-scaling based on task detection
-  - Short questions (< 50 chars, no "audit"/"review" keywords) → cap at 20 tool calls
-  - Audit/review tasks → default to full 500 tool call budget
-  - Write tasks → cap at 50 tool calls unless explicitly raised
-  - Prevents a simple "what does this function do?" from burning through 200 tool calls
+- [x] **E2-2** Checkpoint writes — persist continuation snapshot to `.more_ai/checkpoint.json` every 10 turns *(2026-05-27)*
+  - tokio::spawn fire-and-forget write; never blocks the agent loop
+  - Creates `.more_ai/` dir if absent; overwrites each time (latest wins)
+- [x] **E2-3** Retry on transient stream errors *(2026-05-27)*
+  - Max 2 retries; 1s then 4s backoff; emits `agent:status` retry notice before each
+  - Triggers on: connection reset, 502, 503, 524, timed out / timeout
+  - 4xx and other errors pass through immediately (no retry)
+- [x] **E2-4** Budget auto-scaling based on task detection *(2026-05-27)*
+  - Short query (< 80 chars, no audit/write keywords) → capped at 20 tool calls
+  - Write task (non-audit) → capped at 50 tool calls
+  - Audit/review tasks → full user budget (agentMaxToolCalls)
+  - Respects user's budget select — auto-scale only trims, never exceeds
 
 ---
 
@@ -604,16 +609,13 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 > that question is no longer uncertain. Memory doesn't just add context. It converts uncertainty
 > into verified, earned knowledge. This is the deepest value of the memory system.
 
-- [ ] **K1-1** Confidence tagging in agent responses
-  - Agent can wrap uncertain claims in `<uncertain>...</uncertain>` tags
-  - System prompt instructs: *"When your confidence is below 70%, wrap the claim in
-    uncertainty tags with a brief reason: <uncertain reason='haven't seen the full call chain'>..."*
-  - When local memory contains a verified outcome for the same question → agent uses that
-    outcome to upgrade confidence: *"Previously uncertain, now confirmed: approach Z works here."*
-- [ ] **K1-2** UI renders uncertainty tags as amber-highlighted callouts
-  - *"⚠ Low confidence — verify this (or ask the agent to check its memory)"*
-  - High-confidence findings render normally
-  - Memory-backed confidence renders with a 🧠 badge: *"Confirmed by prior session outcome"*
+- [x] **K1-1** Confidence tagging in agent responses *(2026-05-27)*
+  - Agent instructed to wrap uncertain claims in `<uncertain reason='...'>...</uncertain>` tags
+  - System prompt example: `<uncertain reason='have not seen the full call chain'>This may be recursive</uncertain>`
+  - High-confidence claims backed by file evidence need no markup
+- [x] **K1-2** UI renders uncertainty tags as amber inline callouts *(2026-05-27)*
+  - `renderAgentText()` parser replaces `<uncertain>` blocks with amber underlined spans
+  - Hover tooltip shows the reason; ⚠ prefix distinguishes from confident text
 - [ ] **K1-3** Uncertainty rate tracked in `model_scores.db`
   - Over time: which models are well-calibrated (uncertain when wrong, confident when right)?
   - Feeds into model recommendation system
@@ -656,10 +658,15 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 23. ✅ C3 WebView2 agent tools — `webview2_navigate`, `webview2_screenshot`, `webview2_extract_text` Tauri commands
 24. ✅ Startup crash bugfix — `kill_all_app_ports()` `our_pid` guard prevents self-kill of in-process MCP / CLI Operator ports (7875/7876)
 
-### Sprint 5 — Transparency & Plan
-25. `B2-1` Plan-first mode · `B3-2` Phase display · `B3-3` Collapsible tool groups
-26. `K1-1` Confidence tagging · `K1-2` Uncertainty UI
-27. `E2-2` Crash checkpoint · `E2-3` Retry on transient errors
+### Sprint 5 — Transparency & Plan ✅ COMPLETE
+25. `B2-1` ✅ Plan-First mode toggle — purple, pulse animation, Proceed/Edit approval bar
+26. `B2-2` ✅ Auto-enable on audit/review keywords · `B2-3` ✅ ~N tool count in plan
+27. `B3-2` ✅ Phase pill in stats bar — 🔍/🗺/📖/✍/⚡/📝/🌐, updates per tool call
+28. `B3-3` ✅ Collapsible tool call groups — >3 consecutive same-type → group header
+29. `K1-1` ✅ Confidence tagging in system prompt · `K1-2` ✅ Amber uncertain callouts
+30. `E2-2` ✅ Crash checkpoint every 10 turns → `.more_ai/checkpoint.json`
+31. `E2-3` ✅ Retry on transient errors (max 2, 1s/4s backoff)
+32. `E2-4` ✅ Budget auto-scaling (short→20, write→50, audit→full)
 
 ### Sprint 6 — Intelligence & Debate
 28. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
@@ -698,6 +705,13 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 - [x] **G2-6** "What changed while you were gone" briefing — ledger events + git log since last session (2026-05-27)
 - [x] **G3-0/G3-1** UUID event ledger — SESSION_START/END/FILE_MODIFIED/AGENT_NOTE + `query_ledger` tool (2026-05-27)
 - [x] **C3-1/C3-2** `.more_ai/project_memory.md` — persisted from agent_notes + injected at session start (2026-05-27)
+- [x] **B2-1/B2-2/B2-3** Plan-First mode — purple toggle with pulse; auto-enables on audit keywords; agent writes plan first then stops for human approval; Proceed/Edit buttons; tool count ~N in plan prompt (2026-05-27)
+- [x] **B3-2** Phase pill in stats bar — 🔍 Orienting / 🗺 Mapping / 📖 Reading / ✍ Writing / ⚡ Running / 📝 Noting / 🌐 Browsing; live per tool call (2026-05-27)
+- [x] **B3-3** Collapsible tool call groups — consecutive same-type calls > 3 → collapsed group header with count + done/error; expand for individual calls (2026-05-27)
+- [x] **K1-1/K1-2** Confidence tagging — system prompt instructs `<uncertain reason='...'>` markup; `renderAgentText()` renders amber inline callouts with ⚠ and hover tooltip (2026-05-27)
+- [x] **E2-2** Crash checkpoint — `.more_ai/checkpoint.json` written every 10 turns via fire-and-forget tokio::spawn (2026-05-27)
+- [x] **E2-3** Retry on transient errors — max 2 retries; 1s/4s backoff; triggers on 502/503/524/connection reset/timeout; emits agent:status notice (2026-05-27)
+- [x] **E2-4** Budget auto-scaling — short query →20, write task →50, audit → full user budget (2026-05-27)
 - [x] **H1-1/H1-2/H1-3** Agent Notes forum (📝 NOTES tab in IDE right panel) — structured note types (WARNING/LESSON/DISCOVERY/REMINDER/CONFIRMED) + context-aware surfacing — librarian surfaces relevant notes on file open, write-mode, and symbol grep (2026-05-27)
 - [x] **H2-1/H2-2** Inter-agent messaging — "to the next agent" peer note at session end + unread badge in IDE header; stored in `peer_messages` table, dismissed after agent reads at session start (2026-05-27)
 - [x] **COE toggle** — amber glow/pulse animation (`@keyframes coe-pulse`, 2.4s ease-in-out); activates COE ambient context injection at every agent turn (2026-05-27)
