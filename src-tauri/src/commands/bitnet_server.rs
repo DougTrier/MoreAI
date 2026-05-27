@@ -740,17 +740,57 @@ pub async fn start_bitnet_server(
 
     // Auto-extract from bundled resources if the local binary isn't present yet
     if !server_exe().exists() {
-        if bundled_engine_path(&app).is_some() {
-            emit_log(&app, "[BitNet] Extracting bundled engine on first use…");
-            extract_bundled_engine(&app)
-                .map_err(|e| format!("Failed to extract bundled engine: {e}"))?;
-            emit_log(&app, "[BitNet] Engine extracted.");
-        } else {
-            return Err(
-                "BitNet engine not found. In a production build it is bundled automatically. \
-                 In dev mode, use the 'Install Engine' button to download it."
-                .to_string()
-            );
+        // ── Auto-heal: engine landed in models/bitnet/ instead of bitnet_engine/ ──
+        // This happens when a previous download step put everything in one dir.
+        // Silently relocate the binary + all non-GGUF files to the correct path.
+        let misplaced_exe = models_dir().join(SERVER_EXE_NAME);
+        if misplaced_exe.exists() {
+            emit_log(&app, "[BitNet] Engine found in wrong directory — relocating to bitnet_engine/…");
+            let dest_dir = engine_dir();
+            if let Err(e) = std::fs::create_dir_all(&dest_dir) {
+                emit_log(&app, format!("[BitNet] Cannot create engine dir: {e}"));
+            } else {
+                let mut moved = 0u32;
+                if let Ok(entries) = std::fs::read_dir(models_dir()) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+                        // Move engine files (exe/dll/json) — leave GGUF models in place
+                        if ext != "gguf" {
+                            let dest = dest_dir.join(entry.file_name());
+                            if let Err(e) = std::fs::rename(&path, &dest) {
+                                // rename fails across drives — fall back to copy+delete
+                                if let Ok(_) = std::fs::copy(&path, &dest) {
+                                    let _ = std::fs::remove_file(&path);
+                                    moved += 1;
+                                } else {
+                                    emit_log(&app, format!("[BitNet] Could not move {}: {e}", entry.file_name().to_string_lossy()));
+                                }
+                            } else {
+                                moved += 1;
+                            }
+                        }
+                    }
+                }
+                emit_log(&app, format!("[BitNet] Relocated {moved} engine file(s) to bitnet_engine/."));
+                // Remove the NTFS Mark-of-the-Web zone flag so Windows doesn't block it
+                unblock_windows_exe(&server_exe());
+            }
+        }
+
+        if !server_exe().exists() {
+            if bundled_engine_path(&app).is_some() {
+                emit_log(&app, "[BitNet] Extracting bundled engine on first use…");
+                extract_bundled_engine(&app)
+                    .map_err(|e| format!("Failed to extract bundled engine: {e}"))?;
+                emit_log(&app, "[BitNet] Engine extracted.");
+            } else {
+                return Err(
+                    "BitNet engine not found. In a production build it is bundled automatically. \
+                     In dev mode, use the 'Install Engine' button to download it."
+                    .to_string()
+                );
+            }
         }
     }
     let exe = server_exe();
@@ -1024,10 +1064,20 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn find_first_gguf() -> Option<PathBuf> {
-    std::fs::read_dir(models_dir()).ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
+    // Primary: ~/.more_ai/models/bitnet/
+    let from_models = std::fs::read_dir(models_dir()).ok()
+        .and_then(|rd| rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf")));
+    if from_models.is_some() { return from_models; }
+
+    // Fallback: ~/.more_ai/bitnet_engine/ (in case models were placed there)
+    std::fs::read_dir(engine_dir()).ok()
+        .and_then(|rd| rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf")))
 }
 
 /// Remove the NTFS Zone.Identifier alternate data stream that Windows
