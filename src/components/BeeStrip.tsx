@@ -352,10 +352,11 @@ function isSpeechAvailable(): boolean {
 function cleanForTTS(raw: string): string {
   return raw
     // ── Phonetic brand substitutions ──────────────────────────────────────────
-    // "Trier" rhymes with rear/deer/steer — one syllable, "TREER".
-    // "Treer" is the closest English spelling Guy Neural reads correctly.
-    .replace(/Trier\s+OS/gi, 'Treer OS')
-    .replace(/\bTrier\b/gi, 'Treer')
+    // "Trier" is pronounced "Teerear" (two syllables: Tee-rear).
+    // TTS engines default to "TRY-er" (wrong) or "TREE-er" (wrong).
+    // "Teerear" gives Edge Neural / Piper the correct two-syllable sound.
+    .replace(/Trier\s+OS/gi, 'Teerear OS')
+    .replace(/\bTrier\b/gi, 'Teerear')
     // Remove emoji (broad unicode ranges)
     .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
     .replace(/[\u{2600}-\u{27BF}]/gu, '')
