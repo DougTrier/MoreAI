@@ -434,7 +434,10 @@ export default function ChatWorkspace({
   const voiceSendPendingRef = useRef(false);
   // The model currently acting as voice Spokesperson (added via TALK TO selector).
   // Only one model can be the spokesperson at a time; selecting a new one removes the old.
-  const [spokespersonModelId, setSpokespersonModelId] = useState<string | null>(null);
+  // Persisted to localStorage so selection survives page refresh.
+  const [spokespersonModelId, setSpokespersonModelId] = useState<string | null>(
+    () => localStorage.getItem('chat_spokesperson_model_id'),
+  );
   const spokespersonModelIdRef = useRef<string | null>(null);
   // Keep ref in sync with state so async closures always see the current value.
   spokespersonModelIdRef.current = spokespersonModelId;
@@ -1265,12 +1268,39 @@ export default function ChatWorkspace({
     return () => window.removeEventListener('bee:add-to-chat', handler);
   }, [models]); // re-register when models list changes so we always see current entries
 
+  // Persist spokesperson selection across refreshes
+  useEffect(() => {
+    if (spokespersonModelId) {
+      localStorage.setItem('chat_spokesperson_model_id', spokespersonModelId);
+    } else {
+      localStorage.removeItem('chat_spokesperson_model_id');
+    }
+  }, [spokespersonModelId]);
+
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');
-      setModels(result.filter(m => m.selection_status === 'selectable'));
+      const selectable = result.filter(m => m.selection_status === 'selectable');
+      setModels(selectable);
       // AI-1: warm the Rust-side profile cache after model list loads
       refreshProfileCache();
+      // Restore persisted spokesperson into the active selection sets
+      const persistedSpokeId = localStorage.getItem('chat_spokesperson_model_id');
+      if (persistedSpokeId) {
+        const found = selectable.find(m => m.id === persistedSpokeId);
+        if (found) {
+          const isLocal = found.source_class?.startsWith('local_') ?? false;
+          if (isLocal) {
+            setSelectedLocalIds(prev => new Set([...prev, found.id]));
+          } else {
+            setSelectedOnlineIds(prev => new Set([...prev, found.id]));
+          }
+        } else {
+          // Model no longer exists — clear stale spokesperson
+          localStorage.removeItem('chat_spokesperson_model_id');
+          setSpokespersonModelId(null);
+        }
+      }
     } catch (e) {
       setError(String(e));
     }
