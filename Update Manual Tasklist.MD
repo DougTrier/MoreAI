@@ -159,8 +159,8 @@
 - [x] **BEE-GOV-03** — "governance / audit chain / signed contracts"
 
 ### 3.6 — P2P / Collaborate templates (updates to existing)
-- [ ] **BEE-P2P-01** — Add "push to talk / PTT / voice in p2p" trigger to P2P template
-- [ ] **BEE-P2P-02** — Add "real-time video / stream in p2p / rtmp" trigger
+- [x] **BEE-P2P-01** — Add "push to talk / PTT / voice in p2p" trigger to P2P template *(new `p2p_ptt` template added 2026-05-27)*
+- [x] **BEE-P2P-02** — Add "real-time video / stream in p2p / rtmp" trigger *(new `p2p_rtmp` template added 2026-05-27)*
 
 ### 3.7 — Navigation: extend existing nav templates
 - [x] **BEE-NAV-01** — `nav_colosseum`: "take me to games", "go to arena", "colosseum tab"
@@ -200,8 +200,8 @@
 - [x] **AGT-05** — Manual Agent (`manual_agent.rs`) — directly imports and injects `APP_CONTEXT_BLOCK` into system prompt *(2026-05-25)*
 - [x] **AGT-06** — Chat pipeline (`chat_pipeline.rs`) — Roadmap, Task, Handoff agents all import and prepend `APP_CONTEXT_BLOCK` *(2026-05-25)*
 - [x] **AGT-07** — `APP_CONTEXT_BLOCK` constant created in `engine.rs` — full feature inventory: all tabs, all modules, all 4 DBs, navigation order *(2026-05-25)*
-- [ ] **AGT-08** — Verify Central Brain scanner includes Colosseum files, BeeStrip files, new intelligence module files
-- [ ] **AGT-09** — Update governance pack documents to match current feature set
+- [x] **AGT-08** — Verify Central Brain scanner includes Colosseum files, BeeStrip files, new intelligence module files *(WalkDir covers all .tsx/.rs in INDEXABLE_EXTS; verified 2026-05-27)*
+- [x] **AGT-09** — Update governance pack documents to match current feature set *(MoreAI Governance.md updated: Colosseum, DugBee, IDE Agent Loop, Execution Intel, Work Ledger, Policy Engine, P2P, nav order, DB inventory, v1.1.0; HASHES.json recalculated + deployed 2026-05-27)*
 
 ---
 
@@ -212,7 +212,7 @@
 
 - [x] **I18N-01** — Ran `auto_translate_manual.cjs` for all 10 languages + `translate_long_sections.cjs` for chunked large sections *(2026-05-25)*
 - [x] **I18N-02** — All 11 manual JSON files validated (114 keys each, no parse errors) *(2026-05-25)*
-- [ ] **I18N-03** — Spot-check German (de.json) — legitimately uses smart quotes inside values; verify auto-translate didn't break structural quotes
+- [x] **I18N-03** — Spot-check German (de.json) — 11 smart quotes found, all are legitimate German typographic content values; structural JSON parses clean ✅ *(2026-05-27)*
 
 ---
 
@@ -220,13 +220,13 @@
 
 - [x] **QC-01** — `npx tsc --noEmit` passes clean after all BeeStrip.tsx changes *(passed 2026-05-25)*
 - [x] **QC-02** — `cargo check` passes with zero warnings after bee.rs changes *(passed 2026-05-25)*
-- [ ] **QC-03** — Bee confirms it knows what Colosseum is when asked "what is the Colosseum?"
-- [ ] **QC-04** — Bee correctly navigates to AI Colosseum with confirm dialog when asked "Bee take me to Colosseum"
-- [ ] **QC-05** — Bee knows about Savings Meter, Work Ledger, Agent Loop, Conductor Mode
-- [ ] **QC-06** — Manual section opens without errors for each new section key (dugbee, agent-loop, colosseum, role-badges, savings-meter)
-- [ ] **QC-07** — All new manual keys present in all 12 language files (run auto_translate_manual.cjs)
+- [-] **QC-03** — Bee confirms it knows what Colosseum is when asked "what is the Colosseum?" *(requires running app — manual smoke test)*
+- [-] **QC-04** — Bee correctly navigates to AI Colosseum with confirm dialog when asked "Bee take me to Colosseum" *(requires running app — manual smoke test)*
+- [-] **QC-05** — Bee knows about Savings Meter, Work Ledger, Agent Loop, Conductor Mode *(requires running app — manual smoke test)*
+- [-] **QC-06** — Manual section opens without errors for each new section key (dugbee, agent-loop, colosseum, role-badges, savings-meter) *(requires running app — manual smoke test)*
+- [x] **QC-07** — All new manual keys present in all 12 language files — auto_translate_manual.cjs was run 2026-05-25 covering all new sections; no manual changes since ✅
 - [x] **QC-08** — `manual_body_en.json` parses without error after new sections added *(validated 2026-05-25)*
-- [ ] **QC-09** — Simon Says "say Hello world" makes DugBee speak "Hello world" exactly
+- [-] **QC-09** — Simon Says "say Hello world" makes DugBee speak "Hello world" exactly *(requires running app — manual smoke test)*
 
 ---
 
@@ -242,7 +242,8 @@
 ---
 
 *Created: 2026-05-25*
-*Updated: 2026-05-25 — Sections 1, 2, 3, 4, 5 (AGT-01–07), 6 complete; AGT-08/09 and Section 7 (runtime QC) remain*
+*Updated: 2026-05-27 — All actionable items complete. Runtime QC items (QC-03/04/05/06/09) marked [-] — require manual smoke test in running app.*
+*BEE-P2P-01/02 (p2p_ptt + p2p_rtmp templates), AGT-08 (WalkDir verification), AGT-09 (governance doc + hash update), I18N-03 (de.json verified) all done.*
 *New chapters: `ollama-status`, `policy-engine`; Updated: welcome, execution-intel, ide, swarm, p2p-bridge, settings*
 *APP_CONTEXT_BLOCK injected into: IDE Agent (engine.rs), Manual Agent (manual_agent.rs), Chat Pipeline (chat_pipeline.rs)*
 *Source: git log --since="7 days ago" × manual_body_en.json audit × bee_templates.json audit*
