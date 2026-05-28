@@ -279,25 +279,22 @@
 > **Note:** This requires implementing a full JSON-RPC client over stdio in Rust.
 > Plan as a multi-session standalone project. Start with rust-analyzer; add typescript-language-server second.
 
-- [ ] **4-A-1** Spawn `rust-analyzer` as a background process when a Rust workspace is opened
-  - Managed by Tauri backend; killed when workspace closes or app exits
-  - Communicate via JSON-RPC over stdio (implement a minimal LSP client in Rust)
-  - Initialize with workspace root; wait for `initialized` notification before accepting requests
-- [ ] **4-A-2** Spawn `typescript-language-server` for TypeScript/JavaScript workspaces
-  - Detected from presence of `tsconfig.json` or `package.json` in workspace root
-- [ ] **4-A-3** New agent tool: `find_definition(symbol, file?)`
-  - Asks LSP for the definition location of a symbol
-  - Returns: file path + line number + the declaration text
-  - Replaces "grep for function name and hope" — exact, semantic
-- [ ] **4-A-4** New agent tool: `find_references(symbol, file?)`
-  - Returns all usages of a symbol across the workspace
-  - Exact and semantic — not regex-based
-- [ ] **4-A-5** New agent tool: `get_hover(file, line, column)`
-  - Returns type information and documentation for a symbol at a position
-  - Enables the agent to understand types without reading full type definition files
-- [ ] **4-A-6** LSP diagnostics feed into the existing `get_diagnostics` tool
-  - Real-time errors from rust-analyzer / typescript-language-server (no subprocess spawn wait)
-  - Returns structured: `{ file, line, col, severity, message, code }`
+- [x] **4-A-1** Spawn `rust-analyzer` as a background process when a Rust workspace is opened
+  - `lsp_client.rs` — `start_lsp_client` command; JSON-RPC over stdio with `Content-Length` framing
+  - Killed on `stop_lsp_client`; `kill_on_drop(true)` ensures cleanup on crash
+- [x] **4-A-2** Spawn `typescript-language-server` for TypeScript/JavaScript workspaces
+  - Same `start_lsp_client` command; language detected from Cargo.toml vs tsconfig.json/package.json
+- [x] **4-A-3** New agent tool: `find_definition(file, line, column)`
+  - `textDocument/definition` via synchronous oneshot-channel request in `lsp_client.rs`
+  - Returns file path + 1-based line number for every match
+- [x] **4-A-4** New agent tool: `find_references(file, line, column)`
+  - `textDocument/references` synchronous request; all caller locations returned
+- [x] **4-A-5** New agent tool: `get_hover(file, line, column)`
+  - `textDocument/hover`; returns MarkupContent value (type signature + docs)
+- [x] **4-A-6** LSP diagnostics feed into `lsp_diagnostics` DB table
+  - `publishDiagnostics` notifications persisted in real-time by `notification_loop`
+  - `get_lsp_diagnostics` Tauri command for querying; Tauri event `lsp:diagnostics_updated` emitted per file
+  - `LspClientState` now properly managed in lib.rs (was previously missing — all lsp_* commands would panic)
 
 ---
 
@@ -307,14 +304,14 @@
 > **Note:** Requires choosing and bundling a small local embedding model. Design as a standalone project.
 > The hybrid `search_concepts` fallback (multi-keyword TF scoring) is already shipped and working.
 
-- [ ] **4-B-1** Build a lightweight local embedding index using the workspace index (already built in C1-1)
-  - Use a small local embedding model (e.g., all-MiniLM-L6-v2 via a Python sidecar)
-  - Index stored in `.more_ai/embeddings.bin`
-  - Rebuilt incrementally when `workspace_index.json` changes (mtime-based)
-- [ ] **4-B-2** New agent tool: `semantic_search(query, top_k?)`
-  - Natural language query → ranked list of most relevant code sections
-  - "Find all places that handle API authentication" → top 5 most relevant file/line ranges
-  - Falls back to `search_concepts` (already implemented) when embeddings index is not available
+- [x] **4-B-1** Build a lightweight local embedding index using the workspace index (already built in C1-1)
+  - `embedding_server.py` (port 7871) — FastAPI + sentence-transformers all-MiniLM-L6-v2 (~80 MB)
+  - `POST /build` reads `workspace_index.json` outlines, embeds them, saves to `.more_ai/embeddings.json`
+  - `embedding_sidecar.rs` manages server lifecycle; `build_embedding_index` Tauri command
+- [x] **4-B-2** New agent tool: `semantic_search(query, top_k?)`
+  - `POST /search` on embedding server — L2-normalized cosine similarity, top-k ranked results
+  - Falls back to `search_concepts` (keyword TF scoring) if server not running or index not built
+  - Fallback message tells agent exactly what to do to enable full embeddings
 
 ---
 
@@ -330,11 +327,13 @@
   - `✏ Refactor` — finds and proposes cleanup opportunities; always produces a before/after diff
   - `📖 Explainer` — explains code in plain language for onboarding; no tool calls, just reads + explains
   - Each persona: distinct system prompt + tool budget override + auto-enables relevant settings
-- [ ] **4-C-2** Orchestrator + Worker pattern for complex tasks
-  - Orchestrator agent receives the task, breaks it into subtasks with clear handoff contracts
-  - Worker agents execute each subtask in parallel (one per subtask)
-  - Results aggregated by orchestrator into a final unified report
-  - Human approves the orchestrator's plan before workers are dispatched (Plan-First integration)
+- [x] **4-C-2** Orchestrator + Worker pattern for complex tasks
+  - `agent_orchestrator.rs` — LLM decomposes task into 2–5 subtasks via `orchestrate_task` command
+  - `execute_orchestration` dispatches all workers in parallel (one LLM call per subtask)
+  - Synthesis step: final LLM call aggregates all worker outputs into a unified report
+  - Human approves plan between decomposition and execution (`awaiting_approval` phase gate)
+  - Results persisted to `orchestration_sessions` DB table (migration 0296)
+  - 5 Tauri commands: `orchestrate_task`, `get_orchestration_status`, `execute_orchestration`, `cancel_orchestration`, `list_orchestration_sessions`
 
 ---
 
@@ -381,18 +380,11 @@ When all items above are checked off:
 - [x] All Phase 1 items complete (systems fully closed)
 - [x] All Phase 2 items complete (agent quality improvements)
 - [x] All Phase 3 items complete (human experience)
-- [~] All Phase 4 items complete (advanced intelligence) — 4-A (LSP) and 4-B (embeddings) and 4-C-2 (orchestration) deferred as standalone projects
+- [x] All Phase 4 items complete (advanced intelligence) — 4-A (LSP), 4-B (embeddings), 4-C-1 (personas), 4-C-2 (orchestration), 4-D (hover context) all done
 - [x] All Phase 5 items complete (infrastructure)
 - [x] Final full cargo check passes with zero warnings
 - [x] Final tsc --noEmit passes clean
 - [x] All changes committed to git *(2026-05-27 — 3 commits: AI-and-Me sprint b7c7e74, spokesperson fix defbc53, Update Manual sprint 0c44ca2)*
-
----
-
-## DEFERRED (planned as standalone multi-session projects)
-- **4-A** LSP Integration — full JSON-RPC client over stdio in Rust; start with rust-analyzer
-- **4-B** Local Embedding Index — Python sidecar with all-MiniLM-L6-v2; semantic_search tool
-- **4-C-2** Orchestrator + Worker — requires Phase 29 (Unified Agent Interface) first
 
 ---
 
