@@ -2699,11 +2699,49 @@ async fn execute_tool(
             .map_err(|e| format!("diagnostics task error: {e}"))??;
 
             let (ok, combined) = raw;
-            let truncated = combined.len() > MAX_DIAG_OUTPUT;
-            let preview: String = combined.chars().take(MAX_DIAG_OUTPUT).collect();
+
+            // ── Merge LSP diagnostics from the live language server ────────
+            // The notification loop persists textDocument/publishDiagnostics
+            // messages into lsp_diagnostics. Pull errors/warnings and append
+            // them so the agent gets the full picture, not just compiler output.
+            let lsp_section: String = {
+                let lsp_rows = sqlx::query(
+                    "SELECT file_path, start_line, start_char, severity, message, source \
+                     FROM lsp_diagnostics \
+                     WHERE severity <= 2 \
+                     ORDER BY severity ASC, file_path ASC, start_line ASC \
+                     LIMIT 100"
+                )
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+
+                if lsp_rows.is_empty() {
+                    String::new()
+                } else {
+                    use sqlx::Row;
+                    let mut buf = String::from("\n\n── LSP live diagnostics ──\n");
+                    for row in &lsp_rows {
+                        let fp: String  = row.try_get("file_path").unwrap_or_default();
+                        let ln: i64     = row.try_get("start_line").unwrap_or(0);
+                        let ch: i64     = row.try_get("start_char").unwrap_or(0);
+                        let sev: i64    = row.try_get("severity").unwrap_or(2);
+                        let msg: String = row.try_get("message").unwrap_or_default();
+                        let src: String = row.try_get("source").unwrap_or_default();
+                        let label = if sev == 1 { "error" } else { "warning" };
+                        let src_tag = if src.is_empty() { String::new() } else { format!("[{src}] ") };
+                        buf.push_str(&format!("{fp}:{ln}:{ch}: {label}: {src_tag}{msg}\n"));
+                    }
+                    buf
+                }
+            };
+
+            let full_output = format!("{combined}{lsp_section}");
+            let truncated = full_output.len() > MAX_DIAG_OUTPUT;
+            let preview: String = full_output.chars().take(MAX_DIAG_OUTPUT).collect();
             let suffix = if truncated { "\n[OUTPUT TRUNCATED]" } else { "" };
 
-            if ok {
+            if ok && lsp_section.is_empty() {
                 Ok(format!("✅ Diagnostics passed — no errors.\n{preview}{suffix}"))
             } else {
                 Ok(format!("❌ Diagnostics found issues:\n{preview}{suffix}"))

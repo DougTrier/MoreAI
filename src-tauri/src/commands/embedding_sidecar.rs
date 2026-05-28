@@ -14,7 +14,7 @@
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 const SERVER_SCRIPT: &str = include_str!("../../../embedding_server.py");
 const SERVER_PORT: u16 = 7871;

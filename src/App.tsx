@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -179,6 +180,22 @@ function AppInner() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('governance');
   const [aboutOpen, setAboutOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
+  // ── Global COE (Cognitive Operating Environment) toggle ──
+  // Stored in localStorage so IdeWorkspace + any future consumer can read it.
+  // A storage event broadcasts the change to all components on change.
+  const [coeActive, setCoeActiveRaw] = useState<boolean>(() => {
+    try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
+  });
+  const [coeInfoOpen, setCoeInfoOpen] = useState(false);
+  const toggleCoe = () => {
+    setCoeActiveRaw(v => {
+      const next = !v;
+      try { localStorage.setItem('coe_active', String(next)); } catch {}
+      // Notify IdeWorkspace + any listener without prop drilling
+      window.dispatchEvent(new StorageEvent('storage', { key: 'coe_active', newValue: String(next) }));
+      return next;
+    });
+  };
   const [workflowPrefsOpen, setWorkflowPrefsOpen] = useState(false);
   const [savingsModalOpen, setSavingsModalOpen] = useState(false);
 
@@ -629,8 +646,8 @@ function AppInner() {
           <LiveTokenMeters />
           {/* Talk TO: brain selector — directly below token meters */}
           <TalkToSelector />
-          {/* About — moved from toolbar */}
-          <div className="app-header-support__links">
+          {/* About + COE toggle — same row */}
+          <div className="app-header-support__links" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button
               id="btn-about"
               className="btn-about"
@@ -640,7 +657,24 @@ function AppInner() {
             >
               {t('app.about', 'About')}
             </button>
+            {/* ── Global COE toggle — right of About ── */}
+            <button
+              id="btn-coe"
+              className={`btn-about${coeActive ? ' ide-coe-toggle--active' : ''}`}
+              onClick={toggleCoe}
+              title={coeActive
+                ? 'COE ON — AI companion traverses the full app with you. Click to disable.'
+                : 'COE — Cognitive Operating Environment. Turn on to have your AI spokesperson accompany you across every tab.'}
+            >
+              {coeActive ? '⚡ COE' : '○ COE'}
+            </button>
+            <button
+              title="What is COE?"
+              onClick={() => setCoeInfoOpen(true)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888', fontSize: 13, padding: '2px 3px', lineHeight: 1, opacity: 0.7 }}
+            >ℹ️</button>
           </div>
+          {/* COE info modal — rendered via portal so it always sits above all panels */}
           {/* Language + Manual — moved from toolbar */}
           <div className="app-header-support__links">
             <button
@@ -946,6 +980,96 @@ function AppInner() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── COE info modal — portalled to body so it clears all panel stacking contexts ── */}
+      {coeInfoOpen && createPortal(
+        <div
+          style={{
+            position: 'fixed', inset: 0, zIndex: 2147483647,
+            background: 'rgba(0,0,0,0.72)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontFamily: 'inherit',
+          }}
+          onClick={() => setCoeInfoOpen(false)}
+        >
+          <div
+            style={{
+              position: 'relative',
+              background: '#0d0d0d',
+              border: '1px solid rgba(239,68,68,0.30)',
+              borderRadius: 14,
+              padding: '28px 30px 24px',
+              width: 'min(540px, 92vw)',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              boxShadow: '0 0 40px 8px rgba(220,38,38,0.14), 0 8px 40px rgba(0,0,0,0.65)',
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Close button — top-right corner */}
+            <button
+              onClick={() => setCoeInfoOpen(false)}
+              style={{
+                position: 'absolute', top: 14, right: 14,
+                background: 'rgba(255,255,255,0.07)', border: '1px solid #444',
+                borderRadius: 6, color: '#aaa', fontSize: 16,
+                width: 30, height: 30, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                lineHeight: 1,
+              }}
+              title="Close"
+            >✕</button>
+
+            {/* Title row */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, paddingRight: 36 }}>
+              <span style={{ fontSize: 22 }}>⚡</span>
+              <span style={{ fontSize: 17, fontWeight: 700, color: '#f87171' }}>COE — Cognitive Operating Environment</span>
+            </div>
+
+            <p style={{ fontSize: 13, lineHeight: 1.75, color: '#ccc', marginBottom: 16 }}>
+              COE turns your selected AI spokesperson into a <strong style={{ color: '#fff' }}>persistent companion</strong> that travels with you across every part of the application. It sees what you see, knows which tab you're in, and can guide, assist, or collaborate in real time.
+            </p>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8 }}>What COE does</div>
+            <ul style={{ margin: '0 0 16px', paddingLeft: 18, fontSize: 12.5, lineHeight: 2.1, color: '#ccc' }}>
+              <li>Follows you across <strong>every tab</strong> — Chat, IDE, Music, Web, Collaborate</li>
+              <li>Speaks when you switch tabs: <em>"What would you like to do here?"</em> — once, not repeatedly</li>
+              <li>In the IDE: knows your active file, cursor line, running agent, and last agent message</li>
+              <li>Feeds live context into every AI turn so the agent always knows where you are</li>
+              <li>Voice-connected — your spokesperson communicates through DugBee's voice channel</li>
+              <li>Can guide you visually — AI cursor points to relevant UI elements when helping</li>
+            </ul>
+
+            <div style={{ background: 'rgba(220,38,38,0.07)', border: '1px solid rgba(239,68,68,0.22)', borderRadius: 8, padding: '10px 14px', fontSize: 12.5, color: '#ccc', lineHeight: 1.65, marginBottom: 20 }}>
+              <strong style={{ color: '#f87171' }}>⚡ When COE is ON:</strong> your spokesperson is always present. You code together, browse together, make music together — the AI is a genuine collaborator, not a tool you pick up and put down.
+            </div>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                onClick={() => { toggleCoe(); setCoeInfoOpen(false); }}
+                style={{
+                  flex: 1, padding: '9px 0', borderRadius: 7, fontSize: 13, fontWeight: 700,
+                  background: coeActive ? 'rgba(255,255,255,0.08)' : '#dc2626',
+                  color: coeActive ? '#ccc' : '#fff',
+                  border: coeActive ? '1px solid #555' : 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {coeActive ? '○ Turn COE Off' : '⚡ Turn COE On'}
+              </button>
+              <button
+                onClick={() => setCoeInfoOpen(false)}
+                style={{
+                  padding: '9px 20px', borderRadius: 7, fontSize: 13,
+                  background: 'rgba(255,255,255,0.07)', color: '#bbb',
+                  border: '1px solid #444', cursor: 'pointer',
+                }}
+              >Close</button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

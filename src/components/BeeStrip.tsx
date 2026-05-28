@@ -1394,12 +1394,12 @@ export default function BeeStrip() {
         if (silenceStartRef.current === null) silenceStartRef.current = now;
         const silenceMs = now - silenceStartRef.current;
 
-        if (silenceMs < 10_000) {
+        if (silenceMs < 3_000) {
           noSpeechRestart = true; // onend will trigger a fresh startPTT call
           return;                 // don't call stopListening()
         }
 
-        // ≥ 10 s of silence — fire conversation session state machine
+        // ≥ 3 s of silence — fire conversation session state machine
         silenceStartRef.current = null;
         noSpeechRestart = false;
 
