@@ -251,6 +251,8 @@ pub fn run() {
             app_handle.manage(commands::agent_tools::WorkspaceContextStore::new());
             // J1: Session tool registry — per-session dynamic tool authoring (define_session_tool)
             app_handle.manage(commands::agent_tools::SessionToolState::new());
+            // 2-D: Per-file write confirmation state
+            app_handle.manage(commands::agent_tools::WriteConfirmState::new());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -2224,6 +2226,17 @@ pub fn run() {
             commands::debate::get_debate_diff,
             commands::debate::apply_debate_changes,
             commands::debate::cleanup_debate_worktree,
+            // AI-and-Me Phase 1: Outcome, memory, retrospective
+            agent_memory::store_debate_outcome,
+            agent_memory::check_pending_outcomes,
+            agent_memory::get_latest_retrospective,
+            agent_memory::get_sync_history,
+            agent_memory::get_session_history,
+            agent_memory::get_session_messages,
+            agent_memory::export_session_html,
+            commands::agent_tools::run_session_retrospective,
+            // AI-and-Me Phase 2: Write confirmation
+            commands::agent_tools::respond_to_write_confirm,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD
