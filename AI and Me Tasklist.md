@@ -385,7 +385,7 @@ When all items above are checked off:
 - [x] All Phase 5 items complete (infrastructure)
 - [x] Final full cargo check passes with zero warnings
 - [x] Final tsc --noEmit passes clean
-- [ ] All changes committed to git
+- [x] All changes committed to git *(2026-05-27 — 3 commits: AI-and-Me sprint b7c7e74, spokesperson fix defbc53, Update Manual sprint 0c44ca2)*
 
 ---
 
