@@ -124,6 +124,8 @@ function toolCallToAction(tool: string, inputJson: string): string {
       case 'agent_note':      return 'Saving note…';
       case 'query_ledger':    return 'Querying event ledger…';
       case 'webview2_navigate': return `Browsing ${(inp.url ?? '').slice(0, 50)}…`;
+      case 'search_concepts': return `Concept search: "${(inp.query ?? '').slice(0, 40)}"…`;
+      case 'define_session_tool': return `Proposing tool: ${inp.name ?? ''}…`;
       default:                return `${tool}…`;
     }
   } catch { return `${tool}…`; }
@@ -138,6 +140,8 @@ function toolNameToPhase(tool: string): string {
   if (tool === 'run_command') return '⚡ Running';
   if (['agent_note', 'post_agent_note', 'message_next_agent'].includes(tool)) return '📝 Noting';
   if (['webview2_navigate', 'webview2_screenshot', 'webview2_extract_text'].includes(tool)) return '🌐 Browsing';
+  if (tool === 'search_concepts') return '🔮 Concept';
+  if (tool === 'define_session_tool') return '⚡ Extending';
   return '🔧 Working';
 }
 
@@ -827,6 +831,21 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // P1-3: Project personality — inferred temperament + signals
   interface ProjectPersonality { temperament: string; confidence: number; signals: { reason: string; weight: number }[]; human_override?: string; }
   const [projectPersonality, setProjectPersonality] = useState<ProjectPersonality | null>(null);
+
+  // ── Sprint 10: Debate Mode (I0/I1) ───────────────────────────────────────────
+  type DebatePhase = 'idle' | 'creating' | 'phase2' | 'phase3' | 'review' | 'applying';
+  const [debatePhase, setDebatePhase]           = useState<DebatePhase>('idle');
+  const [debateWorktreePath, setDebateWorktreePath] = useState<string | null>(null);
+  const [debateDiff, setDebateDiff]             = useState<{ diff: string; changed_files: string[]; stat_summary: string } | null>(null);
+  const [debateAgentBMsgs, setDebateAgentBMsgs] = useState<AgentMessage[]>([]);
+  const [debateAgentAMsgs, setDebateAgentAMsgs] = useState<AgentMessage[]>([]);
+  const [debateError, setDebateError]           = useState<string | null>(null);
+  const debateSessionBRef = useRef<string>('');
+  const debateSessionARef = useRef<string>('');
+
+  // ── Sprint 10: J1 — Session Tool Approval ────────────────────────────────────
+  interface ToolApprovalRequest { session_id: string; request_id: string; name: string; description: string; script: string; }
+  const [toolApprovalRequest, setToolApprovalRequest] = useState<ToolApprovalRequest | null>(null);
 
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
@@ -2554,6 +2573,11 @@ Rules:
         // Auto-clear after 12 seconds
         setTimeout(() => setDivergenceBanner(null), 12000);
       }),
+      // J1: Session tool approval request from the agent
+      listen<{ session_id: string; request_id: string; name: string; description: string; script: string }>('agent:tool_approval_request', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setToolApprovalRequest(ev.payload);
+      }),
     ]);
     cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); };
     agentCleanupRef.current = cleanup;
@@ -2640,6 +2664,192 @@ Rules:
       setAgentRunning(false);
       agentCleanupRef.current?.();
     }
+  };
+
+  // ── Sprint 10: J1 Session Tool Approval ──────────────────────────────────────
+  const approveSessionTool = async (approved: boolean) => {
+    if (!toolApprovalRequest) return;
+    const { session_id, request_id } = toolApprovalRequest;
+    setToolApprovalRequest(null);
+    await invoke('respond_to_tool_approval', { sessionId: session_id, requestId: request_id, approved }).catch(console.error);
+  };
+
+  // ── Sprint 10: I0/I1 Debate Mode ─────────────────────────────────────────────
+
+  /** I0-1: Start the debate — create sandbox worktree, run Agent B then Agent A. */
+  const handleStartDebate = async () => {
+    if (!workspacePath || agentMessages.length === 0 || agentRunning) return;
+    const agentAText = [...agentMessages].reverse().find(m => m.role === 'assistant')?.text ?? '';
+    if (!agentAText) return;
+
+    // Need at least 2 models to debate
+    const models = activeIdeModels;
+    if (models.length < 2) return;
+    const modelA = models[0]; // original model
+    const modelB = models[1]; // challenger
+
+    setDebatePhase('creating');
+    setDebateError(null);
+    setDebateAgentBMsgs([]);
+    setDebateAgentAMsgs([]);
+    setDebateDiff(null);
+
+    let worktreePath: string;
+    try {
+      worktreePath = await invoke<string>('create_debate_worktree', { workspacePath });
+      setDebateWorktreePath(worktreePath);
+    } catch (e: any) {
+      setDebateError(String(e));
+      setDebatePhase('idle');
+      return;
+    }
+
+    // Phase 2: Agent B challenges Agent A's findings using the sandbox
+    const sessionB = `debate-b-${Date.now()}`;
+    debateSessionBRef.current = sessionB;
+    setDebatePhase('phase2');
+
+    const challengerPrompt =
+      `[DEBATE MODE — You are the CHALLENGER. Agent A has produced the following findings:\n\n` +
+      `${agentAText.slice(0, 4000)}\n\n` +
+      `Your mission: challenge these findings with evidence from the codebase. ` +
+      `Read the actual files. Quote specific lines. Find what was missed or what is wrong. ` +
+      `Do NOT simply agree. You must find at least one flaw, gap, or alternative interpretation. ` +
+      `Use your tools to verify every claim. Cite file:line for every counter-point.]`;
+
+    const bMsgs: AgentMessage[] = [{ id: 'debate-b-init', role: 'user', text: challengerPrompt, toolCalls: [] }];
+    setDebateAgentBMsgs(bMsgs);
+
+    try {
+      const [onBText, onBDone, onBError] = await Promise.all([
+        listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
+          if (ev.payload.session_id !== sessionB) return;
+          setDebateAgentBMsgs(prev => {
+            const last = prev[prev.length - 1];
+            if (last?.role === 'assistant') {
+              return [...prev.slice(0, -1), { ...last, text: last.text + ev.payload.text }];
+            }
+            return [...prev, { id: `db-${Date.now()}`, role: 'assistant', text: ev.payload.text, toolCalls: [] }];
+          });
+        }),
+        listen<{ session_id: string }>('agent:done', ev => { void ev; }),
+        listen<{ session_id: string; message: string }>('agent:error', ev => {
+          if (ev.payload.session_id !== sessionB) return;
+          setDebateError(`Agent B error: ${ev.payload.message}`);
+        }),
+      ]);
+
+      await invoke('execute_agent_loop', {
+        input: {
+          workspace_path: worktreePath,
+          prompt: challengerPrompt,
+          model_id: modelB.id,
+          session_id: sessionB,
+          system_prompt: null, history: null, continuation_messages: null,
+          allow_write: agentAllowWrite, allow_terminal: agentAllowTerminal,
+          max_tool_calls: Math.min(agentMaxToolCalls, 30),
+          coe_active: false, plan_first: false,
+          user_context_hint: null, domain_trust_hint: null,
+        },
+      });
+
+      onBText(); onBDone(); onBError();
+
+      // Phase 3: Agent A defends/refines using Agent B's challenge
+      const agentBText = debateAgentBMsgs.filter(m => m.role === 'assistant').map(m => m.text).join('\n');
+      const sessionA3 = `debate-a3-${Date.now()}`;
+      debateSessionARef.current = sessionA3;
+      setDebatePhase('phase3');
+
+      const defenderPrompt =
+        `[DEBATE MODE — You are the DEFENDER. Agent B has challenged your previous findings:\n\n` +
+        `${agentBText.slice(0, 4000)}\n\n` +
+        `Respond to each challenge specifically. You may: (1) DEFEND with new evidence — read the file ` +
+        `and quote the line; (2) CONCEDE where you were wrong — say so clearly and why; ` +
+        `(3) REFINE your position with better precision. You cannot simply restate your original answer. ` +
+        `Every claim must be backed by tool evidence.]`;
+
+      setDebateAgentAMsgs([{ id: 'debate-a3-init', role: 'user', text: defenderPrompt, toolCalls: [] }]);
+
+      const [onA3Text, onA3Done, onA3Error] = await Promise.all([
+        listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
+          if (ev.payload.session_id !== sessionA3) return;
+          setDebateAgentAMsgs(prev => {
+            const last = prev[prev.length - 1];
+            if (last?.role === 'assistant') {
+              return [...prev.slice(0, -1), { ...last, text: last.text + ev.payload.text }];
+            }
+            return [...prev, { id: `da3-${Date.now()}`, role: 'assistant', text: ev.payload.text, toolCalls: [] }];
+          });
+        }),
+        listen<{ session_id: string }>('agent:done', ev => { void ev; }),
+        listen<{ session_id: string; message: string }>('agent:error', ev => {
+          if (ev.payload.session_id !== sessionA3) return;
+          setDebateError(`Agent A error: ${ev.payload.message}`);
+        }),
+      ]);
+
+      await invoke('execute_agent_loop', {
+        input: {
+          workspace_path: worktreePath,
+          prompt: defenderPrompt,
+          model_id: modelA.id,
+          session_id: sessionA3,
+          system_prompt: null, history: null, continuation_messages: null,
+          allow_write: agentAllowWrite, allow_terminal: agentAllowTerminal,
+          max_tool_calls: Math.min(agentMaxToolCalls, 30),
+          coe_active: false, plan_first: false,
+          user_context_hint: null, domain_trust_hint: null,
+        },
+      });
+
+      onA3Text(); onA3Done(); onA3Error();
+
+      // Get the diff of any changes agents made in the sandbox
+      const diff = await invoke<{ diff: string; changed_files: string[]; stat_summary: string }>(
+        'get_debate_diff', { worktreePath, workspacePath }
+      );
+      setDebateDiff(diff);
+      setDebatePhase('review');
+    } catch (e: any) {
+      setDebateError(String(e));
+      setDebatePhase('idle');
+      await invoke('cleanup_debate_worktree', { workspacePath, worktreePath }).catch(() => {});
+      setDebateWorktreePath(null);
+    }
+  };
+
+  /** I0-3: Apply one agent's sandbox changes to the real workspace. */
+  const applyDebateChanges = async (files: string[]) => {
+    if (!debateWorktreePath || !workspacePath || files.length === 0) return;
+    setDebatePhase('applying');
+    try {
+      await invoke('apply_debate_changes', {
+        worktreePath: debateWorktreePath,
+        workspacePath,
+        files,
+      });
+      await cleanupDebate();
+    } catch (e: any) {
+      setDebateError(String(e));
+      setDebatePhase('review');
+    }
+  };
+
+  /** I0-4: Discard debate — clean up worktree. */
+  const cleanupDebate = async () => {
+    if (debateWorktreePath && workspacePath) {
+      await invoke('cleanup_debate_worktree', {
+        workspacePath,
+        worktreePath: debateWorktreePath,
+      }).catch(() => {});
+    }
+    setDebateWorktreePath(null);
+    setDebatePhase('idle');
+    setDebateDiff(null);
+    setDebateAgentBMsgs([]);
+    setDebateAgentAMsgs([]);
+    setDebateError(null);
   };
 
   const handleBootIso = async () => {
@@ -4090,6 +4300,138 @@ Rules:
           </div>
         )}
 
+        {/* J1: Session tool approval dialog */}
+        {toolApprovalRequest && (
+          <div className="ide-tool-approval">
+            <div className="ide-tool-approval-header">
+              <span className="ide-tool-approval-icon">⚡</span>
+              <span className="ide-tool-approval-title">Agent wants to define a session tool</span>
+            </div>
+            <div className="ide-tool-approval-body">
+              <div className="ide-tool-approval-field">
+                <span className="ide-tool-approval-label">Name:</span>
+                <code className="ide-tool-approval-value">{toolApprovalRequest.name}</code>
+              </div>
+              <div className="ide-tool-approval-field">
+                <span className="ide-tool-approval-label">Purpose:</span>
+                <span className="ide-tool-approval-value">{toolApprovalRequest.description}</span>
+              </div>
+              <div className="ide-tool-approval-field">
+                <span className="ide-tool-approval-label">Script:</span>
+                <code className="ide-tool-approval-script">{toolApprovalRequest.script}</code>
+              </div>
+              <div className="ide-tool-approval-note">
+                This tool will only be active for this session. No permanent changes to the codebase.
+              </div>
+            </div>
+            <div className="ide-tool-approval-actions">
+              <button className="ide-tool-approval-allow" onClick={() => approveSessionTool(true)}>
+                ✅ Allow for this session
+              </button>
+              <button className="ide-tool-approval-deny" onClick={() => approveSessionTool(false)}>
+                ✕ Deny
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* I0-2: Debate sandbox status banner */}
+        {debatePhase !== 'idle' && debatePhase !== 'review' && (
+          <div className="ide-debate-banner">
+            <span className="ide-debate-banner-icon">🏖</span>
+            <span className="ide-debate-banner-text">
+              {debatePhase === 'creating' && 'Creating isolated debate sandbox…'}
+              {debatePhase === 'phase2' && `🤖 Agent B (${activeIdeModels[1]?.display_name ?? 'Challenger'}) is reading the codebase to find flaws in Agent A's findings…`}
+              {debatePhase === 'phase3' && `🤖 Agent A (${activeIdeModels[0]?.display_name ?? 'Defender'}) is defending or revising its position…`}
+              {debatePhase === 'applying' && 'Applying changes to your workspace…'}
+            </span>
+            <span className="ide-debate-banner-safe">Sandboxed — your workspace is untouched</span>
+          </div>
+        )}
+
+        {/* I0-3: Debate review panel */}
+        {debatePhase === 'review' && (
+          <div className="ide-debate-review">
+            <div className="ide-debate-review-header">
+              <span className="ide-debate-review-title">⚖ Debate Complete</span>
+              {debateDiff && debateDiff.stat_summary && (
+                <span className="ide-debate-review-stat">{debateDiff.stat_summary}</span>
+              )}
+              <button className="ide-debate-dismiss" onClick={cleanupDebate} title="Discard debate — apply nothing">
+                ✕ Discard
+              </button>
+            </div>
+
+            {/* Side-by-side: Agent A position vs Agent B challenge */}
+            <div className="ide-debate-columns">
+              <div className="ide-debate-col ide-debate-col--a">
+                <div className="ide-debate-col-header">
+                  🛡 {activeIdeModels[0]?.display_name ?? 'Agent A'} (Defender)
+                </div>
+                <div className="ide-debate-col-body">
+                  {debateAgentAMsgs.filter(m => m.role === 'assistant').map((m, i) => (
+                    <p key={i} style={{ whiteSpace: 'pre-wrap', fontSize: '0.8rem', margin: 0 }}>
+                      {renderAgentText(m.text)}
+                    </p>
+                  ))}
+                  {debateAgentAMsgs.filter(m => m.role === 'assistant').length === 0 && (
+                    <div className="ide-debate-col-empty">No response from Agent A</div>
+                  )}
+                </div>
+              </div>
+              <div className="ide-debate-col ide-debate-col--b">
+                <div className="ide-debate-col-header">
+                  ⚔ {activeIdeModels[1]?.display_name ?? 'Agent B'} (Challenger)
+                </div>
+                <div className="ide-debate-col-body">
+                  {debateAgentBMsgs.filter(m => m.role === 'assistant').map((m, i) => (
+                    <p key={i} style={{ whiteSpace: 'pre-wrap', fontSize: '0.8rem', margin: 0 }}>
+                      {renderAgentText(m.text)}
+                    </p>
+                  ))}
+                  {debateAgentBMsgs.filter(m => m.role === 'assistant').length === 0 && (
+                    <div className="ide-debate-col-empty">No response from Agent B</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* File change decisions */}
+            {debateDiff && debateDiff.changed_files.length > 0 && (
+              <div className="ide-debate-changes">
+                <div className="ide-debate-changes-header">
+                  📁 Changes made in the sandbox ({debateDiff.changed_files.length} file{debateDiff.changed_files.length !== 1 ? 's' : ''}):
+                </div>
+                <div className="ide-debate-file-list">
+                  {debateDiff.changed_files.map(f => (
+                    <span key={f} className="ide-debate-file-chip">{f}</span>
+                  ))}
+                </div>
+                <div className="ide-debate-actions">
+                  <button
+                    className="ide-debate-apply"
+                    onClick={() => applyDebateChanges(debateDiff.changed_files)}
+                    title="Copy all changed files from the sandbox to your real workspace"
+                  >
+                    ✅ Apply all changes
+                  </button>
+                  <button className="ide-debate-discard" onClick={cleanupDebate}>
+                    ✕ Discard all changes
+                  </button>
+                </div>
+              </div>
+            )}
+            {debateDiff && debateDiff.changed_files.length === 0 && (
+              <div className="ide-debate-no-changes">
+                No files were modified in the sandbox — both agents only read the codebase.
+              </div>
+            )}
+            {debateError && (
+              <div className="ide-debate-error">⚠ {debateError}</div>
+            )}
+          </div>
+        )}
+
         {/* B2-1: Plan approval bar — shown after a plan-only response completes */}
         {planAwaitingApproval && !agentRunning && (
           <div className="ide-plan-approval-bar">
@@ -4587,13 +4929,29 @@ Rules:
                             onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
                           >
                             <span className="agent-tool-call-icon">
-                              {tc.tool_name === 'read_file'   ? '📄' :
-                               tc.tool_name === 'write_file'  ? '✏️' :
-                               tc.tool_name === 'list_dir'    ? '📁' :
-                               tc.tool_name === 'grep'        ? '🔍' :
-                               tc.tool_name === 'run_command' ? '⚡' : '🔧'}
+                              {tc.tool_name === 'read_file'         ? '📄' :
+                               tc.tool_name === 'write_file'        ? '✏️' :
+                               tc.tool_name === 'list_dir'          ? '📁' :
+                               tc.tool_name === 'grep'              ? '🔍' :
+                               tc.tool_name === 'run_command'       ? '⚡' :
+                               tc.tool_name === 'search_concepts'   ? '🔮' :
+                               tc.tool_name === 'define_session_tool' ? '⚡' : '🔧'}
                             </span>
                             <span className="agent-tool-call-name">{tc.tool_name}</span>
+                            {/* J1: ⚡ Session tool badge */}
+                            {tc.tool_name !== 'define_session_tool' &&
+                              tc.tool_name !== 'read_file' && tc.tool_name !== 'write_file' &&
+                              tc.tool_name !== 'list_dir' && tc.tool_name !== 'grep' &&
+                              tc.tool_name !== 'run_command' && tc.tool_name !== 'search_concepts' &&
+                              tc.tool_name !== 'outline_file' && tc.tool_name !== 'git_status' &&
+                              tc.tool_name !== 'git_diff' && tc.tool_name !== 'get_diagnostics' &&
+                              tc.tool_name !== 'agent_note' && tc.tool_name !== 'post_agent_note' &&
+                              tc.tool_name !== 'message_next_agent' && tc.tool_name !== 'search_index' &&
+                              tc.tool_name !== 'query_ledger' && tc.tool_name !== 'webview2_navigate' &&
+                              tc.tool_name !== 'webview2_screenshot' && tc.tool_name !== 'webview2_extract_text' &&
+                              tc.tool_name !== 'update_project_memory' && (
+                              <span className="ide-session-tool-badge" title="Session tool — defined by the agent for this session">⚡ session</span>
+                            )}
                             {tc.result !== undefined ? (
                               <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
                                 {tc.is_error ? '✗' : '✓'}
@@ -4979,15 +5337,29 @@ Rules:
                   </button>
                 </div>
               ) : (
-                <button
-                  className="ide-btn-primary"
-                  onClick={() => handleSendAgentLoop()}
-                  disabled={!promptText.trim() || !workspacePath}
-                  style={{ opacity: (!promptText.trim() || !workspacePath) ? 0.5 : 1 }}
-                  title="Send to agent (uses tools to read/write files and search code)"
-                >
-                  🔧 Run Agent
-                </button>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <button
+                    className="ide-btn-primary"
+                    onClick={() => handleSendAgentLoop()}
+                    disabled={!promptText.trim() || !workspacePath}
+                    style={{ opacity: (!promptText.trim() || !workspacePath) ? 0.5 : 1 }}
+                    title="Send to agent (uses tools to read/write files and search code)"
+                  >
+                    🔧 Run Agent
+                  </button>
+                  {/* I1-1: Debate This button — appears after a completed agent run with 2+ models */}
+                  {agentMessages.some(m => m.role === 'assistant' && m.text.length > 0) &&
+                    activeIdeModels.length >= 2 &&
+                    debatePhase === 'idle' && (
+                    <button
+                      className="ide-btn-debate"
+                      onClick={handleStartDebate}
+                      title={`Challenge Agent A's findings with ${activeIdeModels[1]?.display_name ?? 'Agent B'} — runs in a safe sandbox`}
+                    >
+                      ⚖ Debate This
+                    </button>
+                  )}
+                </div>
               )
             ) : (
               <>

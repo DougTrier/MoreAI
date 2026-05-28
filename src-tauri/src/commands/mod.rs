@@ -252,6 +252,8 @@ pub mod colosseum_monopoly;
 pub mod colosseum_chess;
 // IDE Agent Loop — VS Code / Cursor-style tool-calling for IDE models
 pub mod agent_tools;
+// IDE Debate Mode — git worktree sandbox for two-agent evidence debates (I0/I1)
+pub mod debate;
 // ARCH-001: DB-backed agent command policy engine (CRUD UI layer)
 pub mod agent_policy;
 // The Bee Bot — Phase B1: template matching + conversation/event logging

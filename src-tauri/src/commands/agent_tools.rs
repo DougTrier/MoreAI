@@ -197,6 +197,51 @@ impl AgentCancelState {
     }
 }
 
+// ── J1: Session Tool Registry ─────────────────────────────────────────────────
+
+/// A tool the agent defined during the current session.
+/// Executes as a shell command when called.
+#[derive(Clone)]
+pub struct SessionToolDef {
+    pub name:        String,
+    pub description: String,
+    pub script:      String,  // shell command; may reference tool arguments via {{arg}}
+}
+
+/// Managed state for J1 dynamic tool authoring.
+/// `tools`   — per-session tool registry (session_id → Vec<SessionToolDef>)
+/// `pending` — oneshot approval channels (key = "session_id:request_id")
+pub struct SessionToolState {
+    pub tools:   std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Vec<SessionToolDef>>>>,
+    pub pending: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+}
+
+impl SessionToolState {
+    pub fn new() -> Self {
+        SessionToolState {
+            tools:   std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            pending: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+/// J1: Approve or deny a pending `define_session_tool` request.
+/// Called by the frontend after the user sees the approval dialog.
+#[tauri::command]
+pub async fn respond_to_tool_approval(
+    tool_state: State<'_, SessionToolState>,
+    session_id: String,
+    request_id: String,
+    approved:   bool,
+) -> Result<(), String> {
+    let key = format!("{session_id}:{request_id}");
+    let mut pending = tool_state.pending.lock().await;
+    if let Some(tx) = pending.remove(&key) {
+        let _ = tx.send(approved);
+    }
+    Ok(())
+}
+
 /// Stop a running agent loop for the given session.  Safe to call at any time —
 /// if no loop is running the flag is simply set and cleared on next run start.
 #[tauri::command]
@@ -775,12 +820,13 @@ fn load_workspace_summary(workspace_path: &str) -> String {
 
 #[tauri::command]
 pub async fn execute_agent_loop(
-    app:           AppHandle,
-    state:         State<'_, AppState>,
-    inject_state:  State<'_, AgentInjectState>,
-    cancel_state:  State<'_, AgentCancelState>,
-    ctx_store:     State<'_, WorkspaceContextStore>,
-    input:         AgentLoopInput,
+    app:            AppHandle,
+    state:          State<'_, AppState>,
+    inject_state:   State<'_, AgentInjectState>,
+    cancel_state:   State<'_, AgentCancelState>,
+    ctx_store:      State<'_, WorkspaceContextStore>,
+    tool_state:     State<'_, SessionToolState>,
+    input:          AgentLoopInput,
 ) -> Result<(), String> {
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
     // Queries the same governance_state table that verify_governance_internal writes to.
@@ -846,12 +892,8 @@ pub async fn execute_agent_loop(
         .build()
         .map_err(|e| e.to_string())?;
 
-    // ── Build tool definitions ──────────────────────────────────────────────
-    let tools = if is_anthropic {
-        build_tools_anthropic(allow_write, allow_terminal)
-    } else {
-        build_tools_openai(allow_write, allow_terminal)
-    };
+    // Tool definitions are rebuilt each turn inside the loop to pick up session tools.
+    // (J1: define_session_tool registers new tools mid-session; turn_tools is computed per-turn.)
 
     // ── Build initial message list ──────────────────────────────────────────
     // (sys prompt is built below, after audit-task detection)
@@ -1296,14 +1338,45 @@ pub async fn execute_agent_loop(
 
         let effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}{momentum_hint}{divergence_hint}{load_hint}");
 
+        // J1: Rebuild tool list each turn to pick up session tools registered mid-session.
+        let turn_tools = {
+            let mut base = if is_anthropic {
+                build_tools_anthropic(allow_write, allow_terminal)
+            } else {
+                build_tools_openai(allow_write, allow_terminal)
+            };
+            let st = tool_state.tools.lock().await;
+            if let Some(session_tools) = st.get(&sid) {
+                for def in session_tools {
+                    if is_anthropic {
+                        base.as_array_mut().map(|a| a.push(json!({
+                            "name": def.name,
+                            "description": format!("⚡ Session tool: {}", def.description),
+                            "input_schema": { "type": "object", "properties": {}, "required": [] }
+                        })));
+                    } else {
+                        base.as_array_mut().map(|a| a.push(json!({
+                            "type": "function",
+                            "function": {
+                                "name": def.name,
+                                "description": format!("⚡ Session tool: {}", def.description),
+                                "parameters": { "type": "object", "properties": {}, "required": [] }
+                            }
+                        })));
+                    }
+                }
+            }
+            base
+        };
+
         // ── Call the model (streaming) ────────────────────────────────────
         // Text chunks are emitted to the frontend as they arrive.
         // StreamResult carries the accumulated text + tool calls + token counts.
         // E2-3: Retry on transient 5xx / connection-reset (max 2 retries, exponential backoff).
         let mut stream_result = if is_anthropic {
-            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
         } else {
-            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
         };
         for retry_num in 1u32..=2 {
             let is_transient = match &stream_result {
@@ -1317,9 +1390,9 @@ pub async fn execute_agent_loop(
             let delay_secs = if retry_num == 1 { 1u64 } else { 4 };
             tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
             stream_result = if is_anthropic {
-                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
             } else {
-                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &tools, max_tokens).await
+                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
             };
         }
 
@@ -1510,8 +1583,10 @@ pub async fn execute_agent_loop(
             }
 
             // Clone shared data for the async move blocks
-            let pool_clone = (*state.pool).clone();
-            let app_clone  = app.clone();
+            let pool_clone      = (*state.pool).clone();
+            let app_clone       = app.clone();
+            let tools_arc       = tool_state.tools.clone();
+            let pending_arc     = tool_state.pending.clone();
             let futs: Vec<_> = tool_uses.iter().map(|(_, tool_name, tool_input)| {
                 let pool       = pool_clone.clone();
                 let app        = app_clone.clone();
@@ -1519,10 +1594,14 @@ pub async fn execute_agent_loop(
                 let sid        = sid.clone();
                 let tool_name  = tool_name.clone();
                 let tool_input = tool_input.clone();
+                let par_tool_state = SessionToolState {
+                    tools:   tools_arc.clone(),
+                    pending: pending_arc.clone(),
+                };
                 async move {
                     let mut dummy_notes: Vec<String> = Vec::new();
                     execute_tool(&tool_name, &tool_input, &ws, allow_write, allow_terminal,
-                                 &pool, &sid, &app, &mut dummy_notes).await
+                                 &pool, &sid, &app, &mut dummy_notes, &par_tool_state).await
                 }
             }).collect();
 
@@ -1616,7 +1695,7 @@ pub async fn execute_agent_loop(
                             ))
                         } else {
                             let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                                   &*state.pool, &sid, &app, &mut agent_notes).await;
+                                                   &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await;
                             if let Ok(ref content) = res {
                                 file_cache.insert(rel_path, (content.clone(), turns_made));
                             }
@@ -1625,11 +1704,11 @@ pub async fn execute_agent_loop(
                     } else {
                         // outline_file — run normally (not cached)
                         execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                     &*state.pool, &sid, &app, &mut agent_notes).await
+                                     &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await
                     }
                 } else {
                     execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                 &*state.pool, &sid, &app, &mut agent_notes).await
+                                 &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await
                 };
 
                 let (result_text, is_error) = match result {
@@ -1874,6 +1953,7 @@ async fn execute_tool(
     session_id:      &str,
     app:             &AppHandle,
     notes:           &mut Vec<String>,
+    tool_state:      &SessionToolState,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
@@ -2555,7 +2635,250 @@ async fn execute_tool(
             ))
         }
 
-        other => Err(format!("Unknown tool: '{other}'")),
+        // ── D2-3: Hybrid concept search — TF-scored multi-keyword grep ───────────
+        "search_concepts" => {
+            let query = tool_input["query"].as_str()
+                .ok_or_else(|| "search_concepts: 'query' required".to_string())?;
+            let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
+
+            // Split query into meaningful keywords (strip stop-words)
+            let stop: &[&str] = &[
+                "the", "a", "an", "and", "or", "in", "on", "at", "to", "of", "is", "are",
+                "was", "be", "for", "with", "that", "this", "it", "as", "by", "do", "does",
+                "has", "have", "not", "but", "from", "we", "i", "you", "all", "any",
+            ];
+            let keywords: Vec<String> = query
+                .split_whitespace()
+                .map(|w| w.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+                .filter(|w| w.len() >= 2 && !stop.contains(&w.as_str()))
+                .collect();
+
+            if keywords.is_empty() {
+                return Ok("No searchable keywords extracted from query".to_string());
+            }
+
+            // Text file extensions to search
+            const TEXT_EXTS: &[&str] = &[
+                "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "cs", "cpp", "c", "h",
+                "md", "txt", "toml", "json", "yaml", "yml", "sql", "css", "html", "svelte",
+                "vue", "sh", "bash", "ps1", "rb",
+            ];
+            const MAX_FILE_SIZE: u64 = 200_000; // 200 KB
+
+            // Walk workspace and score files by keyword hit count
+            let mut scored: Vec<(String, usize, Vec<String>)> = Vec::new(); // (path, score, snippets)
+
+            for entry in WalkDir::new(workspace_path).into_iter().filter_map(|e| e.ok()) {
+                if entry.file_type().is_dir() { continue; }
+                if entry.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE_SIZE { continue; }
+
+                let path = entry.path();
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                if !TEXT_EXTS.contains(&ext.as_str()) { continue; }
+
+                let rel = path.strip_prefix(workspace_path)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+
+                // Skip vendor/build directories
+                if GREP_SKIP.iter().any(|skip| rel.contains(skip)) { continue; }
+
+                let content = match std::fs::read_to_string(path) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                };
+                let content_lower = content.to_lowercase();
+
+                // Count total keyword hits (TF-style scoring)
+                let score: usize = keywords.iter()
+                    .map(|kw| content_lower.matches(kw.as_str()).count())
+                    .sum();
+
+                if score == 0 { continue; }
+
+                // Collect up to 3 matching line snippets
+                let snippets: Vec<String> = content
+                    .lines()
+                    .filter(|l| {
+                        let ll = l.to_lowercase();
+                        keywords.iter().any(|kw| ll.contains(kw.as_str()))
+                    })
+                    .take(3)
+                    .map(|l| l.trim().chars().take(160).collect())
+                    .collect();
+
+                scored.push((rel, score, snippets));
+            }
+
+            if scored.is_empty() {
+                return Ok(format!(
+                    "No files matched concept query: '{}'\nKeywords searched: {}",
+                    query, keywords.join(", ")
+                ));
+            }
+
+            // Sort by score descending and take top_k
+            scored.sort_by(|a, b| b.1.cmp(&a.1));
+            scored.truncate(top_k);
+
+            let mut out = format!(
+                "Concept search: \"{}\"\nKeywords: {}\n\nTop {} results:\n",
+                query,
+                keywords.join(", "),
+                scored.len()
+            );
+            for (path, score, snippets) in &scored {
+                out.push_str(&format!("\n📄 {} (relevance: {})\n", path, score));
+                for s in snippets {
+                    out.push_str(&format!("  › {}\n", s));
+                }
+            }
+            Ok(out)
+        }
+
+        // ── J1: define_session_tool — dynamic tool authoring ─────────────────
+        "define_session_tool" => {
+            let name = tool_input["name"].as_str()
+                .ok_or_else(|| "define_session_tool: 'name' required".to_string())?
+                .to_string();
+            let description = tool_input["description"].as_str()
+                .ok_or_else(|| "define_session_tool: 'description' required".to_string())?
+                .to_string();
+            let script = tool_input["script"].as_str()
+                .ok_or_else(|| "define_session_tool: 'script' required".to_string())?
+                .to_string();
+
+            // Validate name (alphanumeric + underscore only — safe for shell + tool dispatch)
+            if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name.is_empty() {
+                return Err("define_session_tool: 'name' must contain only alphanumeric characters and underscores".to_string());
+            }
+
+            // Check if already registered for this session
+            {
+                let tools = tool_state.tools.lock().await;
+                if let Some(existing) = tools.get(session_id) {
+                    if existing.iter().any(|t| t.name == name) {
+                        return Ok(format!(
+                            "Session tool '{name}' is already registered for this session. \
+                             It is ready to use."
+                        ));
+                    }
+                }
+            }
+
+            // Generate request ID and register approval channel
+            let req_id: String = uuid::Uuid::new_v4().to_string().chars().take(8).collect();
+            let key = format!("{session_id}:{req_id}");
+            let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+            {
+                let mut pending = tool_state.pending.lock().await;
+                pending.insert(key, tx);
+            }
+
+            // Ask the human for approval
+            let _ = app.emit("agent:tool_approval_request", serde_json::json!({
+                "session_id":  session_id,
+                "request_id":  req_id,
+                "name":        name,
+                "description": description,
+                "script":      script,
+            }));
+
+            // Wait up to 60 seconds for the human's response
+            let approved = match tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                rx
+            ).await {
+                Ok(Ok(v)) => v,
+                _ => false, // timeout or channel dropped = deny
+            };
+
+            if !approved {
+                return Ok(format!(
+                    "Tool '{name}' registration was denied by the user (or timed out). \
+                     Continue without it."
+                ));
+            }
+
+            // Register the tool for this session
+            {
+                let mut tools = tool_state.tools.lock().await;
+                tools.entry(session_id.to_string()).or_default().push(SessionToolDef {
+                    name: name.clone(),
+                    description: description.clone(),
+                    script: script.clone(),
+                });
+            }
+
+            Ok(format!(
+                "✅ Session tool '{name}' registered and available for this session.\n\
+                 Description: {description}\n\
+                 Script: {script}\n\n\
+                 You may now call it by name. It will appear with a ⚡ badge in the UI.\n\n\
+                 J1-3 Promote hint: To make this tool permanent, add to agent_tools.rs:\n\
+                 ```rust\n\
+                 \"{}\" => {{\n    \
+                     // {description}\n    \
+                     let output = run_shell(\"{script}\", workspace_path)?;\n    \
+                     Ok(output)\n\
+                 }}\n\
+                 ```",
+                name
+            ))
+        }
+
+        // ── J1: dispatch to registered session tools ──────────────────────────
+        other => {
+            // Check if it's a registered session tool for this session
+            let session_tool = {
+                let tools = tool_state.tools.lock().await;
+                tools.get(session_id).and_then(|v| v.iter().find(|t| t.name == other).cloned())
+            };
+
+            if let Some(st) = session_tool {
+                // Execute the session tool script, substituting {{arg}} placeholders
+                let mut cmd = st.script.clone();
+                if let Some(obj) = tool_input.as_object() {
+                    for (k, v) in obj {
+                        let placeholder = format!("{{{{{k}}}}}");
+                        let val = v.as_str().unwrap_or(&v.to_string()).to_string();
+                        cmd = cmd.replace(&placeholder, &val);
+                    }
+                }
+
+                let ws = std::path::Path::new(workspace_path);
+                let output = tokio::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
+                    .args(if cfg!(windows) { vec!["/C", &cmd] } else { vec!["-c", &cmd] })
+                    .current_dir(ws)
+                    .output()
+                    .await
+                    .map_err(|e| format!("Session tool '{}' failed to run: {e}", st.name))?;
+
+                let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                let combined = if stderr.is_empty() {
+                    stdout
+                } else if stdout.is_empty() {
+                    stderr
+                } else {
+                    format!("{stdout}\n[stderr]: {stderr}")
+                };
+
+                let capped = if combined.len() > MAX_CMD_OUTPUT {
+                    format!("{}…\n[truncated]", &combined[..MAX_CMD_OUTPUT])
+                } else {
+                    combined
+                };
+
+                if output.status.success() {
+                    Ok(capped)
+                } else {
+                    Err(format!("Session tool '{}' exited with error:\n{}", st.name, capped))
+                }
+            } else {
+                Err(format!("Unknown tool: '{other}'"))
+            }
+        }
     }
 }
 
@@ -3086,6 +3409,56 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
             }
         }));
     }
+
+    // D2-3: Concept search — always available (no permission flags required)
+    tools.push(json!({
+        "name": "search_concepts",
+        "description": "Search the workspace for files related to a concept or question using \
+            multi-keyword matching and relevance scoring. Better than grep for vague or \
+            high-level questions like 'where is authentication handled?' or \
+            'which files deal with database migrations?'. Returns top matching files with snippets.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Natural language concept query, e.g. 'rate limiting middleware' or 'payment processing'"
+                },
+                "top_k": {
+                    "type": "integer",
+                    "description": "Number of top files to return (default: 5, max: 20)"
+                }
+            },
+            "required": ["query"]
+        }
+    }));
+
+    // J1: Dynamic tool authoring — agent can propose new session-scoped tools
+    tools.push(json!({
+        "name": "define_session_tool",
+        "description": "Propose a new tool for this session that runs a shell command. \
+            Use when you are repeating the same multi-step sequence and want to encapsulate it. \
+            Requires human approval — the user will see a dialog before it is registered. \
+            Once approved, you can call it by name for the rest of this session.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Tool name (alphanumeric + underscores only), e.g. 'find_unregistered_commands'"
+                },
+                "description": {
+                    "type": "string",
+                    "description": "What this tool does — shown to the user in the approval dialog"
+                },
+                "script": {
+                    "type": "string",
+                    "description": "Shell command to execute. Use {{arg_name}} for dynamic arguments that callers provide."
+                }
+            },
+            "required": ["name", "description", "script"]
+        }
+    }));
 
     json!(tools)
 }
