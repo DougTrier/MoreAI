@@ -10,7 +10,7 @@
  *                          used by "Add model..." in the IDE model bar (10B/10E)
  */
 
-import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
@@ -443,6 +443,102 @@ interface IdeWorkspaceProps {
   isActiveTab?: boolean;
 }
 
+// ── 3-D: API Key Onboarding mini-component ─────────────────────────────────
+const API_ONBOARDING_PROVIDERS = [
+  { id: 'anthropic',  name: '🤖 Anthropic',  instructions: 'Go to console.anthropic.com → API Keys → Create Key. Paste it below.', link: 'https://console.anthropic.com/settings/keys', models: 'Agent tasks: Claude Sonnet 4. Fast chat: Claude Haiku 4.' },
+  { id: 'openai',     name: '🟢 OpenAI',     instructions: 'Go to platform.openai.com → API Keys → Create new key. Paste it below.', link: 'https://platform.openai.com/api-keys', models: 'Agent tasks: GPT-4o. Fast chat: GPT-4o mini.' },
+  { id: 'openrouter', name: '🌐 OpenRouter', instructions: 'Go to openrouter.ai → Keys → Create key. Get access to 300+ models.', link: 'https://openrouter.ai/keys', models: 'Agent tasks: Claude Sonnet or GPT-4o via OpenRouter. Great for trying many models.' },
+  { id: 'ollama',     name: '🦙 Ollama',     instructions: 'Install Ollama from ollama.ai and pull a model (e.g. "ollama pull llama3.1"). No key needed — local only.', link: 'https://ollama.ai', models: 'Agent tasks: llama3.1:70b or qwen2.5-coder. Fast: any 8B model.' },
+] as const;
+type OnboardingProvider = typeof API_ONBOARDING_PROVIDERS[number]['id'];
+
+function ApiKeyOnboarding({ onClose, onOpenSettings }: { onClose: () => void; onOpenSettings?: () => void }) {
+  const [selectedProvider, setSelectedProvider] = useState<OnboardingProvider>('anthropic');
+  const [keyInput, setKeyInput] = useState('');
+  const [keyStatus, setKeyStatus] = useState<null | 'testing' | 'ok' | 'err'>(null);
+  const [keyError, setKeyError] = useState('');
+  const prov = API_ONBOARDING_PROVIDERS.find(p => p.id === selectedProvider)!;
+
+  const saveKey = async () => {
+    if (!keyInput.trim()) return;
+    setKeyStatus('testing');
+    try {
+      await invoke('store_api_key', { provider: prov.id, key: keyInput.trim() });
+      setKeyStatus('ok');
+    } catch (err) {
+      setKeyStatus('err');
+      setKeyError(String(err));
+    }
+  };
+
+  return (
+    <div className="ide-onboarding-overlay" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="ide-onboarding-dialog" onClick={e => e.stopPropagation()}>
+        <div className="ide-onboarding-header">
+          <span className="ide-onboarding-title">🔑 Add API Key</span>
+          <button className="ide-onboarding-close" onClick={onClose}>✕</button>
+        </div>
+        <div className="ide-onboarding-body">
+          <div className="ide-onboarding-step-label">Step 1 — Choose provider</div>
+          <div className="ide-onboarding-providers">
+            {API_ONBOARDING_PROVIDERS.map(p => (
+              <button
+                key={p.id}
+                className={`ide-onboarding-provider-btn${selectedProvider === p.id ? ' ide-onboarding-provider-btn--active' : ''}`}
+                onClick={() => { setSelectedProvider(p.id); setKeyStatus(null); setKeyInput(''); }}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <div className="ide-onboarding-step-label">Step 2 — Get your key</div>
+          <div className="ide-onboarding-instructions">
+            {prov.instructions}{' '}
+            <a href={prov.link} target="_blank" rel="noreferrer">Open {prov.name.split(' ').slice(1).join(' ')} →</a>
+          </div>
+          {prov.id !== 'ollama' && (
+            <>
+              <div className="ide-onboarding-step-label">Step 3 — Paste your key</div>
+              <div className="ide-onboarding-input-row">
+                <input
+                  className="ide-onboarding-key-input"
+                  type="password"
+                  placeholder="sk-…"
+                  value={keyInput}
+                  onChange={e => { setKeyInput(e.target.value); setKeyStatus(null); }}
+                  onKeyDown={e => { if (e.key === 'Enter') saveKey(); }}
+                />
+                <button
+                  className="ide-onboarding-test-btn"
+                  disabled={!keyInput.trim() || keyStatus === 'testing'}
+                  onClick={saveKey}
+                >
+                  {keyStatus === 'testing' ? 'Saving…' : 'Save Key'}
+                </button>
+              </div>
+              {keyStatus === 'ok' && <div className="ide-onboarding-status ide-onboarding-status--ok">✅ Key saved — select a model in the model bar to get started.</div>}
+              {keyStatus === 'err' && <div className="ide-onboarding-status ide-onboarding-status--err">❌ {keyError}</div>}
+            </>
+          )}
+          <div className="ide-onboarding-model-hint">
+            <strong>Recommended for agent tasks:</strong> {prov.models}
+          </div>
+        </div>
+        <div className="ide-onboarding-nav">
+          <button className="ide-onboarding-dismiss-btn" onClick={onClose}>Done</button>
+          {onOpenSettings && (
+            <button className="ide-onboarding-next-btn" onClick={() => { onClose(); onOpenSettings(); }}>
+              Open Full Settings →
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── End ApiKeyOnboarding ────────────────────────────────────────────────────
+
 export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false }: IdeWorkspaceProps) {
   const { t } = useTranslation();
   const { reportTabContext } = useBrain();
@@ -846,6 +942,48 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // ── Sprint 10: J1 — Session Tool Approval ────────────────────────────────────
   interface ToolApprovalRequest { session_id: string; request_id: string; name: string; description: string; script: string; }
   const [toolApprovalRequest, setToolApprovalRequest] = useState<ToolApprovalRequest | null>(null);
+
+  // ── AI-and-Me Phase 1: SyncScore sparkline + outcome ─────────────────────────
+  interface SyncHistoryEntry { date: string; sync_score: number; momentum_score: number; reorientation_count: number; audit_quality: number; task: string; outcome: string; }
+  const [syncHistory, setSyncHistory] = useState<SyncHistoryEntry[]>([]);
+  const [latestRetrospective, setLatestRetrospective] = useState<{ text: string; file_path: string } | null>(null);
+  const [retroRunning, setRetroRunning] = useState(false);
+  const [lastAuditQuality, setLastAuditQuality] = useState<number | null>(null);
+  const [lastMomentumScore, setLastMomentumScore] = useState<number | null>(null);
+
+  // ── AI-and-Me Phase 2: Write confirmation + intent narration + correction ─────
+  interface WriteConfirmRequest { request_id: string; path: string; old_content: string; new_content: string; }
+  const [writeConfirmRequest, setWriteConfirmRequest] = useState<WriteConfirmRequest | null>(null);
+  const [agentPerFileConfirm, setAgentPerFileConfirm] = useState<boolean>(() => localStorage.getItem('agent_per_file_confirm') === 'true');
+  const [lastIntentText, setLastIntentText] = useState<string>(''); // text before most recent tool call
+  const lastTextBeforeToolRef = useRef<string>(''); // accumulates text chunks between tool calls
+  interface CorrectionTarget { msgId: string; text: string; }
+  const [correctionTarget, setCorrectionTarget] = useState<CorrectionTarget | null>(null);
+  const [correctionText, setCorrectionText] = useState('');
+
+  // ── AI-and-Me Phase 3: Session history browser ───────────────────────────────
+  interface SessionHistoryEntry { session_id: string; date: string; task: string; model: string; turn_count: number; tool_call_count: number; sync_score: number; momentum_score: number; audit_quality: number; outcome: string; files_modified: string[]; key_findings: string[]; workspace_path: string; has_messages: boolean; }
+  const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false);
+  const [sessionHistory, setSessionHistory] = useState<SessionHistoryEntry[]>([]);
+  const [sessionHistoryLoading, setSessionHistoryLoading] = useState(false);
+  const [sessionHistorySearch, setSessionHistorySearch] = useState('');
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [exportingHtml, setExportingHtml] = useState(false);
+
+  // ── AI-and-Me Phase 3C/D/E: Onboarding ───────────────────────────────────────
+  const [firstRunOpen, setFirstRunOpen] = useState<boolean>(() => localStorage.getItem('ide_first_run_complete') !== 'true');
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [tooltipStep, setTooltipStep] = useState<number>(0); // 0=hidden; 1/2/3=steps
+  const firstAgentDoneRef = useRef(false);
+
+  // ── AI-and-Me Phase 4: Agent personas ────────────────────────────────────────
+  type AgentPersona = 'none' | 'auditor' | 'architect' | 'refactor' | 'explainer';
+  const [agentPersona, setAgentPersona] = useState<AgentPersona>(() => (localStorage.getItem('agent_persona') as AgentPersona) || 'none');
+
+  // ── AI-and-Me Phase 4D: Mouse hover context ──────────────────────────────────
+  const [hoverContextEnabled, setHoverContextEnabled] = useState<boolean>(() => localStorage.getItem('hover_context_enabled') === 'true');
+  const [hoverContext, setHoverContext] = useState<string>('');
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── H1-1 / H2-1: Notes panel state ──────────────────────────────────────────
   const [notesLessons,     setNotesLessons]     = useState<any[]>([]);
@@ -1371,6 +1509,59 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
   useEffect(() => { localStorage.setItem('agent_plan_first', String(planFirst)); }, [planFirst]);
+
+  // 3-E: Trigger tooltip overlay when user first enters agent mode after first-run completion
+  useEffect(() => {
+    if (
+      agentSubMode === 'agent' &&
+      ideMode === 'manual' &&
+      localStorage.getItem('ide_first_run_complete') === 'true' &&
+      localStorage.getItem('ide_first_agent_complete') !== 'true' &&
+      tooltipStep === 0 &&
+      !firstRunOpen
+    ) {
+      setTooltipStep(1);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentSubMode, ideMode, firstRunOpen]);
+
+  // 4-D: Hover context — track 3s+ hover over key UI elements
+  useEffect(() => {
+    if (!hoverContextEnabled) { setHoverContext(''); return; }
+    const onMouseOver = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      // Only track within .ide-container
+      if (!target.closest('.ide-container')) return;
+      // Determine what the user is hovering over
+      let ctx = '';
+      if (target.closest('.agent-tool-call-body')) {
+        const toolName = target.closest('.agent-tool-call')?.querySelector('.agent-tool-call-name')?.textContent;
+        if (toolName) ctx = `user is inspecting tool call result: ${toolName}`;
+      } else if (target.closest('.ide-message.ai-message')) {
+        const para = target.closest('p');
+        if (para?.textContent) ctx = `user is reading agent response: "${para.textContent.slice(0, 120)}"`;
+      } else if (target.closest('.ide-notes-lesson')) {
+        const lesson = target.closest('.ide-notes-lesson')?.querySelector('.ide-notes-lesson-text')?.textContent;
+        if (lesson) ctx = `user is viewing lesson: "${lesson.slice(0, 100)}"`;
+      }
+      if (!ctx) return;
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = setTimeout(() => {
+        setHoverContext(ctx);
+      }, 3000);
+    };
+    const onMouseOut = () => {
+      if (hoverTimerRef.current) { clearTimeout(hoverTimerRef.current); hoverTimerRef.current = null; }
+    };
+    document.addEventListener('mouseover', onMouseOver);
+    document.addEventListener('mouseout', onMouseOut);
+    return () => {
+      document.removeEventListener('mouseover', onMouseOver);
+      document.removeEventListener('mouseout', onMouseOut);
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, [hoverContextEnabled]);
+
   // B2-1: Auto-submit after handlePlanProceed sets promptText (Proceed button)
   useEffect(() => {
     if (autoSubmitAgentRef.current) {
@@ -2476,9 +2667,11 @@ Rules:
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        // 2-A: Accumulate text for intent narration (last sentence before a tool call)
+        lastTextBeforeToolRef.current += ev.payload.text;
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? { ...m, text: m.text + ev.payload.text } : m
         ));
@@ -2487,6 +2680,15 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         setAgentToolCallCount(n => n + 1);
         if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
+        // 2-A: Capture intent — last sentence of text before this tool call
+        const accumulated = lastTextBeforeToolRef.current.trim();
+        if (accumulated) {
+          // Extract the last sentence (up to 200 chars) as the intent
+          const sentences = accumulated.split(/(?<=[.!?])\s+/);
+          const intent = sentences[sentences.length - 1]?.trim().slice(0, 200) ?? '';
+          if (intent) setLastIntentText(intent);
+          lastTextBeforeToolRef.current = ''; // reset for next tool
+        }
         // B3-2: Update current phase from the latest tool call
         setAgentCurrentPhase(toolNameToPhase(ev.payload.tool_name));
         // B5-1: Update plain-English action description
@@ -2520,6 +2722,8 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         setAgentRunning(false);
         setAgentLastAction(''); // B5-1: clear action description on completion
+        lastTextBeforeToolRef.current = '';
+        setLastIntentText('');
         // B1-2: Accumulate session cost from this run
         const pricing = catalogPricing[runModelName];
         if (pricing && ev.payload.total_input_tokens > 0) {
@@ -2530,6 +2734,42 @@ Rules:
         // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
         if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
           setPlanAwaitingApproval(true);
+        }
+        // 1-B: Refresh sync history after session ends
+        if (workspacePath) {
+          invoke<SyncHistoryEntry[]>('get_sync_history', { workspacePath, limit: 10 })
+            .then(entries => {
+              setSyncHistory(entries);
+              if (entries.length > 0) {
+                setLastSyncScore(entries[0].sync_score);
+                setLastMomentumScore(entries[0].momentum_score);
+                if (entries[0].audit_quality > 0) setLastAuditQuality(entries[0].audit_quality);
+              }
+            }).catch(() => {});
+        }
+        // 1-E: Auto-run retrospective after a meaningful session (> 3 tool calls)
+        if (ev.payload.tool_calls_made > 3 && !retroRunning && workspacePath && modelId) {
+          const findings = agentMessages
+            .flatMap(m => m.toolCalls ?? [])
+            .filter(tc => tc.tool_name === 'agent_note')
+            .map(tc => { try { return JSON.parse(tc.input || '{}').note ?? ''; } catch { return ''; } })
+            .filter(Boolean);
+          setRetroRunning(true);
+          invoke<string>('run_session_retrospective', {
+            workspacePath,
+            sessionId: ev.payload.session_id,
+            task: promptText || '(no prompt)',
+            toolCount: ev.payload.tool_calls_made,
+            turnCount: ev.payload.turns_made,
+            keyFindings: findings,
+            modelId,
+          }).catch(() => setRetroRunning(false));
+        }
+        // 3-E: Mark first agent run complete (dismiss tooltip overlay)
+        if (!firstAgentDoneRef.current) {
+          firstAgentDoneRef.current = true;
+          setTooltipStep(0);
+          localStorage.setItem('ide_first_agent_complete', 'true');
         }
         cleanup();
       }),
@@ -2578,8 +2818,28 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         setToolApprovalRequest(ev.payload);
       }),
+      // 1-E: Retrospective ready — update Notes panel
+      listen<{ session_id: string; text: string; file_path: string }>('agent:retrospective_ready', ev => {
+        setLatestRetrospective({ text: ev.payload.text, file_path: ev.payload.file_path });
+        setRetroRunning(false);
+      }),
+      // 2-D: Per-file write confirmation request from the agent loop
+      listen<{ session_id: string; request_id: string; path: string; old_content: string; new_content: string }>('agent:write_confirm', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        if (!agentPerFileConfirm) {
+          // Auto-approve if toggle is off (shouldn't happen, but safe guard)
+          invoke('respond_to_write_confirm', { sessionId: ev.payload.session_id, requestId: ev.payload.request_id, approved: true }).catch(() => {});
+          return;
+        }
+        setWriteConfirmRequest({
+          request_id: ev.payload.request_id,
+          path: ev.payload.path,
+          old_content: ev.payload.old_content,
+          new_content: ev.payload.new_content,
+        });
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -2595,6 +2855,15 @@ Rules:
 
       // O1-3: Build user_context_hint from current cognitive load level
       const userContextHint = saturationLevel !== 'normal' ? saturationLevel : null;
+
+      // 4-C-1: Build persona system prompt prefix when persona is active
+      const personaHints: Record<string, string> = {
+        auditor:   '[PERSONA: Auditor] You are in Auditor mode. Prioritize security bugs and correctness issues. Always call get_diagnostics and git_diff early. Produce a structured report with ## 🔴 Critical / ## 🟡 Warnings / ## 💡 Suggestions sections.',
+        architect: '[PERSONA: Architect] You are in Architect mode. Focus on structure, patterns, coupling, and scalability. Produce architecture diagrams in ASCII/text. Identify architectural risks.',
+        refactor:  '[PERSONA: Refactor] You are in Refactor mode. Hunt for dead code, redundancy, and cleanup opportunities. Every suggestion must show a before/after diff. Do not change logic, only improve clarity and structure.',
+        explainer: '[PERSONA: Explainer] You are in Explainer mode. Explain the code in plain language suitable for onboarding. Prioritize readability over technical depth. Avoid jargon. No destructive tool calls.',
+      };
+      const personaPrefix = agentPersona !== 'none' ? (personaHints[agentPersona] ?? null) : null;
 
       // Q1-4: Evidence-weighted trust injection — build from historical domain profile for the
       // primary model in this session (the model_id resolved above).
@@ -2613,13 +2882,23 @@ Rules:
         }
       }
 
+      // 4-C-1: Prepend persona instructions to the system prompt when active
+      // 4-D: Append hover context when enabled and populated
+      let effectiveSystemPrompt: string | null = personaPrefix;
+      if (hoverContextEnabled && hoverContext) {
+        const hoverNote = `[User hover context: ${hoverContext}]`;
+        effectiveSystemPrompt = effectiveSystemPrompt
+          ? `${effectiveSystemPrompt}\n\n${hoverNote}`
+          : hoverNote;
+      }
+
       await invoke('execute_agent_loop', {
         input: {
           workspace_path:        workspacePath,
           prompt:                userText,
           model_id:              modelId,
           session_id:            sessionId,
-          system_prompt:         null,
+          system_prompt:         effectiveSystemPrompt,
           history:               continuationMessages ? null : history,
           continuation_messages: continuationMessages,
           allow_write:           agentAllowWrite,
@@ -2980,13 +3259,25 @@ Rules:
       setNotesPeerMsgs(peers);
       setNotesUnread(peers.filter((m: any) => !m.dismissed).length);
 
-      // L1-1: Load SyncScore from the most recent completed session for this workspace
+      // 1-B: Load sync + momentum history for sparkline
       if (workspacePath) {
         try {
-          const sessions = await invoke<any[]>('list_session_summaries', { workspacePath, limit: 1 });
-          if (sessions.length > 0 && typeof sessions[0].sync_score === 'number') {
-            setLastSyncScore(sessions[0].sync_score as number);
+          const history = await invoke<SyncHistoryEntry[]>('get_sync_history', { workspacePath, limit: 10 });
+          setSyncHistory(history);
+          if (history.length > 0) {
+            setLastSyncScore(history[0].sync_score);
+            setLastMomentumScore(history[0].momentum_score);
+            if (history[0].audit_quality > 0) setLastAuditQuality(history[0].audit_quality);
           }
+        } catch {}
+        // 1-F: Check pending outcomes (24h+ old sessions with unknown outcome)
+        try {
+          invoke('check_pending_outcomes', { workspacePath }).catch(() => {});
+        } catch {}
+        // 1-E: Load latest retrospective
+        try {
+          const retro = await invoke<{ text: string; file_path: string } | null>('get_latest_retrospective', { workspacePath });
+          if (retro) setLatestRetrospective(retro);
         } catch {}
       }
 
@@ -4080,6 +4371,54 @@ Rules:
                     <option value={0}>Unlimited</option>
                   </select>
                 </label>
+                {/* 4-C-1: Agent persona selector */}
+                <div className={`ide-persona-selector${agentPersona !== 'none' ? ' ide-persona-selector--active' : ''}`}>
+                  <span className="ide-persona-label">Persona</span>
+                  <select
+                    className="ide-persona-select"
+                    value={agentPersona}
+                    onChange={e => {
+                      const v = e.target.value as AgentPersona;
+                      setAgentPersona(v);
+                      localStorage.setItem('agent_persona', v);
+                    }}
+                    title="Agent persona — changes focus and output style"
+                  >
+                    <option value="none">— none —</option>
+                    <option value="auditor">🔍 Auditor</option>
+                    <option value="architect">🏗 Architect</option>
+                    <option value="refactor">✏ Refactor</option>
+                    <option value="explainer">📖 Explainer</option>
+                  </select>
+                </div>
+                {/* 2-D: Per-file write confirm toggle (only visible when write mode is on) */}
+                {agentAllowWrite && (
+                  <label className="ide-agent-perm-label" title="Confirm each file write before applying — see a diff and approve or skip">
+                    <input
+                      type="checkbox"
+                      checked={agentPerFileConfirm}
+                      onChange={e => {
+                        setAgentPerFileConfirm(e.target.checked);
+                        localStorage.setItem('agent_per_file_confirm', String(e.target.checked));
+                      }}
+                    />
+                    <span>Confirm writes</span>
+                  </label>
+                )}
+                {/* 4-D: Hover context toggle */}
+                <button
+                  className={`ide-hover-context-toggle${hoverContextEnabled ? ' ide-hover-context-toggle--on' : ''}`}
+                  onClick={() => {
+                    const next = !hoverContextEnabled;
+                    setHoverContextEnabled(next);
+                    localStorage.setItem('hover_context_enabled', String(next));
+                    if (!next) setHoverContext('');
+                  }}
+                  title={hoverContextEnabled ? 'Hover context ON — More AI tracks where you look in the UI (opt-in, privacy-safe). Click to disable.' : 'Enable hover context — agent will know what you are looking at in the UI when sending a message.'}
+                >
+                  <span className={`ide-hover-context-dot${hoverContextEnabled ? ' ide-hover-context-dot--on' : ''}`} />
+                  👁 Hover {hoverContextEnabled ? 'ON' : 'OFF'}
+                </button>
                 {agentMessages.length > 0 && (
                   <button
                     className="ide-agent-clear-btn"
@@ -4243,6 +4582,13 @@ Rules:
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {/* 2-A: Intent narration — last sentence the agent wrote before its most recent tool call */}
+        {agentRunning && lastIntentText && ideMode === 'manual' && agentSubMode === 'agent' && (
+          <div className="ide-intent-narration" title="What the agent said it was about to do">
+            💭 {lastIntentText}
           </div>
         )}
 
@@ -4513,34 +4859,53 @@ Rules:
         {rightTab === 'notes' && (
           <div className="ide-notes-panel">
 
-            {/* ── L1-1: SyncScore — collaboration quality from last session ── */}
-            {lastSyncScore !== null && (
-              <div className="ide-notes-sync-score" title="Collaboration quality score from the last completed session (0–100). High = smooth; low = many corrections or backtracks.">
-                <span className="ide-notes-sync-label">Sync Score</span>
-                <span
-                  className="ide-notes-sync-value"
-                  style={{
-                    color: lastSyncScore >= 80 ? '#4ade80'
-                         : lastSyncScore >= 50 ? '#fbbf24'
-                         : '#f87171',
-                  }}
-                >
-                  {lastSyncScore}
-                </span>
-                <span className="ide-notes-sync-bar">
-                  <span
-                    className="ide-notes-sync-fill"
-                    style={{
-                      width: `${lastSyncScore}%`,
-                      background: lastSyncScore >= 80 ? '#4ade80'
-                                : lastSyncScore >= 50 ? '#fbbf24'
-                                : '#f87171',
-                    }}
-                  />
-                </span>
-                <span className="ide-notes-sync-hint">
-                  {lastSyncScore >= 80 ? 'Excellent' : lastSyncScore >= 50 ? 'Fair' : 'Low — agent needed corrections'}
-                </span>
+            {/* ── 1-B / L1-1: SyncScore + Momentum + Sparkline ── */}
+            {(lastSyncScore !== null || syncHistory.length > 0) && (
+              <div className="ide-notes-sync-score" title="Collaboration quality from the last completed session (0–100).">
+                <div className="ide-notes-sync-row">
+                  <span className="ide-notes-sync-label">Sync</span>
+                  <span className="ide-notes-sync-value" style={{ color: (lastSyncScore ?? 0) >= 80 ? '#4ade80' : (lastSyncScore ?? 0) >= 50 ? '#fbbf24' : '#f87171' }}>
+                    {lastSyncScore ?? '–'}
+                  </span>
+                  {lastMomentumScore !== null && (
+                    <>
+                      <span className="ide-notes-sync-label" style={{ marginLeft: 10 }}>Momentum</span>
+                      <span className="ide-notes-sync-value" style={{ color: lastMomentumScore >= 70 ? '#4ade80' : lastMomentumScore >= 40 ? '#fbbf24' : '#f87171' }}>
+                        {lastMomentumScore}
+                      </span>
+                    </>
+                  )}
+                  {lastAuditQuality !== null && lastAuditQuality > 0 && (
+                    <>
+                      <span className="ide-notes-sync-label" style={{ marginLeft: 10 }}>Audit</span>
+                      <span className="ide-notes-sync-value" style={{ color: lastAuditQuality >= 7 ? '#4ade80' : lastAuditQuality >= 4 ? '#fbbf24' : '#f87171' }}>
+                        {lastAuditQuality}/10
+                      </span>
+                    </>
+                  )}
+                </div>
+                {/* 1-B: Sparkline — last 10 sync scores */}
+                {syncHistory.length > 1 && (() => {
+                  const scores = [...syncHistory].reverse(); // oldest first
+                  return (
+                    <div className="ide-notes-sparkline" title="Sync score trend — last 10 sessions (oldest → newest)">
+                      {scores.map((s, i) => {
+                        const h = Math.max(4, Math.round((s.sync_score / 100) * 32));
+                        const color = s.sync_score >= 80 ? '#4ade80' : s.sync_score >= 50 ? '#fbbf24' : '#f87171';
+                        const outcomeIcon = s.outcome === 'confirmed' ? '✅' : s.outcome === 'regressed' ? '⚠' : s.outcome === 'followed_up' ? '🔄' : '';
+                        return (
+                          <div key={i} className="ide-sparkline-col" title={`${s.date}: Sync ${s.sync_score} — ${s.task.slice(0, 60)}${outcomeIcon ? ' ' + outcomeIcon : ''}`}>
+                            <div className="ide-sparkline-bar" style={{ height: h, background: color }} />
+                            {outcomeIcon && <span className="ide-sparkline-outcome">{outcomeIcon}</span>}
+                          </div>
+                        );
+                      })}
+                      <span className="ide-notes-sync-hint" style={{ fontSize: 10, marginLeft: 4 }}>
+                        {scores.length} sessions
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -4757,6 +5122,129 @@ Rules:
                 ))}
               </div>
             )}
+
+            {/* ── 1-E: Latest Agent Retrospective ── */}
+            {(latestRetrospective || retroRunning) && (
+              <div className="ide-notes-section">
+                <div className="ide-notes-section-hdr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>🪞 Latest Retrospective</span>
+                  {latestRetrospective && (
+                    <button className="ide-notes-philosophy-btn" style={{ fontSize: 11 }}
+                      onClick={() => invoke('reveal_in_explorer', { path: latestRetrospective.file_path }).catch(() => {})}>
+                      Open file
+                    </button>
+                  )}
+                </div>
+                {retroRunning && <div className="ide-notes-empty" style={{ fontStyle: 'italic' }}>🔄 Running retrospective…</div>}
+                {!retroRunning && latestRetrospective && (
+                  <div className="ide-retro-text">
+                    {latestRetrospective.text.split('\n').slice(0, 10).join('\n')}
+                    {latestRetrospective.text.split('\n').length > 10 && (
+                      <span className="ide-retro-more"> …{latestRetrospective.text.split('\n').length - 10} more lines</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── 3-A: Session History button ── */}
+            <div className="ide-notes-section">
+              <button
+                className="ide-notes-history-btn"
+                onClick={async () => {
+                  setSessionHistoryOpen(o => !o);
+                  if (!sessionHistoryOpen) {
+                    setSessionHistoryLoading(true);
+                    try {
+                      const hist = await invoke<SessionHistoryEntry[]>('get_session_history', {
+                        workspacePath: workspacePath ?? '',
+                        search: sessionHistorySearch || null,
+                        limit: 20,
+                        offset: 0,
+                      });
+                      setSessionHistory(hist);
+                    } catch {}
+                    setSessionHistoryLoading(false);
+                  }
+                }}
+              >
+                📋 Session History {sessionHistoryOpen ? '▲' : '▼'}
+              </button>
+              {sessionHistoryOpen && (
+                <div className="ide-session-history">
+                  <input
+                    className="ide-session-history-search"
+                    placeholder="Search sessions…"
+                    value={sessionHistorySearch}
+                    onChange={e => setSessionHistorySearch(e.target.value)}
+                    onKeyDown={async e => {
+                      if (e.key === 'Enter') {
+                        setSessionHistoryLoading(true);
+                        const hist = await invoke<SessionHistoryEntry[]>('get_session_history', {
+                          workspacePath: workspacePath ?? '',
+                          search: sessionHistorySearch || null,
+                          limit: 20, offset: 0,
+                        }).catch(() => []);
+                        setSessionHistory(hist);
+                        setSessionHistoryLoading(false);
+                      }
+                    }}
+                  />
+                  {sessionHistoryLoading && <div className="ide-notes-empty">Loading…</div>}
+                  {!sessionHistoryLoading && sessionHistory.length === 0 && (
+                    <div className="ide-notes-empty">No sessions recorded yet.</div>
+                  )}
+                  {sessionHistory.map(s => {
+                    const outcomeColor = s.outcome === 'confirmed' ? '#4ade80' : s.outcome === 'regressed' ? '#f87171' : s.outcome === 'followed_up' ? '#60a5fa' : '#6b7280';
+                    const outcomeIcon  = s.outcome === 'confirmed' ? '✅' : s.outcome === 'regressed' ? '⚠' : s.outcome === 'followed_up' ? '🔄' : '❓';
+                    return (
+                      <div key={s.session_id} className="ide-session-history-row" onClick={() => setExpandedHistoryId(expandedHistoryId === s.session_id ? null : s.session_id)}>
+                        <div className="ide-session-history-header">
+                          <span className="ide-session-history-date">{s.date}</span>
+                          <span className="ide-session-history-task">{s.task.replace(/^\[Stopped\]\s*/, '').slice(0, 60)}</span>
+                          <span className="ide-session-history-outcome" style={{ color: outcomeColor }} title={s.outcome}>{outcomeIcon}</span>
+                          <span className="ide-session-history-scores">
+                            Sync {s.sync_score} · {s.turn_count}t · {s.tool_call_count} calls
+                          </span>
+                        </div>
+                        {expandedHistoryId === s.session_id && (
+                          <div className="ide-session-history-detail">
+                            <div><strong>Model:</strong> {s.model}</div>
+                            {s.key_findings.length > 0 && (
+                              <div><strong>Notes:</strong>
+                                <ul>{s.key_findings.slice(0, 5).map((f, i) => <li key={i}>{f.slice(0, 100)}</li>)}</ul>
+                              </div>
+                            )}
+                            {/* 3-B: Export HTML button */}
+                            <button
+                              className="ide-session-export-btn"
+                              disabled={exportingHtml}
+                              onClick={async e => {
+                                e.stopPropagation();
+                                setExportingHtml(true);
+                                try {
+                                  const html = await invoke<string>('export_session_html', { sessionId: s.session_id });
+                                  const blob = new Blob([html], { type: 'text/html' });
+                                  const url  = URL.createObjectURL(blob);
+                                  const a    = document.createElement('a');
+                                  a.href = url;
+                                  a.download = `more-ai-session-${s.date}.html`;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                } catch (err) { alert('Export failed: ' + err); }
+                                setExportingHtml(false);
+                              }}
+                            >
+                              {exportingHtml ? 'Exporting…' : '⬇ Export HTML'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -5040,40 +5528,91 @@ Rules:
                   {agentRunning && msg.role === 'assistant' && !msg.text && (msg.toolCalls ?? []).length === 0 && (
                     <span className="ide-typing-cursor" style={{ marginTop: '0.5rem', display: 'inline-block' }}>▌</span>
                   )}
-                  {/* F3-1: Thumbs rating for completed assistant messages */}
+                  {/* F3-1: Thumbs rating + 2-C: Correct This — for completed assistant messages */}
                   {msg.role === 'assistant' && !agentRunning && msg.text.length > 0 && (
-                    <div className="ide-msg-rating">
-                      <button
-                        className={`ide-msg-rating-btn${messageRatings[msg.id] === 1 ? ' ide-msg-rating-btn--active' : ''}`}
-                        title="This response was helpful"
-                        onClick={() => {
-                          setMessageRatings(prev => ({ ...prev, [msg.id]: 1 }));
-                          invoke('rate_agent_response', {
-                            sessionId: agentSessionIdRef.current,
-                            messageId: msg.id,
-                            modelName: agentModelName,
-                            rating: 1,
-                            workspacePath: workspacePath ?? null,
-                          }).catch(() => {});
-                        }}
-                      >👍</button>
-                      <button
-                        className={`ide-msg-rating-btn${messageRatings[msg.id] === -1 ? ' ide-msg-rating-btn--active ide-msg-rating-btn--down' : ''}`}
-                        title="This response was not helpful"
-                        onClick={() => {
-                          setMessageRatings(prev => ({ ...prev, [msg.id]: -1 }));
-                          invoke('rate_agent_response', {
-                            sessionId: agentSessionIdRef.current,
-                            messageId: msg.id,
-                            modelName: agentModelName,
-                            rating: -1,
-                            workspacePath: workspacePath ?? null,
-                          }).catch(() => {});
-                        }}
-                      >👎</button>
-                      {messageRatings[msg.id] === 1 && <span className="ide-msg-rating-thanks">Thanks for the feedback!</span>}
-                      {messageRatings[msg.id] === -1 && <span className="ide-msg-rating-thanks">Got it — noted.</span>}
-                    </div>
+                    <>
+                      <div className="ide-msg-rating">
+                        <button
+                          className={`ide-msg-rating-btn${messageRatings[msg.id] === 1 ? ' ide-msg-rating-btn--active' : ''}`}
+                          title="This response was helpful"
+                          onClick={() => {
+                            setMessageRatings(prev => ({ ...prev, [msg.id]: 1 }));
+                            invoke('rate_agent_response', {
+                              sessionId: agentSessionIdRef.current,
+                              messageId: msg.id,
+                              modelName: agentModelName,
+                              rating: 1,
+                              workspacePath: workspacePath ?? null,
+                            }).catch(() => {});
+                          }}
+                        >👍</button>
+                        <button
+                          className={`ide-msg-rating-btn${messageRatings[msg.id] === -1 ? ' ide-msg-rating-btn--active ide-msg-rating-btn--down' : ''}`}
+                          title="This response was not helpful"
+                          onClick={() => {
+                            setMessageRatings(prev => ({ ...prev, [msg.id]: -1 }));
+                            invoke('rate_agent_response', {
+                              sessionId: agentSessionIdRef.current,
+                              messageId: msg.id,
+                              modelName: agentModelName,
+                              rating: -1,
+                              workspacePath: workspacePath ?? null,
+                            }).catch(() => {});
+                          }}
+                        >👎</button>
+                        {messageRatings[msg.id] === 1 && <span className="ide-msg-rating-thanks">Thanks for the feedback!</span>}
+                        {messageRatings[msg.id] === -1 && <span className="ide-msg-rating-thanks">Got it — noted.</span>}
+                        {/* 2-C: Correct this — user selects text then submits a correction */}
+                        <button
+                          className="ide-correction-highlight-btn"
+                          title="Correct something in this response — select text and type your correction"
+                          onClick={() => {
+                            const selection = window.getSelection()?.toString().trim() ?? '';
+                            setCorrectionTarget({ msgId: msg.id, text: selection || msg.text.slice(0, 120) });
+                            setCorrectionText('');
+                          }}
+                        >
+                          ✏ Correct this
+                        </button>
+                      </div>
+                      {/* 2-C: Inline correction box for this message */}
+                      {correctionTarget?.msgId === msg.id && (
+                        <div className="ide-correction-box">
+                          <div className="ide-correction-selected">
+                            Selected: "{correctionTarget.text.slice(0, 200)}{correctionTarget.text.length > 200 ? '…' : ''}"
+                          </div>
+                          <textarea
+                            className="ide-correction-input"
+                            placeholder="Describe the correct information (e.g. 'The actual issue is in the Tauri command registration, not the tool handler')…"
+                            value={correctionText}
+                            onChange={e => setCorrectionText(e.target.value)}
+                            autoFocus
+                          />
+                          <div className="ide-correction-actions">
+                            <button
+                              className="ide-correction-send-btn"
+                              disabled={!correctionText.trim()}
+                              onClick={() => {
+                                const correction = correctionText.trim();
+                                const highlighted = correctionTarget.text.slice(0, 200);
+                                const structured = `Your previous finding "${highlighted}" needs correction. ${correction}. Please revise your analysis with this in mind and verify with your tools.`;
+                                setPromptText(structured);
+                                setCorrectionTarget(null);
+                                setCorrectionText('');
+                              }}
+                            >
+                              ↩ Send correction
+                            </button>
+                            <button
+                              className="ide-correction-cancel-btn"
+                              onClick={() => { setCorrectionTarget(null); setCorrectionText(''); }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ))
@@ -5487,6 +6026,165 @@ Rules:
         workspacePath={workspacePath}
         onContextChanged={ctx => setActiveProjectContext(ctx)}
       />
+
+      {/* ── 2-D: Per-file write confirmation dialog ── */}
+      {writeConfirmRequest && (
+        <div className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: false }).catch(() => {}); setWriteConfirmRequest(null); } }}>
+          <div className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
+            <div className="ide-write-confirm-header">
+              <span className="ide-write-confirm-title">✏️ Write Confirmation</span>
+              <span className="ide-write-confirm-path" title={writeConfirmRequest.path}>{writeConfirmRequest.path}</span>
+            </div>
+            <div className="ide-write-confirm-diff">
+              {(() => {
+                const oldLines = writeConfirmRequest.old_content.split('\n');
+                const newLines = writeConfirmRequest.new_content.split('\n');
+                // Simple line-by-line diff: show deleted (old-only) and added (new-only)
+                const maxLen = Math.max(oldLines.length, newLines.length);
+                const elements: React.ReactNode[] = [];
+                for (let i = 0; i < maxLen; i++) {
+                  const o = oldLines[i];
+                  const n = newLines[i];
+                  if (o === n) {
+                    elements.push(<span key={`ctx-${i}`} className="ide-diff-line-ctx">{o ?? ''}</span>);
+                  } else {
+                    if (o !== undefined) elements.push(<span key={`del-${i}`} className="ide-diff-line-del">- {o}</span>);
+                    if (n !== undefined) elements.push(<span key={`add-${i}`} className="ide-diff-line-add">+ {n}</span>);
+                  }
+                }
+                return elements;
+              })()}
+            </div>
+            <div className="ide-write-confirm-actions">
+              <button
+                className="ide-write-confirm-apply-btn"
+                onClick={() => {
+                  invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: true }).catch(() => {});
+                  setWriteConfirmRequest(null);
+                }}
+              >
+                ✅ Apply this change
+              </button>
+              <button
+                className="ide-write-confirm-skip-btn"
+                onClick={() => {
+                  invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: false }).catch(() => {});
+                  setWriteConfirmRequest(null);
+                }}
+              >
+                ❌ Skip this file
+              </button>
+              <button
+                className="ide-write-confirm-apply-all-btn"
+                title="Apply all remaining writes in this session without further confirmation"
+                onClick={() => {
+                  invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: true }).catch(() => {});
+                  setWriteConfirmRequest(null);
+                  setAgentPerFileConfirm(false);
+                  localStorage.setItem('agent_per_file_confirm', 'false');
+                }}
+              >
+                ✅ Apply All Remaining
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── 3-C: First-run welcome screen ── */}
+      {firstRunOpen && createPortal(
+        <div className="ide-first-run-overlay">
+          <div className="ide-first-run-dialog">
+            <div className="ide-first-run-icon">🔧</div>
+            <div className="ide-first-run-title">Welcome to More AI</div>
+            <div className="ide-first-run-subtitle">
+              Your AI coding environment — agents that actually understand your codebase, remember lessons across sessions, and never waste tool calls orienting themselves.
+            </div>
+            <div className="ide-first-run-points">
+              <div className="ide-first-run-point">
+                <span className="ide-first-run-point-icon">🔑</span>
+                <span>Add an API key (Anthropic, OpenAI, or OpenRouter) to get started. Free Ollama models work too.</span>
+              </div>
+              <div className="ide-first-run-point">
+                <span className="ide-first-run-point-icon">📁</span>
+                <span>Open a workspace folder — the agent will read, search, and (optionally) modify your code.</span>
+              </div>
+              <div className="ide-first-run-point">
+                <span className="ide-first-run-point-icon">🧠</span>
+                <span>The agent remembers what it learned across sessions — it gets smarter about your project over time.</span>
+              </div>
+            </div>
+            <button
+              className="ide-first-run-cta"
+              onClick={() => {
+                localStorage.setItem('ide_first_run_complete', 'true');
+                setFirstRunOpen(false);
+                setOnboardingOpen(true);
+              }}
+            >
+              Get Started → Add API Key
+            </button>
+            <button
+              className="ide-first-run-skip"
+              onClick={() => {
+                localStorage.setItem('ide_first_run_complete', 'true');
+                setFirstRunOpen(false);
+              }}
+            >
+              Skip — I'll set up later
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ── 3-D: API Key Onboarding Panel ── */}
+      {onboardingOpen && !firstRunOpen && createPortal(
+        <ApiKeyOnboarding
+          onClose={() => setOnboardingOpen(false)}
+          onOpenSettings={onNavigateToSettings}
+        />,
+        document.body
+      )}
+
+      {/* ── 3-E: First-agent tooltip overlay (shown after first run completes tooltip step > 0) ── */}
+      {tooltipStep > 0 && !agentRunning && createPortal(
+        <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 8700 }}>
+          {/* Step 1: point to model picker */}
+          {tooltipStep === 1 && (
+            <div className="ide-tooltip-bubble" style={{ top: 72, right: 380, pointerEvents: 'all' }}>
+              <strong>Pick a model</strong> — for agents, Claude Sonnet or GPT-4o work best.
+              <div className="ide-tooltip-dots">
+                {[1,2,3].map(i => <span key={i} className={`ide-tooltip-dot${i === tooltipStep ? ' ide-tooltip-dot--active' : ''}`} />)}
+              </div>
+              <button className="ide-tooltip-skip" style={{ pointerEvents: 'all' }} onClick={() => { setTooltipStep(0); localStorage.setItem('ide_first_agent_complete', 'true'); }}>Skip tour</button>
+              <button style={{ pointerEvents: 'all', marginTop: 6, fontSize: '0.72rem', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: 4, color: '#fff', padding: '2px 10px', cursor: 'pointer' }} onClick={() => setTooltipStep(2)}>Next →</button>
+            </div>
+          )}
+          {/* Step 2: point to prompt box */}
+          {tooltipStep === 2 && (
+            <div className="ide-tooltip-bubble" style={{ bottom: 180, right: 40, pointerEvents: 'all' }}>
+              <strong>Type what you want</strong> — "audit this code for bugs", "explain agent_tools.rs", etc.
+              <div className="ide-tooltip-dots">
+                {[1,2,3].map(i => <span key={i} className={`ide-tooltip-dot${i === tooltipStep ? ' ide-tooltip-dot--active' : ''}`} />)}
+              </div>
+              <button className="ide-tooltip-skip" style={{ pointerEvents: 'all' }} onClick={() => { setTooltipStep(0); localStorage.setItem('ide_first_agent_complete', 'true'); }}>Skip tour</button>
+              <button style={{ pointerEvents: 'all', marginTop: 6, fontSize: '0.72rem', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: 4, color: '#fff', padding: '2px 10px', cursor: 'pointer' }} onClick={() => setTooltipStep(3)}>Next →</button>
+            </div>
+          )}
+          {/* Step 3: point to Run Agent button */}
+          {tooltipStep === 3 && (
+            <div className="ide-tooltip-bubble" style={{ bottom: 120, right: 40, pointerEvents: 'all' }}>
+              <strong>Click 🔧 Run Agent</strong> — it will read your code and reply with findings.
+              <div className="ide-tooltip-dots">
+                {[1,2,3].map(i => <span key={i} className={`ide-tooltip-dot${i === tooltipStep ? ' ide-tooltip-dot--active' : ''}`} />)}
+              </div>
+              <button className="ide-tooltip-skip" style={{ pointerEvents: 'all' }} onClick={() => { setTooltipStep(0); localStorage.setItem('ide_first_agent_complete', 'true'); }}>Done</button>
+            </div>
+          )}
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

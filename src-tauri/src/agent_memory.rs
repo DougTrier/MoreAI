@@ -160,6 +160,11 @@ pub struct SessionSummaryInput {
     pub sync_score:        u32,   // 0–100 collaboration quality score
     pub clarification_count: u32, // mid-run correction events
     pub backtrack_count:   u32,   // file re-read > 3× events
+    // Phase AI-and-Me: additional quality metrics
+    pub momentum_score:    u32,   // 0–100 forward momentum vs friction
+    pub reorientation_count: u32, // times agent pivoted to a new file cluster
+    pub audit_quality:     u32,   // 0–10 audit quality score (if audit task)
+    pub messages_json:     Option<String>, // full message array for history browser
 }
 
 // ── Database initialization ───────────────────────────────────────────────────
@@ -316,6 +321,47 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
     .execute(&pool)
     .await;
     // (Errors expected on existing DBs — ignored)
+
+    // ── Phase AI-and-Me: Momentum, Reorientation, Audit Quality ──────────────
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN momentum_score INTEGER NOT NULL DEFAULT 0"
+    ).execute(&pool).await;
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN reorientation_count INTEGER NOT NULL DEFAULT 0"
+    ).execute(&pool).await;
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN audit_quality INTEGER NOT NULL DEFAULT 0"
+    ).execute(&pool).await;
+    let _ = sqlx::query(
+        "ALTER TABLE session_summaries ADD COLUMN messages_json TEXT"
+    ).execute(&pool).await;
+    // (Errors expected on existing DBs — ignored)
+
+    // ── Debate outcomes table ─────────────────────────────────────────────────
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS debate_outcomes (
+            id             TEXT PRIMARY KEY,
+            session_id     TEXT NOT NULL,
+            model_a        TEXT NOT NULL,
+            model_b        TEXT NOT NULL,
+            claim_text     TEXT NOT NULL,
+            outcome        TEXT NOT NULL,  -- 'upheld' | 'revised' | 'withdrawn' | 'disproved'
+            revision_note  TEXT,
+            created_at     TEXT NOT NULL
+        )"
+    ).execute(&pool).await.map_err(|e| format!("debate_outcomes DDL: {e}"))?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_do_session ON debate_outcomes(session_id)"
+    ).execute(&pool).await.map_err(|e| format!("debate_outcomes index: {e}"))?;
+
+    // ── Session messages archive for history browser ──────────────────────────
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS session_messages (
+            session_id  TEXT PRIMARY KEY,
+            messages    TEXT NOT NULL,  -- JSON array
+            created_at  TEXT NOT NULL
+        )"
+    ).execute(&pool).await.map_err(|e| format!("session_messages DDL: {e}"))?;
 
     println!("[agent_memory] Database initialized: {}", db_path.display());
     Ok(pool)
@@ -591,8 +637,9 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
         "INSERT INTO session_summaries
            (session_id, date, task, model, workspace_path, files_modified, key_findings,
             outcome, summary, turn_count, tool_call_count, sync_score,
-            clarification_count, backtrack_count, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, ?)
+            clarification_count, backtrack_count, momentum_score, reorientation_count,
+            audit_quality, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
            key_findings         = excluded.key_findings,
            files_modified       = excluded.files_modified,
@@ -601,7 +648,10 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
            tool_call_count      = excluded.tool_call_count,
            sync_score           = excluded.sync_score,
            clarification_count  = excluded.clarification_count,
-           backtrack_count      = excluded.backtrack_count"
+           backtrack_count      = excluded.backtrack_count,
+           momentum_score       = excluded.momentum_score,
+           reorientation_count  = excluded.reorientation_count,
+           audit_quality        = excluded.audit_quality"
     )
     .bind(&input.session_id)
     .bind(&date_str)
@@ -616,10 +666,26 @@ pub async fn write_session_summary(input: SessionSummaryInput) {
     .bind(input.sync_score as i64)
     .bind(input.clarification_count as i64)
     .bind(input.backtrack_count as i64)
+    .bind(input.momentum_score as i64)
+    .bind(input.reorientation_count as i64)
+    .bind(input.audit_quality as i64)
     .bind(&now_str)
     .bind(&expires)
     .execute(pool)
     .await;
+
+    // Save full messages archive for session history browser (fire-and-forget)
+    if let Some(ref msgs_json) = input.messages_json {
+        let _ = sqlx::query(
+            "INSERT OR REPLACE INTO session_messages (session_id, messages, created_at)
+             VALUES (?, ?, ?)"
+        )
+        .bind(&input.session_id)
+        .bind(msgs_json)
+        .bind(&now_str)
+        .execute(pool)
+        .await;
+    }
 
     // Append SESSION_END to ledger
     let _ = append_ledger_event(
@@ -1571,4 +1637,611 @@ pub async fn get_memory_badge() -> Result<MemoryBadgeCounts, String> {
         scars:     scars    as u32,
         summaries: summaries as u32,
     })
+}
+
+// ── 1-B: SyncScore history for sparkline ─────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct SyncHistoryEntry {
+    pub date:               String,
+    pub sync_score:         u32,
+    pub momentum_score:     u32,
+    pub reorientation_count: u32,
+    pub audit_quality:      u32,
+    pub task:               String,
+    pub outcome:            String,
+}
+
+/// Return the last 10 session summaries for the current workspace, newest first.
+/// Used by the sparkline and session quality panel in the Notes tab.
+#[tauri::command]
+pub async fn get_sync_history(workspace_path: String, limit: Option<i64>) -> Result<Vec<SyncHistoryEntry>, String> {
+    let pool = get_memory_pool();
+    let lim = limit.unwrap_or(10).min(50);
+    let rows = sqlx::query(
+        "SELECT date, sync_score, momentum_score, reorientation_count, audit_quality, task, outcome
+         FROM session_summaries
+         WHERE workspace_path = ?
+         ORDER BY created_at DESC
+         LIMIT ?"
+    )
+    .bind(&workspace_path)
+    .bind(lim)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let result = rows.iter().map(|r| SyncHistoryEntry {
+        date:               r.try_get("date").unwrap_or_default(),
+        sync_score:         r.try_get::<i64, _>("sync_score").unwrap_or(0) as u32,
+        momentum_score:     r.try_get::<i64, _>("momentum_score").unwrap_or(0) as u32,
+        reorientation_count: r.try_get::<i64, _>("reorientation_count").unwrap_or(0) as u32,
+        audit_quality:      r.try_get::<i64, _>("audit_quality").unwrap_or(0) as u32,
+        task:               r.try_get("task").unwrap_or_default(),
+        outcome:            r.try_get("outcome").unwrap_or_default(),
+    }).collect();
+
+    Ok(result)
+}
+
+// ── 3-A: Session history browser ─────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct SessionHistoryEntry {
+    pub session_id:      String,
+    pub date:            String,
+    pub task:            String,
+    pub model:           String,
+    pub turn_count:      u32,
+    pub tool_call_count: u32,
+    pub sync_score:      u32,
+    pub momentum_score:  u32,
+    pub audit_quality:   u32,
+    pub outcome:         String,
+    pub files_modified:  Vec<String>,
+    pub key_findings:    Vec<String>,
+    pub workspace_path:  String,
+    pub has_messages:    bool,
+}
+
+/// Return paginated session history. If workspace_path is empty, returns all workspaces.
+#[tauri::command]
+pub async fn get_session_history(
+    workspace_path: Option<String>,
+    search:         Option<String>,
+    limit:          Option<i64>,
+    offset:         Option<i64>,
+) -> Result<Vec<SessionHistoryEntry>, String> {
+    let pool = get_memory_pool();
+    let lim = limit.unwrap_or(20).min(100);
+    let off = offset.unwrap_or(0);
+
+    let rows = if let Some(ref wp) = workspace_path {
+        if wp.is_empty() {
+            sqlx::query(
+                "SELECT ss.session_id, ss.date, ss.task, ss.model, ss.turn_count,
+                        ss.tool_call_count, ss.sync_score, ss.momentum_score, ss.audit_quality,
+                        ss.outcome, ss.files_modified, ss.key_findings, ss.workspace_path,
+                        CASE WHEN sm.session_id IS NOT NULL THEN 1 ELSE 0 END as has_messages
+                 FROM session_summaries ss
+                 LEFT JOIN session_messages sm USING(session_id)
+                 ORDER BY ss.created_at DESC LIMIT ? OFFSET ?"
+            )
+            .bind(lim).bind(off)
+            .fetch_all(pool).await.map_err(|e| e.to_string())?
+        } else {
+            sqlx::query(
+                "SELECT ss.session_id, ss.date, ss.task, ss.model, ss.turn_count,
+                        ss.tool_call_count, ss.sync_score, ss.momentum_score, ss.audit_quality,
+                        ss.outcome, ss.files_modified, ss.key_findings, ss.workspace_path,
+                        CASE WHEN sm.session_id IS NOT NULL THEN 1 ELSE 0 END as has_messages
+                 FROM session_summaries ss
+                 LEFT JOIN session_messages sm USING(session_id)
+                 WHERE ss.workspace_path = ?
+                 ORDER BY ss.created_at DESC LIMIT ? OFFSET ?"
+            )
+            .bind(wp).bind(lim).bind(off)
+            .fetch_all(pool).await.map_err(|e| e.to_string())?
+        }
+    } else {
+        sqlx::query(
+            "SELECT ss.session_id, ss.date, ss.task, ss.model, ss.turn_count,
+                    ss.tool_call_count, ss.sync_score, ss.momentum_score, ss.audit_quality,
+                    ss.outcome, ss.files_modified, ss.key_findings, ss.workspace_path,
+                    CASE WHEN sm.session_id IS NOT NULL THEN 1 ELSE 0 END as has_messages
+             FROM session_summaries ss
+             LEFT JOIN session_messages sm USING(session_id)
+             ORDER BY ss.created_at DESC LIMIT ? OFFSET ?"
+        )
+        .bind(lim).bind(off)
+        .fetch_all(pool).await.map_err(|e| e.to_string())?
+    };
+
+    // Apply search filter in Rust (SQLite LIKE is enough but we keep it simple)
+    let search_lower = search.as_deref().map(|s| s.to_lowercase());
+
+    let result = rows.iter().filter_map(|r| {
+        let task: String = r.try_get("task").unwrap_or_default();
+        if let Some(ref q) = search_lower {
+            if !task.to_lowercase().contains(q.as_str()) {
+                return None;
+            }
+        }
+        let files_json: String = r.try_get("files_modified").unwrap_or_default();
+        let findings_json: String = r.try_get("key_findings").unwrap_or_default();
+        let files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
+        let findings: Vec<String> = serde_json::from_str(&findings_json).unwrap_or_default();
+        Some(SessionHistoryEntry {
+            session_id:      r.try_get("session_id").unwrap_or_default(),
+            date:            r.try_get("date").unwrap_or_default(),
+            task,
+            model:           r.try_get("model").unwrap_or_default(),
+            turn_count:      r.try_get::<i64, _>("turn_count").unwrap_or(0) as u32,
+            tool_call_count: r.try_get::<i64, _>("tool_call_count").unwrap_or(0) as u32,
+            sync_score:      r.try_get::<i64, _>("sync_score").unwrap_or(0) as u32,
+            momentum_score:  r.try_get::<i64, _>("momentum_score").unwrap_or(0) as u32,
+            audit_quality:   r.try_get::<i64, _>("audit_quality").unwrap_or(0) as u32,
+            outcome:         r.try_get("outcome").unwrap_or_default(),
+            files_modified:  files,
+            key_findings:    findings,
+            workspace_path:  r.try_get("workspace_path").unwrap_or_default(),
+            has_messages:    r.try_get::<i64, _>("has_messages").unwrap_or(0) != 0,
+        })
+    }).collect();
+
+    Ok(result)
+}
+
+/// Get the full messages JSON for a specific session (for the replay view).
+#[tauri::command]
+pub async fn get_session_messages(session_id: String) -> Result<Option<String>, String> {
+    let pool = get_memory_pool();
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT messages FROM session_messages WHERE session_id = ?"
+    )
+    .bind(&session_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(row)
+}
+
+// ── 1-F: Outcome signal collector ────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct OutcomeCheckResult {
+    pub checked:  u32,
+    pub confirmed: u32,
+    pub regressed: u32,
+}
+
+/// Check sessions older than 24h with outcome='unknown'.
+/// Signals: did cargo check pass in a subsequent session? Were the agent's files
+/// later reverted by a human git commit? Did the user open a follow-up session?
+/// This is called at app startup (fire-and-forget).
+#[tauri::command]
+pub async fn check_pending_outcomes(workspace_path: String) -> Result<OutcomeCheckResult, String> {
+    let pool = get_memory_pool();
+    let now = chrono::Utc::now();
+    let cutoff = (now - chrono::Duration::hours(24)).to_rfc3339();
+
+    // Find sessions older than 24h with unknown outcome for this workspace
+    let rows = sqlx::query(
+        "SELECT session_id, files_modified, date FROM session_summaries
+         WHERE workspace_path = ? AND outcome = 'unknown' AND created_at < ?
+         LIMIT 20"
+    )
+    .bind(&workspace_path)
+    .bind(&cutoff)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut checked = 0u32;
+    let mut confirmed = 0u32;
+    let mut regressed = 0u32;
+    let now_str = now.to_rfc3339();
+
+    for row in &rows {
+        let session_id: String = row.try_get("session_id").unwrap_or_default();
+        let files_json: String = row.try_get("files_modified").unwrap_or_default();
+        let date: String       = row.try_get("date").unwrap_or_default();
+        let files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
+
+        checked += 1;
+
+        // Signal 1: Check if a follow-up session exists on this workspace after this session
+        let follow_up_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM session_summaries
+             WHERE workspace_path = ? AND date > ? AND session_id != ?"
+        )
+        .bind(&workspace_path)
+        .bind(&date)
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+        // Signal 2: Check for CARGO_CHECK pass event after this session
+        let cargo_pass: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_event_ledger
+             WHERE event_type = 'CARGO_CHECK' AND created_at > ?
+             AND payload LIKE '%PASS%'
+             LIMIT 1"
+        )
+        .bind(&date)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+        // Determine outcome
+        let outcome = if cargo_pass > 0 || follow_up_count > 0 {
+            confirmed += 1;
+            if follow_up_count > 0 && cargo_pass == 0 { "followed_up" } else { "confirmed" }
+        } else if !files.is_empty() {
+            // Check git log for reverts of our files (simple heuristic)
+            let git_revert = check_git_revert(&workspace_path, &files, &date).await;
+            if git_revert { regressed += 1; "regressed" } else { "unknown" }
+        } else {
+            "unknown"
+        };
+
+        if outcome != "unknown" {
+            let _ = sqlx::query(
+                "UPDATE session_summaries SET outcome = ? WHERE session_id = ?"
+            )
+            .bind(outcome)
+            .bind(&session_id)
+            .execute(pool)
+            .await;
+
+            // Log to ledger
+            let _ = append_ledger_event(
+                Some(&session_id),
+                if outcome == "confirmed" || outcome == "followed_up" { "OUTCOME_CONFIRMED" } else { "OUTCOME_REGRESSION" },
+                Some(serde_json::json!({ "outcome": outcome, "checked_at": now_str })),
+            ).await;
+        }
+    }
+
+    Ok(OutcomeCheckResult { checked, confirmed, regressed })
+}
+
+async fn check_git_revert(workspace_path: &str, files: &[String], since_date: &str) -> bool {
+    // Run `git log --oneline --since=DATE -- FILES` and check for "revert" in commit messages
+    if files.is_empty() { return false; }
+    let since_arg = format!("--since={since_date}");
+    let file_args: Vec<&str> = files.iter().take(5).map(|f| f.as_str()).collect();
+    let mut args = vec!["log", "--oneline", &since_arg, "--"];
+    args.extend_from_slice(&file_args);
+    let out = tokio::process::Command::new("git")
+        .current_dir(workspace_path)
+        .args(&args)
+        .output()
+        .await;
+    match out {
+        Ok(o) => {
+            let text = String::from_utf8_lossy(&o.stdout).to_lowercase();
+            text.contains("revert") || text.contains("rollback") || text.contains("undo")
+        }
+        Err(_) => false,
+    }
+}
+
+// ── 1-A: Debate outcome storage ───────────────────────────────────────────────
+
+#[derive(serde::Deserialize)]
+pub struct DebateOutcomeInput {
+    pub session_id:    String,
+    pub model_a:       String,
+    pub model_b:       String,
+    pub claims:        Vec<DebateClaimInput>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct DebateClaimInput {
+    pub claim_text:   String,
+    pub outcome:      String,  // 'upheld' | 'revised' | 'withdrawn' | 'disproved'
+    pub revision_note: Option<String>,
+}
+
+#[tauri::command]
+pub async fn store_debate_outcome(input: DebateOutcomeInput) -> Result<(), String> {
+    let pool = get_memory_pool();
+    let now  = chrono::Utc::now().to_rfc3339();
+
+    for claim in &input.claims {
+        let id = uuid::Uuid::new_v4().to_string();
+        let _ = sqlx::query(
+            "INSERT INTO debate_outcomes
+               (id, session_id, model_a, model_b, claim_text, outcome, revision_note, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(&id)
+        .bind(&input.session_id)
+        .bind(&input.model_a)
+        .bind(&input.model_b)
+        .bind(&claim.claim_text)
+        .bind(&claim.outcome)
+        .bind(&claim.revision_note)
+        .bind(&now)
+        .execute(pool)
+        .await;
+
+        // Upheld claims → auto-promote to long_term_lessons at 0.85 confidence
+        if claim.outcome == "upheld" {
+            let lid = uuid::Uuid::new_v4().to_string();
+            let lesson = format!(
+                "[Debate-validated] {}", claim.claim_text
+            );
+            let _ = sqlx::query(
+                "INSERT OR IGNORE INTO long_term_lessons
+                   (id, lesson, source_session, times_confirmed, times_contradicted,
+                    confidence_score, files_relevant, last_validated, created_at, active)
+                 VALUES (?, ?, ?, 2, 0, 0.85, NULL, ?, ?, 1)"
+            )
+            .bind(&lid)
+            .bind(&lesson)
+            .bind(&input.session_id)
+            .bind(&now)
+            .bind(&now)
+            .execute(pool)
+            .await;
+
+            // Log to ledger
+            let _ = append_ledger_event(
+                Some(&input.session_id),
+                "OUTCOME_CONFIRMED",
+                Some(serde_json::json!({
+                    "type": "debate_upheld",
+                    "claim": claim.claim_text,
+                    "model_a": input.model_a,
+                    "model_b": input.model_b,
+                })),
+            ).await;
+        } else if claim.outcome == "disproved" || claim.outcome == "withdrawn" {
+            let _ = append_ledger_event(
+                Some(&input.session_id),
+                "OUTCOME_REGRESSION",
+                Some(serde_json::json!({
+                    "type": format!("debate_{}", claim.outcome),
+                    "claim": claim.claim_text,
+                })),
+            ).await;
+        }
+    }
+
+    Ok(())
+}
+
+// ── 1-E: Post-session retrospective ──────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct RetrospectiveResult {
+    pub text:      String,
+    pub file_path: String,
+}
+
+/// Save a retrospective to .more_ai/retrospectives/YYYY-MM-DD_HH-MM.md
+pub async fn save_retrospective(workspace_path: &str, text: &str) -> Result<RetrospectiveResult, String> {
+    let now  = chrono::Utc::now();
+    let name = now.format("%Y-%m-%d_%H-%M").to_string();
+    let sep  = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir  = format!("{workspace_path}{sep}.more_ai{sep}retrospectives");
+    let file = format!("{dir}{sep}{name}.md");
+
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(&file, text).map_err(|e| e.to_string())?;
+
+    Ok(RetrospectiveResult {
+        text:      text.to_string(),
+        file_path: file,
+    })
+}
+
+/// Get the most recent retrospective file for this workspace.
+#[tauri::command]
+pub async fn get_latest_retrospective(workspace_path: String) -> Result<Option<RetrospectiveResult>, String> {
+    let sep  = if workspace_path.contains('/') && !workspace_path.contains('\\') { '/' } else { '\\' };
+    let dir  = format!("{workspace_path}{sep}.more_ai{sep}retrospectives");
+    let path = std::path::Path::new(&dir);
+    if !path.is_dir() { return Ok(None); }
+
+    let mut entries: Vec<_> = std::fs::read_dir(path)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().map(|x| x == "md").unwrap_or(false))
+        .collect();
+
+    entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+
+    if let Some(entry) = entries.first() {
+        let file_path = entry.path().to_string_lossy().to_string();
+        let text = std::fs::read_to_string(&entry.path()).map_err(|e| e.to_string())?;
+        Ok(Some(RetrospectiveResult { text, file_path }))
+    } else {
+        Ok(None)
+    }
+}
+
+// ── 3-B: HTML session export ──────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn export_session_html(session_id: String) -> Result<String, String> {
+    let pool = get_memory_pool();
+
+    // Get summary
+    let summary_row = sqlx::query(
+        "SELECT date, task, model, turn_count, tool_call_count, sync_score,
+                momentum_score, audit_quality, outcome, key_findings, files_modified
+         FROM session_summaries WHERE session_id = ?"
+    )
+    .bind(&session_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(row) = summary_row else {
+        return Err(format!("Session {session_id} not found"));
+    };
+
+    let date:       String = row.try_get("date").unwrap_or_default();
+    let task:       String = row.try_get("task").unwrap_or_default();
+    let model:      String = row.try_get("model").unwrap_or_default();
+    let turns:      i64    = row.try_get("turn_count").unwrap_or(0);
+    let tools:      i64    = row.try_get("tool_call_count").unwrap_or(0);
+    let sync:       i64    = row.try_get("sync_score").unwrap_or(0);
+    let momentum:   i64    = row.try_get("momentum_score").unwrap_or(0);
+    let audit_q:    i64    = row.try_get("audit_quality").unwrap_or(0);
+    let outcome:    String = row.try_get("outcome").unwrap_or_default();
+    let findings_json: String = row.try_get("key_findings").unwrap_or_default();
+    let findings: Vec<String> = serde_json::from_str(&findings_json).unwrap_or_default();
+
+    // Get messages
+    let msgs_json: Option<String> = sqlx::query_scalar(
+        "SELECT messages FROM session_messages WHERE session_id = ?"
+    )
+    .bind(&session_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .flatten();
+
+    // Build HTML
+    let findings_html = if findings.is_empty() {
+        "<p style='color:#888'>No notes recorded in this session.</p>".to_string()
+    } else {
+        findings.iter().map(|f| format!("<li>{}</li>", html_escape(f))).collect::<Vec<_>>().join("\n")
+    };
+
+    let outcome_color = match outcome.as_str() {
+        "confirmed"   => "#4ade80",
+        "regressed"   => "#f87171",
+        "followed_up" => "#60a5fa",
+        _             => "#9ca3af",
+    };
+    let outcome_label = match outcome.as_str() {
+        "confirmed"   => "✅ Confirmed working",
+        "regressed"   => "⚠ Possibly regressed",
+        "followed_up" => "🔄 Followed up",
+        _             => "❓ Unknown",
+    };
+
+    let messages_section = if let Some(ref msgs) = msgs_json {
+        let msgs_val: Vec<serde_json::Value> = serde_json::from_str(msgs).unwrap_or_default();
+        let mut html = String::from("<div class='messages'>");
+        for msg in &msgs_val {
+            let role    = msg["role"].as_str().unwrap_or("unknown");
+            let content = msg["content"].as_str().unwrap_or("");
+            if role == "user" && !content.is_empty() {
+                html.push_str(&format!(
+                    "<div class='msg msg-user'><span class='msg-role'>You</span><div class='msg-body'>{}</div></div>",
+                    html_escape(content)
+                ));
+            } else if role == "assistant" {
+                let text = if content.is_empty() {
+                    // Anthropic format: extract text blocks
+                    msg["content"].as_array()
+                        .map(|arr| arr.iter()
+                            .filter(|b| b["type"].as_str() == Some("text"))
+                            .filter_map(|b| b["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n\n"))
+                        .unwrap_or_default()
+                } else {
+                    content.to_string()
+                };
+                if !text.is_empty() {
+                    html.push_str(&format!(
+                        "<div class='msg msg-agent'><span class='msg-role'>Agent</span><div class='msg-body'>{}</div></div>",
+                        html_escape(&text)
+                    ));
+                }
+            }
+        }
+        html.push_str("</div>");
+        html
+    } else {
+        "<p style='color:#888;font-style:italic'>Full conversation not available for this session.</p>".to_string()
+    };
+
+    let html = format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>More AI Session — {date}</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+         background:#0f172a; color:#e2e8f0; margin:0; padding:24px; }}
+  .header {{ border-bottom:1px solid #334155; padding-bottom:16px; margin-bottom:24px; }}
+  h1 {{ font-size:20px; color:#f1f5f9; margin:0 0 8px; }}
+  .meta {{ display:flex; gap:16px; flex-wrap:wrap; margin-top:8px; }}
+  .meta span {{ font-size:12px; color:#94a3b8; }}
+  .meta strong {{ color:#e2e8f0; }}
+  .scores {{ display:flex; gap:12px; margin:16px 0; }}
+  .score-pill {{ padding:4px 12px; border-radius:12px; font-size:12px; font-weight:600; }}
+  .section-title {{ font-size:14px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.08em;
+                    margin:24px 0 8px; border-top:1px solid #1e293b; padding-top:12px; }}
+  ul {{ margin:0; padding-left:20px; }}
+  li {{ margin:4px 0; font-size:13px; line-height:1.5; }}
+  .messages {{ margin-top:8px; }}
+  .msg {{ margin:12px 0; padding:12px 16px; border-radius:8px; }}
+  .msg-user {{ background:#1e3a5f; border-left:3px solid #3b82f6; }}
+  .msg-agent {{ background:#1e2a1e; border-left:3px solid #22c55e; }}
+  .msg-role {{ font-size:11px; font-weight:700; text-transform:uppercase;
+               letter-spacing:0.08em; color:#94a3b8; display:block; margin-bottom:6px; }}
+  .msg-body {{ font-size:13px; line-height:1.6; white-space:pre-wrap; }}
+  .outcome-badge {{ display:inline-block; padding:3px 10px; border-radius:10px;
+                    font-size:12px; font-weight:600; color:#0f172a; }}
+  footer {{ margin-top:40px; padding-top:16px; border-top:1px solid #1e293b;
+            font-size:11px; color:#475569; text-align:center; }}
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>More AI Agent Session — {date}</h1>
+  <div class="meta">
+    <span><strong>Model:</strong> {model}</span>
+    <span><strong>Turns:</strong> {turns}</span>
+    <span><strong>Tool Calls:</strong> {tools}</span>
+    <span><strong>Outcome:</strong> <span class="outcome-badge" style="background:{outcome_color}">{outcome_label}</span></span>
+  </div>
+  <div class="scores">
+    <span class="score-pill" style="background:#1e3a5f;color:#93c5fd">Sync {sync}/100</span>
+    <span class="score-pill" style="background:#1a2e1a;color:#86efac">Momentum {momentum}/100</span>
+    {audit_section}
+  </div>
+</div>
+<div class="section-title">Task</div>
+<p style="font-size:14px;line-height:1.6">{task_escaped}</p>
+<div class="section-title">Agent Notes ({findings_count})</div>
+<ul>{findings_html}</ul>
+<div class="section-title">Conversation</div>
+{messages_section}
+<footer>Exported from More AI — {date}</footer>
+</body>
+</html>"#,
+        date          = html_escape(&date),
+        model         = html_escape(&model),
+        turns         = turns,
+        tools         = tools,
+        sync          = sync,
+        momentum      = momentum,
+        outcome_color = outcome_color,
+        outcome_label = outcome_label,
+        audit_section = if audit_q > 0 { format!("<span class=\"score-pill\" style=\"background:#2d1f00;color:#fbbf24\">Audit {}/10</span>", audit_q) } else { String::new() },
+        task_escaped  = html_escape(&task),
+        findings_count = findings.len(),
+        findings_html  = findings_html,
+        messages_section = messages_section,
+    );
+
+    Ok(html)
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+     .replace('<', "&lt;")
+     .replace('>', "&gt;")
+     .replace('"', "&quot;")
 }

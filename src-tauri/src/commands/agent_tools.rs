@@ -1093,6 +1093,18 @@ pub async fn execute_agent_loop(
         .unwrap_or_default()
         .as_millis() as i64;
 
+    // ── AI-and-Me: Phase 1 tracking variables ────────────────────────────
+    // 1-B: Reorientation detection — track file cluster the agent is working in
+    let mut reorientation_count: u32 = 0;
+    let mut current_file_cluster: Option<String> = None; // dominant dir in last N tool calls
+    let mut calls_in_current_cluster: u32 = 0;
+    // 1-C: Momentum score — forward vs friction signals
+    let mut momentum_forward: u32 = 0; // new file reads, writes, notes
+    let mut momentum_friction: u32 = 0; // cache hits, repeated cmds, clarifications
+    let mut last_run_command: Option<String> = None; // detect duplicate commands
+    // 1-D: Audit quality — which quality tools were used during this session
+    let mut audit_tools_used: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     loop {
         // ── Check inject queue ────────────────────────────────────────────
         // Drain any messages the user typed into the running agent's input box.
@@ -1175,6 +1187,8 @@ pub async fn execute_agent_loop(
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_millis() as i64 - session_start_ms;
+                let momentum = compute_momentum_score(momentum_forward, momentum_friction);
+                let audit_q  = if is_audit_task { compute_audit_quality(&audit_tools_used, agent_notes.len() as u32) } else { 0 };
                 let summary_input = agent_memory::SessionSummaryInput {
                     session_id:          sid.clone(),
                     task:                format!("[Stopped] {}", input.prompt),
@@ -1187,6 +1201,10 @@ pub async fn execute_agent_loop(
                     sync_score:          sync,
                     clarification_count,
                     backtrack_count,
+                    momentum_score:      momentum,
+                    reorientation_count,
+                    audit_quality:       audit_q,
+                    messages_json:       Some(serde_json::to_string(&messages).unwrap_or_default()),
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
                 // Q1-1: Log to model_scores.db
@@ -1479,6 +1497,9 @@ pub async fn execute_agent_loop(
                     .as_millis() as i64 - session_start_ms;
                 // Estimate cost for log_agent_session
                 let cost_usd: Option<f64> = None; // frontend has this; we approximate None here
+                let momentum = compute_momentum_score(momentum_forward, momentum_friction);
+                let audit_q  = if is_audit_task { compute_audit_quality(&audit_tools_used, agent_notes.len() as u32) } else { 0 };
+                let snap_json = serde_json::to_string(&messages).unwrap_or_default();
                 let summary_input = agent_memory::SessionSummaryInput {
                     session_id:          sid.clone(),
                     task:                input.prompt.clone(),
@@ -1491,6 +1512,10 @@ pub async fn execute_agent_loop(
                     sync_score:          sync,
                     clarification_count,
                     backtrack_count,
+                    momentum_score:      momentum,
+                    reorientation_count,
+                    audit_quality:       audit_q,
+                    messages_json:       Some(snap_json),
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
                 // Q1-1: Log IDE session to model_scores.db for domain reliability tracking
@@ -1746,6 +1771,71 @@ pub async fn execute_agent_loop(
                     }
                 }
 
+                // ── 1-C: Momentum tracking ────────────────────────────────
+                match tool_name.as_str() {
+                    "read_file" if !is_error => {
+                        let rel = tool_input["path"].as_str().unwrap_or("");
+                        let in_cache = file_cache.contains_key(rel);
+                        if in_cache { momentum_friction += 1; } else { momentum_forward += 1; }
+                    }
+                    "write_file" if !is_error => { momentum_forward += 2; }
+                    "agent_note" if !is_error => { momentum_forward += 1; }
+                    "run_command" if !is_error => {
+                        let cmd = tool_input["command"].as_str().unwrap_or("").to_string();
+                        if last_run_command.as_deref() == Some(&cmd) { momentum_friction += 1; }
+                        else { last_run_command = Some(cmd); }
+                    }
+                    _ => {}
+                }
+
+                // ── 1-D: Audit quality tracking ───────────────────────────
+                if !is_error {
+                    match tool_name.as_str() {
+                        "get_diagnostics" | "git_diff" | "search_index" | "outline_file" => {
+                            audit_tools_used.insert(tool_name.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+
+                // ── 1-B: Reorientation detection ──────────────────────────
+                // When agent uses search_index or git_diff after > 10 calls deep in the
+                // same file cluster, it means it abandoned that direction and is pivoting.
+                if (tool_name.as_str() == "search_index" || tool_name.as_str() == "git_diff") && !is_error {
+                    if calls_in_current_cluster > 10 {
+                        reorientation_count += 1;
+                        let sid_c = sid.clone();
+                        let tn_c  = tool_name.clone();
+                        tokio::spawn(async move {
+                            agent_memory::append_ledger_event(
+                                Some(&sid_c),
+                                "REORIENTATION_EVENT",
+                                Some(serde_json::json!({ "tool": tn_c })),
+                            ).await;
+                        });
+                    }
+                    // Reset cluster tracking after a pivot
+                    current_file_cluster = None;
+                    calls_in_current_cluster = 0;
+                } else if tool_name.as_str() == "read_file" || tool_name.as_str() == "outline_file" {
+                    // Track which directory the agent is currently exploring
+                    let rel = tool_input["path"].as_str().unwrap_or("");
+                    if let Some(parent_dir) = std::path::Path::new(rel).parent() {
+                        let cluster = parent_dir.to_string_lossy().replace('\\', "/");
+                        if let Some(ref cur) = current_file_cluster.clone() {
+                            if cur == &cluster {
+                                calls_in_current_cluster += 1;
+                            } else {
+                                current_file_cluster = Some(cluster);
+                                calls_in_current_cluster = 1;
+                            }
+                        } else {
+                            current_file_cluster = Some(cluster);
+                            calls_in_current_cluster = 1;
+                        }
+                    }
+                }
+
                 // H2-1: Persist message_next_agent call to peer_messages
                 if tool_name == "message_next_agent" && !is_error {
                     let msg  = tool_input["message"].as_str().unwrap_or("").to_string();
@@ -1756,6 +1846,31 @@ pub async fn execute_agent_loop(
                         });
                     }
                 }
+
+                // ── 2-B: Smart truncation for large tool results (> 10 KB) ──
+                // Prevents a single large file from consuming 25% of context budget.
+                const LARGE_RESULT_THRESHOLD: usize = 10_240; // 10 KB
+                const LARGE_RESULT_HEAD:      usize = 8_000;
+                const LARGE_RESULT_TAIL:      usize = 500;
+                let result_text = if !is_error && result_text.len() > LARGE_RESULT_THRESHOLD {
+                    let total_len = result_text.len();
+                    let head = &result_text[..LARGE_RESULT_HEAD.min(total_len)];
+                    let tail_start = total_len.saturating_sub(LARGE_RESULT_TAIL);
+                    let tail = if tail_start > LARGE_RESULT_HEAD { &result_text[tail_start..] } else { "" };
+                    let omitted = total_len - LARGE_RESULT_HEAD - tail.len();
+                    if omitted > 0 {
+                        format!(
+                            "{head}\n\n[⚠ LARGE RESULT: {total_kb}KB total — showing first 8KB + last 500B. \
+                             {omitted_kb}KB omitted. Use read_file with offset= or grep to access specific sections.]\n\n{tail}",
+                            total_kb   = total_len / 1024,
+                            omitted_kb = omitted / 1024,
+                        )
+                    } else {
+                        result_text
+                    }
+                } else {
+                    result_text
+                };
 
                 let truncated = result_text.len() > RESULT_PREVIEW;
                 let preview = if truncated {
@@ -1939,6 +2054,174 @@ fn compute_sync_score(clarification_count: u32, backtrack_count: u32, turns_made
     if turns_made < 2 { return 50; }
     let penalty = (clarification_count * 15) + (backtrack_count * 10);
     100u32.saturating_sub(penalty)
+}
+
+// ── 1-C: Momentum score ───────────────────────────────────────────────────────
+
+/// Compute a 0–100 momentum score.
+/// forward_signals: new file reads, write_file calls, agent notes posted.
+/// friction_signals: cache hits on re-reads, clarification events, repeated commands.
+fn compute_momentum_score(forward: u32, friction: u32) -> u32 {
+    if forward == 0 && friction == 0 { return 50; }
+    let raw = 50i32 + (forward as i32 * 4) - (friction as i32 * 8);
+    raw.clamp(0, 100) as u32
+}
+
+// ── 1-D: Audit quality score ──────────────────────────────────────────────────
+
+/// Score 0–10 — how thoroughly did the agent follow audit best practices?
+/// Max possible: 8 (structured report detection deferred to frontend).
+fn compute_audit_quality(tools_used: &std::collections::HashSet<String>, notes_count: u32) -> u32 {
+    let mut score = 0u32;
+    if tools_used.contains("get_diagnostics") { score += 2; }
+    if tools_used.contains("git_diff")        { score += 2; }
+    if tools_used.contains("search_index")    { score += 1; }
+    if tools_used.contains("outline_file")    { score += 1; }
+    if notes_count > 0                        { score += 2; }
+    score.min(10)
+}
+
+// ── 1-E: Post-session retrospective agent call ────────────────────────────────
+
+/// Run a short self-evaluation agent call and save the result.
+/// Called fire-and-forget from the frontend after agent:done.
+#[tauri::command]
+pub async fn run_session_retrospective(
+    app:            AppHandle,
+    state:          State<'_, AppState>,
+    workspace_path: String,
+    session_id:     String,
+    task:           String,
+    tool_count:     u32,
+    turn_count:     u32,
+    key_findings:   Vec<String>,
+    model_id:       String,
+) -> Result<String, String> {
+    // Find API key for the model
+    let catalog_row = sqlx::query(
+        "SELECT provider_type, base_url, model_name, api_key_ref
+         FROM api_catalog WHERE id = ? LIMIT 1"
+    )
+    .bind(&model_id)
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // Fall back to Anthropic if model not in catalog
+    let (provider_type, base_url, model_name, key_ref) = if let Some(row) = catalog_row {
+        let pt: String = row.try_get("provider_type").unwrap_or_else(|_| "anthropic".into());
+        let bu: String = row.try_get("base_url").unwrap_or_else(|_| "https://api.anthropic.com".into());
+        let mn: String = row.try_get("model_name").unwrap_or_else(|_| "claude-haiku-4-5-20251001".into());
+        let kr: String = row.try_get("api_key_ref").unwrap_or_else(|_| "direct_key_anthropic".into());
+        (pt, bu, mn, kr)
+    } else {
+        ("anthropic".into(), "https://api.anthropic.com".into(), "claude-haiku-4-5-20251001".into(), "direct_key_anthropic".into())
+    };
+
+    let api_key = crate::key_store::retrieve_key(&key_ref)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let findings_text = if key_findings.is_empty() {
+        "(no notes recorded)".to_string()
+    } else {
+        key_findings.iter().enumerate().map(|(i, f)| format!("{}. {f}", i+1)).collect::<Vec<_>>().join("\n")
+    };
+
+    let retro_prompt = format!(
+        "You just completed an agent session. Here is what happened:\n\n\
+         Task: {task}\n\
+         Turns: {turn_count} | Tool calls: {tool_count}\n\
+         Notes you posted:\n{findings_text}\n\n\
+         Write a brief post-session retrospective addressing:\n\
+         1. What did you accomplish? (2-3 sentences)\n\
+         2. What did you do well? (1-2 points)\n\
+         3. What could you have done more efficiently? (1-2 specific examples)\n\
+         4. What should the next agent know about this task or codebase? (1-3 bullet points)\n\n\
+         Be specific, honest, and peer-professional. Write for the next agent, not for the user."
+    );
+
+    // Call the model directly (no tool loop — just one completion)
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let retro_text = if provider_type == "anthropic" {
+        let body = serde_json::json!({
+            "model": model_name,
+            "max_tokens": 1024,
+            "messages": [{ "role": "user", "content": retro_prompt }]
+        });
+        let resp = client.post(format!("{}/v1/messages", base_url.trim_end_matches('/')))
+            .header("x-api-key", &api_key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send().await.map_err(|e| e.to_string())?;
+        let resp_json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        resp_json["content"][0]["text"].as_str().unwrap_or("").to_string()
+    } else {
+        let body = serde_json::json!({
+            "model": model_name,
+            "max_tokens": 1024,
+            "messages": [{ "role": "user", "content": retro_prompt }]
+        });
+        let resp = client.post(format!("{}/v1/chat/completions", base_url.trim_end_matches('/')))
+            .header("Authorization", format!("Bearer {api_key}"))
+            .json(&body)
+            .send().await.map_err(|e| e.to_string())?;
+        let resp_json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        resp_json["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string()
+    };
+
+    if retro_text.is_empty() {
+        return Err("Retrospective model returned empty response".to_string());
+    }
+
+    let full_text = format!(
+        "# Agent Retrospective — {}\n\n**Session:** {session_id}\n**Task:** {task}\n\n{retro_text}",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M")
+    );
+
+    // Save to .more_ai/retrospectives/
+    let result = agent_memory::save_retrospective(&workspace_path, &full_text).await?;
+
+    // Emit event so frontend can update the Notes panel
+    let _ = app.emit("agent:retrospective_ready", serde_json::json!({
+        "session_id": session_id,
+        "text": full_text,
+        "file_path": result.file_path,
+    }));
+
+    Ok(full_text)
+}
+
+// ── 2-D: Per-file write confirmation state ────────────────────────────────────
+
+pub struct WriteConfirmState {
+    pub pending: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+}
+
+impl WriteConfirmState {
+    pub fn new() -> Self {
+        WriteConfirmState {
+            pending: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+/// Respond to a per-file write confirmation request (from the UI confirm dialog).
+#[tauri::command]
+pub async fn respond_to_write_confirm(
+    confirm_state: State<'_, WriteConfirmState>,
+    request_id:    String,
+    approved:      bool,
+) -> Result<(), String> {
+    let mut pending = confirm_state.pending.lock().await;
+    if let Some(tx) = pending.remove(&request_id) {
+        let _ = tx.send(approved);
+    }
+    Ok(())
 }
 
 // ── Tool execution ────────────────────────────────────────────────────────────
