@@ -1,4 +1,9 @@
 # Best of Both Worlds — Task List
+## ⚠ ARCHIVED 2026-05-27 — Superseded by `AI and Me Tasklist.md`
+## All remaining open items have been migrated. This file is read-only history.
+
+---
+
 ## Goal: World-class experience for the Human AND the AI Agent from the first double-click to open.
 
 > **The Standard:** A first-time user opens More AI, loads a workspace, runs an agent on it, and gets a
