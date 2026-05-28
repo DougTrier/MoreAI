@@ -1788,6 +1788,7 @@ pub fn run() {
             commands::lsp_client::lsp_find_references_sync,
             commands::lsp_client::lsp_get_hover,
             commands::lsp_client::detect_lsp_language,
+            commands::lsp_client::auto_start_lsp,
             // 4-B: Embedding sidecar
             commands::embedding_sidecar::start_embedding_server,
             commands::embedding_sidecar::stop_embedding_server,

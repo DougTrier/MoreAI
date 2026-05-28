@@ -89,7 +89,7 @@ type PendingRefs = Arc<Mutex<HashMap<u64, (String, String, u32)>>>;
 /// Pending synchronous requests: id → oneshot sender for the JSON result value
 type PendingSync = Arc<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<serde_json::Value>>>>;
 
-pub(crate) struct ServerHandle {
+pub struct ServerHandle {
     // AUDIT-CRIT-012: child is stored (not forgotten) so kill_on_drop(true) fires on shutdown
     child: tokio::process::Child,
     writer: Arc<Mutex<tokio::process::ChildStdin>>,
@@ -927,4 +927,81 @@ pub fn detect_lsp_language(workspace_root: String) -> Result<Option<String>, Str
         return Ok(Some("typescript".to_string()));
     }
     Ok(None)
+}
+
+/// One-shot: detect language → discover binary → start LSP. Called by the
+/// IDE workspace whenever `workspacePath` changes. Returns Ok(true) if the
+/// server started, Ok(false) if not applicable (no recognised project type or
+/// binary not found on PATH — both are silent, no user error).
+#[tauri::command]
+pub async fn auto_start_lsp(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    lsp_state: State<'_, LspClientState>,
+    workspace_root: String,
+) -> Result<bool, String> {
+    let ws = std::path::Path::new(&workspace_root);
+
+    // 1. Detect language
+    let (language, candidates): (&str, &[&str]) = if ws.join("Cargo.toml").exists() {
+        ("rust", &["rust-analyzer", "rust-analyzer.exe"])
+    } else if ws.join("tsconfig.json").exists() || ws.join("package.json").exists() {
+        ("typescript", &["typescript-language-server", "typescript-language-server.cmd", "tsserver"])
+    } else {
+        return Ok(false); // unrecognised project — silently skip
+    };
+
+    // 2. Find binary on PATH
+    let server_path = {
+        let mut found: Option<String> = None;
+        for candidate in candidates {
+            let which = if cfg!(target_os = "windows") {
+                std::process::Command::new("where")
+                    .arg(candidate)
+                    .output()
+                    .ok()
+            } else {
+                std::process::Command::new("which")
+                    .arg(candidate)
+                    .output()
+                    .ok()
+            };
+            if let Some(out) = which {
+                if out.status.success() {
+                    let path = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !path.is_empty() {
+                        found = Some(path);
+                        break;
+                    }
+                }
+            }
+        }
+        match found {
+            Some(p) => p,
+            None => {
+                // Language server not installed — skip silently
+                return Ok(false);
+            }
+        }
+    };
+
+    // 3. Start (reuse existing start_lsp_client logic)
+    let extra_args: Option<Vec<String>> = if language == "typescript" {
+        Some(vec!["--stdio".to_string()])
+    } else {
+        None
+    };
+
+    start_lsp_client(app, state, lsp_state, language.to_string(), server_path, workspace_root, extra_args)
+        .await
+        .map(|_| true)
+        .or_else(|e| {
+            // Already running is fine — treat as success
+            if e.contains("already running") { Ok(true) } else { Err(e) }
+        })
 }
