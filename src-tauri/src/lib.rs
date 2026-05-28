@@ -249,6 +249,8 @@ pub fn run() {
             app_handle.manage(commands::agent_tools::AgentCancelState::new());
             // C2: COE ambient workspace context store — updated by frontend, read each turn
             app_handle.manage(commands::agent_tools::WorkspaceContextStore::new());
+            // J1: Session tool registry — per-session dynamic tool authoring (define_session_tool)
+            app_handle.manage(commands::agent_tools::SessionToolState::new());
 
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
@@ -2215,6 +2217,13 @@ pub fn run() {
             // P1-3 / Sprint 9: Project personality
             agent_memory::get_project_personality,
             agent_memory::set_project_temperament_override,
+            // J1 / Sprint 10: Session tool approval
+            commands::agent_tools::respond_to_tool_approval,
+            // I0 / Sprint 10: Debate Mode sandbox
+            commands::debate::create_debate_worktree,
+            commands::debate::get_debate_diff,
+            commands::debate::apply_debate_changes,
+            commands::debate::cleanup_debate_worktree,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD

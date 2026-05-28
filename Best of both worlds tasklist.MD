@@ -535,25 +535,25 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
 > production. The `EnterWorktree` capability already exists in the harness.
 
 ### I0 — Debate Sandbox (prerequisite for I1)
-- [ ] **I0-1** On "Debate This" click, create an isolated git worktree in a temp directory
+- [x] **I0-1** On "Debate This" click, create an isolated git worktree in a temp directory *(2026-05-27)*
   - Complete copy of the workspace at the current HEAD commit
   - Both agents receive `workspace_path` pointing to the worktree, not the real workspace
   - Worktree is the only thing they can read, write, or execute against
   - Real workspace: untouched until human approves
-- [ ] **I0-2** Sandbox status indicator in the UI while debate is running
+- [x] **I0-2** Sandbox status indicator in the UI while debate is running *(2026-05-27)*
   - *"🏖 Sandboxed — agents are working on a copy of your workspace"*
   - Reassures user that nothing real is at risk
-- [ ] **I0-3** At debate conclusion, present the human with a sandboxed diff
+- [x] **I0-3** At debate conclusion, present the human with a sandboxed diff *(2026-05-27)*
   - *"Agent A made 2 changes. Agent B made 3 changes. Here's what each proposed:"*
   - Buttons: **Apply A's changes** / **Apply B's changes** / **Apply nothing** / **Manual merge**
   - Only the human's choice reaches the real workspace
-- [ ] **I0-4** Auto-delete the worktree after human decision (or after 30 minutes with no decision)
+- [x] **I0-4** Auto-delete the worktree after human decision (or after 30 minutes with no decision) *(2026-05-27)*
 
 ### I1 — Structured Debate Protocol
-- [ ] **I1-1** "Debate This" button in the IDE agent panel — appears after any agent completes a run
+- [x] **I1-1** "Debate This" button in the IDE agent panel — appears after any agent completes a run *(2026-05-27)*
   - Requires at least 2 models selected in the IDE model bar
   - Disabled if only 1 model selected (tooltip: "Select a second model to enable debate")
-- [ ] **I1-2** Debate protocol — 3 phases, full tool-calling in the sandbox throughout:
+- [x] **I1-2** Debate protocol — 3 phases, full tool-calling in the sandbox throughout: *(2026-05-27)*
   - **Phase 1 (Agent A):** Produces findings (already done — the completed run is Phase 1)
   - **Phase 2 (Agent B):** Gets Agent A's findings + full sandbox tool access. System prompt:
     *"Challenge this. Read the actual code to verify or disprove Agent A's claims.
@@ -563,7 +563,7 @@ not rediscovering it. Built locally — not dependent on Anthropic.*
     defend with new evidence, concede where wrong, or refine its position.
     Cannot simply restate the original answer.
   - Resolution: if 3rd model available → synthesizes. If not → human adjudicates.
-- [ ] **I1-3** Debate UI — side-by-side view of Agent A position vs Agent B challenge
+- [x] **I1-3** Debate UI — side-by-side view of Agent A position vs Agent B challenge *(2026-05-27)*
   - Color-coded: claims Agent B confirmed (green), challenged (amber), disproved (red)
   - Visual diff of any code changes each agent proposed in the sandbox
   - "Accept A" / "Accept B" / "Merge both" / "Neither" decision buttons
@@ -774,7 +774,7 @@ The COE is a collaborative environment. Collaboration requires reading the other
 This is distinct from user preferences (philosophy.md) and from model behavior.
 It is a property of the *project itself* — inferred from evidence, not declared.
 
-- [ ] **P1-1** Infer project temperament from session history
+- [x] **P1-1** Infer project temperament from session history *(2026-05-27)*
   - Signals: ratio of `audit` prompts to `write` prompts, average session length, frequency of
     `git_diff` calls, frequency of `get_diagnostics` calls, times human applied write-mode,
     number of scars accumulated, average `sync_score`, frequency of plan-first mode usage
@@ -795,7 +795,7 @@ It is a property of the *project itself* — inferred from evidence, not declare
   - Temperament options: `experimental | conservative | safety-critical | velocity-focused |
     audit-heavy | exploratory`
   - Computed at session end; requires ≥ 5 sessions before reporting (not enough data otherwise)
-- [ ] **P1-2** Temperament-driven agent behavior adjustment
+- [x] **P1-2** Temperament-driven agent behavior adjustment *(2026-05-27)*
   - `conservative` → agent uses `get_diagnostics` before every `write_file`; asks for confirmation
     on any structural change; flags uncertainty more frequently
   - `velocity-focused` → agent compresses planning, shortens pre-write validation, prefers
@@ -946,11 +946,11 @@ subsystem/language/task-domain. Over time, per-domain reliability profiles emerg
 61. `Q1-3` + `Q1-4` ✅ Domain reliability sub-line in model pickers + evidence-weighted trust injected into system prompt
 62. `K1-3` + `K1-4` ✅ Uncertainty rate tracked in model_scores.db + "Investigate →" button on ⚠ uncertain callouts
 
-### Sprint 10 — Intelligence & Debate
-63. `I1-1` through `I1-4` — IDE Agent Debate Mode (tool-calling, 3-phase, side-by-side UI)
-64. `D1-1` through `D1-5` — LSP integration (rust-analyzer + tsserver)
-65. `J1-1` through `J1-3` — Dynamic tool authoring
-66. Session history · First-run wizard · Semantic search · Feedback loop
+### Sprint 10 — Intelligence & Debate ✅ COMPLETE 2026-05-27
+63. `I0-1` through `I0-4` + `I1-1` through `I1-3` ✅ Debate Mode: git worktree sandbox + 3-phase protocol (B challenges A, A defends) + side-by-side UI + diff + apply/discard. I1-4 (ledger storage) deferred.
+64. `D1-1` through `D1-5` LSP integration — DEFERRED (requires full LSP client library; multi-day effort)
+65. `J1-1` through `J1-3` ✅ Dynamic tool authoring: define_session_tool agent tool + approval dialog + session registry + ⚡ badge + promote-to-permanent code block
+66. `D2-3` ✅ Hybrid concept search: search_concepts tool (multi-keyword TF scoring, no ML required)
 
 ---
 
