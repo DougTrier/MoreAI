@@ -438,6 +438,20 @@
     "emoji": "🤝"
   },
   {
+    "id": "p2p_ptt",
+    "category": "collaborate",
+    "triggers": ["push to talk", "ptt", "voice in p2p", "voice in collaborate", "talk to peer", "speak to peer", "mic in collaborate", "audio in p2p", "voice chat p2p", "walkie talkie mode"],
+    "response": "Push-to-talk (PTT) in P2P Collaborate lets you speak to your peer directly using WebRTC audio. Hold the PTT button while you talk — release to stop. No echo cancellation server required; audio goes peer-to-peer. Both sides need microphone permission granted.",
+    "emoji": "🎙️"
+  },
+  {
+    "id": "p2p_rtmp",
+    "category": "collaborate",
+    "triggers": ["real-time video", "stream in p2p", "rtmp", "rtmp in p2p", "video stream", "live stream collaborate", "screen share p2p", "video in collaborate", "stream video peer", "broadcast in p2p"],
+    "response": "Real-time RTMP streaming in P2P Collaborate lets you push a live video or screen feed to your peer session. Start a session, then activate RTMP from the Collaborate toolbar. The stream uses your local RTMP endpoint — no third-party streaming platform required.",
+    "emoji": "📡"
+  },
+  {
     "id": "status_running",
     "category": "status",
     "triggers": ["what's running", "what is running", "current status", "app status", "running now", "active processes"],

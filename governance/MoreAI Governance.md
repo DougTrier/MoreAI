@@ -485,6 +485,14 @@ The following capabilities are available to AI agents operating inside More AI. 
 | **Predictive Prewarmer** | *(async)* | Predicts and preloads models/KB for next session |
 | **Risk Predictor** | `assess_pre_execution_risk` | Pre-execution risk badge; Critical level blocks dispatch |
 | **Autonomous Optimizer** | *(proposal event)* | Proposes parameter adjustments; requires user approval |
+| **AI Colosseum** | `colosseum_*` commands | Arena for Agent vs Agent, Human vs Agent, Human vs Human matches across 7 games (Blackjack, Wordle, Battleship, Monopoly, Chess, Connect Four, Scrabble); Role Badge Certification unlocks role-specific model dropdowns; Phase F Behavior Learning |
+| **DugBee Bot** | `bee_get_response` | Always-on assistant strip; keyword template engine + DugBee OS skills; WebRTC Edge Neural TTS (Jenny Neural); navigation with confirm dialog; history drawer; Simon Says; spring physics cursor-following |
+| **IDE Agent Loop** | `execute_agent_loop`, `inject_into_agent_loop`, `respond_to_write_confirm` | VS Code-style tool-calling agentic loop; Conductor + Orchestra mode; per-file confirm; persona selector; hover context injection; intent narration; write confirm diff dialog; retrospective notes |
+| **Execution Intelligence** | `get_execution_intel_*` | 12 I-series modules: Shadow Swarm (I2), Topology Map (I3), Signed Contracts (I8), Patch Capsule (I10), Convergence Verification (I11), Intent Clarity Engine (I12), and more |
+| **AI Work Ledger** | `get_savings_summary`, `get_savings_ledger` | Savings Meter header widget; Savings Proof modal; retail cost vs $0 for local models; correction_count from UI only; free models always $0 |
+| **Policy Engine** | `create_policy`, `update_policy`, `delete_policy`, `get_policies`, `evaluate_policy` | ARCH-001 deny-by-default command policy; execution profiles; every agent action checked pre-execution; CRUD from settings |
+| **P2P Collaborate** | `p2p_*` commands | Peer-to-peer session via Nostr WebRTC signaling; shared chat + document editor; real RTMP streaming; push-to-talk (PTT) WebRTC audio; Conductor Hardening (I-P2P G5/G6/G7) |
+| **Savings Meter** | *(header widget)* | Live running total of cost savings vs retail cloud API prices; click to open Savings Proof modal |
 
 Agents must never call these as if they are cloud APIs. All calls go through the Tauri invoke bridge to Rust. No network required for any of the above.
 
@@ -498,10 +506,33 @@ Do not build these without explicit approval. Do not add code for these.
 - **Enterprise multi-user authentication** — single-user desktop only; no RBAC or identity provider integration
 - **Multi-tenant SaaS infrastructure** — More AI is a local desktop app, not a hosted service
 - **External plugin marketplace** — the IDE Module System handles agent-installed panels, but no public marketplace exists
+- **3D Studio / threed** — permanently removed; do not add back
+- **Game Asset Studio** — permanently removed; do not add back
+- **Avatar Studio** — permanently removed; do not add back
+
+---
+
+## Navigation Order (Top Nav Tabs)
+
+Chat → Build → AI Colosseum → AI Web → Collaborate → Create → Platform
+
+Do not reorder these. Do not add tabs without explicit approval.
+
+---
+
+## Database Inventory (Four SQLite Files)
+
+| File | Pool Owner | Purpose |
+|---|---|---|
+| `more_ai.db` | `AppState.pool` (via `db::init_db`) | Main registry: models, chats, migrations, api_catalog, swarm configs |
+| `keys.db` | `key_store` global pool | Encrypted API keys. Never in main DB. |
+| `model_scores.db` | `score_store` global pool | Inference run logs, quality summaries, audit events, hash-chain checkpoints |
+| `provenance.db` | `provenance_store` global pool | Code block authorship, revision diffs, hash-chain checkpoints |
+| `memory.db` | `AppState.memory_pool` | Project memory, conversation context |
 
 ---
 
 ## Current Version
 
-1.0.3 — Production release. 28 workspaces, 58-chapter manual, 11 languages.
+1.1.0 — Production release. 29 workspaces, 62-chapter manual, 12 languages. AI Colosseum, DugBee Bot, IDE Agent Loop, Execution Intelligence (I0–I12), AI Work Ledger, Policy Engine, P2P RTMP/PTT added.
 See CHANGELOG.md for full version history.
