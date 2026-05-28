@@ -254,6 +254,11 @@ pub fn run() {
             // 2-D: Per-file write confirmation state
             app_handle.manage(commands::agent_tools::WriteConfirmState::new());
 
+            // 4-A: LSP client state — must be managed or lsp_* commands panic
+            app_handle.manage(commands::lsp_client::LspClientState::new());
+            // 4-C-2: Agent orchestrator in-memory session state
+            app_handle.manage(commands::agent_orchestrator::OrchestratorState::new());
+
             // AppState is managed immediately so commands never see "state not managed".
             // The pool slot is empty until db::init_db completes (< 500 ms in practice;
             // the frontend takes 2+ s to mount, so the slot is always populated before
@@ -1779,6 +1784,21 @@ pub fn run() {
             commands::lsp_client::request_lsp_references,
             commands::lsp_client::recall_kg_for_diagnostic,
             commands::lsp_client::clear_lsp_file_data,
+            commands::lsp_client::lsp_find_definition,
+            commands::lsp_client::lsp_find_references_sync,
+            commands::lsp_client::lsp_get_hover,
+            commands::lsp_client::detect_lsp_language,
+            // 4-B: Embedding sidecar
+            commands::embedding_sidecar::start_embedding_server,
+            commands::embedding_sidecar::stop_embedding_server,
+            commands::embedding_sidecar::embedding_server_status,
+            commands::embedding_sidecar::build_embedding_index,
+            // 4-C-2: Agent Orchestrator + Worker
+            commands::agent_orchestrator::orchestrate_task,
+            commands::agent_orchestrator::get_orchestration_status,
+            commands::agent_orchestrator::execute_orchestration,
+            commands::agent_orchestrator::cancel_orchestration,
+            commands::agent_orchestrator::list_orchestration_sessions,
             // Model Probe
             commands::model_probe::probe_all_online_models,
             commands::p2p::identity::get_p2p_public_key,

@@ -29,7 +29,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 use regex::Regex;
 use eventsource_stream::Eventsource;
@@ -3110,6 +3110,124 @@ async fn execute_tool(
             ))
         }
 
+        // ── 4-A: LSP tools — find_definition, find_references, get_hover ─────
+        "find_definition" | "find_references" | "get_hover" => {
+            let file   = tool_input["file"].as_str()
+                .ok_or_else(|| format!("{tool_name}: 'file' required"))?;
+            let line_0 = tool_input["line"].as_u64().unwrap_or(1).saturating_sub(1) as u32; // UI is 1-based
+            let col_0  = tool_input["column"].as_u64().unwrap_or(1).saturating_sub(1) as u32;
+            let full_path = resolve_path(workspace_path, file)?
+                .to_string_lossy().replace('\\', "/").to_string();
+
+            // Auto-detect language from workspace
+            let lang = if std::path::Path::new(workspace_path).join("Cargo.toml").exists() {
+                "rust".to_string()
+            } else {
+                "typescript".to_string()
+            };
+
+            // Access managed LSP state via Manager trait
+            let lsp_state_opt = app.try_state::<crate::commands::lsp_client::LspClientState>();
+            let Some(lsp_state) = lsp_state_opt else {
+                return Ok("ℹ️ LSP state not initialized. Restart the app to enable LSP tools.".to_string());
+            };
+
+            match tool_name {
+                "find_definition" => {
+                    crate::commands::lsp_client::find_definition_internal(
+                        &lsp_state, lang, full_path, line_0, col_0,
+                    ).await
+                }
+                "find_references" => {
+                    crate::commands::lsp_client::find_references_internal(
+                        &lsp_state, lang, full_path, line_0, col_0,
+                    ).await
+                }
+                "get_hover" => {
+                    crate::commands::lsp_client::get_hover_internal(
+                        &lsp_state, lang, full_path, line_0, col_0,
+                    ).await
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        // ── 4-B: semantic_search — embedding-based code search ────────────────
+        "semantic_search" => {
+            let query = tool_input["query"].as_str()
+                .ok_or_else(|| "semantic_search: 'query' required".to_string())?;
+            let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
+
+            // Embedding server runs on port 7871
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| e.to_string())?;
+
+            let index_path = std::path::Path::new(workspace_path)
+                .join(".more_ai")
+                .join("embeddings.json");
+
+            // Check index exists; fall back to search_concepts if not
+            if !index_path.exists() {
+                // Fallback: run search_concepts
+                return {
+                    let fallback_input = serde_json::json!({ "query": query, "top_k": top_k });
+                    // recursive dispatch
+                    Box::pin(execute_tool(
+                        "search_concepts", &fallback_input, workspace_path,
+                        allow_write, allow_terminal, pool, session_id, app, notes, tool_state,
+                    )).await.map(|r| format!(
+                        "⚠️ Embedding index not built yet — using keyword fallback.\n\
+                         Run build_embedding_index to enable true semantic search.\n\n{r}"
+                    ))
+                };
+            }
+
+            // POST to embedding server
+            let resp = client
+                .post("http://127.0.0.1:7871/search")
+                .json(&serde_json::json!({
+                    "query": query,
+                    "index_path": index_path.to_string_lossy(),
+                    "top_k": top_k,
+                }))
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let body: serde_json::Value = r.json().await.map_err(|e| e.to_string())?;
+                    let results = body.get("results").and_then(|r| r.as_array());
+                    match results {
+                        Some(arr) if !arr.is_empty() => {
+                            let mut out = format!("Semantic search for '{query}' — top {} results:\n\n", arr.len());
+                            for (i, item) in arr.iter().enumerate() {
+                                let path  = item["path"].as_str().unwrap_or("?");
+                                let score = item["score"].as_f64().unwrap_or(0.0);
+                                let chunk = item["chunk"].as_str().unwrap_or("").chars().take(200).collect::<String>();
+                                out.push_str(&format!("{}. {path} (score: {:.3})\n   {chunk}\n\n", i + 1, score));
+                            }
+                            Ok(out)
+                        }
+                        _ => Ok(format!("No results found for '{query}' in embedding index.")),
+                    }
+                }
+                Ok(r) => Err(format!("Embedding server error: HTTP {}", r.status())),
+                Err(_) => {
+                    // Server not running — fall back
+                    let fallback_input = serde_json::json!({ "query": query, "top_k": top_k });
+                    Box::pin(execute_tool(
+                        "search_concepts", &fallback_input, workspace_path,
+                        allow_write, allow_terminal, pool, session_id, app, notes, tool_state,
+                    )).await.map(|r| format!(
+                        "⚠️ Embedding server not running — using keyword fallback.\n\
+                         Start the embedding server or run build_embedding_index.\n\n{r}"
+                    ))
+                }
+            }
+        }
+
         // ── J1: dispatch to registered session tools ──────────────────────────
         other => {
             // Check if it's a registered session tool for this session
@@ -3710,6 +3828,105 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                 "top_k": {
                     "type": "integer",
                     "description": "Number of top files to return (default: 5, max: 20)"
+                }
+            },
+            "required": ["query"]
+        }
+    }));
+
+    // 4-A: LSP tools — semantic symbol understanding
+    tools.push(json!({
+        "name": "find_definition",
+        "description": "Find the declaration of a symbol at a specific file position using the \
+            Language Server Protocol. Returns the exact file path and line number of the definition. \
+            Requires the LSP server to be running (auto-started when workspace opens). \
+            More accurate than grep — resolves overloads and handles macros.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "Path to the file (relative to workspace root)"
+                },
+                "line": {
+                    "type": "integer",
+                    "description": "Line number (1-based) of the symbol to look up"
+                },
+                "column": {
+                    "type": "integer",
+                    "description": "Column number (1-based) of the symbol within the line"
+                }
+            },
+            "required": ["file", "line", "column"]
+        }
+    }));
+    tools.push(json!({
+        "name": "find_references",
+        "description": "Find all usages of a symbol at a specific file position across the workspace \
+            using the Language Server Protocol. Returns file paths and line numbers for every caller. \
+            Requires LSP server running. Use to understand impact before changing a function signature.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "Path to the file (relative to workspace root)"
+                },
+                "line": {
+                    "type": "integer",
+                    "description": "Line number (1-based)"
+                },
+                "column": {
+                    "type": "integer",
+                    "description": "Column number (1-based)"
+                }
+            },
+            "required": ["file", "line", "column"]
+        }
+    }));
+    tools.push(json!({
+        "name": "get_hover",
+        "description": "Get type information and documentation for a symbol at a specific file position \
+            using the Language Server Protocol. Returns the type signature, docs, and trait bounds. \
+            Use before refactoring to confirm you understand what a symbol is.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "Path to the file (relative to workspace root)"
+                },
+                "line": {
+                    "type": "integer",
+                    "description": "Line number (1-based)"
+                },
+                "column": {
+                    "type": "integer",
+                    "description": "Column number (1-based)"
+                }
+            },
+            "required": ["file", "line", "column"]
+        }
+    }));
+
+    // 4-B: Semantic search — embedding-based concept search
+    tools.push(json!({
+        "name": "semantic_search",
+        "description": "Search the workspace for code related to a concept or question using \
+            semantic (embedding-based) similarity. Better than keyword search for vague intent: \
+            'find authentication handling', 'where are database connections pooled?', \
+            'how is rate limiting implemented?'. Falls back to keyword scoring if the \
+            embedding index is not built yet. Run build_embedding_index to enable full embeddings.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Natural language concept, e.g. 'streaming token handling' or 'API key storage'"
+                },
+                "top_k": {
+                    "type": "integer",
+                    "description": "Number of results to return (default: 5, max: 20)"
                 }
             },
             "required": ["query"]

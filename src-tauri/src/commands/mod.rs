@@ -125,6 +125,8 @@ pub mod trace_writer;
 // --- Pre-existing modules not previously declared ---
 pub mod email_reputation;
 pub mod doc_extractor;
+pub mod embedding_sidecar;    // 4-B: Local embedding index + semantic search
+pub mod agent_orchestrator;   // 4-C-2: Orchestrator + Worker pattern
 // --- Agent Performance Phase --- Task List 5-7-2026 ---
 pub mod model_profiler;
 pub mod execution_summary;

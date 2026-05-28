@@ -83,21 +83,25 @@ pub struct KgRecallResult {
 
 // ── Managed state ─────────────────────────────────────────────────────────────
 
-/// Pending textDocument/references requests: id → (from_file, symbol, from_line)
+/// Pending fire-and-forget references: id → (from_file, symbol, from_line)
 type PendingRefs = Arc<Mutex<HashMap<u64, (String, String, u32)>>>;
 
-struct ServerHandle {
+/// Pending synchronous requests: id → oneshot sender for the JSON result value
+type PendingSync = Arc<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<serde_json::Value>>>>;
+
+pub(crate) struct ServerHandle {
     // AUDIT-CRIT-012: child is stored (not forgotten) so kill_on_drop(true) fires on shutdown
     child: tokio::process::Child,
     writer: Arc<Mutex<tokio::process::ChildStdin>>,
     next_id: Arc<AtomicU64>,
     pending_refs: PendingRefs,
+    pending_sync: PendingSync,
     server_path: String,
     workspace_root: String,
 }
 
 pub struct LspClientState {
-    servers: Mutex<HashMap<String, ServerHandle>>,
+    pub servers: Mutex<HashMap<String, ServerHandle>>,
 }
 
 impl LspClientState {
@@ -130,6 +134,7 @@ async fn notification_loop(
     app: AppHandle,
     language: String,
     pending_refs: PendingRefs,
+    pending_sync: PendingSync,
 ) {
     let mut reader = BufReader::new(stdout);
     let mut line_buf = String::new();
@@ -172,8 +177,12 @@ async fn notification_loop(
                 }
             }
         } else if let Some(id) = msg.get("id").and_then(|i| i.as_u64()) {
-            // JSON-RPC response — check if it resolves a pending references request
-            if let Some((from_file, symbol, from_line)) = pending_refs.lock().await.remove(&id) {
+            // JSON-RPC response — check pending_sync first (synchronous agent tools)
+            if let Some(tx) = pending_sync.lock().await.remove(&id) {
+                let result = msg.get("result").cloned().unwrap_or(serde_json::Value::Null);
+                let _ = tx.send(result);
+            // Then check fire-and-forget references
+            } else if let Some((from_file, symbol, from_line)) = pending_refs.lock().await.remove(&id) {
                 if let Some(result) = msg.get("result") {
                     persist_references(result, &from_file, from_line, &symbol, &pool, &language).await;
                 }
@@ -354,6 +363,7 @@ pub async fn start_lsp_client(
     let writer      = Arc::new(Mutex::new(stdin));
     let next_id     = Arc::new(AtomicU64::new(1));
     let pending_refs: PendingRefs = Arc::new(Mutex::new(HashMap::new()));
+    let pending_sync: PendingSync = Arc::new(Mutex::new(HashMap::new()));
 
     // Initialize handshake
     let id = next_id.fetch_add(1, Ordering::SeqCst);
@@ -378,12 +388,13 @@ pub async fn start_lsp_client(
 
     // AUDIT-CRIT-012: Do NOT forget child — store it in ServerHandle so kill_on_drop(true)
     // fires when the handle is removed, and we can explicitly kill on stop_lsp_client.
-    let bg_pending = Arc::clone(&pending_refs);
+    let bg_pending      = Arc::clone(&pending_refs);
+    let bg_pending_sync = Arc::clone(&pending_sync);
     let bg_pool    = pool.clone();
     let bg_app     = app.clone();
     let bg_lang    = language.clone();
     tauri::async_runtime::spawn(async move {
-        notification_loop(stdout, bg_pool, bg_app, bg_lang, bg_pending).await;
+        notification_loop(stdout, bg_pool, bg_app, bg_lang, bg_pending, bg_pending_sync).await;
     });
 
     servers.insert(language.clone(), ServerHandle {
@@ -391,6 +402,7 @@ pub async fn start_lsp_client(
         writer,
         next_id,
         pending_refs,
+        pending_sync,
         server_path: server_path.clone(),
         workspace_root: workspace_root.clone(),
     });
@@ -677,4 +689,242 @@ pub async fn clear_lsp_file_data(
         .bind(&file_path).bind(&file_path)
         .execute(pool).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// ── Synchronous request helper (for agent tools) ──────────────────────────────
+
+/// Sends a JSON-RPC request and waits up to `timeout_secs` for the response.
+/// Registers a oneshot sender in `pending_sync`; the notification_loop sends the
+/// result back when the matching response arrives.
+async fn send_sync_request(
+    handle: &ServerHandle,
+    method: &str,
+    params: serde_json::Value,
+    timeout_secs: u64,
+) -> Result<serde_json::Value, String> {
+    let id = handle.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (tx, rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
+    handle.pending_sync.lock().await.insert(id, tx);
+
+    write_rpc(&handle.writer, serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    })).await?;
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        rx,
+    ).await
+     .map_err(|_| format!("LSP {method} timed out after {timeout_secs}s"))?
+     .map_err(|_| "LSP sender dropped before response arrived".to_string())
+}
+
+/// Format a location array from LSP into a readable string for the agent.
+fn format_locations(locs: &serde_json::Value, label: &str) -> String {
+    let arr = match locs.as_array() {
+        Some(a) if !a.is_empty() => a,
+        _ => return format!("No {label} found."),
+    };
+    let mut out = format!("{} location(s) found:\n", arr.len());
+    for loc in arr.iter().take(20) {
+        let uri = loc.get("uri")
+            .or_else(|| loc.get("targetUri"))
+            .and_then(|u| u.as_str())
+            .unwrap_or("")
+            .trim_start_matches("file:///")
+            .trim_start_matches("file://");
+        let line = loc.get("range")
+            .or_else(|| loc.get("targetRange"))
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("line"))
+            .and_then(|l| l.as_u64())
+            .unwrap_or(0) + 1; // LSP is 0-based, display 1-based
+        out.push_str(&format!("  {uri}:{line}\n"));
+    }
+    out
+}
+
+// ── 4-A: Internal (non-Tauri) helpers for agent_tools.rs ────────────────────
+
+/// Internal find_definition — takes &LspClientState directly (no Tauri State wrapper).
+pub async fn find_definition_internal(
+    lsp_state: &LspClientState,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'."))?;
+    let result = send_sync_request(handle, "textDocument/definition", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+    }), 15).await?;
+    Ok(format_locations(&result, "definition"))
+}
+
+/// Internal find_references — takes &LspClientState directly.
+pub async fn find_references_internal(
+    lsp_state: &LspClientState,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'."))?;
+    let result = send_sync_request(handle, "textDocument/references", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+        "context": { "includeDeclaration": true },
+    }), 15).await?;
+    Ok(format_locations(&result, "reference"))
+}
+
+/// Internal get_hover — takes &LspClientState directly.
+pub async fn get_hover_internal(
+    lsp_state: &LspClientState,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'."))?;
+    let result = send_sync_request(handle, "textDocument/hover", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+    }), 10).await?;
+    if result.is_null() {
+        return Ok("No hover information available for that position.".to_string());
+    }
+    let contents = result.get("contents");
+    let text = if let Some(c) = contents {
+        if let Some(val) = c.get("value").and_then(|v| v.as_str()) {
+            val.to_string()
+        } else if let Some(s) = c.as_str() {
+            s.to_string()
+        } else if let Some(arr) = c.as_array() {
+            arr.iter()
+               .filter_map(|e| e.get("value").and_then(|v| v.as_str()).or_else(|| e.as_str()))
+               .collect::<Vec<_>>().join("\n")
+        } else {
+            serde_json::to_string(c).unwrap_or_default()
+        }
+    } else {
+        "No hover content returned.".to_string()
+    };
+    Ok(text)
+}
+
+// ── 4-A: Agent-tool Tauri commands ───────────────────────────────────────────
+
+/// Agent tool: find definition of a symbol at a given file position.
+/// Returns file path + line number of the declaration.
+#[tauri::command]
+pub async fn lsp_find_definition(
+    lsp_state: State<'_, LspClientState>,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'. Start it first with start_lsp_client."))?;
+
+    let result = send_sync_request(handle, "textDocument/definition", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+    }), 15).await?;
+
+    Ok(format_locations(&result, "definition"))
+}
+
+/// Agent tool: find all references to a symbol at a given file position.
+/// Synchronous variant — waits for the LSP response directly.
+#[tauri::command]
+pub async fn lsp_find_references_sync(
+    lsp_state: State<'_, LspClientState>,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+    include_declaration: Option<bool>,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'."))?;
+
+    let result = send_sync_request(handle, "textDocument/references", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+        "context": { "includeDeclaration": include_declaration.unwrap_or(true) },
+    }), 15).await?;
+
+    Ok(format_locations(&result, "reference"))
+}
+
+/// Agent tool: get hover information (type + docs) for a symbol at a file position.
+#[tauri::command]
+pub async fn lsp_get_hover(
+    lsp_state: State<'_, LspClientState>,
+    language: String,
+    file_path: String,
+    line: u32,
+    character: u32,
+) -> Result<String, String> {
+    let servers = lsp_state.servers.lock().await;
+    let handle = servers.get(&language)
+        .ok_or_else(|| format!("No active LSP server for '{language}'."))?;
+
+    let result = send_sync_request(handle, "textDocument/hover", serde_json::json!({
+        "textDocument": { "uri": path_to_uri(&file_path) },
+        "position": { "line": line, "character": character },
+    }), 10).await?;
+
+    if result.is_null() {
+        return Ok("No hover information available for that position.".to_string());
+    }
+
+    // LSP hover returns { contents: MarkupContent | MarkedString | ... }
+    let contents = result.get("contents");
+    let text = if let Some(c) = contents {
+        if let Some(val) = c.get("value").and_then(|v| v.as_str()) {
+            val.to_string()
+        } else if let Some(s) = c.as_str() {
+            s.to_string()
+        } else if let Some(arr) = c.as_array() {
+            arr.iter()
+               .filter_map(|e| e.get("value").and_then(|v| v.as_str())
+                              .or_else(|| e.as_str()))
+               .collect::<Vec<_>>()
+               .join("\n")
+        } else {
+            serde_json::to_string(c).unwrap_or_default()
+        }
+    } else {
+        "No hover content returned.".to_string()
+    };
+
+    Ok(text)
+}
+
+/// Detect which language server to use based on workspace contents.
+/// Returns "rust" if Cargo.toml present, "typescript" if tsconfig.json or package.json present.
+#[tauri::command]
+pub fn detect_lsp_language(workspace_root: String) -> Result<Option<String>, String> {
+    let ws = std::path::Path::new(&workspace_root);
+    if ws.join("Cargo.toml").exists() {
+        return Ok(Some("rust".to_string()));
+    }
+    if ws.join("tsconfig.json").exists() || ws.join("package.json").exists() {
+        return Ok(Some("typescript".to_string()));
+    }
+    Ok(None)
 }
