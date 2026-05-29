@@ -368,6 +368,9 @@ pub fn run() {
                         // D10: Wire Ambient Context module pool for pool-free "catch me up" voice intents
                         commands::ambient_context::init_module_pool(pool.clone());
 
+                        // COE-4: Wire COE session module pool for pool-free turn logging
+                        commands::coe_session::init_module_pool(pool.clone());
+
                         // DugBee Brain: restore saved default brain (or auto-select Claude/ChatGPT)
                         // Must run after keys.db is ready (above) so key detection works.
                         {
@@ -1252,6 +1255,8 @@ pub fn run() {
             commands::manual_agent::get_current_tab_context,
             commands::manual_agent::chat_with_manual,
             commands::manual_agent::emit_proactive_suggestion,
+            commands::manual_agent::seed_manual_fts,
+            commands::manual_agent::search_manual,
             // Workflow Templates
             commands::workflow_templates::save_pipeline_as_template,
             commands::workflow_templates::export_template_to_file,
@@ -2376,6 +2381,15 @@ pub fn run() {
             commands::ambient_context::ambient_update_config,
             commands::ambient_context::ambient_get_context_packet,
             commands::ambient_context::ambient_get_situation,
+            // COE-2: Full App Context Feed — global context for brain injection
+            commands::coe_context::coe_set_enabled,
+            commands::coe_context::coe_set_active_tab,
+            commands::coe_context::coe_set_ide_context,
+            commands::coe_context::get_coe_context,
+            // COE-4: Spokesperson Session Persistence
+            commands::coe_context::coe_start_session,
+            commands::coe_session::coe_get_session_history,
+            commands::coe_session::coe_clear_session,
         ])
         // On window close: signal background loops to exit cleanly (AUDIT-CRIT-014),
         // then synchronously kill every app-owned server process before exit.

@@ -1,6 +1,7 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use tauri::{State, AppHandle, Emitter};
 use crate::AppState;
 use super::engine::APP_CONTEXT_BLOCK;
@@ -89,6 +90,76 @@ pub async fn chat_with_manual(
         .to_string();
 
     Ok(AgentResponse { text, actions: vec![] })
+}
+
+/// Input section for seeding the manual FTS table from the frontend.
+#[derive(Deserialize, Clone, Debug)]
+pub struct ManualSection {
+    pub section_id: String,
+    pub title: String,
+    pub body: String, // plain text — HTML stripped by caller
+}
+
+/// SearchManualResult — one ranked FTS hit returned to the caller.
+#[derive(Serialize, Clone, Debug)]
+pub struct SearchManualResult {
+    pub section_id: String,
+    pub title: String,
+    pub snippet: String,
+}
+
+/// Seed `bee_manual_fts` with the manual's sections.
+/// Called once from ManualWorkspace after the i18n body JSON loads.
+/// Replaces all existing rows so re-seeding on language change is safe.
+#[tauri::command]
+pub async fn seed_manual_fts(
+    sections: Vec<ManualSection>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM bee_manual_fts")
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    for s in sections {
+        sqlx::query("INSERT INTO bee_manual_fts(section_id, title, body) VALUES (?, ?, ?)")
+            .bind(&s.section_id)
+            .bind(&s.title)
+            .bind(&s.body)
+            .execute(&*state.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Search `bee_manual_fts` for the top 3 sections matching the query.
+/// Returns section_id, title, and a 200-char snippet of body text.
+#[tauri::command]
+pub async fn search_manual(
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<SearchManualResult>, String> {
+    let rows = sqlx::query(
+        "SELECT section_id, title, snippet(bee_manual_fts, 2, '', '', '…', 32) AS snip \
+         FROM bee_manual_fts \
+         WHERE bee_manual_fts MATCH ? \
+         ORDER BY rank \
+         LIMIT 3",
+    )
+    .bind(&query)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let results = rows
+        .iter()
+        .map(|r| SearchManualResult {
+            section_id: r.try_get("section_id").unwrap_or_default(),
+            title:      r.try_get("title").unwrap_or_default(),
+            snippet:    r.try_get("snip").unwrap_or_default(),
+        })
+        .collect();
+    Ok(results)
 }
 
 #[tauri::command]

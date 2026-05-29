@@ -830,6 +830,15 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
     setGenPct(null);
     setGenCandidate(null);
 
+    // COE-6-2: notify DugBee that music generation is starting
+    if (localStorage.getItem('coe_active') === 'true') {
+      const styleHint = styles.trim() || 'your style';
+      const dur = serviceConfig.duration ?? 30;
+      window.dispatchEvent(new CustomEvent('coe:music_event', {
+        detail: { type: 'generating', style: styleHint, duration: dur }
+      }));
+    }
+
     // ── Phase 1: Start music server ──────────────────────────────────────
     setCreatePhase('starting');
     if (engineStatus !== 'ready') {
@@ -940,6 +949,13 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
     setIsCreating(false);
     setCreatePhase(null);
     setAudioStatus('');
+
+    // COE-6-2: notify DugBee that generation is done
+    if (localStorage.getItem('coe_active') === 'true') {
+      window.dispatchEvent(new CustomEvent('coe:music_event', {
+        detail: { type: 'done', hasAudio: !!audioPath }
+      }));
+    }
 
     if (audioPath) playSong(newSong, audioPath);
   };

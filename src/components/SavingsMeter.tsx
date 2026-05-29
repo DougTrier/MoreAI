@@ -48,7 +48,7 @@ export default function SavingsMeter({ onDetails }: Props) {
       <button
         className="savings-meter__proof-btn"
         onClick={onDetails}
-        title={t('savings.title', 'See how More AI calculated your savings')}
+        title="PROOF — see the run-by-run ledger of every AI task, token count, and estimated cost saved vs. commercial alternatives"
       >
         {t('savings.proof', 'Proof')}
       </button>

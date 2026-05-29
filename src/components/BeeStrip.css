@@ -1223,3 +1223,9 @@
   border-color: #818cf8;
   color: #c7d2fe;
 }
+
+/* COE-3: AI Cursor ripple animation */
+@keyframes coe-cursor-ripple {
+  0%   { transform: translate(-50%, -50%) scale(1); opacity: 0.7; }
+  100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+}

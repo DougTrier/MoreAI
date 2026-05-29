@@ -67,7 +67,8 @@ import ThinkingTimeline from './components/ThinkingTimeline';
 import { P2PCollaborateWorkspace } from './components/P2PCollaborateWorkspace';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
-import WorkflowCoachPanel from './components/WorkflowCoachPanel';
+// WorkflowCoachPanel import preserved — hidden pending future implementation (see workflow_coach.rs)
+// import WorkflowCoachPanel from './components/WorkflowCoachPanel';
 import VramGuardToasts from './components/VramGuardToasts';
 import PortHealthToast from './components/PortHealthToast';
 import ResizeSizeIndicator from './components/ResizeSizeIndicator';
@@ -79,6 +80,7 @@ import SavingsMeter from './components/SavingsMeter';
 import WorkLedgerPanel from './components/WorkLedgerPanel';
 import ColosseumWorkspace from './components/ColosseumWorkspace';
 import BeeStrip from './components/BeeStrip';
+import AiCursor from './components/AiCursor';
 import './App.css';
 
 type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
@@ -87,6 +89,12 @@ type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
 interface NavTab { id: TabId; label: string; sub: string; title: string; }
 interface NavCategory { id: CategoryId; label: string; tabs: NavTab[]; }
+
+// Tabs where Brain, instance count, and Local Server are contextually relevant.
+// On all other tabs these controls are hidden to reduce toolbar noise.
+const MODEL_AWARE_TABS = new Set<TabId>([
+  'chat', 'ide', 'orchestra', 'swarm', 'music', 'voice', 'growth', 'multiapp', 'skills',
+]);
 
 // NAV_CATS is built inside AppInner so it reacts to language changes via t()
 
@@ -160,9 +168,6 @@ function AppInner() {
   // the panel can signal pending optimizations. The value itself is not yet rendered
   // in this component (reserved for a future badge indicator in the nav).
   const [, setOptimizationBadgeCount] = useState(0);
-  const [coachBadgeCount, setCoachBadgeCount] = useState(0);
-  const [coachOpen, setCoachOpen] = useState(false);
-
   const [goalScreenOpen, setGoalScreenOpen] = useState<boolean>(() => {
     try {
       const hasRole = localStorage.getItem('more_ai_role') !== null;
@@ -187,6 +192,22 @@ function AppInner() {
     try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
   });
   const [coeInfoOpen, setCoeInfoOpen] = useState(false);
+
+  // COE-3-2: AI Cursor state — position and label exposed via window.setCoeAiCursor
+  const [aiCursorPos,    setAiCursorPos]    = useState<{ x: number; y: number } | null>(null);
+  const [aiCursorTarget, setAiCursorTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    (window as Window & { setCoeAiCursor?: (pos: { x: number; y: number } | null, target?: string) => void })
+      .setCoeAiCursor = (pos, target) => {
+        setAiCursorPos(pos);
+        setAiCursorTarget(target ?? null);
+      };
+    return () => {
+      delete (window as Window & { setCoeAiCursor?: unknown }).setCoeAiCursor;
+    };
+  }, []);
+
   const toggleCoe = () => {
     setCoeActiveRaw(v => {
       const next = !v;
@@ -254,7 +275,35 @@ function AppInner() {
     }
     setUIContext(activeTab as UIContextId);
     setMountedTabs(prev => prev.has(activeTab) ? prev : new Set([...prev, activeTab]));
-  }, [activeTab, setUIContext]);
+    if (coeActive) {
+      window.dispatchEvent(new CustomEvent('coe:tab_changed', {
+        detail: { tab: activeTab, timestamp: Date.now() }
+      }));
+      // COE-2-4: keep Rust-side context current on every tab switch
+      invoke('coe_set_active_tab', { tab: activeTab }).catch(() => {});
+    }
+  }, [activeTab, coeActive, setUIContext]);
+
+  // COE-2-4 + COE-4-2: sync enabled state to Rust; manage session ID lifecycle
+  useEffect(() => {
+    invoke('coe_set_enabled', { enabled: coeActive }).catch(() => {});
+    if (coeActive) {
+      // Start a new session if we don't already have one
+      const existing = localStorage.getItem('coe_session_id');
+      const sessionId = existing ?? crypto.randomUUID();
+      if (!existing) {
+        try { localStorage.setItem('coe_session_id', sessionId); } catch {}
+      }
+      invoke('coe_start_session', { sessionId }).catch(() => {});
+    } else {
+      // End the session — clear stored turns and session ID
+      const sessionId = localStorage.getItem('coe_session_id');
+      if (sessionId) {
+        invoke('coe_clear_session', { sessionId }).catch(() => {});
+        try { localStorage.removeItem('coe_session_id'); } catch {}
+      }
+    }
+  }, [coeActive]);
 
   // NOTE: The AI WebView browser window is a proper detached pop-out window.
   // It is NOT tab-synchronized — no hide/show on tab switch.
@@ -399,6 +448,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                  title="Build — AI IDE, Skill Builder, Swarm, Scheduler, and automation workspaces"
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -409,7 +459,7 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'colosseum' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('colosseum'); setExpandedCat(null); }}
-              title="AI Colosseum — Smarter Agent Deployment Through Controlled Cognitive Pressure Testing"
+              title="AI Colosseum — calibrate AI agents through competitive games and cognitive pressure testing"
             >
               {t('app.tab.colosseum', 'AI Colosseum')}
             </button>
@@ -417,15 +467,15 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'webview' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('webview'); setExpandedCat(null); }}
-              title="AI Web — shared operational browser for governed human-agent co-navigation"
+              title="AI WebView — shared browser where you and the AI co-navigate the web together"
             >
-              {t('app.tab.webview', 'AI Web')}
+              {t('app.tab.webview', 'AI WebView')}
             </button>
             {/* Collaborate */}
             <button
               className={`app-cat-pill${activeTab === 'p2p' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('p2p'); setExpandedCat(null); }}
-              title="Collaborate — invite a friend into your workspace for real-time shared sessions, swarm runs, and resource pooling"
+              title="Collaborate — real-time encrypted P2P session with human chat and shared agent chat"
             >
               {t('app.tab.p2p', 'Collaborate')}
             </button>
@@ -440,6 +490,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                  title="Create — Music Studio, Voice Studio, Video Editor, Doc Extractor, and Growth Engine"
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -456,6 +507,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
+                  title="Platform — AI connections, model catalog, settings, and infrastructure"
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -470,11 +522,11 @@ function AppInner() {
             const shownCat   = shownCatId ? filteredNAV_CATS.find(c => c.id === shownCatId) : null;
             const subTabs: NavTab[] = shownCat?.tabs ?? (
               activeTab === 'colosseum'
-                ? [{ id: 'colosseum', label: '🏛️ AI Colosseum', sub: 'Cognitive Arena', title: 'AI Colosseum — Smarter Agent Deployment Through Controlled Cognitive Pressure Testing' }] as NavTab[]
+                ? [{ id: 'colosseum', label: '🏛️ AI Colosseum', sub: 'Cognitive Arena', title: 'AI Colosseum — calibrate AI agents through competitive games and cognitive pressure testing' }] as NavTab[]
                 : activeTab === 'p2p'
-                ? [{ id: 'p2p', label: t('app.tab.p2p', 'Collaborate'), sub: 'P2P Session', title: 'Collaborate — real-time shared workspace over P2P' }] as NavTab[]
+                ? [{ id: 'p2p', label: t('app.tab.p2p', 'Collaborate'), sub: 'P2P Session', title: 'Collaborate — real-time encrypted P2P session with human chat and shared agent chat' }] as NavTab[]
                 : activeTab === 'webview'
-                ? [{ id: 'webview', label: t('app.tab.webview', 'AI Web'), sub: 'Governed Browser', title: 'AI Web — shared operational browser for governed human-agent co-navigation' }] as NavTab[]
+                ? [{ id: 'webview', label: t('app.tab.webview', 'AI WebView'), sub: 'Shared Browser', title: 'AI WebView — shared browser where you and the AI co-navigate the web together' }] as NavTab[]
                 : [{ id: 'chat', label: t('app.chat', 'Chat'), sub: t('app.chatSub', 'Multi-Model AI'), title: t('app.chatTitle', 'Send prompts to one or more AI models simultaneously') }] as NavTab[]
             );
             return (
@@ -499,12 +551,15 @@ function AppInner() {
         {/* ── Bee Bot strip — grid col 1 only, never reaches the support panel ── */}
         <BeeStrip />
 
+        {/* COE-3-1: AI Cursor overlay — only when COE is active */}
+        {coeActive && <AiCursor pos={aiCursorPos} target={aiCursorTarget} />}
+
         {/* ── Toolbar row ── */}
         <div className="app-header-toolbar">
           <button
             className="btn-todays-brief"
             onClick={() => setActiveTab('briefing')}
-            title="Today's Brief — AI-curated morning briefing"
+            title="Today's Brief — AI-generated summary of your app activity, pending runs, and daily context"
           >
             ☀ Today's Brief
           </button>
@@ -512,7 +567,7 @@ function AppInner() {
             <button
               className={`btn-guided-mode${guidedMode ? ' btn-guided-mode--active' : ''}`}
               onClick={() => setGuidedMode(v => !v)}
-              title={guidedMode ? 'Exit Guided Mode' : 'Switch to Guided Mode — simplified step-by-step experience'}
+              title={guidedMode ? 'Exit Guided Mode — return to full interface' : '⚡ Guided Mode — simplified step-by-step experience for quick-start tasks'}
             >
               {guidedMode ? t('app.guidedModeActive', '⚡ Guided') : t('app.guidedMode', '⚡ Guided Mode')}
             </button>
@@ -526,24 +581,25 @@ function AppInner() {
               {t('app.workflowPrefs', '⚙️ Workflow Prefs')}
             </button>
           )}
-          <OptimizationNotificationPanel onBadgeCountChange={setOptimizationBadgeCount} />
           <StreamingToolbar />
           <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
           <button
             className="btn-about"
             onClick={() => setGoalScreenOpen(true)}
-            title={`Switch Role — currently: ${roleObj.label}`}
+            title="Home Screen — return to the launch screen to switch your workspace role and filter visible features"
             style={{ fontSize: '0.78rem' }}
           >
-            {roleObj.icon} {roleObj.label}
+            🏠 Home Screen
           </button>
-          <button
-            className={`btn-brain${brainOpen ? ' btn-brain--active' : ''}`}
-            onClick={() => { setBrainOpen(v => !v); setWorkflowPrefsOpen(false); }}
-            title="Central Brain — orchestrate across all tabs"
-          >
-            {t('app.brain', '🧠 Brain')}
-          </button>
+          {MODEL_AWARE_TABS.has(activeTab) && (
+            <button
+              className={`btn-brain${brainOpen ? ' btn-brain--active' : ''}`}
+              onClick={() => { setBrainOpen(v => !v); setWorkflowPrefsOpen(false); }}
+              title="Brain — open the Central Brain panel to orchestrate actions across all tabs and configure DugBee's active intelligence"
+            >
+              {t('app.brain', '🧠 Brain')}
+            </button>
+          )}
           {zombieAlert.length > 0 && (
             <button
               className="btn-zombie-alert"
@@ -553,10 +609,10 @@ function AppInner() {
               ⚠ {zombieAlert.length > 1 ? `${zombieAlert.length} services` : portLabel(zombieAlert[0])} still running — click to fix
             </button>
           )}
-          {/* Ollama status — always visible on every page */}
-          <div className="ollama-start-group">
+          {/* Ollama status — only on tabs where local models are actually used */}
+          {MODEL_AWARE_TABS.has(activeTab) && <div className="ollama-start-group">
             {!ollamaRunning && (
-              <div className="ollama-parallel-stepper" title="Concurrent model slots (OLLAMA_NUM_PARALLEL)">
+              <div className="ollama-parallel-stepper" title="Concurrent model slots — number of Ollama requests that can run in parallel (OLLAMA_NUM_PARALLEL)">
                 <button
                   className="ollama-step-btn"
                   onClick={() => setOllamaNumParallel(n => Math.max(1, n - 1))}
@@ -600,18 +656,9 @@ function AppInner() {
                 {ollamaRestarting ? '↺…' : '↺'}
               </button>
             )}
-          </div>
-          <button
-            className="btn-about"
-            onClick={() => setCoachOpen(prev => !prev)}
-            title={t('app.coachTitle', 'AI Workflow Coach')}
-            style={{ position: 'relative' }}
-          >
-            {t('app.coach', 'Coach')} 💡
-            {coachBadgeCount > 0 && (
-              <span className="coach-badge">{coachBadgeCount}</span>
-            )}
-          </button>
+          </div>}
+          {/* Coach 💡 button hidden — redundant with ⚡ Living Pipeline Insights (pipeline_optimization_proposals).
+              WorkflowCoachPanel and workflow_coach.rs preserved for potential future implementation. */}
 
         </div>{/* end toolbar */}
 
@@ -629,14 +676,14 @@ function AppInner() {
             <button
               className="btn-support btn-support--coffee"
               onClick={() => openUrl("https://buymeacoffee.com/dougtrier")}
-              title="Buy Me a Coffee — support development"
+              title="Buy Me a Coffee — support Doug Trier's continued development of More AI by Trier OS"
             >
               ☕ Buy Me a Coffee
             </button>
             <button
               className="btn-support btn-support--github"
               onClick={() => openUrl("https://github.com/sponsors/DougTrier")}
-              title="GitHub Sponsors — support development"
+              title="GitHub Sponsors — sponsor More AI by Trier OS on GitHub to support development"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true" style={{flexShrink:0}}><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
               GitHub Sponsors
@@ -669,7 +716,7 @@ function AppInner() {
               {coeActive ? '⚡ COE' : '○ COE'}
             </button>
             <button
-              title="What is COE?"
+              title="COE info — learn what the Cognitive Operating Environment does and how to use it"
               onClick={() => setCoeInfoOpen(true)}
               style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888', fontSize: 13, padding: '2px 3px', lineHeight: 1, opacity: 0.7 }}
             >ℹ️</button>
@@ -691,10 +738,11 @@ function AppInner() {
               className="btn-about"
               onClick={() => setActiveTab('manual')}
               aria-label="Manual"
-              title="Manual — step-by-step feature documentation"
+              title="Manual — open the full in-app documentation covering every feature"
             >
               {t('app.manual', 'Manual')}
             </button>
+            <OptimizationNotificationPanel onBadgeCountChange={setOptimizationBadgeCount} />
           </div>
         </div>
         </div>{/* end app-header-right */}
@@ -895,12 +943,7 @@ function AppInner() {
           />
         </div>
         
-        {coachOpen && (
-          <WorkflowCoachPanel 
-            onClose={() => setCoachOpen(false)}
-            onRecommendationUpdate={setCoachBadgeCount}
-          />
-        )}
+        {/* WorkflowCoachPanel hidden — see Coach button comment above */}
       </div>
 
       {/* ── About modal ── */}

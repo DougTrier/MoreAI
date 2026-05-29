@@ -98,7 +98,7 @@ export default function UnifiedAgentBar({ onNavigate }: Props) {
   return (
     <>
       {/* Persistent trigger button — rendered in App header */}
-      <button className="intent-trigger" onClick={() => setOpen(true)} title="Ctrl+Shift+G">
+      <button className="intent-trigger" onClick={() => setOpen(true)} title="Tell it what you want — describe any task in plain English and the app routes it to the right workspace automatically (Ctrl+Shift+G)">
         ✦ {t('agent.triggerBtn', 'Tell it what you want')}
         <span className="intent-trigger__kbd">⌃⇧G</span>
       </button>

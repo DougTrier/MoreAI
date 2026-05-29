@@ -251,6 +251,12 @@ export default function AIWebViewWorkspace() {
         setLoading(false);
         updateActiveTab({ url: payload.url, title: payload.title || payload.url });
         pushFeed('success', `Loaded: ${payload.title || payload.url}`);
+        // COE-6-3: announce page load to DugBee
+        if (localStorage.getItem('coe_active') === 'true') {
+          window.dispatchEvent(new CustomEvent('coe:web_navigated', {
+            detail: { url: payload.url, title: payload.title || '' }
+          }));
+        }
       }),
       listen<{ title: string }>('webview:title_changed', event => {
         setTitle(event.payload.title || 'Untitled page');
@@ -279,9 +285,9 @@ export default function AIWebViewWorkspace() {
           <h2>{t('webview.title', 'AI WebView')}</h2>
         </div>
         <div className="ai-webview-status-strip">
-          <span className={`ai-webview-tier ai-webview-tier--${permissionCeiling}`}>{tierLabel(permissionCeiling)}</span>
-          <span className={`ai-webview-control ai-webview-control--${controlState}`}>{controlLabel(controlState)}</span>
-          <span className="ai-webview-security">{securityLabel(currentUrl, isHttps)}</span>
+          <span className={`ai-webview-tier ai-webview-tier--${permissionCeiling}`} title="Read Only — the AI can observe but cannot click or navigate">{tierLabel(permissionCeiling)}</span>
+          <span className={`ai-webview-control ai-webview-control--${controlState}`} title="You are in control — you drive navigation; the AI observes and assists">{controlLabel(controlState)}</span>
+          <span className="ai-webview-security" title="Local home — return to the AI WebView home page with quick-start links">{securityLabel(currentUrl, isHttps)}</span>
         </div>
       </div>
 
@@ -306,13 +312,13 @@ export default function AIWebViewWorkspace() {
             )}
           </button>
         ))}
-        <button className="ai-webview-new-tab" onClick={createTab} title="New tab">＋</button>
+        <button className="ai-webview-new-tab" onClick={createTab} title="New tab — open an additional browser tab">＋</button>
       </div>
 
       <div className="ai-webview-chrome">
-        <button onClick={goBack} title="Back">←</button>
-        <button onClick={goForward} title="Forward">→</button>
-        <button onClick={reload} title="Reload">⟳</button>
+        <button onClick={goBack} title="Back — navigate to the previous page">←</button>
+        <button onClick={goForward} title="Forward — navigate to the next page">→</button>
+        <button onClick={reload} title="Refresh — reload the current page">⟳</button>
         <form
           className="ai-webview-address-form"
           onSubmit={(e) => {
@@ -327,9 +333,10 @@ export default function AIWebViewWorkspace() {
             onChange={(e) => setAddressDraft(e.target.value)}
             placeholder={t('webview.addressPlaceholder', 'Enter URL or search phrase')}
             aria-label="AI WebView address bar"
+            title="Address bar — enter a URL or search phrase. The AI can also navigate here."
           />
         </form>
-        <button className="ai-webview-open-btn" onClick={() => void navigate(addressDraft || activeTab.url || 'https://www.bing.com')} title="Open in a separate window alongside the main app">Open in Pop-out ↗</button>
+        <button className="ai-webview-open-btn" onClick={() => void navigate(addressDraft || activeTab.url || 'https://www.bing.com')} title="Pop-out — open this page in a separate floating window">Open in Pop-out ↗</button>
       </div>
 
       {loading && <div className="ai-webview-progress"><span /></div>}
@@ -363,7 +370,7 @@ export default function AIWebViewWorkspace() {
               <strong>{t('webview.actionFeed', 'Agent Action Feed')}</strong>
               <span>{feed.length} events</span>
             </div>
-            <button onClick={() => setFeedCollapsed(v => !v)}>{feedCollapsed ? 'Show' : 'Hide'}</button>
+            <button onClick={() => setFeedCollapsed(v => !v)} title="Agent Action Feed — log of AI navigation actions and observations on this page">{feedCollapsed ? 'Show' : 'Hide'}</button>
           </div>
           {!feedCollapsed && (
             <div className="ai-webview-feed-list">

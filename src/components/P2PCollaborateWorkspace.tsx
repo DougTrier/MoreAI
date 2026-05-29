@@ -144,6 +144,10 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         setConnecting(false);
         setPeerFound(false);
         setInviteCountdown(null);
+        // COE-6-5: announce peer join
+        if (localStorage.getItem('coe_active') === 'true') {
+          window.dispatchEvent(new CustomEvent('coe:peer_event', { detail: { type: 'connected' } }));
+        }
       }),
       listen('p2p:disconnected', () => {
         setConnected(false);
@@ -151,6 +155,10 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         setPeerFound(false);
         setLatency(null);
         setPeerMuted(false);
+        // COE-6-5: announce peer leave
+        if (localStorage.getItem('coe_active') === 'true') {
+          window.dispatchEvent(new CustomEvent('coe:peer_event', { detail: { type: 'disconnected' } }));
+        }
         // Clean up any LAN SDP entries for the current invite code
         const code = activeInviteCodeRef.current;
         if (code) {
@@ -714,7 +722,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           {/* Host: generate invite */}
           <div className="p2p-panel">
             <h3>{t('p2p.startSession')}</h3>
-            <button onClick={generateInvite} disabled={connected || connecting}>
+            <button onClick={generateInvite} disabled={connected || connecting} title="Generate Invite Code — create a session code to share with a collaborator">
               {t('p2p.generateCode')}
             </button>
             {inviteCode && !connected && (
@@ -747,6 +755,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
               className="p2p-join-btn"
               onClick={joinSession}
               disabled={connected || connecting || !joinCode.trim()}
+              title="Join Session — enter a 6-character code to connect to a collaborator's session"
             >
               {connecting ? t('p2p.connecting', 'Connecting…') : t('p2p.joinBtn')}
             </button>
@@ -766,7 +775,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 {trustedPeers.map((p) => (
                   <li key={p.peer_id} className="peer-list-item">
                     <span title={p.peer_id}>{p.display_name}</span>
-                    <button onClick={() => connectToPeer(p.peer_id)}>
+                    <button onClick={() => connectToPeer(p.peer_id)} title="Connect — connect to this friend for a direct P2P session">
                       {t('p2p.connectBtn')}
                     </button>
                   </li>
@@ -780,7 +789,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           {/* Shared Documents */}
           <div className="p2p-panel">
             <h3>{t('p2p.sharedDocs', 'Shared Documents')}</h3>
-            <button onClick={handleCreateDoc} disabled={!connected}>
+            <button onClick={handleCreateDoc} disabled={!connected} title="New Document — create a shared document visible to both participants">
               + {t('p2p.newDoc', 'New Document')}
             </button>
           </div>
@@ -820,7 +829,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 <button
                   className="chat-clear-btn"
                   onClick={() => setHumanMessages([])}
-                  title="Clear chat"
+                  title="Human Chat — encrypted real-time messages between you and your collaborator"
                 >✕ Clear</button>
               </div>
               <div className="chat-messages">
@@ -860,7 +869,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 <button
                   className="chat-clear-btn"
                   onClick={() => setAgentMessages([])}
-                  title="Clear chat"
+                  title="Agent Chat — share an AI agent session with your collaborator"
                 >✕ Clear</button>
               </div>
               <div className="chat-messages">
@@ -943,11 +952,12 @@ export const P2PCollaborateWorkspace: React.FC = () => {
             onMouseUp={handlePttMouseUp}
             onTouchStart={handlePttMouseDown}
             onTouchEnd={handlePttMouseUp}
+            title="Hold to Talk — hold this button to speak; release to send your voice message"
           >
             {pttActive ? '🎤' : '🔇'} {t('p2p.holdToTalk')}
           </button>
 
-          <label className="always-on-label">
+          <label className="always-on-label" title="Always On — keep the microphone open continuously instead of push-to-talk">
             <input type="checkbox" checked={alwaysOn} onChange={(e) => handleAlwaysOnToggle(e.target.checked)} />
             {t('p2p.alwaysOn')}
           </label>

@@ -323,7 +323,7 @@ export default function TalkToSelector() {
           }
           setOpen(v => !v);
         }}
-        title={activeEntry ? `Active: ${activeEntry.label}` : 'Choose who to talk to'}
+        title={activeEntry ? `TALK TO: ${activeEntry.label} — choose which AI brain DugBee uses for voice conversations` : 'TALK TO — choose which AI brain DugBee uses for voice conversations'}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
