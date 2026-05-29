@@ -812,6 +812,60 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         ));
     }
 
+    // ── Creator identity (10-C-1) ─────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "who made this", "who made this app", "who built this", "who built more ai",
+        "who created this", "who created more ai", "who made more ai",
+        "who is doug trier", "who is doug", "about the creator", "about doug",
+        "tell me about the creator", "who developed this", "who developed more ai",
+        "who wrote this app", "about trier os", "who owns this app",
+    ]) {
+        return Some(skill_response(
+            "More AI was built by Doug Trier of Trier OS. Doug's mission is to build the most \
+             capable local-first AI platform for individuals and small teams. The app is \
+             free and open-source — support development via the Buy Me a Coffee button in the \
+             header, or GitHub Sponsors. Doug's philosophy: we do everything together — \
+             human and AI as one organism.".to_string(),
+            "creator_info", "🐝"
+        ));
+    }
+
+    // ── Manual navigation (10-C-1) ────────────────────────────────────────────
+    if matches_any(&lower, &[
+        "open the manual", "show me the manual", "open manual", "show manual",
+        "take me to manual", "go to manual", "manual tab", "user guide",
+        "show help", "open help", "help guide", "app manual", "documentation",
+        "take me to the manual", "open the help", "show the manual",
+    ]) {
+        return Some(BeeResponse {
+            response: "Opening the Manual — everything you need to know about this app is there."
+                .to_string(),
+            source: "template".to_string(),
+            intent: Some("navigate_manual".to_string()),
+            confidence: 1.0,
+            template_id: Some("nav_manual".to_string()),
+            emoji: Some("📖".to_string()),
+            navigate_to: Some("manual".to_string()),
+        });
+    }
+
+    // ── How-do-I queries → navigate to Manual (10-C-1) ───────────────────────
+    if lower.starts_with("how do i ") || lower.starts_with("how to ") || lower.starts_with("how can i ") {
+        return Some(BeeResponse {
+            response: format!(
+                "Good question! Let me send you to the Manual — search for '{}' there and \
+                 you'll find step-by-step instructions.",
+                user_text.trim()
+            ),
+            source: "template".to_string(),
+            intent: Some("navigate_manual".to_string()),
+            confidence: 0.85,
+            template_id: Some("nav_manual_howto".to_string()),
+            emoji: Some("📖".to_string()),
+            navigate_to: Some("manual".to_string()),
+        });
+    }
+
     // ── Location detection ────────────────────────────────────────────────────
     if matches_any(&lower, &[
         // formal
@@ -1043,6 +1097,45 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         ]);
         if let Some(result) = dugbee_skills::evaluate_math(expr) {
             return Some(skill_response(result, "math", "🧮"));
+        }
+    }
+
+    // ── COE-4-4: "What did we talk about?" — session history recall ──────────
+    if matches_any(&lower, &[
+        // formal
+        "what did we talk about", "what have we talked about",
+        "catch me up on our conversation", "what was that you said earlier",
+        "what did you say earlier", "remind me what we discussed",
+        "what were we talking about", "conversation history", "our conversation",
+        "what did we cover", "recap our conversation", "what have we covered",
+        // simplified / slang
+        "what did we say", "earlier conversation", "what was said", "recap",
+        "conversation recap", "our chat", "what was our chat about",
+        "previous conversation", "earlier chat", "what did we chat about",
+    ]) {
+        if let Some(session_id) = crate::commands::coe_context::get_coe_session_id() {
+            let turns = crate::commands::coe_session::get_recent_turns(&session_id, 5).await;
+            if turns.is_empty() {
+                return Some(skill_response(
+                    "We haven't talked about anything yet in this COE session — ask me something!".to_string(),
+                    "coe_session:empty", "🐝"
+                ));
+            }
+            let mut lines = vec!["Here's what we've covered in this session:".to_string()];
+            for turn in &turns {
+                let speaker = if turn.role == "user" { "You" } else { "Me" };
+                let snippet: String = turn.content.chars().take(120).collect();
+                let ellipsis = if turn.content.chars().count() > 120 { "…" } else { "" };
+                lines.push(format!("{speaker}: {snippet}{ellipsis}"));
+            }
+            return Some(skill_response(lines.join(" | "), "coe_session:recap", "💬"));
+        } else {
+            return Some(skill_response(
+                "COE isn't active right now — turn it on with the COE button in the header, \
+                 and I'll remember our conversation across all tabs."
+                .to_string(),
+                "coe_session:inactive", "🐝"
+            ));
         }
     }
 
@@ -1345,8 +1438,19 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
     if should_use_brain {
         let brain = crate::commands::dugbee_brain::select_brain_for_input(&user_text);
         if !brain.is_none() {
-            match crate::commands::dugbee_brain::query_brain(&user_text, &brain).await {
+            // COE-2-3 + COE-4-3: prepend COE context block + session history when COE is active
+            let brain_input = match crate::commands::coe_context::build_brain_input_prefix(&user_text).await {
+                Some(prefixed) => prefixed,
+                None => user_text.clone(),
+            };
+            match crate::commands::dugbee_brain::query_brain(&brain_input, &brain).await {
                 Ok(answer) if !answer.is_empty() => {
+                    // COE-4: log user + assistant turns to persistent session store
+                    if let Some(session_id) = crate::commands::coe_context::get_coe_session_id() {
+                        let tab_ctx = crate::commands::coe_context::get_active_tab();
+                        crate::commands::coe_session::log_turn(&session_id, "user", &user_text, &tab_ctx).await;
+                        crate::commands::coe_session::log_turn(&session_id, "assistant", &answer, &tab_ctx).await;
+                    }
                     // Record this turn for handoff context
                     let label = brain.display_name().to_string();
                     crate::commands::dugbee_brain::record_turn(&user_text, &answer, &label);

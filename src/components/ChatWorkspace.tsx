@@ -71,6 +71,7 @@ import GuidedModeBar from './GuidedModeBar';
 import { ConsensusPanel, type ConsensusResult } from './ConsensusPanel';
 import type { RoutingMode as RouterMode } from './RoutingModeSelector';
 import { CleanModeToggle } from './CleanModeToggle';
+import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
 import { RiskAssessmentBadge } from './RiskAssessmentBadge';
 import { TurnIntoSkillButton } from './TurnIntoSkillButton';
 import ExecutionSummaryPanel from './ExecutionSummaryPanel';
@@ -442,6 +443,8 @@ export default function ChatWorkspace({
   // Keep ref in sync with state so async closures always see the current value.
   spokespersonModelIdRef.current = spokespersonModelId;
 
+  const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
+
   // Sessions used for currentSession checks and sidebar
   const [sessions, setSessions] = useState<SessionStateRow[]>([]);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
@@ -525,9 +528,13 @@ export default function ChatWorkspace({
   const [cppContextAlerts, setCppContextAlerts] = useState<CppContextAlert[]>([]);
 
   // ── Model bar state ──
-  const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(new Set());
-  const [selectedOnlineIds, setSelectedOnlineIds] = useState<Set<string>>(new Set());
-  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
+  const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('chat_local_model_ids') ?? '[]')); } catch { return new Set(); }
+  });
+  const [selectedOnlineIds, setSelectedOnlineIds] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('chat_online_model_ids') ?? '[]')); } catch { return new Set(); }
+  });
+  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(() => localStorage.getItem('chat_peer_model_id'));
   const [localPopoverOpen, setLocalPopoverOpen] = useState(false);
   const [onlinePopoverOpen, setOnlinePopoverOpen] = useState(false);
   const [openRouterPopoverOpen, setOpenRouterPopoverOpen] = useState(false);
@@ -793,6 +800,7 @@ export default function ChatWorkspace({
     estimated: number; ctx_size: number; percent: number; turns: number;
   } | null>(null);
   const [showPriorChatsMenu, setShowPriorChatsMenu] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [priorChatsPreview, setPriorChatsPreview] = useState<{ conversation_id: string; first_prompt: string }[]>([]);
 
   // Tracks full conversation for history injection into new prompts
@@ -1248,6 +1256,11 @@ export default function ChatWorkspace({
       }
 
       if (found) {
+        const isLocal = found.source_class?.startsWith('local_') ?? false;
+        if (isLocal) {
+          const conflict = findLocalModelConflict(found.id, 'spokesperson');
+          if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+        }
         // Remove the previous spokesperson before adding the new one so
         // only one voice model is in Chat at a time.
         const prevSpoke = spokespersonModelIdRef.current;
@@ -1255,7 +1268,6 @@ export default function ChatWorkspace({
           setSelectedLocalIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
           setSelectedOnlineIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
         }
-        const isLocal = found.source_class?.startsWith('local_') ?? false;
         if (isLocal) {
           setSelectedLocalIds(prev => new Set([...prev, found!.id]));
         } else {
@@ -1267,6 +1279,14 @@ export default function ChatWorkspace({
     window.addEventListener('bee:add-to-chat', handler);
     return () => window.removeEventListener('bee:add-to-chat', handler);
   }, [models]); // re-register when models list changes so we always see current entries
+
+  // Persist model selections across tab switches and refreshes
+  useEffect(() => { localStorage.setItem('chat_local_model_ids', JSON.stringify([...selectedLocalIds])); }, [selectedLocalIds]);
+  useEffect(() => { localStorage.setItem('chat_online_model_ids', JSON.stringify([...selectedOnlineIds])); }, [selectedOnlineIds]);
+  useEffect(() => {
+    if (selectedPeerId) localStorage.setItem('chat_peer_model_id', selectedPeerId);
+    else localStorage.removeItem('chat_peer_model_id');
+  }, [selectedPeerId]);
 
   // Persist spokesperson selection across refreshes
   useEffect(() => {
@@ -1453,6 +1473,10 @@ export default function ChatWorkspace({
   }, [sessions]);
 
   const toggleLocalModel = (id: string) => {
+    if (!selectedLocalIds.has(id)) {
+      const conflict = findLocalModelConflict(id, 'chat');
+      if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+    }
     setSelectedLocalIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -2084,16 +2108,43 @@ export default function ChatWorkspace({
 
         const totalChatModels = expandedInstances.length;
         let doneCount = 0;
+        let voiceSentencesStreamed = false; // true once first sentence dispatched via bee:chat-sentence
 
-        for (const model of expandedInstances) {
+        for (const [modelIdx, model] of expandedInstances.entries()) {
           let acc = '';
+          // Only stream sentences from the first model when voice-triggered and no spokesperson
+          const isVoiceStreamModel = isVoiceTrigger && !spokeId && modelIdx === 0;
+          let sentBuf = ''; // sentence accumulation buffer for this model
+
           const unsubChunk = listen<{ chunk: string }>(`stream:chunk:${sessionId}:${model.id}`, e => {
             acc += e.payload.chunk;
+            if (isVoiceStreamModel) {
+              sentBuf += e.payload.chunk;
+              // Dispatch complete sentences (ending in . ! ?) as they arrive
+              let match: RegExpExecArray | null;
+              const sentenceRe = /[^.!?]*[.!?](?=\s|$)/g;
+              let lastIdx = 0;
+              while ((match = sentenceRe.exec(sentBuf)) !== null) {
+                const sentence = match[0].trim();
+                lastIdx = sentenceRe.lastIndex;
+                if (sentence.length > 8) {
+                  window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: sentence } }));
+                  voiceSentencesStreamed = true;
+                }
+              }
+              if (lastIdx > 0) sentBuf = sentBuf.slice(lastIdx);
+            }
           });
           // Must be declared before use in the callbacks below.
           let unsubError: Promise<() => void>;
           const unsubDone = listen(`stream:done:${sessionId}:${model.id}`, () => {
             turnResponsesRef.current.set(`${sessionId}:${model.id}`, acc);
+            // Flush any remaining sentence buffer (response ended mid-sentence or short phrase)
+            if (isVoiceStreamModel && sentBuf.trim().length > 4) {
+              window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: sentBuf.trim() } }));
+              voiceSentencesStreamed = true;
+              sentBuf = '';
+            }
             doneCount++;
             if (doneCount === totalChatModels) {
               // swarm_messages handles persistent history; conversationHistoryRef kept for legacy fallback
@@ -2151,8 +2202,9 @@ export default function ChatWorkspace({
                       }
                     });
                   }
-                } else {
-                  // No spokesperson or sole model — speak the first complete response directly
+                } else if (!voiceSentencesStreamed) {
+                  // No spokesperson, sole model, and no sentences were streamed yet
+                  // (very short response with no sentence boundary) — fall back to full dispatch
                   const firstResp = expandedInstances
                     .map(mi => ({ text: (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim(), name: mi.display_name }))
                     .find(r => r.text.length > 0);
@@ -2162,10 +2214,21 @@ export default function ChatWorkspace({
                     }));
                   }
                 }
+                // If voiceSentencesStreamed is true, sentences are already queued and playing
               }
-              // Trigger Execution Summary Panel after all streams complete (Task 6)
+              // COE-6-1: when COE is active and this is NOT already voice-triggered,
+              // announce the response snippet so DugBee reads it aloud.
+              if (localStorage.getItem('coe_active') === 'true' && !isVoiceTrigger) {
+                const firstResp = expandedInstances
+                  .map(mi => (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim())
+                  .find(t => t.length > 0);
+                if (firstResp) {
+                  window.dispatchEvent(new CustomEvent('coe:chat_response', {
+                    detail: { text: firstResp }
+                  }));
+                }
+              }
               setExecSummarySessionId(sessionId);
-              setShowExecSummary(true);
               // Auto-save full transcript to disk so long sessions are never lost.
               if (transcriptDir) {
                 const tPath = `${transcriptDir}transcripts/${conversationIdRef.current}.md`;
@@ -2214,7 +2277,6 @@ export default function ChatWorkspace({
               if (doneCount >= totalChatModels) {
                 setSessionDone(sessionId);
                 setExecSummarySessionId(sessionId);
-                setShowExecSummary(true);
               }
             }
           } catch { /* best-effort: normal listener path will still fire for pending models */ }
@@ -2733,6 +2795,13 @@ export default function ChatWorkspace({
 
         {/* Intent/Priority moved to global WorkflowPrefsPanel — see App.tsx */}
 
+        {localConflictMsg && (
+          <div className="local-conflict-banner" role="alert">
+            <span>{localConflictMsg}</span>
+            <button className="local-conflict-dismiss" onClick={() => setLocalConflictMsg(null)} aria-label="Dismiss">✕</button>
+          </div>
+        )}
+
         {/* ── Model Bar ── */}
         <div className="chat-model-bar" ref={barRef}>
           <div className="model-bar-left" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
@@ -2759,6 +2828,7 @@ export default function ChatWorkspace({
               <button
                 className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
                 onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
+                title="Local — models running on your machine via Ollama (no internet required after download)"
               >
                 {t('chat.localBtn', 'Local')}{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
               </button>
@@ -2908,6 +2978,7 @@ export default function ChatWorkspace({
               <button
                 className={`model-bar-btn${[...selectedOnlineIds].some(id => !openRouterIdSet.has(id)) ? ' active' : ''}`}
                 onClick={() => { setOnlinePopoverOpen(v => !v); setLocalPopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
+                title="API — direct cloud AI models using your own API keys (Anthropic, OpenAI, Google, DeepSeek, etc.)"
               >
                 {t('chat.aiWeb', 'AI Web')}{(() => { const n = [...selectedOnlineIds].filter(id => !openRouterIdSet.has(id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
               </button>
@@ -3158,6 +3229,7 @@ export default function ChatWorkspace({
               <button
                 className={`model-bar-btn${selectedPeerId ? ' active' : ''}`}
                 onClick={() => { setPeerPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); }}
+                title="Peer — models shared by a connected P2P Collaborate session partner"
               >
                 {t('chat.peer', 'Peer')}{selectedPeerId && <span className="model-bar-btn-count">1</span>}
               </button>
@@ -3786,7 +3858,7 @@ export default function ChatWorkspace({
                 <button
                   className="btn-attach"
                   onClick={() => fileInputRef.current?.click()}
-                  title="Attach file"
+                  title="Attach — add images, documents, or files to your message"
                   disabled={models.length === 0}
                 >
                   +
@@ -3796,79 +3868,101 @@ export default function ChatWorkspace({
                   onAttach={() => setDebugContextAttached(true)}
                   onDetach={() => setDebugContextAttached(false)}
                 />
-                <button
-                  className="btn-chat-action btn-copy-chat"
-                  onClick={copyConversation}
-                  title="Copy entire conversation to clipboard"
-                  disabled={!hasCopyableContent}
-                >
-                  {copiedConversation ? t('chat.copied', 'Copied!') : t('chat.copy', 'Copy')}
-                </button>
-                <button
-                  className="btn-chat-action btn-save-md"
-                  onClick={saveConversationAsMd}
-                  title="Save conversation as Markdown file"
-                  disabled={!hasCopyableContent}
-                >
-                  {savedConversation ? t('chat.saved', 'Saved!') : t('chat.saveMd', 'Save MD')}
-                </button>
-                <button
-                  className="btn-chat-action btn-save-pdf"
-                  onClick={saveConversationAsPdf}
-                  title="Print / Save conversation as PDF"
-                  disabled={!hasCopyableContent || printingPdf}
-                >
-                  {printingPdf ? t('chat.opening', 'Opening…') : t('chat.savePdf', 'Save PDF')}
-                </button>
+                {/* ── Drop-up: Copy / Save MD / Save PDF / Prior Chats ── */}
+                <div style={{ position: 'relative', display: 'inline-block' }}>
+                  {showActionsMenu && (
+                    <>
+                      {/* backdrop to close on outside click */}
+                      <div style={{ position: 'fixed', inset: 0, zIndex: 998 }} onClick={() => { setShowActionsMenu(false); setShowPriorChatsMenu(false); }} />
+                      <div style={{ position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, background: '#1a1a2e', border: '1px solid #333', borderRadius: 6, padding: 6, minWidth: 160, zIndex: 999, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <button
+                          className="btn-chat-action btn-copy-chat"
+                          onClick={() => { copyConversation(); setShowActionsMenu(false); }}
+                          title="Copy entire conversation to clipboard"
+                          disabled={!hasCopyableContent}
+                          style={{ textAlign: 'left', width: '100%' }}
+                        >
+                          {copiedConversation ? t('chat.copied', 'Copied!') : t('chat.copy', '📋 Copy')}
+                        </button>
+                        <button
+                          className="btn-chat-action btn-save-md"
+                          onClick={() => { saveConversationAsMd(); setShowActionsMenu(false); }}
+                          title="Save conversation as Markdown file"
+                          disabled={!hasCopyableContent}
+                          style={{ textAlign: 'left', width: '100%' }}
+                        >
+                          {savedConversation ? t('chat.saved', 'Saved!') : t('chat.saveMd', '📄 Save MD')}
+                        </button>
+                        <button
+                          className="btn-chat-action btn-save-pdf"
+                          onClick={() => { saveConversationAsPdf(); setShowActionsMenu(false); }}
+                          title="Print / Save conversation as PDF"
+                          disabled={!hasCopyableContent || printingPdf}
+                          style={{ textAlign: 'left', width: '100%' }}
+                        >
+                          {printingPdf ? t('chat.opening', 'Opening…') : t('chat.savePdf', '🖨️ Save PDF')}
+                        </button>
+                        <div style={{ height: 1, background: '#333', margin: '4px 0' }} />
+                        <button
+                          className={`btn-chat-action btn-prior-chats${referencedChatIds.length > 0 ? ' btn-prior-chats--active' : ''}`}
+                          title="Attach previous chats as context for agents"
+                          onClick={async () => {
+                            if (!showPriorChatsMenu) {
+                              try {
+                                const list = await invoke<{ conversation_id: string; first_prompt: string }[]>('list_conversations_with_preview', { limit: 20 });
+                                setPriorChatsPreview(list.filter(c => c.conversation_id !== conversationIdRef.current));
+                              } catch {}
+                            }
+                            setShowPriorChatsMenu(v => !v);
+                          }}
+                          disabled={isExecuting}
+                          style={{ textAlign: 'left', width: '100%' }}
+                        >
+                          💬 {t('chat.priorChats', 'Prior Chats')}{referencedChatIds.length > 0 ? ` (${referencedChatIds.length})` : ''}
+                        </button>
+                        {showPriorChatsMenu && (
+                          <div style={{ background: '#111827', border: '1px solid #333', borderRadius: 4, padding: 8, marginTop: 2, maxHeight: 220, overflowY: 'auto' }}>
+                            <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>{t('chat.attachContextLabel', 'Select chats to attach as context:')}</div>
+                            {priorChatsPreview.map(c => (
+                              <label key={c.conversation_id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={referencedChatIds.includes(c.conversation_id)}
+                                  onChange={e => {
+                                    setReferencedChatIds(prev =>
+                                      e.target.checked ? [...prev, c.conversation_id] : prev.filter(id => id !== c.conversation_id)
+                                    );
+                                  }}
+                                />
+                                <span style={{ color: '#ccc', overflow: 'hidden' }}>{c.first_prompt?.slice(0, 80) || c.conversation_id.slice(0, 12)}</span>
+                              </label>
+                            ))}
+                            {priorChatsPreview.length === 0 && <div style={{ color: '#666', fontSize: 12 }}>{t('chat.noPrevChats', 'No previous chats found')}</div>}
+                            {referencedChatIds.length > 0 && (
+                              <button style={{ marginTop: 6, fontSize: 11, color: '#f66', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setReferencedChatIds([])}>{t('chat.clearAllRefs', 'Clear all')}</button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                  <button
+                    className="btn-chat-action"
+                    onClick={() => { setShowActionsMenu(v => !v); setShowPriorChatsMenu(false); }}
+                    title="Save / Export / Prior Chats — copy, save, or attach previous conversations"
+                    style={{ letterSpacing: '0.1em' }}
+                  >
+                    ···
+                  </button>
+                </div>
                 <button
                   className="btn-chat-action btn-new-chat"
                   onClick={startNewConversation}
-                  title="Start a new conversation"
+                  title="New Conversation — clear this conversation and start fresh"
                   disabled={turns.length === 0}
                 >
                   {t('chat.newConversation', 'New Conversation')}
                 </button>
-                <div className="prior-chats-container" style={{ position: 'relative', display: 'inline-block' }}>
-                  <button
-                    className={`btn-chat-action btn-prior-chats${referencedChatIds.length > 0 ? ' btn-prior-chats--active' : ''}`}
-                    title="Attach previous chats as context for agents"
-                    onClick={async () => {
-                      if (!showPriorChatsMenu) {
-                        try {
-                          const list = await invoke<{ conversation_id: string; first_prompt: string }[]>('list_conversations_with_preview', { limit: 20 });
-                          setPriorChatsPreview(list.filter(c => c.conversation_id !== conversationIdRef.current));
-                        } catch {}
-                      }
-                      setShowPriorChatsMenu(v => !v);
-                    }}
-                    disabled={isExecuting}
-                  >
-                    {t('chat.priorChats', 'Prior Chats')}{referencedChatIds.length > 0 ? ` (${referencedChatIds.length})` : ''}
-                  </button>
-                  {showPriorChatsMenu && (
-                    <div className="prior-chats-menu" style={{ position: 'absolute', bottom: '110%', left: 0, background: '#1a1a2e', border: '1px solid #333', borderRadius: 6, padding: 8, minWidth: 280, maxHeight: 300, overflowY: 'auto', zIndex: 999 }}>
-                      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>{t('chat.attachContextLabel', 'Select chats to attach as context:')}</div>
-                      {priorChatsPreview.map(c => (
-                        <label key={c.conversation_id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0', cursor: 'pointer', fontSize: 12 }}>
-                          <input
-                            type="checkbox"
-                            checked={referencedChatIds.includes(c.conversation_id)}
-                            onChange={e => {
-                              setReferencedChatIds(prev =>
-                                e.target.checked ? [...prev, c.conversation_id] : prev.filter(id => id !== c.conversation_id)
-                              );
-                            }}
-                          />
-                          <span style={{ color: '#ccc', lineClamp: 2, overflow: 'hidden' }}>{c.first_prompt?.slice(0, 80) || c.conversation_id.slice(0, 12)}</span>
-                        </label>
-                      ))}
-                      {priorChatsPreview.length === 0 && <div style={{ color: '#666', fontSize: 12 }}>{t('chat.noPrevChats', 'No previous chats found')}</div>}
-                      {referencedChatIds.length > 0 && (
-                        <button style={{ marginTop: 6, fontSize: 11, color: '#f66', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setReferencedChatIds([])}>{t('chat.clearAllRefs', 'Clear all')}</button>
-                      )}
-                    </div>
-                  )}
-                </div>
                 {turns.length > 0 && (
                   <span
                     className="chat-round-counter"
@@ -3895,7 +3989,7 @@ export default function ChatWorkspace({
                 <button
                   className="btn-chat-action btn-synthesize"
                   onClick={() => handleSynthesize(lastTurn!)}
-                  title="Synthesize answers into a judge consensus"
+                  title="Synthesize — merge multiple model responses into one unified judge consensus answer"
                   disabled={!isLastTurnMultiModel || isSynthesizing || isExecuting}
                 >
                   {isSynthesizing ? t('chat.synthesizing', 'Synthesizing...') : t('chat.synthesize', 'Synthesize')}

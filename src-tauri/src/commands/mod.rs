@@ -289,3 +289,7 @@ pub mod meeting_conductor;
 pub mod screen_observer;
 // DugBee Ambient Context — situation-awareness synthesis from all D-series modules (D10)
 pub mod ambient_context;
+// COE-2: Full App Context Feed — global in-memory context for brain injection
+pub mod coe_context;
+// COE-4: Spokesperson Session Persistence — cross-tab conversation history
+pub mod coe_session;

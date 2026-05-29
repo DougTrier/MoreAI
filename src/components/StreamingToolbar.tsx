@@ -178,9 +178,10 @@ export const StreamingToolbar: React.FC = () => {
           </button>
         </div>
       ) : (
-        <button 
+        <button
           onClick={handleOpenPicker}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
+          title="Go Live — start a live RTMP stream to YouTube, Twitch, or another configured platform"
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }} />
           Go Live
@@ -203,6 +204,7 @@ export const StreamingToolbar: React.FC = () => {
         <button
           onClick={handleStartRecording}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.5)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
+          title="Record — capture this session as a screen recording (MP4). Saved to your chosen location."
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
           Record

@@ -361,7 +361,7 @@
     "category": "navigation",
     "triggers": ["go to document extractor", "open document extractor", "take me to documents", "doc extractor", "document tool"],
     "response": "Taking you to Document Extractor now.",
-    "navigate_to": "doc-extractor",
+    "navigate_to": "docextractor",
     "emoji": "📄"
   },
   {
@@ -387,6 +387,70 @@
     "response": "Taking you to Execution Intelligence now.",
     "navigate_to": "execution-intel",
     "emoji": "🧠"
+  },
+  {
+    "id": "nav_webview",
+    "category": "navigation",
+    "triggers": ["go to ai webview", "open ai webview", "take me to ai webview", "ai webview", "go to webview", "open webview", "take me to webview", "webview tab", "shared browser", "co-navigate", "web view tab", "ai web view"],
+    "response": "Taking you to AI WebView now.",
+    "navigate_to": "webview",
+    "emoji": "🌐"
+  },
+  {
+    "id": "nav_multiapp",
+    "category": "navigation",
+    "triggers": ["go to multi-app", "open multi-app", "take me to multi-app", "multi app pipeline", "pipeline engine", "multiapp"],
+    "response": "Taking you to Multi-App Pipeline now.",
+    "navigate_to": "multiapp",
+    "emoji": "⛓️"
+  },
+  {
+    "id": "nav_folderwatchers",
+    "category": "navigation",
+    "triggers": ["go to folder watchers", "open folder watchers", "take me to folder watchers", "folder watcher", "folder watchers", "file watcher", "automated drops"],
+    "response": "Taking you to Folder Watchers now.",
+    "navigate_to": "folderwatchers",
+    "emoji": "📂"
+  },
+  {
+    "id": "nav_playbooks",
+    "category": "navigation",
+    "triggers": ["go to playbooks", "open playbooks", "take me to playbooks", "playbooks tab", "yaml contracts", "smart contracts", "playbook"],
+    "response": "Taking you to Playbooks now.",
+    "navigate_to": "playbooks",
+    "emoji": "📋"
+  },
+  {
+    "id": "nav_catalog",
+    "category": "navigation",
+    "triggers": ["go to catalog", "open catalog", "take me to catalog", "model catalog", "model index", "catalog tab"],
+    "response": "Taking you to the Model Catalog now.",
+    "navigate_to": "catalog",
+    "emoji": "📚"
+  },
+  {
+    "id": "nav_emailrep",
+    "category": "navigation",
+    "triggers": ["go to email reputation", "open email reputation", "take me to email reputation", "dmarc", "dmarc monitor", "email reputation", "email health", "emailrep"],
+    "response": "Taking you to Email Reputation (DMARC Monitor) now.",
+    "navigate_to": "emailrep",
+    "emoji": "📧"
+  },
+  {
+    "id": "nav_docextractor",
+    "category": "navigation",
+    "triggers": ["take me to doc extractor", "go to doc extractor", "open doc extractor", "document extractor", "doc extraction", "extract documents"],
+    "response": "Taking you to Doc Extractor now.",
+    "navigate_to": "docextractor",
+    "emoji": "📄"
+  },
+  {
+    "id": "nav_editor",
+    "category": "navigation",
+    "triggers": ["go to video editor", "open video editor", "take me to video editor", "video editor", "session editor", "session polish", "edit video", "video tab", "editor tab"],
+    "response": "Taking you to Video Editor now.",
+    "navigate_to": "editor",
+    "emoji": "🎬"
   },
   {
     "id": "setup_api_key",

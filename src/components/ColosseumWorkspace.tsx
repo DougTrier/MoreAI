@@ -275,14 +275,14 @@ type InternalTab =
   | 'leaderboard'
   | 'settings';
 
-const INTERNAL_TABS: { id: InternalTab; label: string }[] = [
-  { id: 'arena',       label: 'ARENA'       },
-  { id: 'games',       label: 'GAMES'       },
-  { id: 'agents',      label: 'AGENTS'      },
-  { id: 'matches',     label: 'MATCHES'     },
-  { id: 'analytics',   label: 'ANALYTICS'   },
-  { id: 'leaderboard', label: 'LEADERBOARD' },
-  { id: 'settings',    label: 'SETTINGS'    },
+const INTERNAL_TABS: { id: InternalTab; label: string; title: string }[] = [
+  { id: 'arena',       label: 'ARENA',       title: 'Arena — overview of active matches, agent profiles, and system health'                          },
+  { id: 'games',       label: 'GAMES',       title: 'Games — play Blackjack, Wordle, Chess, Battleship and more to calibrate agent capability'       },
+  { id: 'agents',      label: 'AGENTS',      title: 'Agents — view and manage calibrated agent profiles and their capability scores'                 },
+  { id: 'matches',     label: 'MATCHES',     title: 'Matches — history of all completed and in-progress agent matches'                              },
+  { id: 'analytics',   label: 'ANALYTICS',   title: 'Analytics — drift curves and performance trends across calibration runs'                       },
+  { id: 'leaderboard', label: 'LEADERBOARD', title: 'Leaderboard — ranked agents by calibration score and match performance'                        },
+  { id: 'settings',    label: 'SETTINGS',    title: 'Settings — configure Colosseum match rules and agent assignment'                               },
 ];
 
 const MATCH_TYPE_LABELS: Record<string, string> = {
@@ -4145,7 +4145,7 @@ function ArenaTab({
                 key={g.id}
                 className="col-game-card"
                 onClick={() => onNewMatchForGame(g.id)}
-                title={`Play ${g.name}`}
+                title={`Play ${g.name} — start a match using this game to calibrate the active agent`}
               >
                 {/* Art area — SVG for built-ins, emoji badge for plugins */}
                 <div className="col-game-card__art">
@@ -6427,7 +6427,7 @@ function LeftSidebar({
                 <span>{topCard.correction_recovery.toFixed(1)}/10</span>
               </div>
             </div>
-            <button className="col-sidebar__link" onClick={() => onNavigate('agents')}>View Full Profile →</button>
+            <button className="col-sidebar__link" onClick={() => onNavigate('agents')} title="View Full Profile — see complete capability scores and match history for this agent">View Full Profile →</button>
           </>
         ) : (
           <div className="col-sidebar__empty">No calibration data yet</div>
@@ -6572,7 +6572,7 @@ function RightSidebar({ cards, modelNameMap, onNavigate }: { cards: AgentCapabil
               </div>
               <div className="col-right-capability__label">Capability Score</div>
             </div>
-            <button className="col-sidebar__link" onClick={() => onNavigate('agents')}>View Full Profile →</button>
+            <button className="col-sidebar__link" onClick={() => onNavigate('agents')} title="View Full Profile — see complete capability scores and match history for this agent">View Full Profile →</button>
           </>
         ) : (
           <div className="col-sidebar__empty">
@@ -6771,6 +6771,12 @@ export default function ColosseumWorkspace() {
     setMatchRunning(true);
     setMatchError(null);
     let current = initial;
+    // COE-6-4: announce match start
+    if (localStorage.getItem('coe_active') === 'true') {
+      window.dispatchEvent(new CustomEvent('coe:colosseum_event', {
+        detail: { type: 'started', matchType: initial.match_type ?? 'agent_agent' }
+      }));
+    }
     // Safety guards: ≤ 200 turns per round (covers Battleship/UNO long games), ≤ 1100 rounds total.
     const MAX_TURNS_PER_HAND = 200;
     const MAX_ROUNDS = 1100;
@@ -6808,6 +6814,12 @@ export default function ColosseumWorkspace() {
       if (current.is_session_complete && runId === autoRunIdRef.current) {
         localStorage.removeItem('col_last_match_id');
         loadAll();
+        // COE-6-4: announce match completion
+        if (localStorage.getItem('coe_active') === 'true') {
+          window.dispatchEvent(new CustomEvent('coe:colosseum_event', {
+            detail: { type: 'complete', outcome: current.outcome ?? 'finished' }
+          }));
+        }
       }
     } catch (e: unknown) {
       const msg = typeof e === 'string' ? e : String(e);
@@ -7084,12 +7096,13 @@ export default function ColosseumWorkspace() {
             key={tabItem.id}
             className={`col-nav__tab${tab === tabItem.id ? ' col-nav__tab--active' : ''}`}
             onClick={() => setTab(tabItem.id)}
+            title={tabItem.title}
           >
             {t(`colosseum.tab.${tabItem.id}`, tabItem.label)}
           </button>
         ))}
         <div className="col-nav__spacer" />
-        <button className="col-nav__action col-nav__action--secondary" onClick={loadAll}>
+        <button className="col-nav__action col-nav__action--secondary" onClick={loadAll} title="Refresh — reload the Colosseum arena data">
           ↻ Refresh
         </button>
       </div>

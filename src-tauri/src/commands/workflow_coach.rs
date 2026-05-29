@@ -1,4 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+//
+// NOTE: WorkflowCoach is currently inactive — the Coach button has been hidden from the UI
+// because this feature overlaps with the ⚡ Living Pipeline Insights system
+// (pipeline_optimization_proposals table, living_pipelines.rs).
+// The evaluate_coach_rules engine uses hardcoded simulated data and execute_coach_action
+// is a stub. Preserved here for future implementation once the two systems are reconciled.
 
 use serde::{Deserialize, Serialize};
 use tauri::{State, AppHandle, Emitter};

@@ -26,6 +26,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import theBeeImg from '../assets/TheBeeBot.png';
 import VoiceControlCenter from './VoiceControlCenter';
+import { coeLocate, extractPointDirectives } from '../lib/coeLocate';
 import './BeeStrip.css';
 
 // ---------------------------------------------------------------------------
@@ -197,11 +198,16 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
   }
 }
 
-// Spring physics
-const SPRING        = 0.018;
-const DAMPING       = 0.93;
-const WANDER_AMP    = 22;
-const WANDER_PERIOD = 2900;
+// Bee flight physics — slow horizontal drift with gentle vertical sine float
+const BEE_DRIFT_SPEED  = 0.50;  // px/frame horizontal (≈ 30 px/s at 60 fps)
+const BEE_DRIFT_VAR    = 0.18;  // speed breathing amplitude (slight speed-up/slow-down)
+const BEE_DRIFT_PERIOD = 5200;  // ms — period for speed breathing cycle
+const FLOAT_FRACTION   = 0.05;  // ±5% of strip height vertical float
+const FLOAT_FREQ       = 0.007; // rad/frame for sine float (≈ one wave per ~900 frames / 15 s)
+// Attention mode — spring back to a steady hover
+const ATTN_SPRING      = 0.007;
+const ATTN_DAMPING     = 0.82;
+const ATTN_HOVER_AMP   = 0.10;  // tiny hover buzz amplitude when holding position
 
 // Human-readable labels for navigation routes (matches bee_templates navigate_to values)
 const NAV_LABELS: Record<string, string> = {
@@ -210,19 +216,43 @@ const NAV_LABELS: Record<string, string> = {
   'swarm':           'Swarm Mode',
   'colosseum':       'AI Colosseum',
   'collaborate':     'Collaborate',
+  'webview':         'AI WebView',
   'music':           'Music Studio',
   'voice':           'Voice Studio',
   'settings':        'Settings',
   'agents':          'Agents LLM/API',
+  'catalog':         'Model Catalog',
   'scheduler':       'Scheduler',
   'metrics':         'Metrics',
   'skills':          'Skill Builder',
   'translation':     'Translation',
   'browser':         'AI Web Agent',
   'doc-extractor':   'Document Extractor',
+  'docextractor':    'Doc Extractor',
   'manual':          'Manual',
   'orchestra':       'Orchestra Mode',
   'execution-intel': 'Execution Intelligence',
+  'multiapp':        'Multi-App Pipeline',
+  'folderwatchers':  'Folder Watchers',
+  'playbooks':       'Playbooks',
+  'emailrep':        'Email Reputation',
+  'editor':          'Video Editor',
+};
+
+// COE-1: Per-tab greeting messages spoken by DugBee when the user switches tabs
+const TAB_GREETINGS: Record<string, string> = {
+  'chat':      "Back in Chat — want to continue where we left off, or start something new?",
+  'ide':       "Write Code tab — want me to pick up where the agent left off?",
+  'music':     "Music Studio — what are we making?",
+  'webview':   "AI Web — want to research something together?",
+  'p2p':       "Collaborate tab — joining a session or starting one?",
+  'colosseum': "Colosseum — running a match or just watching?",
+  'settings':  "Platform settings — need help with something specific?",
+  'voice':     "Voice Studio — what would you like to create?",
+  'skills':    "Skill Builder — working on something new?",
+  'swarm':     "Swarm Mode — ready to run a parallel task?",
+  'orchestra': "Orchestra Mode — setting up a pipeline?",
+  'briefing':  "Today's Brief is ready — want me to read it to you?",
 };
 
 // Maps Bee route keys → App.tsx TabId values (fire 'navigate:tab' to switch)
@@ -232,19 +262,27 @@ const ROUTE_TO_TAB: Record<string, string> = {
   'swarm':           'swarm',
   'colosseum':       'colosseum',
   'collaborate':     'p2p',
+  'webview':         'webview',
   'music':           'music',
   'voice':           'voice',
   'settings':        'settings',
   'agents':          'agents',
+  'catalog':         'catalog',
   'scheduler':       'scheduler',
   'metrics':         'metrics',
   'skills':          'skills',
   'translation':     'translation',
   'browser':         'webagent',
   'doc-extractor':   'docextractor',
+  'docextractor':    'docextractor',
   'manual':          'manual',
   'orchestra':       'orchestra',
   'execution-intel': 'execution',
+  'multiapp':        'multiapp',
+  'folderwatchers':  'folderwatchers',
+  'playbooks':       'playbooks',
+  'emailrep':        'emailrep',
+  'editor':          'editor',
 };
 
 /**
@@ -293,12 +331,43 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
             'translation please', 'translate', 'translation'], route: 'translation' },
   // Manual
   { words: ['take me to manual', 'go to manual', 'open manual', 'manual tab', 'help', 'manual'], route: 'manual' },
-  // AI Web Agent / Browser
-  { words: ['take me to browser', 'go to browser', 'open browser', 'ai web', 'web agent',
+  // AI WebView (top-nav standalone tab — the real WebView2 browser)
+  { words: ['take me to ai webview', 'go to ai webview', 'open ai webview', 'ai webview',
+            'take me to webview', 'go to webview', 'open webview', 'webview tab',
+            'shared browser', 'co-navigate', 'web view tab', 'ai web view', 'webview'], route: 'webview' },
+  // AI Web Agent / Browser (older workspace — kept for backward compat)
+  { words: ['take me to browser', 'go to browser', 'open browser', 'web agent',
             'browser tab', 'web browser', 'ai web agent', 'browser'], route: 'browser' },
   // Execution Intelligence
   { words: ['take me to intelligence', 'go to intelligence', 'open intelligence', 'execution intel',
             'intelligence tab', 'intelligence'], route: 'execution-intel' },
+  // Scheduler
+  { words: ['take me to scheduler', 'go to scheduler', 'open scheduler', 'scheduler tab',
+            'scheduled runs', 'cron', 'scheduler'], route: 'scheduler' },
+  // Multi-App Pipeline
+  { words: ['take me to multi-app', 'go to multi-app', 'open multi-app', 'multi app pipeline',
+            'pipeline engine', 'multiapp tab', 'multi-app', 'multiapp'], route: 'multiapp' },
+  // Folder Watchers
+  { words: ['take me to folder watchers', 'go to folder watchers', 'open folder watchers',
+            'folder watcher', 'folder watchers', 'watchers tab', 'file watcher', 'folder watcher tab'], route: 'folderwatchers' },
+  // Playbooks
+  { words: ['take me to playbooks', 'go to playbooks', 'open playbooks', 'playbooks tab',
+            'yaml contracts', 'smart contracts', 'playbook', 'playbooks'], route: 'playbooks' },
+  // Agents LLM/API (Connections hub)
+  { words: ['take me to agents', 'go to agents', 'open agents', 'agents tab', 'llm settings',
+            'api providers', 'provider settings', 'agent connections', 'agents hub', 'agents'], route: 'agents' },
+  // Catalog
+  { words: ['take me to catalog', 'go to catalog', 'open catalog', 'catalog tab',
+            'model catalog', 'model index', 'catalog'], route: 'catalog' },
+  // Email Reputation / DMARC
+  { words: ['take me to email reputation', 'go to email reputation', 'open email reputation',
+            'dmarc', 'dmarc monitor', 'email reputation', 'email health', 'emailrep'], route: 'emailrep' },
+  // Doc Extractor
+  { words: ['take me to doc extractor', 'go to doc extractor', 'open doc extractor',
+            'document extractor', 'doc extraction', 'extract documents', 'doc extractor'], route: 'docextractor' },
+  // Video Editor
+  { words: ['take me to video editor', 'go to video editor', 'open video editor', 'video editor',
+            'session editor', 'session polish', 'edit video', 'video tab', 'editor tab', 'editor'], route: 'editor' },
 ];
 
 /**
@@ -416,6 +485,10 @@ export default function BeeStrip() {
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
   });
+  // COE-5-4: user-configurable silence patience window (0.8s / 1.5s / 3s)
+  const [silenceThresholdMs, setSilenceThresholdMs] = useState<number>(() => {
+    try { return parseInt(localStorage.getItem('coe_silence_ms') ?? '', 10) || 1500; } catch { return 1500; }
+  });
   // micStatus tracked internally; VCC Audio Test shows the state to the user
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
@@ -493,39 +566,81 @@ export default function BeeStrip() {
   const inputRef         = useRef<HTMLInputElement>(null);
   const historyDrawerRef = useRef<HTMLDivElement>(null);
 
+  // COE-5-4 — silence threshold mirror (ms) for use inside startPTT closure
+  const silenceThresholdRef = useRef(silenceThresholdMs);
+  // COE-1 — beeState mirror for use in event handlers without stale closures
+  const beeStateRef       = useRef<BeeState>('idle');
+  // COE-1 — last tab greeted + when, for cooldown + repeat-guard logic
+  const lastGreetedTabRef = useRef<string | null>(null);
+  const lastGreetedAtRef  = useRef<number>(0);
+
   // Spring physics — in refs so RAF never triggers re-renders
-  const homeYRef  = useRef(getHomeY(stripHeight));
-  const posRef    = useRef({ x: HOME_X, y: homeYRef.current });
-  const velRef    = useRef({ x: 0,      y: 0 });
-  const targetRef = useRef({ x: HOME_X, y: homeYRef.current });
-  const rafRef    = useRef<number>(0);
-  const maxXRef   = useRef(400); // updated live from controlsRef
+  const homeYRef      = useRef(getHomeY(stripHeight));
+  const stripHeightRef = useRef(stripHeight);            // for Y-bounds in RAF
+  const posRef        = useRef({ x: HOME_X, y: homeYRef.current });
+  const velRef        = useRef({ x: 0,      y: 0 });
+  const rafRef        = useRef<number>(0);
+  const maxXRef       = useRef(400); // updated live from controlsRef
+  // Bee flight state — horizontal drift direction + sine float phase
+  const isAttentionRef  = useRef(false);
+  const driftDirRef     = useRef(1);                           // +1 = right, -1 = left
+  const floatPhaseRef   = useRef(Math.random() * Math.PI * 2); // randomise starting float phase
   // TTS playback handle — lets us stop the current voice before starting a new one
   const ttsStopRef = useRef<(() => void) | null>(null);
+  // Streaming TTS sentence queue — sentences arrive from ChatWorkspace as chunks complete
+  const sentenceQueueRef   = useRef<string[]>([]);
+  const queueDrainingRef   = useRef(false);
 
   // getUserMedia on mount removed — triggered WebView2 PermissionRequested before
   // the app was ready, causing a renderer crash.  Mic permission is now surfaced
   // on-demand via VCC → 🎧 Audio Test → Test Microphone.
 
-  // Keep homeY in sync with strip height changes
+  // Keep homeY + stripHeight in sync with strip height changes
   useEffect(() => {
-    homeYRef.current = getHomeY(stripHeight);
+    homeYRef.current    = getHomeY(stripHeight);
+    stripHeightRef.current = stripHeight;
   }, [stripHeight]);
 
-  // ── RAF spring + wander loop ─────────────────────────────────────────────────
+  // ── Bee flight loop — slow horizontal drift + gentle sinusoidal vertical float ──
   useEffect(() => {
     const animate = (timestamp: number) => {
-      const wander  = Math.sin(timestamp / WANDER_PERIOD * Math.PI * 2) * WANDER_AMP;
-      const pos     = posRef.current;
-      const vel     = velRef.current;
-      const wandX   = Math.max(0, Math.min(maxXRef.current, targetRef.current.x + wander));
+      const isAttn = isAttentionRef.current;
+      const pos    = posRef.current;
+      const vel    = velRef.current;
+      const homeY  = homeYRef.current;
+      const maxX   = maxXRef.current;
+      const stripH = stripHeightRef.current;
 
-      vel.x += (wandX              - pos.x) * SPRING;
-      vel.y += (homeYRef.current   - pos.y) * SPRING;
-      vel.x *= DAMPING;
-      vel.y *= DAMPING;
-      pos.x += vel.x;
-      pos.y += vel.y;
+      const floatAmt = stripH * FLOAT_FRACTION; // ±5% of strip height
+      const yMin = Math.max(0,               homeY - floatAmt);
+      const yMax = Math.min(stripH - BEE_SIZE, homeY + floatAmt);
+
+      if (isAttn) {
+        // ── Attention: spring to a steady hover position + tiny buzz ─────────
+        const attnX = Math.max(20, maxX * 0.72);
+        vel.x += (attnX - pos.x) * ATTN_SPRING;
+        vel.y += (homeY  - pos.y) * ATTN_SPRING;
+        vel.x *= ATTN_DAMPING;
+        vel.y *= ATTN_DAMPING;
+        vel.x += Math.sin(timestamp / 460)       * ATTN_HOVER_AMP;
+        vel.y += Math.sin(timestamp / 640 + 1.1) * ATTN_HOVER_AMP;
+        pos.x = Math.max(0,    Math.min(maxX,  pos.x + vel.x));
+        pos.y = Math.max(yMin, Math.min(yMax,  pos.y + vel.y));
+
+      } else {
+        // ── Idle: slow horizontal drift with breathing speed + sine float ─────
+        const driftSpeed = BEE_DRIFT_SPEED + Math.sin(timestamp / BEE_DRIFT_PERIOD * Math.PI * 2) * BEE_DRIFT_VAR;
+        let nx = pos.x + driftSpeed * driftDirRef.current;
+        if (nx >= maxX) { nx = maxX; driftDirRef.current = -1; }
+        if (nx <= 0)    { nx = 0;    driftDirRef.current =  1; }
+
+        floatPhaseRef.current += FLOAT_FREQ;
+        const ny = Math.max(yMin, Math.min(yMax, homeY + Math.sin(floatPhaseRef.current) * floatAmt));
+
+        pos.x = nx;
+        pos.y = ny;
+        vel.x = 0; vel.y = 0; // clear vel so attention spring starts from rest
+      }
 
       if (floaterRef.current) {
         floaterRef.current.style.transform = `translate(${pos.x}px, ${pos.y}px)`;
@@ -536,21 +651,26 @@ export default function BeeStrip() {
     return () => cancelAnimationFrame(rafRef.current);
   }, []);
 
-  // ── Global cursor tracking ───────────────────────────────────────────────────
+  // ── Keep maxXRef in sync — ResizeObserver instead of mousemove ──────────────
   useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!stripRef.current) return;
+    const updateMaxX = () => {
+      if (!stripRef.current || !controlsRef.current) return;
       const sr = stripRef.current.getBoundingClientRect();
-      const cr = controlsRef.current?.getBoundingClientRect();
-      if (cr) {
-        maxXRef.current = Math.max(BEE_SIZE, cr.left - sr.left - BEE_SIZE - 16);
-      }
-      const ratio = Math.max(0, Math.min(1, (e.clientX - sr.left) / sr.width));
-      targetRef.current = { x: ratio * maxXRef.current, y: homeYRef.current };
+      const cr = controlsRef.current.getBoundingClientRect();
+      maxXRef.current = Math.max(BEE_SIZE, cr.left - sr.left - BEE_SIZE - 16);
     };
-    document.addEventListener('mousemove', onMouseMove);
-    return () => document.removeEventListener('mousemove', onMouseMove);
+    updateMaxX();
+    const ro = new ResizeObserver(updateMaxX);
+    if (stripRef.current)    ro.observe(stripRef.current);
+    if (controlsRef.current) ro.observe(controlsRef.current);
+    return () => ro.disconnect();
   }, []);
+
+  // ── Attention mode — flip the flag; RAF handles the motion switch ────────────
+  useEffect(() => {
+    const attentionStates: BeeState[] = ['thinking', 'speaking', 'listening', 'alert', 'happy'];
+    isAttentionRef.current = attentionStates.includes(beeState);
+  }, [beeState]);
 
   // ── Close history on outside click ──────────────────────────────────────────
   useEffect(() => {
@@ -584,6 +704,12 @@ export default function BeeStrip() {
     try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
   }, [isMuted]);
 
+  // ── Persist silence threshold + keep ref in sync (COE-5-4) ──────────────────
+  useEffect(() => {
+    silenceThresholdRef.current = silenceThresholdMs;
+    try { localStorage.setItem('coe_silence_ms', String(silenceThresholdMs)); } catch {}
+  }, [silenceThresholdMs]);
+
   // ── Sync active brain ID from TalkToSelector ─────────────────────────────
   // Use CustomEvent ('bee:brain-changed') for same-window sync — window.storage
   // only fires across different browser tabs, never within the same app window.
@@ -606,6 +732,14 @@ export default function BeeStrip() {
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'bee_talk_to_active' && e.newValue != null) {
         setActiveBrainId(e.newValue);
+      }
+      // COE-5-1: pre-warm active brain when COE is turned ON so first response
+      // comes from a warm model rather than a cold-start idle state.
+      if (e.key === 'coe_active' && e.newValue === 'true') {
+        const brainId = localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local';
+        if (brainId && brainId !== 'dugbee_local') {
+          invoke<boolean>('dugbee_ping_brain', { brainId }).catch(() => {});
+        }
       }
     };
     window.addEventListener('bee:brain-changed', onBrainChanged);
@@ -792,6 +926,40 @@ export default function BeeStrip() {
   // callbacks in startPTT (patience / closing phrases) never go stale.
   useEffect(() => { speakRef.current = speak; }, [speak]);
 
+  // Keep beeStateRef in sync so COE event handlers can read current state without
+  // capturing stale closures.
+  useEffect(() => { beeStateRef.current = beeState; }, [beeState]);
+
+  // COE-1 — Tab awareness: greet the user when they switch tabs while COE is ON.
+  // Guards: no interrupt if speaking/thinking, 60 s global cooldown, 5 min same-tab repeat guard.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { tab, timestamp } = (e as CustomEvent<{ tab: string; timestamp: number }>).detail;
+      const greeting = TAB_GREETINGS[tab];
+      if (!greeting) return;
+
+      // Never interrupt an active response
+      const state = beeStateRef.current;
+      if (state === 'speaking' || state === 'thinking') return;
+
+      const lastTab = lastGreetedTabRef.current;
+      const elapsed = timestamp - lastGreetedAtRef.current;
+
+      // Same tab: only re-greet after 5 minutes away
+      if (tab === lastTab && elapsed < 5 * 60 * 1000) return;
+
+      // Global cooldown: 60 s between any tab-change greetings
+      if (elapsed < 60_000) return;
+
+      lastGreetedTabRef.current = tab;
+      lastGreetedAtRef.current  = timestamp;
+      speakRef.current(greeting);
+    };
+
+    window.addEventListener('coe:tab_changed', handler);
+    return () => window.removeEventListener('coe:tab_changed', handler);
+  }, []); // speakRef + beeStateRef are refs — stable, no deps needed
+
   // ── Voice read-back — speak the Chat model's response when voice-triggered ──
   // ChatWorkspace emits 'bee:chat-response-ready' when a bee:send-to-chat session
   // completes.  We truncate for TTS comfort (200 words) and strip markdown.
@@ -819,6 +987,144 @@ export default function BeeStrip() {
     window.addEventListener('bee:chat-response-ready', handler);
     return () => window.removeEventListener('bee:chat-response-ready', handler);
   }, [speak]);
+
+  // ── Streaming TTS — speak each sentence as soon as it arrives from ChatWorkspace ──
+  // ChatWorkspace dispatches 'bee:chat-sentence' for every completed sentence boundary
+  // during a voice-triggered stream, rather than waiting for the full response.
+  // Sentences are queued so overlapping TTS calls never collide.
+  useEffect(() => {
+    const drainQueue = async () => {
+      if (queueDrainingRef.current) return;
+      queueDrainingRef.current = true;
+      try {
+        while (sentenceQueueRef.current.length > 0) {
+          const sentence = sentenceQueueRef.current.shift()!;
+          await speakRef.current(sentence);
+        }
+      } finally {
+        queueDrainingRef.current = false;
+      }
+    };
+
+    const handler = (e: Event) => {
+      const { text } = (e as CustomEvent<{ text: string }>).detail;
+      if (!text?.trim()) return;
+      unansweredAgentTurnsRef.current += 1;
+      sentenceQueueRef.current.push(text.trim());
+      drainQueue();
+    };
+
+    window.addEventListener('bee:chat-sentence', handler);
+    return () => {
+      window.removeEventListener('bee:chat-sentence', handler);
+      sentenceQueueRef.current = [];
+    };
+  }, []); // speakRef + unansweredAgentTurnsRef are refs — stable, no deps needed
+
+  // ── COE-6: Per-Tab Collaboration Mode listeners ──────────────────────────────
+  // Each workspace dispatches typed custom events when significant things happen.
+  // BeeStrip announces them via DugBee voice when COE is active.
+  // 60 s cooldown per event type prevents repetitive narration.
+  useEffect(() => {
+    const lastAt: Record<string, number> = {};
+    const guard = (key: string, ms = 60_000): boolean => {
+      const now = Date.now();
+      if (now - (lastAt[key] ?? 0) < ms) return false;
+      lastAt[key] = now;
+      return true;
+    };
+    const canSpeak = () => {
+      const state = beeStateRef.current;
+      return state !== 'speaking' && state !== 'thinking';
+    };
+    const isCoeOn = () => localStorage.getItem('coe_active') === 'true';
+
+    // COE-6-2: Music generation
+    const onMusic = (e: Event) => {
+      if (!isCoeOn() || !canSpeak()) return;
+      const { type, style, duration, hasAudio } =
+        (e as CustomEvent<{ type: string; style?: string; duration?: number; hasAudio?: boolean }>).detail;
+      if (type === 'generating') {
+        if (!guard('music:gen')) return;
+        const dur = duration ?? 30;
+        const styleNote = style && style.length > 0 ? ` using ${style}` : '';
+        speakRef.current(`Generating ${dur} seconds${styleNote}. I'll let you know when it's ready.`);
+      } else if (type === 'done') {
+        if (!guard('music:done')) return;
+        speakRef.current(hasAudio
+          ? "Your track is done — want to hear it, or should I tweak the prompt?"
+          : "Generation finished but there was an issue with the audio file.");
+      }
+    };
+
+    // COE-6-3: AI Web navigation
+    const onWeb = (e: Event) => {
+      if (!isCoeOn() || !canSpeak() || !guard('web:nav')) return;
+      const { url, title } = (e as CustomEvent<{ url: string; title: string }>).detail;
+      let hostname = url;
+      try { hostname = new URL(url).hostname; } catch { /* keep raw url */ }
+      const label = title || hostname;
+      speakRef.current(`You're on ${label}. Want me to summarise the page, or are you looking for something specific?`);
+    };
+
+    // COE-6-4: Colosseum match events
+    const onColosseum = (e: Event) => {
+      if (!isCoeOn() || !canSpeak()) return;
+      const { type, matchType, outcome } =
+        (e as CustomEvent<{ type: string; matchType?: string; outcome?: string }>).detail;
+      if (type === 'started') {
+        if (!guard('col:start')) return;
+        const modeLabel = matchType === 'human_agent' ? 'human vs agent' : 'agent vs agent';
+        speakRef.current(`Match started — ${modeLabel}. I'll watch and give you commentary when it's done.`);
+      } else if (type === 'complete') {
+        if (!guard('col:done')) return;
+        const result = outcome?.includes('draw') ? 'a draw'
+          : outcome?.includes('a_wins') ? 'Model A wins'
+          : outcome?.includes('b_wins') ? 'Model B wins'
+          : 'complete';
+        speakRef.current(`Match ${result}. Want to see the stats, or run another?`);
+      }
+    };
+
+    // COE-6-5: P2P peer events
+    const onPeer = (e: Event) => {
+      if (!isCoeOn() || !canSpeak()) return;
+      const { type } = (e as CustomEvent<{ type: string }>).detail;
+      if (type === 'connected') {
+        if (!guard('p2p:join', 30_000)) return;
+        speakRef.current("Your peer just joined the session.");
+      } else if (type === 'disconnected') {
+        if (!guard('p2p:left', 30_000)) return;
+        speakRef.current("Your peer left the session.");
+      }
+    };
+
+    // COE-6-1: Chat response read-back (non-voice-triggered)
+    const onChatResp = (e: Event) => {
+      if (!isCoeOn() || !canSpeak() || !guard('chat:resp', 15_000)) return;
+      const { text } = (e as CustomEvent<{ text: string }>).detail;
+      if (!text) return;
+      // Speak just the first 120 chars as a brief acknowledgement
+      const snippet = text.replace(/```[\s\S]*?```/g, '').trim().slice(0, 120);
+      const brief = snippet.length < text.replace(/```[\s\S]*?```/g, '').trim().length
+        ? snippet + '…'
+        : snippet;
+      speakRef.current(`Chat response: ${brief}`);
+    };
+
+    window.addEventListener('coe:music_event',    onMusic);
+    window.addEventListener('coe:web_navigated',  onWeb);
+    window.addEventListener('coe:colosseum_event', onColosseum);
+    window.addEventListener('coe:peer_event',     onPeer);
+    window.addEventListener('coe:chat_response',  onChatResp);
+    return () => {
+      window.removeEventListener('coe:music_event',    onMusic);
+      window.removeEventListener('coe:web_navigated',  onWeb);
+      window.removeEventListener('coe:colosseum_event', onColosseum);
+      window.removeEventListener('coe:peer_event',     onPeer);
+      window.removeEventListener('coe:chat_response',  onChatResp);
+    };
+  }, []); // all refs — stable, no deps needed
 
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = useCallback(async (text: string) => {
@@ -976,7 +1282,6 @@ export default function BeeStrip() {
     })();
     if (effectiveBrainId !== 'dugbee_local') {
       window.dispatchEvent(new CustomEvent('bee:send-to-chat', { detail: { text: activeText } }));
-      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'chat' }));
       setBeeState('happy');
       const friendlyName = (() => {
         if (effectiveBrainId === 'anthropic_api')  return 'Claude';
@@ -1003,9 +1308,23 @@ export default function BeeStrip() {
     try {
       const res = await invoke<BeeResponse>('bee_get_response', { userText: activeText });
       const latencyMs = Date.now() - startMs;
-      const attrMatch = res.response.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
+
+      // COE-3-4: extract [POINT: selector] directives and strip from display/spoken text
+      const { clean: cleanedResponse, selectors: pointSelectors } = extractPointDirectives(res.response);
+      if (pointSelectors.length > 0) {
+        const coeWin = window as Window & { setCoeAiCursor?: (pos: { x: number; y: number } | null, target?: string) => void };
+        if (coeWin.setCoeAiCursor) {
+          for (const sel of pointSelectors) {
+            const coord = coeLocate(sel);
+            if (coord) { coeWin.setCoeAiCursor(coord, sel); break; } // point at first found element
+          }
+        }
+      }
+      const displayResponse = pointSelectors.length > 0 ? cleanedResponse : res.response;
+
+      const attrMatch = displayResponse.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
       setAgentAttribution(attrMatch ? attrMatch[1] : null);
-      setResponseText(res.response);
+      setResponseText(displayResponse);
       setIntentLabel(res.intent ?? '');
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'user',
@@ -1042,7 +1361,7 @@ export default function BeeStrip() {
           const exchange: VoiceExchange = {
             id: crypto.randomUUID(),
             userText: activeText,
-            answer: res.response,
+            answer: displayResponse,
             brainName: curBrainLabel.name,
             brainIcon: curBrainLabel.icon,
             ts: Date.now(),
@@ -1053,7 +1372,7 @@ export default function BeeStrip() {
 
       }
 
-      if (!isMuted) await speak(res.response); else setBeeState('muted');
+      if (!isMuted) await speak(displayResponse); else setBeeState('muted');
 
       if (res.navigate_to) {
         const label = NAV_LABELS[res.navigate_to] ?? res.navigate_to;
@@ -1394,12 +1713,12 @@ export default function BeeStrip() {
         if (silenceStartRef.current === null) silenceStartRef.current = now;
         const silenceMs = now - silenceStartRef.current;
 
-        if (silenceMs < 3_000) {
+        if (silenceMs < silenceThresholdRef.current) {
           noSpeechRestart = true; // onend will trigger a fresh startPTT call
           return;                 // don't call stopListening()
         }
 
-        // ≥ 3 s of silence — fire conversation session state machine
+        // ≥ threshold ms of silence — fire conversation session state machine
         silenceStartRef.current = null;
         noSpeechRestart = false;
 
@@ -1696,6 +2015,32 @@ export default function BeeStrip() {
             aria-pressed={conversationMode}
             style={{ flexShrink: 0 }}
           >{conversationMode ? '💬' : '💬'}</button>
+
+          {/* ── COE-5-4: Silence threshold selector ── */}
+          {conversationMode && (
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
+              title="Silence patience window — how long DugBee waits before ending your turn"
+            >
+              {([800, 1500, 3000] as const).map(ms => (
+                <button
+                  key={ms}
+                  onClick={() => setSilenceThresholdMs(ms)}
+                  style={{
+                    fontSize: 10, padding: '2px 5px', borderRadius: 4, cursor: 'pointer', lineHeight: 1.2,
+                    background: silenceThresholdMs === ms ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.07)',
+                    color: silenceThresholdMs === ms ? '#a5b4fc' : '#64748b',
+                    border: silenceThresholdMs === ms ? '1px solid rgba(99,102,241,0.5)' : '1px solid rgba(255,255,255,0.08)',
+                    fontWeight: silenceThresholdMs === ms ? 700 : 400,
+                  }}
+                  title={`Silence timeout: ${ms === 800 ? '0.8s (fast)' : ms === 1500 ? '1.5s (default)' : '3s (patient)'}`}
+                  aria-pressed={silenceThresholdMs === ms}
+                >
+                  {ms === 800 ? '0.8s' : ms === 1500 ? '1.5s' : '3s'}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* ── Voice Control Center button ── */}
           <button

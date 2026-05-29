@@ -157,7 +157,7 @@ OPEN TAB CONTEXT:
 ${contextString || 'No tab context available yet.'}
 
 You can control the application by including action directives anywhere in your response:
-- Switch to a tab: [ACTION: navigate:chat] [ACTION: navigate:ide] [ACTION: navigate:music] [ACTION: navigate:voice] [ACTION: navigate:metrics] [ACTION: navigate:settings]
+- Switch to any tab: [ACTION: navigate:TABID] — valid tab IDs: chat | ide | skills | orchestra | swarm | scheduler | multiapp | folderwatchers | playbooks | colosseum | webview | p2p | music | voice | docextractor | editor | growth | agents | catalog | settings | emailrep | manual | metrics | execution | adversary
 - Continue Chat models: [ACTION: chat:continue]
 - Continue IDE models: [ACTION: ide:continue]
 - Generate music: [ACTION: music:generate:your prompt here]

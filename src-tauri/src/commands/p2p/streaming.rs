@@ -21,9 +21,28 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+// ── TLS half-wrappers for RTMPS ──────────────────────────────────────────────
+// native_tls::TlsStream<TcpStream> implements Read+Write but can't be split.
+// We wrap it in Arc<Mutex<>> and give the inner function two independent handles.
+struct TlsHalf<T>(Arc<Mutex<T>>);
+
+impl<T: Read> Read for TlsHalf<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.read(buf)
+    }
+}
+impl<T: Write> Write for TlsHalf<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.flush()
+    }
+}
 
 // ── Windows screen capture + H.264 + AAC ────────────────────────────────────
 #[cfg(windows)]
@@ -443,15 +462,13 @@ fn rtmp_aac_raw_packet(aac_data: &[u8]) -> Vec<u8> {
 
 // ── Platform URL table ────────────────────────────────────────────────────────
 
-/// Returns (host, port, app_name, stream_key) for known platforms.
-fn platform_endpoint(platform: &str, stream_key: &str) -> Option<(String, u16, String, String)> {
+/// Returns (host, port, app_name, stream_key, use_tls) for known platforms.
+fn platform_endpoint(platform: &str, stream_key: &str) -> Option<(String, u16, String, String, bool)> {
     match platform.to_lowercase().as_str() {
-        "youtube"  => Some(("a.rtmp.youtube.com".into(), 1935, "live2".into(), stream_key.into())),
-        "twitch"   => Some(("live.twitch.tv".into(), 1935, "app".into(), stream_key.into())),
-        "kick"     => Some(("ingest.kick.com".into(), 1935, "live".into(), stream_key.into())),
-        // facebook uses RTMPS (port 443 TLS) — falls back to error
-        "facebook" => None,
-        // custom: caller passes "rtmp://host:port/app" as platform, stream_key is the key
+        "youtube"  => Some(("a.rtmp.youtube.com".into(), 1935, "live2".into(), stream_key.into(), false)),
+        "twitch"   => Some(("live.twitch.tv".into(), 1935, "app".into(), stream_key.into(), false)),
+        "kick"     => Some(("ingest.kick.com".into(), 1935, "live".into(), stream_key.into(), false)),
+        "facebook" => Some(("live-api-s.facebook.com".into(), 443, "rtmp".into(), stream_key.into(), true)),
         _ => None,
     }
 }
@@ -552,8 +569,8 @@ pub async fn start_stream(
     let stream_key = crate::key_store::retrieve_key(&key_ref).await
         .map_err(|_| "Stream key not found. Add it in Settings → P2P Streaming.".to_string())?;
 
-    let (host, port, app_name, publish_key) = platform_endpoint(&platform, &stream_key)
-        .ok_or_else(|| format!("{} streaming is not yet supported. Use YouTube, Twitch, or Kick.", platform))?;
+    let (host, port, app_name, publish_key, use_tls) = platform_endpoint(&platform, &stream_key)
+        .ok_or_else(|| format!("{} streaming is not yet supported. Use YouTube, Twitch, Kick, or Facebook.", platform))?;
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_flag_task = Arc::clone(&stop_flag);
@@ -561,7 +578,12 @@ pub async fn start_stream(
     let platform_task = platform.clone();
 
     tokio::task::spawn_blocking(move || {
-        match run_rtmp_stream(host, port, app_name, publish_key, stop_flag_task.clone(), app_task.clone(), platform_task.clone()) {
+        let result = if use_tls {
+            run_rtmps_stream(host, port, app_name, publish_key, stop_flag_task.clone(), app_task.clone(), platform_task.clone())
+        } else {
+            run_rtmp_stream(host, port, app_name, publish_key, stop_flag_task.clone(), app_task.clone(), platform_task.clone())
+        };
+        match result {
             Ok(()) => {
                 let _ = app_task.emit("stream:status_changed", serde_json::json!({
                     "status": "offline",
@@ -633,7 +655,7 @@ pub async fn get_app_hwnd(app: AppHandle) -> Result<String, String> {
     Err("Failed to get HWND".to_string())
 }
 
-// ── Real RTMP stream task ─────────────────────────────────────────────────────
+// ── Real RTMP / RTMPS stream tasks ───────────────────────────────────────────
 
 fn run_rtmp_stream(
     host: String,
@@ -644,14 +666,26 @@ fn run_rtmp_stream(
     app: AppHandle,
     platform: String,
 ) -> Result<(), String> {
-    // On Windows, initialize COM + Media Foundation for this thread.
     #[cfg(windows)]
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
     }
 
-    let result = run_rtmp_stream_inner(host, port, app_name, stream_key, stop_flag, app, platform);
+    let result = (|| {
+        let addr = format!("{}:{}", host, port);
+        let tcp = TcpStream::connect(&addr)
+            .map_err(|e| friendly_rtmp_error(&e.to_string()))?;
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        let reader = tcp.try_clone().map_err(|e| e.to_string())?;
+        let timeout_ref = tcp.try_clone().map_err(|e| e.to_string())?;
+        run_rtmp_stream_inner(
+            reader, tcp,
+            move || { timeout_ref.set_read_timeout(Some(std::time::Duration::from_millis(5))).ok(); },
+            app_name, stream_key, stop_flag, app, platform,
+        )
+    })();
 
     #[cfg(windows)]
     unsafe {
@@ -662,7 +696,7 @@ fn run_rtmp_stream(
     result
 }
 
-fn run_rtmp_stream_inner(
+fn run_rtmps_stream(
     host: String,
     port: u16,
     app_name: String,
@@ -671,15 +705,57 @@ fn run_rtmp_stream_inner(
     app: AppHandle,
     platform: String,
 ) -> Result<(), String> {
-    // 1. TCP connect with 10-second timeout
-    let addr = format!("{}:{}", host, port);
-    let tcp = TcpStream::connect(&addr)
-        .map_err(|e| friendly_rtmp_error(&e.to_string()))?;
-    tcp.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
-    tcp.set_write_timeout(Some(std::time::Duration::from_secs(10))).ok();
+    #[cfg(windows)]
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
+    }
 
-    let (mut reader, mut writer) = (tcp.try_clone().map_err(|e| e.to_string())?, tcp);
+    let result = (|| {
+        let addr = format!("{}:{}", host, port);
+        let tcp = TcpStream::connect(&addr)
+            .map_err(|e| friendly_rtmp_error(&e.to_string()))?;
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(15))).ok();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(15))).ok();
+        let timeout_ref = tcp.try_clone().map_err(|e| e.to_string())?;
+        let connector = native_tls::TlsConnector::new()
+            .map_err(|e| format!("TLS init failed: {}", e))?;
+        let tls = connector.connect(&host, tcp)
+            .map_err(|e| format!("TLS handshake failed — check your Facebook stream key: {}", e))?;
+        let shared = Arc::new(Mutex::new(tls));
+        let reader = TlsHalf(Arc::clone(&shared));
+        let writer = TlsHalf(Arc::clone(&shared));
+        run_rtmp_stream_inner(
+            reader, writer,
+            move || { timeout_ref.set_read_timeout(Some(std::time::Duration::from_millis(5))).ok(); },
+            app_name, stream_key, stop_flag, app, platform,
+        )
+    })();
 
+    #[cfg(windows)]
+    unsafe {
+        MFShutdown().ok();
+        CoUninitialize();
+    }
+
+    result
+}
+
+fn run_rtmp_stream_inner<R, W, F>(
+    mut reader: R,
+    mut writer: W,
+    set_loop_timeout: F,
+    app_name: String,
+    stream_key: String,
+    stop_flag: Arc<AtomicBool>,
+    app: AppHandle,
+    platform: String,
+) -> Result<(), String>
+where
+    R: Read,
+    W: Write,
+    F: Fn(),
+{
     // 2. RTMP handshake
     let mut handshake = Handshake::new(PeerType::Client);
     let c0c1 = handshake.generate_outbound_p0_and_p1()
@@ -776,7 +852,7 @@ fn run_rtmp_stream_inner(
     #[cfg(windows)]
     let mut aac_timestamp: i64 = 0;
 
-    reader.set_read_timeout(Some(std::time::Duration::from_millis(5))).ok();
+    set_loop_timeout();
 
     // Send AAC sequence header once publishing is accepted (non-Windows falls back to raw PCM)
     let mut aac_seq_sent = false;

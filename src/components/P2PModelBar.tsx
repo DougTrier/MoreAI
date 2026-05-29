@@ -13,6 +13,7 @@ import theBeeImg from '../assets/TheBee.png';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
 import type { ModelRecord } from '../types/models';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
+import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
 
 interface SwarmPreset {
   id: string;
@@ -54,15 +55,35 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
   const peerModels = models.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
 
   // ── Selection state ─────────────────────────────────────────────────────────
-  const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(new Set());
-  const [selectedOnlineIds, setSelectedOnlineIds] = useState<Set<string>>(new Set());
-  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
-
-  const toggleLocal = (id: string) => setSelectedLocalIds(prev => {
-    const next = new Set(prev);
-    next.has(id) ? next.delete(id) : next.add(id);
-    return next;
+  const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('p2p_local_model_ids') ?? '[]')); } catch { return new Set(); }
   });
+  const [selectedOnlineIds, setSelectedOnlineIds] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('p2p_online_model_ids') ?? '[]')); } catch { return new Set(); }
+  });
+  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(() => localStorage.getItem('p2p_peer_model_id'));
+
+  // Persist selections across tab switches and refreshes
+  useEffect(() => { localStorage.setItem('p2p_local_model_ids', JSON.stringify([...selectedLocalIds])); }, [selectedLocalIds]);
+  useEffect(() => { localStorage.setItem('p2p_online_model_ids', JSON.stringify([...selectedOnlineIds])); }, [selectedOnlineIds]);
+  useEffect(() => {
+    if (selectedPeerId) localStorage.setItem('p2p_peer_model_id', selectedPeerId);
+    else localStorage.removeItem('p2p_peer_model_id');
+  }, [selectedPeerId]);
+
+  const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
+
+  const toggleLocal = (id: string) => {
+    if (!selectedLocalIds.has(id)) {
+      const conflict = findLocalModelConflict(id, 'p2p');
+      if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+    }
+    setSelectedLocalIds(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
   const toggleOnline = (id: string) => setSelectedOnlineIds(prev => {
     const next = new Set(prev);
     next.has(id) ? next.delete(id) : next.add(id);
@@ -240,6 +261,13 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
   });
 
   return (
+    <>
+    {localConflictMsg && (
+      <div className="local-conflict-banner" role="alert">
+        <span>{localConflictMsg}</span>
+        <button className="local-conflict-dismiss" onClick={() => setLocalConflictMsg(null)} aria-label="Dismiss">✕</button>
+      </div>
+    )}
     <div className="chat-model-bar" ref={barRef}>
 
       {/* ── Left: Bee / Swarm buttons ── */}
@@ -276,6 +304,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
               ref={localBtnRef}
               className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
               onClick={() => { setLocalOpen(v => !v); setOnlineOpen(false); setOpenRouterOpen(false); setPeerOpen(false); setSwarmOpen(false); }}
+              title="Local — models running on your machine via Ollama (no internet required after download)"
             >
               {t('chat.localBtn', 'Local')}{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
             </button>
@@ -340,6 +369,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
               ref={onlineBtnRef}
               className={`model-bar-btn${[...selectedOnlineIds].some(id => !openRouterIdSet.has(id)) ? ' active' : ''}`}
               onClick={() => { setOnlineOpen(v => !v); setLocalOpen(false); setOpenRouterOpen(false); setPeerOpen(false); setSwarmOpen(false); }}
+              title="API — direct cloud AI models using your own API keys (Anthropic, OpenAI, Google, DeepSeek, etc.)"
             >
               {t('chat.aiWeb', 'AI Web')}
               {(() => { const n = [...selectedOnlineIds].filter(id => !openRouterIdSet.has(id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
@@ -393,6 +423,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
               ref={orBtnRef}
               className={`model-bar-btn${[...selectedOnlineIds].some(id => openRouterIdSet.has(id)) ? ' active' : ''}`}
               onClick={() => { setOpenRouterOpen(v => !v); setLocalOpen(false); setOnlineOpen(false); setPeerOpen(false); setSwarmOpen(false); }}
+              title="OpenRouter — 200+ cloud models via the OpenRouter marketplace using your API key"
             >
               OpenRouter
               {(() => { const n = [...selectedOnlineIds].filter(id => openRouterIdSet.has(id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
@@ -446,6 +477,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
               ref={peerBtnRef}
               className={`model-bar-btn${selectedPeerId !== null ? ' active' : ''}`}
               onClick={() => { setPeerOpen(v => !v); setLocalOpen(false); setOnlineOpen(false); setOpenRouterOpen(false); setSwarmOpen(false); }}
+              title="Peer — models shared by a connected P2P Collaborate session partner"
             >
               Peer{selectedPeerId && <span className="model-bar-btn-count">1</span>}
             </button>
@@ -536,5 +568,6 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
       {/* Optional status label (connection dot etc.) */}
       {statusLabel && <div style={{ marginLeft: 'auto', paddingLeft: 16 }}>{statusLabel}</div>}
     </div>
+    </>
   );
 }

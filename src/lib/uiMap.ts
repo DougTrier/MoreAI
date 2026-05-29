@@ -313,35 +313,160 @@ export const UI_MAP: Record<string, UITabInfo> = {
       { element: 'Sync Catalog button', action: 'refresh the model list from OpenRouter' },
     ],
   },
+  colosseum: {
+    id: 'colosseum',
+    label: 'AI Colosseum',
+    subtitle: 'Cognitive Arena',
+    description: 'AI models compete in games (Blackjack, Wordle, Battleship, Chess, Monopoly, Connect Four, Scrabble) to earn Role Badges and calibration scores. Supports Agent vs Agent, Human vs Agent, and Human vs Human match types.',
+    controls: [
+      { element: 'Arena sub-tab', action: 'overview of active matches and system health' },
+      { element: 'Games sub-tab', action: 'browse and launch available games for calibration matches' },
+      { element: 'Agents sub-tab', action: 'view and manage calibrated agent profiles and capability scores' },
+      { element: 'Matches sub-tab', action: 'history of all completed and in-progress agent matches' },
+      { element: 'Analytics sub-tab', action: 'drift curves and performance trends across calibration runs' },
+      { element: 'Leaderboard sub-tab', action: 'ranked agents by calibration score and match performance' },
+      { element: 'Settings sub-tab', action: 'configure match rules and agent assignment' },
+      { element: 'PLAY button', action: 'start a match using this game to calibrate the selected agent' },
+    ],
+  },
+  webview: {
+    id: 'webview',
+    label: 'AI WebView',
+    subtitle: 'Shared Operational Browser',
+    description: 'A real WebView2 browser embedded in the app where you and the AI co-navigate. Supports Read Only mode (AI observes) and You Are In Control mode (you drive, AI assists). The AI can observe page content and take navigation actions.',
+    controls: [
+      { element: 'Back / Forward buttons', action: 'navigate browser history' },
+      { element: 'Refresh button', action: 'reload the current page' },
+      { element: 'URL / search bar', action: 'enter a URL or search phrase — the AI can also navigate here' },
+      { element: 'READ ONLY toggle', action: 'set the AI to observe mode — it can read the page but not click or navigate' },
+      { element: 'You are in control toggle', action: 'you drive navigation; the AI observes and assists' },
+      { element: 'Open in Pop-out', action: 'open this page in a separate floating window beside the main app' },
+      { element: 'Agent Action Feed', action: 'log of AI navigation actions and observations on this page' },
+    ],
+  },
+  p2p: {
+    id: 'p2p',
+    label: 'Collaborate',
+    subtitle: 'P2P Session',
+    description: 'Real-time encrypted peer-to-peer session with another human. Includes encrypted human chat, shared agent chat, push-to-talk WebRTC audio, shared document editor, and model selection for joint AI sessions.',
+    controls: [
+      { element: 'Generate Invite Code button', action: 'create a session code to share with a collaborator' },
+      { element: 'Join Session input', action: 'enter a 6-character code to connect to a collaborator session' },
+      { element: 'Human Chat panel', action: 'encrypted real-time messages between you and your collaborator' },
+      { element: 'Agent Chat panel', action: 'share an AI agent session visible to both participants' },
+      { element: 'Hold to Talk button', action: 'hold to speak via WebRTC push-to-talk audio; release to transmit' },
+      { element: 'Always On toggle', action: 'keep the microphone open continuously instead of push-to-talk' },
+      { element: 'New Document button', action: 'create a shared document visible to both participants' },
+      { element: 'Model source pills (API / Local / etc.)', action: 'filter which AI models to use in the shared agent session' },
+    ],
+  },
+  editor: {
+    id: 'editor',
+    label: 'Video Editor',
+    subtitle: 'Session Polish',
+    description: 'AI-assisted video editor for polishing and publishing recorded sessions. Supports timeline editing with Text, Video, Voice, and Music tracks. Features Auto-Caption (Whisper), AI Polish, and Export Video.',
+    controls: [
+      { element: 'My Recordings panel', action: 'browse and select recorded sessions to edit' },
+      { element: 'Timeline (Text track)', action: 'add and position text overlays' },
+      { element: 'Timeline (Video track)', action: 'trim and arrange video clips' },
+      { element: 'Timeline (Voice track)', action: 'manage AI-generated or recorded voice audio' },
+      { element: 'Timeline (Music track)', action: 'add background music; Generate Music opens Music Studio' },
+      { element: 'Auto-Caption (Whisper) button', action: 'transcribe speech to captions using the local Whisper model' },
+      { element: 'AI Polish button', action: 'run AI-assisted quality improvements on the current edit' },
+      { element: 'Export Video button', action: 'render and save the final video file' },
+    ],
+  },
+  folderwatchers: {
+    id: 'folderwatchers',
+    label: 'Folder Watchers',
+    subtitle: 'Automated Drops',
+    description: 'Watch a local folder and trigger an AI agent automatically when files are dropped into it. Supports rule-based routing to different Skills or agents per file type.',
+    controls: [
+      { element: 'Add Watcher button', action: 'configure a new folder watch with trigger rules and target skill' },
+      { element: 'Watcher list', action: 'view active folder watchers and their status' },
+      { element: 'Pause / Resume toggle', action: 'temporarily stop a watcher without deleting it' },
+      { element: 'Run History', action: 'see every file that triggered a watcher and the result' },
+    ],
+  },
+  playbooks: {
+    id: 'playbooks',
+    label: 'Playbooks',
+    subtitle: 'YAML Smart Contracts',
+    description: 'Define governed multi-step agent workflows as self-optimizing YAML Smart Contracts. Compile, analyze, and auto-parallelize execution plans.',
+    controls: [
+      { element: 'New Playbook button', action: 'create a new YAML playbook definition' },
+      { element: 'Playbook list', action: 'browse and open existing playbooks' },
+      { element: 'Compile button', action: 'validate and lock the playbook into an immutable compiled form' },
+      { element: 'Analyze button', action: 'run static analysis to detect parallelizable steps' },
+      { element: 'Run button', action: 'execute the compiled playbook' },
+    ],
+  },
+  emailrep: {
+    id: 'emailrep',
+    label: 'Email Reputation',
+    subtitle: 'DMARC Monitor',
+    description: 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis. Check SPF, DKIM, and DMARC alignment for any domain. Free and built in.',
+    controls: [
+      { element: 'Domain input', action: 'enter a domain name to analyse its email reputation' },
+      { element: 'Check button', action: 'run DMARC, SPF, and DKIM lookup for the domain' },
+      { element: 'Results panel', action: 'view reputation score, record details, and actionable recommendations' },
+    ],
+  },
+  docextractor: {
+    id: 'docextractor',
+    label: 'Doc Extractor',
+    subtitle: 'Folder → Excel',
+    description: 'Extract structured data from a folder of documents (PDF, Word, text) and export the results to an Excel spreadsheet automatically.',
+    controls: [
+      { element: 'Folder select button', action: 'choose the folder of documents to process' },
+      { element: 'Schema editor', action: 'define which fields to extract from each document' },
+      { element: 'Extract button', action: 'run extraction across all documents in the folder' },
+      { element: 'Export to Excel button', action: 'save the extracted data as an .xlsx file' },
+    ],
+  },
+  agents: {
+    id: 'agents',
+    label: 'Agents LLM/API',
+    subtitle: 'Connections',
+    description: 'Central hub for all AI model connections: API providers (Anthropic, OpenAI, Google, DeepSeek, etc.), Ollama local models, MCP tool servers, Bridge Agent peers, and External Apps. Add keys, manage connections, and configure routing from one place.',
+    controls: [
+      { element: 'API providers tab', action: 'add API keys for Anthropic, OpenAI, Google, DeepSeek, xAI, Mistral, and more' },
+      { element: 'Ollama tab', action: 'manage local model downloads and configure the Ollama server' },
+      { element: 'MCP Servers tab', action: 'connect agents to external MCP tools: databases, GitHub, Slack, web search' },
+      { element: 'Bridge tab', action: 'connect to peer More AI instances for distributed compute' },
+      { element: 'External Apps tab', action: 'authorize desktop apps (FFmpeg, Blender, etc.) as governed pipeline workers' },
+    ],
+  },
+  catalog: {
+    id: 'catalog',
+    label: 'Catalog',
+    subtitle: 'Model Index',
+    description: 'Unified curated catalog of all supported API models with pricing, context window sizes, and capability metadata. Browse, filter, and add any model to Chat with one click.',
+    controls: [
+      { element: 'Search / filter bar', action: 'filter models by provider, capability, or price' },
+      { element: 'Add to Chat button', action: 'add the selected catalog model directly to the Chat model bar' },
+      { element: 'Model detail panel', action: 'view context window size, pricing per token, and capability flags' },
+    ],
+  },
 };
 
 // ── Navigation guide ───────────────────────────────────────────────────────────
+// Reflects the actual top navigation bar structure of the app:
+//   Standalone top-level tabs: CHAT · AI COLOSSEUM · AI WEBVIEW · COLLABORATE
+//   Dropdown menus: BUILD ▾  CREATE ▾  PLATFORM ▾
 
-const NAV_SECTIONS: Array<{ label: string; tabs: string[] }> = [
-  {
-    label: 'CHAT',
-    tabs: ['chat'],
-  },
-  {
-    label: 'BUILD',
-    tabs: ['ide', 'skills', 'orchestra', 'swarm', 'execution', 'scheduler', 'agent', 'multiapp', 'adversary'],
-  },
-  {
-    label: 'CREATE',
-    tabs: ['music', 'voice'],
-  },
-  {
-    label: 'GROW',
-    tabs: ['knowledge', 'translation', 'growth'],
-  },
-  {
-    label: 'PLATFORM',
-    tabs: ['apps', 'ai', 'bridge', 'mcp', 'openrouter', 'metrics', 'settings', 'manual'],
-  },
+const NAV_SECTIONS: Array<{ label: string; standalone?: boolean; tabs: string[] }> = [
+  { label: 'CHAT (standalone tab)',        standalone: true,  tabs: ['chat'] },
+  { label: 'BUILD (dropdown menu)',        standalone: false, tabs: ['ide', 'skills', 'orchestra', 'swarm', 'scheduler', 'multiapp', 'folderwatchers', 'playbooks'] },
+  { label: 'AI COLOSSEUM (standalone tab)', standalone: true, tabs: ['colosseum'] },
+  { label: 'AI WEBVIEW (standalone tab)',   standalone: true, tabs: ['webview'] },
+  { label: 'COLLABORATE (standalone tab)',  standalone: true, tabs: ['p2p'] },
+  { label: 'CREATE (dropdown menu)',        standalone: false, tabs: ['music', 'voice', 'docextractor', 'editor', 'growth'] },
+  { label: 'PLATFORM (dropdown menu)',      standalone: false, tabs: ['agents', 'catalog', 'settings', 'emailrep', 'manual'] },
 ];
 
 /**
- * Returns a full navigation reference for all tabs grouped by sidebar section.
+ * Returns a full navigation reference for all tabs grouped by top-nav section.
  * Include this in any AI system prompt so the agent can route users to any feature.
  */
 export function buildFullNavGuide(): string {
@@ -359,10 +484,25 @@ export function buildFullNavGuide(): string {
 
   return `
 FULL APP NAVIGATION — More AI by Trier OS
-To navigate: click the section name in the left sidebar, then click the tab label.
+Navigation: top bar. Standalone tabs are always visible. BUILD, CREATE, and PLATFORM open dropdown menus.
+To navigate to any tab, click its name in the top navigation bar (or a dropdown item if it's inside BUILD/CREATE/PLATFORM).
 ${sections}
 `;
 }
+
+// ── Creator identity ───────────────────────────────────────────────────────────
+
+export const CREATOR_IDENTITY = `
+## About the Creator
+- **Name:** Doug Trier
+- **Company:** Trier OS
+- **App:** More AI by Trier OS
+- **GitHub:** https://github.com/DougTrier
+- **Mission:** Build the most capable local-first AI platform for individuals and small teams.
+- **Philosophy:** "We do everything together." — Human and AI as one organism.
+- **Support:** Buy Me a Coffee button in the app header, or GitHub Sponsors link in the header.
+- The app is free. Revenue supports continued development.
+`;
 
 /**
  * For agents that are not tied to a specific tab (Orchestra, Swarm, Brain, etc.).
@@ -376,6 +516,7 @@ export function buildAgentSpatialContext(agentRole: string, agentContext: string
 You are the ${agentRole} agent running inside MORE AI BY TRIER OS — a local-first AI desktop application built with Tauri (Rust) and React, created by Doug Trier. You are NOT on Claude.ai — you are embedded in a named desktop application called "More AI by Trier OS".
 Your current task: ${agentContext}
 If a user asks what application you are in, the answer is "More AI by Trier OS".
+${CREATOR_IDENTITY}
 ${buildFullNavGuide()}=== END APPLICATION CONTEXT ===
 `;
 }
@@ -398,7 +539,7 @@ export function buildUIAwarenessBlock(currentTab: string): string {
 === APPLICATION CONTEXT ===
 You are an AI agent embedded inside MORE AI BY TRIER OS — a local-first AI desktop application built with Tauri (Rust) and React, created by Doug Trier. You are NOT running on Claude.ai or through a raw API. The application is named "More AI by Trier OS" and is installed on the user's computer.
 If asked what application you are in, the answer is "More AI by Trier OS".
-
+${CREATOR_IDENTITY}
 CURRENT LOCATION: ${info.label} tab (${info.id}) — ${info.subtitle}
 PURPOSE: ${info.description}
 

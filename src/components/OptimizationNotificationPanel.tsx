@@ -1,6 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from '../i18n';
@@ -26,6 +27,8 @@ export default function OptimizationNotificationPanel({ onBadgeCountChange }: Pr
   const { t } = useTranslation();
   const [proposals, setProposals] = useState<OptimizationProposal[]>([]);
   const [isOpen, setIsOpen] = useState(false);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, right: 0 });
+  const btnRef = useRef<HTMLButtonElement>(null);
 
   const loadProposals = async () => {
     try {
@@ -60,46 +63,56 @@ export default function OptimizationNotificationPanel({ onBadgeCountChange }: Pr
     }
   };
 
+  const handleToggle = () => {
+    if (!isOpen && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      setDropdownPos({ top: rect.bottom + 8, right: window.innerWidth - rect.right });
+    }
+    setIsOpen(v => !v);
+  };
+
+  const dropdown = isOpen ? createPortal(
+    <div className="optimization-dropdown" style={{ position: 'fixed', top: dropdownPos.top, right: dropdownPos.right, zIndex: 99999 }}>
+      <div className="dropdown-header">
+        <h3>{t('optnot.panelTitle', 'Living Pipeline Insights')}</h3>
+        <button className="btn-close" onClick={() => setIsOpen(false)}>×</button>
+      </div>
+      <div className="dropdown-body">
+        {proposals.length === 0 ? (
+          <p className="empty-msg">{t('optnot.empty', 'Pipelines are running optimally. No suggestions right now.')}</p>
+        ) : (
+          proposals.map(p => (
+            <div key={p.id} className="proposal-card">
+              <div className="proposal-header">
+                <span className="type-badge">{p.type.replace('_', ' ')}</span>
+                <span className="pct-badge">+{p.estimated_improvement_pct}%</span>
+              </div>
+              <p className="proposal-desc">{p.description}</p>
+              <div className="proposal-actions">
+                <button className="btn-accept" onClick={() => handleAction(p.id, 'accept')}>{t('optnot.accept', 'Accept')}</button>
+                <button className="btn-try" onClick={() => handleAction(p.id, 'try_once')}>{t('optnot.tryOnce', 'Try Once')}</button>
+                <button className="btn-decline" onClick={() => handleAction(p.id, 'decline')}>{t('optnot.decline', 'Decline')}</button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>,
+    document.body
+  ) : null;
+
   return (
     <div className="optimization-panel-container">
       <button
+        ref={btnRef}
         className={`notification-toggle ${proposals.length > 0 ? 'has-notifications' : ''}`}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={handleToggle}
         title={t('optnot.toggleTitle', 'Living Pipelines Optimizations')}
       >
         <span className="icon">⚡</span>
         {proposals.length > 0 && <span className="badge">{proposals.length}</span>}
       </button>
-
-      {isOpen && (
-        <div className="optimization-dropdown">
-          <div className="dropdown-header">
-            <h3>{t('optnot.panelTitle', 'Living Pipeline Insights')}</h3>
-            <button className="btn-close" onClick={() => setIsOpen(false)}>×</button>
-          </div>
-
-          <div className="dropdown-body">
-            {proposals.length === 0 ? (
-              <p className="empty-msg">{t('optnot.empty', 'Pipelines are running optimally. No suggestions right now.')}</p>
-            ) : (
-              proposals.map(p => (
-                <div key={p.id} className="proposal-card">
-                  <div className="proposal-header">
-                    <span className="type-badge">{p.type.replace('_', ' ')}</span>
-                    <span className="pct-badge">+{p.estimated_improvement_pct}%</span>
-                  </div>
-                  <p className="proposal-desc">{p.description}</p>
-                  <div className="proposal-actions">
-                    <button className="btn-accept" onClick={() => handleAction(p.id, 'accept')}>{t('optnot.accept', 'Accept')}</button>
-                    <button className="btn-try" onClick={() => handleAction(p.id, 'try_once')}>{t('optnot.tryOnce', 'Try Once')}</button>
-                    <button className="btn-decline" onClick={() => handleAction(p.id, 'decline')}>{t('optnot.decline', 'Decline')}</button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
+      {dropdown}
     </div>
   );
 }

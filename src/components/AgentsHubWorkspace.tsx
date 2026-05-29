@@ -13,6 +13,7 @@ interface HubCard {
   sub: string;
   description: string;
   accent: string;
+  tooltip: string;
 }
 
 const CARDS: HubCard[] = [
@@ -23,6 +24,7 @@ const CARDS: HubCard[] = [
     sub: 'Model Registry',
     description: 'Configure cloud and API model connections. Add keys for Anthropic, OpenAI, DeepSeek, Google, and more.',
     accent: '#7c6af7',
+    tooltip: 'Connect AI — add API keys for Anthropic, OpenAI, Google, DeepSeek, and more',
   },
   {
     tab: 'openrouter',
@@ -31,6 +33,7 @@ const CARDS: HubCard[] = [
     sub: 'OpenRouter',
     description: 'Browse 200+ AI models from the OpenRouter marketplace. Add models to Chat, manage your API key.',
     accent: '#3b82f6',
+    tooltip: 'OpenRouter — browse 200+ models from the marketplace and add them to Chat',
   },
   {
     tab: 'bridge',
@@ -39,6 +42,7 @@ const CARDS: HubCard[] = [
     sub: 'Distributed',
     description: 'Run a local relay node or connect to remote bridge nodes across your LAN for distributed inference.',
     accent: '#10b981',
+    tooltip: 'Bridge Agent — run a distributed inference relay node on your LAN',
   },
   {
     tab: 'mcp',
@@ -47,6 +51,7 @@ const CARDS: HubCard[] = [
     sub: 'Tool Integrations',
     description: 'Connect agents to external MCP tools: databases, APIs, GitHub, Slack, and web search.',
     accent: '#f59e0b',
+    tooltip: 'MCP Servers — connect agents to external tools: databases, GitHub, Slack, web search',
   },
   {
     tab: 'apps',
@@ -55,6 +60,7 @@ const CARDS: HubCard[] = [
     sub: 'App Registry',
     description: 'Authorize external desktop applications as governed workers in your AI pipeline.',
     accent: '#ec4899',
+    tooltip: 'External Apps — authorize desktop apps (FFmpeg, Blender, etc.) as governed AI pipeline workers',
   },
   {
     tab: 'metrics',
@@ -63,6 +69,7 @@ const CARDS: HubCard[] = [
     sub: 'Metrics',
     description: 'View token usage, latency, cost estimates, and model performance across all sessions.',
     accent: '#06b6d4',
+    tooltip: 'Usage & Cost — view token usage, latency, cost estimates, and model performance across all sessions',
   },
 ];
 
@@ -81,6 +88,7 @@ export default function AgentsHubWorkspace({ onNavigate }: AgentsHubWorkspacePro
             className="agents-hub-card"
             style={{ '--card-accent': card.accent } as React.CSSProperties}
             onClick={() => onNavigate(card.tab)}
+            title={card.tooltip}
           >
             <div className="agents-hub-card-icon">{card.icon}</div>
             <div className="agents-hub-card-body">

@@ -1,11 +1,16 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import logo from '../assets/logo.png';
+import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import manualEn from '../i18n/manual_body_en.json';
 import ManualAgentPanel from './ManualAgentPanel';
 import './ManualWorkspace.css';
+
+function stripHtml(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
 
 // Language-specific manual body files — loaded statically so no async needed
 const MANUAL_BODIES: Record<string, Record<string, string>> = { en: manualEn };
@@ -99,6 +104,16 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
   const [search, setSearch] = useState('');
   const [activeId, setActiveId] = useState('welcome');
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Seed FTS whenever the manual body or chapter list changes
+  useEffect(() => {
+    const sections = CHAPTERS
+      .filter(c => manualBody[c.id])
+      .map(c => ({ section_id: c.id, title: c.title, body: stripHtml(manualBody[c.id] ?? '') }));
+    if (sections.length > 0) {
+      invoke('seed_manual_fts', { sections }).catch(() => { /* non-fatal: FTS unavailable */ });
+    }
+  }, [manualBody, CHAPTERS]);
 
   const handlePrint = () => {
     const contentEl = contentRef.current;

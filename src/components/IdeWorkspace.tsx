@@ -30,6 +30,7 @@ import './IdeWorkspace.css';
 import IdeOrchestraPanel from './IdeOrchestraPanel';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
+import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
 import FullSwarmButton from './FullSwarmButton';
 import { badgePrefix } from '../lib/roleBadges';
 import theBeeImg from '../assets/TheBee.png';
@@ -569,8 +570,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     try { return new Set<string>(JSON.parse(localStorage.getItem('ide_online_model_ids') ?? '[]')); }
     catch { return new Set<string>(); }
   });
+  const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
 
   const toggleLocalIdeModel = (id: string) => {
+    if (!selectedLocalIdeIds.has(id)) {
+      const conflict = findLocalModelConflict(id, 'ide');
+      if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+    }
     setSelectedLocalIdeIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -3492,6 +3498,13 @@ Rules:
       {govValid === false && (
         <div className="ide-gov-banner">
           ⚠️ {t('idews.govInvalid', 'Governance invalid — execution blocked')}
+        </div>
+      )}
+
+      {localConflictMsg && (
+        <div className="local-conflict-banner" role="alert">
+          <span>{localConflictMsg}</span>
+          <button className="local-conflict-dismiss" onClick={() => setLocalConflictMsg(null)} aria-label="Dismiss">✕</button>
         </div>
       )}
 
