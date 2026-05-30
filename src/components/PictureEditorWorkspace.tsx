@@ -1149,63 +1149,57 @@ export const PictureEditorWorkspace: React.FC = () => {
                 }} />
               )}
 
-              {/* IMG-4-E: Arrow lines in SVG (percentage coords work for <line>) */}
+              {/* IMG-4-E: Arrows — per-arrow <defs> marker with hardcoded fill color */}
               <svg style={{ position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none' }}>
                 {arrowElements.map(ar => {
                   const hov = hoveredElId===ar.id;
                   const color = hov ? '#f59e0b' : ar.color;
+                  // Unique marker ID per arrow so each can have its own color
+                  const mid = `m-${ar.id.replace(/[^a-z0-9]/gi,'')}`;
+                  const midR = `m-r-${ar.id.replace(/[^a-z0-9]/gi,'')}`;
                   return (
                     <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
                       onMouseEnter={()=>showHover(ar.id)} onMouseLeave={hideHover}>
+                      {/* Per-arrow markers with correct fill color */}
+                      <defs>
+                        <marker id={mid}  markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                          <polygon points="0 0, 10 3.5, 0 7" fill={color} />
+                        </marker>
+                        <marker id={midR} markerWidth="10" markerHeight="7" refX="1"  refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+                          <polygon points="0 0, 10 3.5, 0 7" fill={color} />
+                        </marker>
+                      </defs>
+                      {/* Wide invisible hit area */}
                       <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
                         stroke="rgba(0,0,0,0)" strokeWidth={Math.max(ar.width+16,20)} />
+                      {/* Visible line with markers */}
                       <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
                         stroke={color} strokeWidth={ar.width}
-                        strokeDasharray={ar.style==='dashed'?'10 5':undefined}
-                        strokeLinecap="round" />
+                        strokeDasharray={ar.style==='dashed'?'8 4':undefined}
+                        strokeLinecap="round"
+                        markerEnd={ar.arrowEnd   ? `url(#${mid})`  : undefined}
+                        markerStart={ar.arrowStart ? `url(#${midR})` : undefined}
+                      />
                       {hov && <circle cx={`${(ar.x1+ar.x2)/2*100}%`} cy={`${(ar.y1+ar.y2)/2*100}%`}
                         r="10" fill="#f59e0b" opacity={0.25} />}
                     </g>
                   );
                 })}
-                {/* Drag preview line */}
+                {/* Drag preview */}
                 {drawingArrow && dragCurrent && (
-                  <line x1={`${drawingArrow.x1*100}%`} y1={`${drawingArrow.y1*100}%`}
-                    x2={`${dragCurrent.x*100}%`} y2={`${dragCurrent.y*100}%`}
-                    stroke="#f59e0b" strokeWidth={arrowWidth} strokeDasharray="6 3" strokeLinecap="round" />
+                  <g>
+                    <defs>
+                      <marker id="prev-arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                        <polygon points="0 0, 10 3.5, 0 7" fill="#f59e0b" />
+                      </marker>
+                    </defs>
+                    <line x1={`${drawingArrow.x1*100}%`} y1={`${drawingArrow.y1*100}%`}
+                      x2={`${dragCurrent.x*100}%`} y2={`${dragCurrent.y*100}%`}
+                      stroke="#f59e0b" strokeWidth={arrowWidth} strokeDasharray="6 3" strokeLinecap="round"
+                      markerEnd="url(#prev-arrow)" />
+                  </g>
                 )}
               </svg>
-
-              {/* Arrowheads as positioned divs — CSS % positioning works, small SVG for pixel-perfect head */}
-              {arrowElements.flatMap(ar => {
-                const angle = Math.atan2(ar.y2 - ar.y1, ar.x2 - ar.x1) * 180 / Math.PI;
-                const color = hoveredElId===ar.id ? '#f59e0b' : ar.color;
-                const s = Math.max(ar.width * 3 + 6, 12); // arrowhead size in px
-                const headDiv = (x: number, y: number, rot: number, key: string) => (
-                  <div key={key} style={{ position:'absolute', left:`${x*100}%`, top:`${y*100}%`, width:0, height:0, pointerEvents:'none', zIndex:8 }}>
-                    <svg width="0" height="0" style={{ overflow:'visible', position:'absolute', left:0, top:0, transform:`rotate(${rot}deg)` }}>
-                      {/* Triangle: tip at 0,0 — base behind at -s */}
-                      <polygon points={`0,0 ${-s},${-s*0.42} ${-s},${s*0.42}`} fill={color} />
-                    </svg>
-                  </div>
-                );
-                const heads = [];
-                if (ar.arrowEnd)   heads.push(headDiv(ar.x2, ar.y2, angle,       `ah-e-${ar.id}`));
-                if (ar.arrowStart) heads.push(headDiv(ar.x1, ar.y1, angle + 180, `ah-s-${ar.id}`));
-                return heads;
-              })}
-              {/* Preview arrowhead */}
-              {drawingArrow && dragCurrent && (() => {
-                const angle = Math.atan2(dragCurrent.y - drawingArrow.y1, dragCurrent.x - drawingArrow.x1) * 180/Math.PI;
-                const s = Math.max(arrowWidth*3+6, 12);
-                return (
-                  <div style={{ position:'absolute', left:`${dragCurrent.x*100}%`, top:`${dragCurrent.y*100}%`, width:0, height:0, pointerEvents:'none', zIndex:8 }}>
-                    <svg width="0" height="0" style={{ overflow:'visible', position:'absolute', left:0, top:0, transform:`rotate(${angle}deg)` }}>
-                      <polygon points={`0,0 ${-s},${-s*0.42} ${-s},${s*0.42}`} fill="#f59e0b" />
-                    </svg>
-                  </div>
-                );
-              })()}
 
               {/* Shape delete buttons are now inside each shape div — see shape map above */}
               {arrowElements.map(ar => hoveredElId===ar.id && (
