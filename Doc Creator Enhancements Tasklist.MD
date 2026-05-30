@@ -133,14 +133,14 @@ No manual re-attachment every session.
 Build trust by explaining what each interview question is for.
 Users should never wonder why the AI wants certain information.
 
-- [ ] **DCE-6-1** Each AI interview question includes a "Used for:" note
+- [x] **DCE-6-1** Each AI interview question includes a "Used for:" note
   - Question: "What is the server hostname?"
   - Small gray text below: "Used for: asset inventory, network topology, future change tracking"
-- [ ] **DCE-6-2** Question annotations stored per document type in AI system prompt
+- [x] **DCE-6-2** Question annotations stored per document type in AI system prompt
   - Custom prompt section: "After each question, add (Used for: [purpose]) on a new line"
-- [ ] **DCE-6-3** User can click "Why?" tooltip on any interview question
+- [x] **DCE-6-3** User can click "Why?" tooltip on any interview question
   - Shows a brief explanation of how this data appears in the final document
-- [ ] **DCE-6-4** "Skip — already in my profile" button per question
+- [x] **DCE-6-4** "Skip — already in my profile" button per question
   - Appears when the answer is likely in the facts vault
   - AI pre-fills the answer from vault, user confirms or corrects
 
@@ -151,16 +151,16 @@ Users should never wonder why the AI wants certain information.
 Save a complete document setup — type, tone, style, sources, sections — as a reusable playbook.
 One click to recreate a specific document format with no setup.
 
-- [ ] **DCE-7-1** "Save as Playbook" button in document header
+- [x] **DCE-7-1** "Save as Playbook" button in document header
   - Captures: document type, tone, font/margin/page settings, section structure (block types), source attachments
   - Prompts for playbook name: "Doug Resume — Technical Roles"
-- [ ] **DCE-7-2** Playbooks stored per profile in `doc_playbooks` table (migration 0303)
+- [x] **DCE-7-2** Playbooks stored per profile in `doc_playbooks` table (migration 0303)
   - Fields: id, profile_id, name, doc_type, style_json, section_structure_json, source_paths, created_at
-- [ ] **DCE-7-3** "Run Playbook" button on document type selector
+- [x] **DCE-7-3** "Run Playbook" button on document type selector
   - Shows list of saved playbooks for the selected type
   - Selecting a playbook pre-loads all settings and starts the interview
-- [ ] **DCE-7-4** Playbook management panel: list, rename, delete playbooks
-- [ ] **DCE-7-5** Shared playbooks — export a playbook as a `.json` file, import on another profile
+- [x] **DCE-7-4** Playbook management panel: list, rename, delete playbooks
+- [x] **DCE-7-5** Shared playbooks — export a playbook as a `.json` file, import on another profile
   - Useful for distributing company-standard document formats
 
 ---
@@ -170,18 +170,18 @@ One click to recreate a specific document format with no setup.
 The interview shortens the more the profile knows.
 Questions the AI can answer from the vault are skipped automatically.
 
-- [ ] **DCE-8-1** Interview pre-analysis — before asking any questions, AI checks:
+- [x] **DCE-8-1** Interview pre-analysis — before asking any questions, AI checks:
   - Profile completeness
   - Facts vault contents
   - Previous documents of same type
   - Attached sources
   - Then plans the shortest possible interview
-- [ ] **DCE-8-2** "Pre-filled from profile" indicator on questions answered from vault
+- [x] **DCE-8-2** "Pre-filled from profile" indicator on questions answered from vault
   - Shows the pre-filled answer with a small "✓ From profile" badge
   - User confirms or overrides
-- [ ] **DCE-8-3** Interview length estimate shown before starting:
+- [x] **DCE-8-3** Interview length estimate shown before starting:
   - "Based on your profile, this will take approximately 3 questions (down from 8)"
-- [ ] **DCE-8-4** Progressive profile enrichment — every interview answer that adds new information
+- [x] **DCE-8-4** Progressive profile enrichment — every interview answer that adds new information
   offers to update the facts vault:
   - "You mentioned 'Heritage MDM project' — want me to remember this for future documents?"
 
@@ -191,16 +191,16 @@ Questions the AI can answer from the vault are skipped automatically.
 
 Over time the system recognizes patterns in a user's documents and applies them automatically.
 
-- [ ] **DCE-9-1** Style preference learning — after 5+ documents, detect consistent style choices:
+- [x] **DCE-9-1** Style preference learning — after 5+ documents, detect consistent style choices:
   - "You always use Georgia 11pt. Setting that as your default."
   - "You always include a VLAN table in network docs. Pre-inserting that section."
-- [ ] **DCE-9-2** Terminology learning — track common technical terms and proper nouns used:
+- [x] **DCE-9-2** Terminology learning — track common technical terms and proper nouns used:
   - "Prairie Farms", "Fortigate", "Datto", "Heritage project"
   - Pre-suggest these in interview answers and documents
-- [ ] **DCE-9-3** Section preference learning — detect which sections appear in every document of a type:
+- [x] **DCE-9-3** Section preference learning — detect which sections appear in every document of a type:
   - "Your resumes always have: Summary, Skills, Experience, Certifications"
   - Pre-create those sections before interview starts
-- [ ] **DCE-9-4** "Pattern detected" notification shown to user:
+- [x] **DCE-9-4** "Pattern detected" notification shown to user:
   - "I've noticed you always include revision history in schematics. Want me to add it automatically?"
 
 ---
