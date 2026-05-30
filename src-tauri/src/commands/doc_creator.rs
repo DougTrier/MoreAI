@@ -410,6 +410,77 @@ pub async fn delete_doc_profile(
     Ok(())
 }
 
+// ── Document Playbooks commands (DCE-7) ──────────────────────────────────────
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct Playbook {
+    pub id:                     String,
+    pub profile_id:             String,
+    pub name:                   String,
+    pub doc_type:               String,
+    pub style_json:             String,
+    pub section_structure_json: String,
+    pub source_paths_json:      String,
+    pub created_at:             String,
+}
+
+/// Save a doc creator playbook (DCE-7-1/2).
+#[tauri::command]
+pub async fn save_doc_playbook(
+    state: State<'_, AppState>,
+    profile_id: String,
+    name: String,
+    doc_type: String,
+    style_json: String,
+    section_structure_json: String,
+    source_paths_json: String,
+) -> Result<String, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO doc_playbooks (id, profile_id, name, doc_type, style_json, section_structure_json, source_paths_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&id).bind(&profile_id).bind(&name).bind(&doc_type)
+    .bind(&style_json).bind(&section_structure_json).bind(&source_paths_json)
+    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+/// List doc creator playbooks for a profile (DCE-7-3).
+#[tauri::command]
+pub async fn list_doc_playbooks(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<Playbook>, String> {
+    let rows = sqlx::query(
+        "SELECT id, profile_id, name, doc_type, style_json, section_structure_json, source_paths_json, created_at
+         FROM doc_playbooks WHERE profile_id = ? ORDER BY created_at DESC"
+    )
+    .bind(&profile_id).fetch_all(&*state.pool).await.map_err(|e| e.to_string())?;
+
+    Ok(rows.iter().map(|r| Playbook {
+        id:                     r.get("id"),
+        profile_id:             r.get("profile_id"),
+        name:                   r.get("name"),
+        doc_type:               r.get("doc_type"),
+        style_json:             r.get("style_json"),
+        section_structure_json: r.get("section_structure_json"),
+        source_paths_json:      r.get("source_paths_json"),
+        created_at:             r.get("created_at"),
+    }).collect())
+}
+
+/// Delete a doc creator playbook (DCE-7-4).
+#[tauri::command]
+pub async fn delete_doc_playbook(
+    state: State<'_, AppState>,
+    playbook_id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM doc_playbooks WHERE id = ?")
+        .bind(&playbook_id).execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // ── Per-type Knowledge Sources commands (DCE-5) ──────────────────────────────
 
 /// Get the source map for all document types (DCE-5-1/2).
@@ -608,6 +679,106 @@ pub async fn add_vault_fact(
     let mut facts = get_facts_vault(state.clone(), profile_id.clone(), pin.clone()).await?;
     facts.push(VaultFact { id: uuid::Uuid::new_v4().to_string(), category, label, value });
     save_facts_vault(state, profile_id, pin, facts).await
+}
+
+// ── Document Intelligence — Pattern Learning (DCE-9) ─────────────────────────
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct DocumentPattern {
+    pub pattern_type: String,   // "style" | "section" | "terminology"
+    pub description:  String,
+    pub value:        String,   // detected value (e.g., "Georgia 11pt", "Summary, Skills, Experience")
+    pub confidence:   f64,      // 0.0-1.0
+}
+
+/// Analyze document history to detect consistent patterns (DCE-9-1/2/3).
+/// Requires ≥3 documents of the same type to produce meaningful patterns.
+#[tauri::command]
+pub async fn detect_document_patterns(
+    state: State<'_, AppState>,
+    profile_id: String,
+    doc_type: String,
+) -> Result<Vec<DocumentPattern>, String> {
+    // Load all content from documents of this type
+    let rows = sqlx::query(
+        "SELECT content_json FROM doc_documents WHERE profile_id = ? AND doc_type = ? ORDER BY updated_at DESC LIMIT 10"
+    )
+    .bind(&profile_id).bind(&doc_type)
+    .fetch_all(&*state.pool).await.map_err(|e| e.to_string())?;
+
+    if rows.len() < 3 {
+        return Ok(vec![]); // Need at least 3 docs for pattern detection
+    }
+
+    let mut patterns: Vec<DocumentPattern> = Vec::new();
+
+    // DCE-9-1: Style preference learning
+    let mut font_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut size_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    for row in &rows {
+        let json: String = row.get("content_json");
+        if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&json) {
+            if let Some(font) = doc["style"]["font_family"].as_str() {
+                *font_counts.entry(font.to_string()).or_insert(0) += 1;
+            }
+            if let Some(size) = doc["style"]["font_size"].as_i64() {
+                *size_counts.entry(size.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    if let Some((top_font, count)) = font_counts.iter().max_by_key(|e| e.1) {
+        if *count >= rows.len() * 2 / 3 {
+            patterns.push(DocumentPattern {
+                pattern_type: "style".to_string(),
+                description:  format!("You always use {} font", top_font),
+                value:        top_font.clone(),
+                confidence:   *count as f64 / rows.len() as f64,
+            });
+        }
+    }
+
+    if let Some((top_size, count)) = size_counts.iter().max_by_key(|e| e.1) {
+        if *count >= rows.len() * 2 / 3 {
+            patterns.push(DocumentPattern {
+                pattern_type: "style".to_string(),
+                description:  format!("You always use {}pt font size", top_size),
+                value:        top_size.clone(),
+                confidence:   *count as f64 / rows.len() as f64,
+            });
+        }
+    }
+
+    // DCE-9-3: Section preference learning
+    let mut section_combos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for row in &rows {
+        let json: String = row.get("content_json");
+        if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&json) {
+            let headings: Vec<String> = doc["blocks"].as_array().unwrap_or(&vec![])
+                .iter()
+                .filter(|b| b["type"].as_str() == Some("heading") && b["level"].as_i64() == Some(2))
+                .filter_map(|b| b["text"].as_str().map(|s| s.to_string()))
+                .collect();
+            if !headings.is_empty() {
+                let combo = headings.join(", ");
+                *section_combos.entry(combo).or_insert(0) += 1;
+            }
+        }
+    }
+
+    if let Some((sections, count)) = section_combos.iter().max_by_key(|e| e.1) {
+        if *count >= rows.len() / 2 {
+            patterns.push(DocumentPattern {
+                pattern_type: "section".to_string(),
+                description:  format!("Your {} documents always include these sections", doc_type),
+                value:        sections.clone(),
+                confidence:   *count as f64 / rows.len() as f64,
+            });
+        }
+    }
+
+    Ok(patterns)
 }
 
 // ── Document commands ─────────────────────────────────────────────────────────

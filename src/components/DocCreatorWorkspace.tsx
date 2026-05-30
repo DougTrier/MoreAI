@@ -424,6 +424,19 @@ const WorkspaceScreen: React.FC<{
 }> = ({ profile, profileData, onLock }) => {
 
   const [docType, setDocType]       = useState('Resume / CV');
+  // DCE-9: Document Intelligence Patterns
+  const [detectedPatterns, setDetectedPatterns] = useState<{ pattern_type: string; description: string; value: string; confidence: number }[]>([]);
+
+  // DCE-9: Document Intelligence
+  const [playbooks, setPlaybooks]         = useState<{ id: string; name: string; doc_type: string; style_json: string; section_structure_json: string; source_paths_json: string }[]>([]);
+  const [showPlaybookPanel, setShowPlaybookPanel] = useState(false);
+
+  const loadPlaybooks = async () => {
+    try { setPlaybooks(await invoke<any[]>('list_doc_playbooks', { profileId: profile.id })); } catch {}
+  };
+
+  useEffect(() => { loadPlaybooks(); }, []);
+
   // DCE-5: Per-type Knowledge Sources
   const [typeSources, setTypeSources] = useState<Record<string, string[]>>({});
   const [typeSourcesPin, setTypeSourcesPin] = useState('');
@@ -494,6 +507,18 @@ const WorkspaceScreen: React.FC<{
     }).catch(() => {});
     invoke<any[]>('list_company_profiles').then(list => setCompanyList(list)).catch(() => {});
   }, []);
+  // DCE-9-1/2/3: Detect patterns when doc type has enough history (≥3 docs)
+  useEffect(() => {
+    const priorOfType = docs.filter(d => d.doc_type === docType);
+    if (priorOfType.length >= 3) {
+      invoke<typeof detectedPatterns>('detect_document_patterns', { profileId: profile.id, docType })
+        .then(p => setDetectedPatterns(p))
+        .catch(() => {});
+    } else {
+      setDetectedPatterns([]);
+    }
+  }, [docType, docs]);
+
   // DCE-5-3: Auto-load type-specific sources when doc type changes
   useEffect(() => {
     if (typeSourcesLoaded && typeSources[docType]) {
@@ -508,11 +533,26 @@ const WorkspaceScreen: React.FC<{
     if (messages.length === 0 && docType) {
       const opener = INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'];
       const { score } = computeCompleteness(profileData);
+
+      // DCE-8-1/8-3: Pre-analysis — estimate interview length based on profile completeness + vault + sources
+      const knownFields = Object.values(profileData).filter(v => v && String(v).trim()).length;
+      const vaultCount  = vaultFacts.length;
+      const sourceCount = sources.length;
+      const knowledgeScore = Math.min(100, knownFields * 4 + vaultCount * 5 + sourceCount * 8);
+      const baseQuestions = 8; // typical interview length for this doc type
+      const estimatedQ  = Math.max(2, Math.round(baseQuestions * (1 - knowledgeScore / 100)));
+
       // DCE-1-4: high-completeness message
       const profileNote = score >= 90
-        ? `\n\n(Your profile is ${score}% complete — I'll use your stored information to minimize questions.)`
+        ? `\n\n✓ Profile ${score}% complete — I'll use your stored information to minimize questions.`
         : '';
-      setMessages([{ role:'assistant', text: opener + profileNote }]);
+
+      // DCE-8-3: Length estimate
+      const lengthNote = knowledgeScore >= 40
+        ? `\n💡 Based on your profile, this will take approximately ${estimatedQ} question${estimatedQ !== 1 ? 's' : ''} (down from ${baseQuestions}).`
+        : '';
+
+      setMessages([{ role:'assistant', text: opener + profileNote + lengthNote }]);
     }
   }, [docType]);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior:'smooth' }); }, [messages]);
@@ -615,7 +655,12 @@ const WorkspaceScreen: React.FC<{
       ? `\n\nKnown facts about this user (do NOT ask about these — use them directly):\n${vaultFacts.map(f => `- ${f.category} / ${f.label}: ${f.value}`).join('\n')}`
       : '';
 
-    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
+    // DCE-6-2 + DCE-8-2: Interview transparency + pre-filled indicators
+    const transparencyNote = mode === 'interview'
+      ? `\n\nIMPORTANT:\n1. After each question you ask, add a line starting with "💡 Used for:" explaining where this data appears.\n2. If you already know the answer from the profile or vault above, instead of asking, say "✓ From profile: [value]" and use it directly.\n3. Only ask for genuinely missing information not available above.`
+      : '';
+
+    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}${transparencyNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
 
     try {
       const response = await invoke<string>('doc_creator_ai_message', {
@@ -971,6 +1016,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
         <div style={{ display:'flex', gap:6, flexShrink:0 }}>
           <Btn onClick={() => setShowDocList(v=>!v)} title="My documents — open, switch, or create a new document"         >📁 {docs.length}</Btn>
           <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId} title="Version history — view, compare, or restore previous versions">🕐 History</Btn>
+          <Btn onClick={() => setShowPlaybookPanel(v=>!v)} title="Playbooks — save or run document setups">📚 Playbooks</Btn>
           <Btn onClick={() => setShowCompanyPanel(v=>!v)} title="Company Standards — link to a company profile for shared branding and standards">🏢 {companyProfile ? companyProfile.company_name.slice(0,10) : 'Company'}</Btn>
           <Btn onClick={() => { if (!showVault) { const pin = window.prompt('Enter PIN to access Facts Vault:'); if (pin) loadVault(pin); } setShowVault(v=>!v); }} title="Facts Vault — your reusable knowledge base injected into every document">🗄 Vault</Btn>
           <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length} title="AI Polish — runs a second AI pass to strengthen language, fix passive voice, and add quantification">✨ Polish</Btn>
@@ -1014,6 +1060,78 @@ Then briefly explain the key changes made (2-3 sentences).`;
       )}
 
       {/* Doc list panel */}
+      {/* Playbooks panel (DCE-7-1/3/4) */}
+      {showPlaybookPanel && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', flexShrink:0 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <span style={{ fontSize:12, fontWeight:600 }}>📚 Playbooks</span>
+            <span style={{ fontSize:10, color:'var(--color-text-secondary)' }}>One-click document setups</span>
+            <button onClick={() => setShowPlaybookPanel(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
+          </div>
+          {/* DCE-7-1: Save as Playbook */}
+          <div style={{ marginBottom:8 }}>
+            <button onClick={async () => {
+                const name = window.prompt(`Save current setup as a playbook. Name it:`);
+                if (!name) return;
+                const sectionStructure = content.blocks.map(b => ({ type: b.type, level: b.level }));
+                await invoke('save_doc_playbook', {
+                  profileId: profile.id, name, docType,
+                  styleJson: JSON.stringify(content.style),
+                  sectionStructureJson: JSON.stringify(sectionStructure),
+                  sourcePathsJson: JSON.stringify(sources),
+                });
+                await loadPlaybooks();
+                setStatusMsg(`Playbook "${name}" saved`);
+                setTimeout(()=>setStatusMsg(''), 2000);
+              }}
+              style={{ fontSize:11, background:'var(--color-accent)', border:'none', color:'#fff', padding:'4px 12px', borderRadius:4, cursor:'pointer' }}>
+              💾 Save Current as Playbook
+            </button>
+          </div>
+          {/* DCE-7-3: Run playbook */}
+          <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+            {playbooks.length === 0 && <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No playbooks saved yet.</span>}
+            {playbooks.map(pb => (
+              <div key={pb.id} style={{ display:'flex', gap:2 }}>
+                <button onClick={() => {
+                    try {
+                      const style = JSON.parse(pb.style_json);
+                      const srcs:string[] = JSON.parse(pb.source_paths_json);
+                      setDocType(pb.doc_type);
+                      setContent(prev => ({ ...prev, style: { ...prev.style, ...style } }));
+                      srcs.forEach(s => setSources(prev => [...new Set([...prev, s])]));
+                      setMode('interview');
+                      setMessages([{ role:'assistant', text:`Playbook "${pb.name}" loaded. Ready to interview for your ${pb.doc_type}.` }]);
+                      setShowPlaybookPanel(false);
+                    } catch {}
+                  }}
+                  style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'3px 10px', borderRadius:'4px 0 0 4px', cursor:'pointer' }}>
+                  ▶ {pb.name}
+                </button>
+                {/* DCE-7-4: Delete */}
+                <button onClick={async () => { await invoke('delete_doc_playbook',{playbookId:pb.id}); await loadPlaybooks(); }}
+                  style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderLeft:'none', color:'#ef4444', padding:'3px 7px', borderRadius:'0 4px 4px 0', cursor:'pointer' }}>×</button>
+              </div>
+            ))}
+          </div>
+          {/* DCE-7-5: Export/Import playbook as JSON */}
+          <div style={{ display:'flex', gap:6, marginTop:8 }}>
+            <button onClick={() => {
+                if (playbooks.length === 0) return;
+                const json = JSON.stringify(playbooks, null, 2);
+                const blob = new Blob([json], { type:'application/json' });
+                const url  = URL.createObjectURL(blob);
+                const a    = document.createElement('a'); a.href=url; a.download='playbooks.json'; a.click();
+                URL.revokeObjectURL(url);
+              }}
+              disabled={playbooks.length === 0}
+              style={{ fontSize:10, background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', padding:'3px 8px', borderRadius:3, cursor:'pointer', opacity:playbooks.length===0?0.4:1 }}>
+              ⬇ Export Playbooks
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Company Profile panel (DCE-4-1/2) */}
       {showCompanyPanel && (
         <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', flexShrink:0 }}>
@@ -1329,6 +1447,27 @@ Then briefly explain the key changes made (2-3 sentences).`;
               return null;
             })()}
 
+            {/* DCE-9-4: Pattern detected notifications */}
+            {detectedPatterns.map((p, i) => (
+              <div key={i} style={{ marginTop:4, padding:'5px 8px', background:'rgba(139,92,246,.1)', border:'1px solid rgba(139,92,246,.3)', borderRadius:4, fontSize:10, display:'flex', alignItems:'center', gap:6 }}>
+                <span style={{ color:'#8b5cf6' }}>🧠</span>
+                <span style={{ flex:1, color:'var(--color-text-secondary)' }}>{p.description}</span>
+                <button
+                  onClick={() => {
+                    if (p.pattern_type === 'style') {
+                      const fontMatch = p.value.match(/^(.+)$/);
+                      if (fontMatch) updateStyle({ font_family: fontMatch[1] });
+                    }
+                    setDetectedPatterns(prev => prev.filter((_, j) => j !== i));
+                  }}
+                  style={{ fontSize:9, padding:'1px 5px', background:'#8b5cf6', border:'none', color:'#fff', borderRadius:3, cursor:'pointer' }}>
+                  Apply
+                </button>
+                <button onClick={() => setDetectedPatterns(prev => prev.filter((_, j) => j !== i))}
+                  style={{ background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:11 }}>×</button>
+              </div>
+            ))}
+
             {/* Interview / Refinement toggle + Regenerate */}
             <div style={{ display:'flex', gap:4, marginTop:6 }}>
               {(['interview','refinement'] as const).map(m => (
@@ -1576,15 +1715,39 @@ Then briefly explain the key changes made (2-3 sentences).`;
           {/* Chat */}
           <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden' }}>
             <div style={{ flex:1, overflowY:'auto', padding:'8px 10px', display:'flex', flexDirection:'column', gap:8 }}>
-              {messages.map((m, i) => (
-                <div key={i} style={{ alignSelf:m.role==='user'?'flex-end':'flex-start', maxWidth:'92%',
-                  background:m.role==='user'?'var(--color-accent)':'var(--color-bg-elevated)',
-                  color:m.role==='user'?'#fff':'var(--color-text-primary)',
-                  padding:'7px 9px', borderRadius:m.role==='user'?'10px 10px 2px 10px':'10px 10px 10px 2px',
-                  fontSize:11, lineHeight:1.5, whiteSpace:'pre-wrap' }}>
-                  {m.text}
-                </div>
-              ))}
+              {messages.map((m, i) => {
+                // DCE-6-3: render "💡 Used for:" lines in distinct style
+                const lines = m.text.split('\n');
+                const hasUsedFor = m.role === 'assistant' && lines.some(l => l.startsWith('💡 Used for:'));
+                return (
+                  <div key={i} style={{ alignSelf:m.role==='user'?'flex-end':'flex-start', maxWidth:'92%' }}>
+                    <div style={{
+                      background:m.role==='user'?'var(--color-accent)':'var(--color-bg-elevated)',
+                      color:m.role==='user'?'#fff':'var(--color-text-primary)',
+                      padding:'7px 9px', borderRadius:m.role==='user'?'10px 10px 2px 10px':'10px 10px 10px 2px',
+                      fontSize:11, lineHeight:1.5 }}>
+                      {hasUsedFor ? lines.map((line, li) =>
+                        line.startsWith('💡 Used for:')
+                          ? <div key={li} style={{ fontSize:9, color:'rgba(255,255,255,0.55)', fontStyle:'italic', marginTop:4 }}>{line}</div>
+                          : <div key={li}>{line}</div>
+                      ) : m.text}
+                    </div>
+                    {/* DCE-6-4: Skip — already in profile button for interview questions */}
+                    {m.role === 'assistant' && mode === 'interview' && i === messages.length - 1 && vaultFacts.length > 0 && (
+                      <div style={{ display:'flex', gap:4, marginTop:3 }}>
+                        <button
+                          onClick={() => {
+                            setInput('Skip — this is already in my profile.');
+                            setTimeout(handleSend, 50);
+                          }}
+                          style={{ fontSize:9, padding:'2px 7px', background:'transparent', border:'1px solid rgba(255,255,255,0.2)', color:'rgba(255,255,255,0.5)', borderRadius:10, cursor:'pointer' }}>
+                          ✓ Already in my profile — skip
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {sending && <div style={{ alignSelf:'flex-start', background:'var(--color-bg-elevated)', padding:'7px 10px', borderRadius:'10px 10px 10px 2px', fontSize:11, color:'var(--color-text-secondary)' }}>Thinking…</div>}
               <div ref={chatEndRef} />
             </div>
