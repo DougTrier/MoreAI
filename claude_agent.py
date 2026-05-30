@@ -101,11 +101,17 @@ def list_files(pattern: str = "*") -> str:
 
 
 def search_files(pattern: str, directory: str = ".") -> str:
-    """Search for text in files using grep."""
+    """Search for text in files using grep (AGCAT-1: arg array, no shell=True)."""
     try:
+        # Use argument array — never shell=True here — pattern/directory are user-supplied
+        args = [
+            "grep", "-r", pattern, directory,
+            "--include=*.py", "--include=*.ts", "--include=*.tsx",
+            "--include=*.js", "--include=*.rs", "--include=*.json", "--include=*.md",
+        ]
         result = subprocess.run(
-            f'grep -r "{pattern}" "{directory}" --include="*.py" --include="*.ts" --include="*.tsx" --include="*.js" --include="*.rs" --include="*.json" --include="*.md"',
-            shell=True,
+            args,
+            shell=False,
             capture_output=True,
             text=True,
             timeout=30
