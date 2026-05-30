@@ -82,3 +82,4 @@ src-tauri/_*.png
 src-tauri/_*.glb
 src-tauri/*.txt
 C\:Temp*
+src-tauri/resources/playwright_browsers.zip
