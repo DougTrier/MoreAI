@@ -19,13 +19,14 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ProfileTile {
-    pub id:           String,
-    pub display_name: String,
-    pub initials:     String,
-    pub avatar_color: String,
-    pub avatar_path:  Option<String>,
-    pub is_locked:    bool,
-    pub created_at:   String,
+    pub id:                String,
+    pub display_name:      String,
+    pub initials:          String,
+    pub avatar_color:      String,
+    pub avatar_path:       Option<String>,
+    pub is_locked:         bool,
+    pub completeness_score: i64,
+    pub created_at:        String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -119,6 +120,31 @@ fn verify_pin(pin: &str, hash: &str) -> bool {
     Argon2::default().verify_password(pin.as_bytes(), &parsed).is_ok()
 }
 
+/// Compute profile completeness score (0-100) from profile JSON fields (DCE-1-1).
+fn compute_completeness(data: &serde_json::Value, has_signature: bool) -> i64 {
+    let mut score: i64 = 0;
+    let check = |field: &str| -> bool {
+        data[field].as_str().map(|s| !s.trim().is_empty()).unwrap_or(false)
+    };
+    // Core (40%)
+    if check("first_name") { score += 5; }
+    if check("last_name")  { score += 5; }
+    if check("email")      { score += 10; }
+    if check("phone")      { score += 5; }
+    if check("company")    { score += 5; }
+    if check("address")    { score += 5; }
+    if check("city")       { score += 5; }
+    // Professional (30%)
+    if check("title")      { score += 10; }
+    if check("website")    { score += 5; }
+    if check("linkedin")   { score += 5; }
+    let bio = data["bio"].as_str().unwrap_or("");
+    if bio.trim().len() > 50 { score += 10; }
+    // Assets (20%)
+    if has_signature       { score += 20; }
+    score.min(100)
+}
+
 fn make_initials(first: &str, last: &str) -> String {
     let f = first.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
     let l = last.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
@@ -135,7 +161,7 @@ pub async fn list_doc_profiles(
     let now = chrono::Utc::now();
     let rows = sqlx::query(
         "SELECT id, display_name, initials, avatar_color, avatar_path,
-                failed_attempts, locked_until, created_at
+                failed_attempts, locked_until, completeness_score, created_at
          FROM doc_profiles ORDER BY created_at"
     )
     .fetch_all(&*state.pool)
@@ -156,6 +182,7 @@ pub async fn list_doc_profiles(
             avatar_color: r.get("avatar_color"),
             avatar_path:  r.try_get("avatar_path").ok().flatten(),
             is_locked,
+            completeness_score: r.try_get::<i64,_>("completeness_score").unwrap_or(0),
             created_at:   r.get("created_at"),
         }
     }).collect())
@@ -189,12 +216,13 @@ pub async fn create_doc_profile(
     let enc_blob   = encrypt_bytes(&data_bytes)?;
 
     sqlx::query(
-        "INSERT INTO doc_profiles (id, display_name, initials, avatar_color, avatar_path, pin_hash, profile_json_enc)
-         VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO doc_profiles (id, display_name, initials, avatar_color, avatar_path, pin_hash, profile_json_enc, completeness_score)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     )
     .bind(&id).bind(&display_name).bind(&initials)
     .bind(&avatar_color).bind(&avatar_path).bind(&pin_hash)
     .bind(&enc_blob)
+    .bind(compute_completeness(&profile_data, false))
     .execute(&*state.pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -263,8 +291,13 @@ pub async fn unlock_doc_profile(
     // Decrypt and return profile data
     let enc_blob: Vec<u8> = row.get("profile_json_enc");
     let plain = decrypt_bytes(&enc_blob)?;
-    let data: serde_json::Value = serde_json::from_slice(&plain)
+    let mut data: serde_json::Value = serde_json::from_slice(&plain)
         .map_err(|e| format!("Profile data corrupt: {e}"))?;
+
+    // Inject has_signature flag so frontend can compute profile completeness (DCE-1-1)
+    let has_sig: bool = row.try_get::<Option<Vec<u8>>, _>("signature_blob_enc")
+        .ok().flatten().map(|v| !v.is_empty()).unwrap_or(false);
+    data["has_signature"] = serde_json::Value::Bool(has_sig);
 
     Ok(data)
 }
@@ -290,15 +323,17 @@ pub async fn update_doc_profile(
     let data_bytes = serde_json::to_vec(&profile_data).map_err(|e| e.to_string())?;
     let enc_blob   = encrypt_bytes(&data_bytes)?;
 
+    let new_score = compute_completeness(&profile_data, false);
     sqlx::query(
         "UPDATE doc_profiles
          SET display_name = ?, initials = ?, avatar_color = COALESCE(?, avatar_color),
              avatar_path = COALESCE(?, avatar_path), profile_json_enc = ?,
+             completeness_score = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?"
     )
     .bind(&display_name).bind(&initials).bind(&avatar_color)
-    .bind(&avatar_path).bind(&enc_blob).bind(&profile_id)
+    .bind(&avatar_path).bind(&enc_blob).bind(new_score).bind(&profile_id)
     .execute(&*state.pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -320,7 +355,9 @@ pub async fn save_doc_signature(
     let enc_blob  = encrypt_bytes(&png_bytes)?;
 
     sqlx::query(
-        "UPDATE doc_profiles SET signature_blob_enc = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
+        "UPDATE doc_profiles SET signature_blob_enc = ?,
+         completeness_score = MIN(100, completeness_score + 20),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
     )
     .bind(&enc_blob).bind(&profile_id)
     .execute(&*state.pool)
@@ -371,6 +408,71 @@ pub async fn delete_doc_profile(
         .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+// ── Facts Vault commands (DCE-2) ─────────────────────────────────────────────
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct VaultFact {
+    pub id:       String,
+    pub category: String,
+    pub label:    String,
+    pub value:    String,
+}
+
+/// Get all facts from the vault (PIN required). DCE-2-1
+#[tauri::command]
+pub async fn get_facts_vault(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+) -> Result<Vec<VaultFact>, String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin.clone()).await?;
+    let row = sqlx::query("SELECT facts_vault_enc FROM doc_profiles WHERE id = ?")
+        .bind(&profile_id).fetch_one(&*state.pool).await.map_err(|e| e.to_string())?;
+    let enc: Option<Vec<u8>> = row.try_get("facts_vault_enc").ok().flatten();
+    match enc {
+        None => Ok(vec![]),
+        Some(blob) if blob.is_empty() => Ok(vec![]),
+        Some(blob) => {
+            let plain = decrypt_bytes(&blob)?;
+            serde_json::from_slice::<Vec<VaultFact>>(&plain).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Save the full facts vault (PIN required, replaces all). DCE-2-4
+#[tauri::command]
+pub async fn save_facts_vault(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+    facts: Vec<VaultFact>,
+) -> Result<(), String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+    let plain = serde_json::to_vec(&facts).map_err(|e| e.to_string())?;
+    let enc   = encrypt_bytes(&plain)?;
+    sqlx::query(
+        "UPDATE doc_profiles SET facts_vault_enc = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
+    )
+    .bind(&enc).bind(&profile_id)
+    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Add a single fact to the vault without re-reading the whole vault (convenience). DCE-2-2
+#[tauri::command]
+pub async fn add_vault_fact(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+    category: String,
+    label: String,
+    value: String,
+) -> Result<(), String> {
+    let mut facts = get_facts_vault(state.clone(), profile_id.clone(), pin.clone()).await?;
+    facts.push(VaultFact { id: uuid::Uuid::new_v4().to_string(), category, label, value });
+    save_facts_vault(state, profile_id, pin, facts).await
 }
 
 // ── Document commands ─────────────────────────────────────────────────────────

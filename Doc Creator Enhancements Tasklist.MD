@@ -1,4 +1,4 @@
-# Doc Creator Enhancements Tasklist
+﻿# Doc Creator Enhancements Tasklist
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-05-30*
 *Source: ChatGPT design review + session discussion*
@@ -20,21 +20,21 @@ The AI spends less time interviewing and more time finishing.
 Show the user how complete their profile is and what's missing.
 The richer the profile, the fewer questions the AI needs to ask.
 
-- [ ] **DCE-1-1** Profile completeness score (0–100%) calculated from filled fields
+- [x] **DCE-1-1** Profile completeness score (0–100%) calculated from filled fields
   - Core fields (name, email, phone, company): 40% of score
   - Professional fields (title, bio, website, LinkedIn): 30% of score
   - Assets (signature, logo/avatar): 20% of score
   - Work history entries: 10% of score
-- [ ] **DCE-1-2** Completeness displayed on profile tile in selection screen
+- [x] **DCE-1-2** Completeness displayed on profile tile in selection screen
   - Green ring around avatar: ≥80% complete
   - Yellow ring: 50–79%
   - Gray ring: <50%
-- [ ] **DCE-1-3** "Optimize Profile" prompt shown when completeness < 60%:
+- [x] **DCE-1-3** "Optimize Profile" prompt shown when completeness < 60%:
   - "Your profile is 42% complete. Add your bio and signature to get better document results."
   - Shows exactly which fields are missing
-- [ ] **DCE-1-4** When completeness ≥ 90%, show in interview:
+- [x] **DCE-1-4** When completeness ≥ 90%, show in interview:
   - "Your profile is highly optimized. I'll use your stored information to minimize questions."
-- [ ] **DCE-1-5** Per-document-type completeness — highlight profile gaps relevant to the selected type
+- [x] **DCE-1-5** Per-document-type completeness — highlight profile gaps relevant to the selected type
   - Resume selected → flag missing work history, bio, LinkedIn
   - Network diagram selected → flag missing company, department, site code
 
@@ -45,19 +45,19 @@ The richer the profile, the fewer questions the AI needs to ask.
 Structured, user-verified knowledge attached to a profile.
 Not free-form memory — curated facts the AI can pull from instead of asking.
 
-- [ ] **DCE-2-1** Facts Vault panel in profile settings (accessible from workspace header)
+- [x] **DCE-2-1** Facts Vault panel in profile settings (accessible from workspace header)
   - Two columns: Fact (label) | Value (editable text)
   - Categories: Technical Skills, Certifications, Tools Used, Projects, Sites Managed, Clients
-- [ ] **DCE-2-2** AI can add to vault during interview:
+- [x] **DCE-2-2** AI can add to vault during interview:
   - When user mentions a new technology, project, or client → "Want me to remember that for future documents?"
   - User confirms → fact stored in vault
-- [ ] **DCE-2-3** Vault facts injected into AI system prompt automatically
+- [x] **DCE-2-3** Vault facts injected into AI system prompt automatically
   - System prompt includes: "Known facts about this user: [vault contents]"
   - AI skips asking about anything already in the vault
-- [ ] **DCE-2-4** User can edit or delete any fact (prevents memory drift)
-- [ ] **DCE-2-5** Vault entries shown as chips with × remove button
-- [ ] **DCE-2-6** Facts vault stored encrypted with profile in `doc_profiles` table (new JSON field)
-- [ ] **DCE-2-7** Vault pre-populated from profile fields on first use:
+- [x] **DCE-2-4** User can edit or delete any fact (prevents memory drift)
+- [x] **DCE-2-5** Vault entries shown as chips with × remove button
+- [x] **DCE-2-6** Facts vault stored encrypted with profile in `doc_profiles` table (new JSON field)
+- [x] **DCE-2-7** Vault pre-populated from profile fields on first use:
   - Company → "Works at [company]"
   - Title → "Role: [title]"
   - Bio → parsed into facts automatically

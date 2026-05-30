@@ -29,7 +29,7 @@ import {
 interface ProfileTile {
   id: string; display_name: string; initials: string;
   avatar_color: string; avatar_path?: string;
-  is_locked: boolean; created_at: string;
+  is_locked: boolean; completeness_score: number; created_at: string;
 }
 
 interface DocSummary {
@@ -206,7 +206,12 @@ const ProfileSelectScreen: React.FC<{ profiles: ProfileTile[]; onSelect(p: Profi
           style={{ width:130, padding:'20px 12px', background:'var(--color-bg-surface)', border:'2px solid var(--color-border)', borderRadius:12, cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:10, color:'var(--color-text-primary)' }}
           onMouseEnter={e => (e.currentTarget.style.borderColor = p.avatar_color)}
           onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}>
-          <div style={{ width:56, height:56, borderRadius:'50%', background:p.avatar_color, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, fontWeight:700, color:'#fff' }}>{p.initials}</div>
+          {/* DCE-1-2: Colored completeness ring */}
+          <div style={{ position:'relative', width:56, height:56 }}>
+            <div style={{ position:'absolute', inset:-3, borderRadius:'50%', border:`3px solid ${completenessColor(p.completeness_score ?? 0)}`, opacity:0.8 }} />
+            <div style={{ width:'100%', height:'100%', borderRadius:'50%', background:p.avatar_color, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, fontWeight:700, color:'#fff' }}>{p.initials}</div>
+            <div style={{ position:'absolute', bottom:-4, right:-4, background:completenessColor(p.completeness_score ?? 0), color:'#fff', fontSize:8, fontWeight:700, borderRadius:8, padding:'1px 4px', minWidth:20, textAlign:'center' }}>{p.completeness_score ?? 0}%</div>
+          </div>
           <div style={{ fontSize:13, fontWeight:600, textAlign:'center' }}>{p.display_name}</div>
           {p.is_locked && <div style={{ fontSize:10, color:'#f59e0b' }}>🔒 Locked</div>}
         </button>
@@ -377,6 +382,41 @@ const PinEntryScreen: React.FC<{ profile: ProfileTile; error: string; loading: b
 
 // ── Workspace ─────────────────────────────────────────────────────────────────
 
+// ── DCE-1-1: Profile completeness score ──────────────────────────────────────
+
+function computeCompleteness(pd: Record<string, string>): { score: number; missing: string[] } {
+  let score = 0;
+  const missing: string[] = [];
+  const check = (field: string, pts: number, label: string) => {
+    if (pd[field] && pd[field].trim()) { score += pts; }
+    else missing.push(label);
+  };
+  // Core fields (40%)
+  check('first_name', 5,  'First name');
+  check('last_name',  5,  'Last name');
+  check('email',     10,  'Email address');
+  check('phone',      5,  'Phone number');
+  check('company',    5,  'Company name');
+  check('address',    5,  'Address');
+  check('city',       5,  'City');
+  // Professional fields (30%)
+  check('title',     10,  'Job title');
+  check('website',    5,  'Website');
+  check('linkedin',   5,  'LinkedIn URL');
+  if (pd.bio && pd.bio.trim().length > 50) { score += 10; }
+  else missing.push('Professional bio (50+ chars)');
+  // Assets (20%)
+  if ((pd as any).has_signature) { score += 20; }
+  else missing.push('Digital signature');
+  return { score: Math.min(100, score), missing };
+}
+
+function completenessColor(score: number): string {
+  if (score >= 80) return '#16a34a';  // green
+  if (score >= 50) return '#f59e0b';  // yellow
+  return '#9ca3af';                   // gray
+}
+
 const WorkspaceScreen: React.FC<{
   profile: ProfileTile;
   profileData: Record<string, string>;
@@ -415,6 +455,13 @@ const WorkspaceScreen: React.FC<{
   const [polishing, setPolishing]   = useState(false);
   const [polishDiff, setPolishDiff] = useState<{ id: string; old: DocBlock; new: DocBlock; accepted: boolean | null }[]>([]);
   const [showPolishPanel, setShowPolishPanel] = useState(false);
+  // Facts Vault (DCE-2)
+  const [vaultFacts, setVaultFacts]   = useState<{ id: string; category: string; label: string; value: string }[]>([]);
+  const [showVault, setShowVault]     = useState(false);
+  const [vaultLoaded, setVaultLoaded] = useState(false);
+  const [vaultPin, setVaultPin]       = useState('');
+  const [newFact, setNewFact]         = useState({ category: 'Technical Skills', label: '', value: '' });
+  const VAULT_CATEGORIES = ['Technical Skills','Certifications','Tools Used','Projects','Sites Managed','Clients','Other'];
   const [diffVersion, setDiffVersion] = useState<{ version_num: number; blocks: DocBlock[] } | null>(null);
   const [_keywordScore, setKeywordScore] = useState<{ score: number; matched: string[]; missing: string[] } | null>(null);
   const chatEndRef                  = useRef<HTMLDivElement>(null);
@@ -424,7 +471,12 @@ const WorkspaceScreen: React.FC<{
   useEffect(() => {
     if (messages.length === 0 && docType) {
       const opener = INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'];
-      setMessages([{ role:'assistant', text: opener }]);
+      const { score } = computeCompleteness(profileData);
+      // DCE-1-4: high-completeness message
+      const profileNote = score >= 90
+        ? `\n\n(Your profile is ${score}% complete — I'll use your stored information to minimize questions.)`
+        : '';
+      setMessages([{ role:'assistant', text: opener + profileNote }]);
     }
   }, [docType]);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior:'smooth' }); }, [messages]);
@@ -499,6 +551,19 @@ const WorkspaceScreen: React.FC<{
     const text = input.trim();
     if (!text || sending) return;
     setInput('');
+
+    // DCE-2-2: Handle "yes remember X" vault shortcut
+    const rememberMatch = text.toLowerCase().match(/^yes remember (.+)/);
+    if (rememberMatch && vaultLoaded) {
+      const term = rememberMatch[1].trim();
+      const fact = { id:`v${Date.now()}`, category:'Other', label:'Term', value:term };
+      const updated = [...vaultFacts, fact];
+      setVaultFacts(updated);
+      await saveVault(updated);
+      setMessages(prev => [...prev, { role:'user', text }, { role:'assistant', text: `✅ Got it — "${term}" is now in your Facts Vault. I'll use it in all future documents.` }]);
+      return;
+    }
+
     const newMsgs = [...messages, { role:'user' as const, text }];
     setMessages(newMsgs);
     setSending(true);
@@ -509,7 +574,12 @@ const WorkspaceScreen: React.FC<{
       : `You are in INTERVIEW mode. Ask one focused question at a time. Build the document progressively.`;
     const toneLine = `Tone: ${content.style.tone}. Document type: ${docType}.`;
 
-    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
+    // DCE-2-3: Inject vault facts into system prompt
+    const vaultSection = vaultFacts.length > 0
+      ? `\n\nKnown facts about this user (do NOT ask about these — use them directly):\n${vaultFacts.map(f => `- ${f.category} / ${f.label}: ${f.value}`).join('\n')}`
+      : '';
+
+    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
 
     try {
       const response = await invoke<string>('doc_creator_ai_message', {
@@ -531,6 +601,22 @@ const WorkspaceScreen: React.FC<{
 
       setMessages(prev => [...prev, { role:'assistant', text: display }]);
       if (mode === 'interview') setInterviewStep(s => s + 1);
+
+      // DCE-2-2: Detect new technical terms/projects in user's last message and offer to vault them
+      if (vaultLoaded && mode === 'interview') {
+        const userMsg = input.trim();
+        // Simple heuristic: look for capitalized proper nouns not already in vault
+        const vaultValues = new Set(vaultFacts.map(f => f.value.toLowerCase()));
+        const words = userMsg.match(/\b[A-Z][a-zA-Z0-9.]+(?:\s[A-Z][a-zA-Z0-9.]+)*/g) ?? [];
+        const newTerms = words.filter(w => w.length > 3 && !vaultValues.has(w.toLowerCase()) && !w.match(/^(The|This|That|When|What|How|Why|Where|I|We|My|Our|For|With|From|Into|Also|Just|Then|After|Before|During|About|Some|All|Any|Each)$/));
+        if (newTerms.length > 0 && newTerms.length <= 3) {
+          const term = newTerms[0];
+          setMessages(prev => [...prev, {
+            role: 'assistant',
+            text: `💡 Want me to remember "${term}" in your Facts Vault for future documents? (Type "yes remember ${term}" or ignore this)`
+          }]);
+        }
+      }
       // Auto-save after AI update
       if (activeDocId && match) {
         setTimeout(() => autoSave(activeDocId, docTitle, { ...content, blocks: JSON.parse(match![1]).blocks ?? content.blocks }), 500);
@@ -783,6 +869,49 @@ Then briefly explain the key changes made (2-3 sentences).`;
     finally { setSummarizingSource(false); }
   };
 
+  // ── Facts Vault handlers (DCE-2) ──────────────────────────────────────────
+
+  const loadVault = async (pin: string) => {
+    try {
+      const facts = await invoke<typeof vaultFacts>('get_facts_vault', { profileId: profile.id, pin });
+      setVaultFacts(facts);
+      setVaultLoaded(true);
+      setVaultPin(pin);
+      // DCE-2-7: pre-populate from profile on first load
+      if (facts.length === 0) {
+        const seed: typeof vaultFacts = [];
+        if (profileData.company) seed.push({ id:`v${Date.now()}a`, category:'Clients', label:'Employer', value: profileData.company });
+        if (profileData.title)   seed.push({ id:`v${Date.now()}b`, category:'Other',   label:'Role',     value: profileData.title });
+        if (profileData.bio)     seed.push({ id:`v${Date.now()}c`, category:'Other',   label:'Bio',      value: profileData.bio });
+        if (seed.length > 0) {
+          await invoke('save_facts_vault', { profileId: profile.id, pin, facts: seed });
+          setVaultFacts(seed);
+        }
+      }
+    } catch (e: any) { setStatusMsg(String(e)); }
+  };
+
+  const saveVault = async (updated: typeof vaultFacts) => {
+    if (!vaultPin) return;
+    try { await invoke('save_facts_vault', { profileId: profile.id, pin: vaultPin, facts: updated }); }
+    catch {}
+  };
+
+  const removeFact = async (id: string) => {
+    const updated = vaultFacts.filter(f => f.id !== id);
+    setVaultFacts(updated);
+    await saveVault(updated);
+  };
+
+  const addFact = async () => {
+    if (!newFact.label.trim() || !newFact.value.trim()) return;
+    const fact = { id: `v${Date.now()}`, ...newFact };
+    const updated = [...vaultFacts, fact];
+    setVaultFacts(updated);
+    await saveVault(updated);
+    setNewFact(prev => ({ ...prev, label: '', value: '' }));
+  };
+
   // ── Style update helpers ──────────────────────────────────────────────────
 
   const updateStyle = (patch: Partial<DocStyle>) => setContent(prev => ({ ...prev, style: { ...prev.style, ...patch } }));
@@ -806,6 +935,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
         <div style={{ display:'flex', gap:6, flexShrink:0 }}>
           <Btn onClick={() => setShowDocList(v=>!v)} title="My documents — open, switch, or create a new document"         >📁 {docs.length}</Btn>
           <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId} title="Version history — view, compare, or restore previous versions">🕐 History</Btn>
+          <Btn onClick={() => { if (!showVault) { const pin = window.prompt('Enter PIN to access Facts Vault:'); if (pin) loadVault(pin); } setShowVault(v=>!v); }} title="Facts Vault — your reusable knowledge base injected into every document">🗄 Vault</Btn>
           <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length} title="AI Polish — runs a second AI pass to strengthen language, fix passive voice, and add quantification">✨ Polish</Btn>
           <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length} title="Export — save as Word, HTML, Markdown, Plain Text, or Print to PDF">⬇ Export</Btn>
           <Btn onClick={handleSave} disabled={saving} title="Save document with version snapshot — prompts for change notes">{saving?'Saving…':'💾 Save'}</Btn>
@@ -847,6 +977,48 @@ Then briefly explain the key changes made (2-3 sentences).`;
       )}
 
       {/* Doc list panel */}
+      {/* Facts Vault panel (DCE-2-1) */}
+      {showVault && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', flexShrink:0, maxHeight:280, overflowY:'auto' }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <span style={{ fontSize:12, fontWeight:600 }}>🗄 Facts Vault</span>
+            <span style={{ fontSize:10, color:'var(--color-text-secondary)' }}>{vaultFacts.length} facts · auto-injected into every interview</span>
+            <button onClick={() => setShowVault(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
+          </div>
+          {!vaultLoaded ? (
+            <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>Click 🗄 Vault in the header to unlock.</div>
+          ) : (
+            <>
+              {/* Fact chips (DCE-2-5) */}
+              <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
+                {vaultFacts.length === 0 && <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No facts yet. Add your first one below.</span>}
+                {vaultFacts.map(f => (
+                  <span key={f.id} style={{ display:'inline-flex', alignItems:'center', gap:4, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:20, padding:'2px 10px', fontSize:10 }}>
+                    <span style={{ color:'var(--color-text-secondary)', fontSize:9 }}>{f.category}</span>
+                    <strong>{f.label}:</strong> {f.value}
+                    <button onClick={() => removeFact(f.id)} style={{ background:'none', border:'none', color:'#ef4444', cursor:'pointer', fontSize:12, lineHeight:1, padding:0 }}>×</button>
+                  </span>
+                ))}
+              </div>
+              {/* Add new fact */}
+              <div style={{ display:'flex', gap:6, flexWrap:'wrap', alignItems:'center' }}>
+                <select value={newFact.category} onChange={e => setNewFact(p=>({...p,category:e.target.value}))}
+                  style={{ fontSize:10, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'3px 6px' }}>
+                  {VAULT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <input value={newFact.label} onChange={e => setNewFact(p=>({...p,label:e.target.value}))} placeholder="Label (e.g. Tool)"
+                  style={{ fontSize:10, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'3px 8px', width:100 }} />
+                <input value={newFact.value} onChange={e => setNewFact(p=>({...p,value:e.target.value}))} placeholder="Value (e.g. Fortigate)"
+                  style={{ fontSize:10, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'3px 8px', width:120 }}
+                  onKeyDown={e => { if (e.key === 'Enter') addFact(); }} />
+                <button onClick={addFact} disabled={!newFact.label.trim() || !newFact.value.trim()}
+                  style={{ fontSize:10, background:'var(--color-accent)', border:'none', color:'#fff', padding:'3px 10px', borderRadius:3, cursor:'pointer' }}>+ Add</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {showDocList && (
         <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'7px 14px', display:'flex', gap:8, flexWrap:'wrap', maxHeight:110, overflowY:'auto', flexShrink:0 }}>
           <button onClick={async () => { const id = await invoke<string>('create_doc_document', { profileId:profile.id, docType, title:docTitle||'Untitled' }); setActiveDocId(id); setContent(DEFAULT_CONTENT); setMessages([{ role:'assistant', text: INTERVIEW_OPENERS[docType]??INTERVIEW_OPENERS['default'] }]); setMode('interview'); setShowDocList(false); await loadDocs(); }}
@@ -968,6 +1140,35 @@ Then briefly explain the key changes made (2-3 sentences).`;
               style={{ width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11 }}>
               {DOC_TYPES.map(g => <optgroup key={g.group} label={g.group}>{g.types.map(t => <option key={t} value={t}>{t}</option>)}</optgroup>)}
             </select>
+
+            {/* DCE-1-3/1-5: Profile completeness hints */}
+            {(() => {
+              const { score, missing } = computeCompleteness(profileData);
+              const typeHints: Record<string, string[]> = {
+                'Resume / CV':        ['bio', 'linkedin', 'title'],
+                'Cover Letter':       ['bio', 'linkedin', 'title'],
+                'Network Topology':   ['company', 'department', 'site_code'],
+                'Server Rack Diagram':['company', 'department'],
+                'Floor Plan / Site Map':['company', 'address'],
+              };
+              const relevantMissing = (typeHints[docType] ?? []).filter(f => !profileData[f] || !(profileData[f] as string).trim());
+              if (score < 60) {
+                return (
+                  <div style={{ marginTop:6, padding:'6px 8px', background:'rgba(245,158,11,.12)', border:'1px solid rgba(245,158,11,.3)', borderRadius:4, fontSize:10 }}>
+                    <div style={{ color:'#f59e0b', fontWeight:600, marginBottom:2 }}>Profile {score}% complete</div>
+                    <div style={{ color:'var(--color-text-secondary)' }}>Add {missing.slice(0,3).join(', ')} to improve results.</div>
+                  </div>
+                );
+              }
+              if (relevantMissing.length > 0) {
+                return (
+                  <div style={{ marginTop:6, padding:'5px 8px', background:'rgba(59,130,246,.08)', border:'1px solid rgba(59,130,246,.25)', borderRadius:4, fontSize:10 }}>
+                    <span style={{ color:'#3b82f6' }}>💡 For {docType}: add {relevantMissing.join(', ')} to your profile for better results.</span>
+                  </div>
+                );
+              }
+              return null;
+            })()}
 
             {/* Interview / Refinement toggle + Regenerate */}
             <div style={{ display:'flex', gap:4, marginTop:6 }}>
