@@ -95,7 +95,7 @@ interface NavCategory { id: CategoryId; label: string; tabs: NavTab[]; }
 // Tabs where Brain, instance count, and Local Server are contextually relevant.
 // On all other tabs these controls are hidden to reduce toolbar noise.
 const MODEL_AWARE_TABS = new Set<TabId>([
-  'chat', 'ide', 'orchestra', 'swarm', 'music', 'voice', 'growth', 'multiapp', 'skills', 'doccreator',
+  'chat', 'ide', 'orchestra', 'swarm', 'music', 'voice', 'growth', 'multiapp', 'skills', 'doccreator', 'piceditor',
 ]);
 
 // NAV_CATS is built inside AppInner so it reacts to language changes via t()
@@ -130,8 +130,8 @@ function AppInner() {
         { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: 'Clone voices, generate speech, and manage voice profiles'                  },
         { id: 'editor',       label: 'Video Editor',                           sub: 'Session Polish',                                 title: 'AI-assisted video editor for polishing and publishing recorded sessions' },
         { id: 'piceditor',    label: 'Picture Editor',                         sub: 'Image Studio',                                   title: 'Simple image editor: crop, text, adjustments, resize, 50+ platform presets' },
-        { id: 'doccreator',   label: 'Doc Creator',                            sub: 'Documents & Diagrams',                           title: 'AI-driven document and schematic creator with multi-profile PIN protection' },
         { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
+        { id: 'doccreator',   label: 'Doc Creator',                            sub: 'Documents & Diagrams',                           title: 'AI-driven document and schematic creator with multi-profile PIN protection' },
         { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: 'Extract structured data from documents into Excel spreadsheets'            },
       ],
     },

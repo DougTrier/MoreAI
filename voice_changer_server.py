@@ -106,6 +106,28 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="More AI Voice Changer", version="1.0.0")
 
+# GCAT-3: Session token auth — same pattern as all other More AI sidecars
+_SESSION_TOKEN = ""
+for _i, _a in enumerate(args.__dict__.get("_remaining", [])):
+    pass  # handled below via sys.argv
+import sys as _sys
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--token" and _i + 1 < len(_sys.argv):
+        _SESSION_TOKEN = _sys.argv[_i + 1]
+        break
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if _SESSION_TOKEN and request.headers.get("x-more-ai-token", "") != _SESSION_TOKEN:
+                return _SR("Unauthorized", status_code=401)
+            return await call_next(request)
+    app.add_middleware(_TokenAuth)
+except Exception:
+    pass
+
 @app.get("/")
 def health():
     return {

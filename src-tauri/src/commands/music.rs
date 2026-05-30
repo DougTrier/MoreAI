@@ -211,7 +211,10 @@ pub async fn generate_music(
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let mut req = client.post(&endpoint).header("Content-Type", "application/json");
+    let (tok_name, tok_val) = crate::server_auth::auth_header();
+    let mut req = client.post(&endpoint)
+        .header("Content-Type", "application/json")
+        .header(tok_name, tok_val); // CAT-5-002
     if !api_key.is_empty() {
         req = req.bearer_auth(&api_key);
     }
@@ -535,6 +538,7 @@ fn launch_server(script: &Path, py: &Path, model_id: &str) -> Result<(), String>
     let mut child = std::process::Command::new(py)
         .arg(script)
         .arg("--model").arg(model_id)
+        .arg("--token").arg(crate::server_auth::get_session_token()) // CAT-5-002
         .spawn()
         .map_err(|e| format!("Cannot start audio server: {e}"))?;
     let pid = child.id();

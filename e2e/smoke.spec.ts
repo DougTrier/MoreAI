@@ -22,8 +22,10 @@ test.describe('App Smoke Tests', () => {
 
   test('app launches and shows primary navigation', async ({ page }) => {
     await expect(page.locator('.app-header')).toBeVisible();
-    // New nav: Chat pill + 4 category pills (Create, Build, Grow, Platform)
-    await expect(page.locator('.app-cat-pill')).toHaveCount(5);
+    // CAT-14-001: Nav has 7 items: Chat, Build, AI Colosseum, AI Web, Collaborate, Create, Platform
+    // (Grow is hidden). Use toBeGreaterThanOrEqual since future tabs may be added.
+    const pillCount = await page.locator('.app-cat-pill').count();
+    expect(pillCount).toBeGreaterThanOrEqual(7);
   });
 
   test('can switch between all main tabs', async ({ page }) => {

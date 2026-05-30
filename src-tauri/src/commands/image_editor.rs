@@ -16,35 +16,21 @@ const SERVER_SCRIPT: &str = include_str!("../../../image_server.py");
 const SERVER_PORT:   u16  = 7871;
 static  SERVER_PID:  Mutex<Option<u32>> = Mutex::new(None);
 
-fn health_url() -> String { format!("http://127.0.0.1:{SERVER_PORT}/") }
 fn api_url(path: &str)    -> String { format!("http://127.0.0.1:{SERVER_PORT}{path}") }
 
 // ── Server lifecycle ──────────────────────────────────────────────────────────
 
 async fn server_alive() -> bool {
-    let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(2)).build() else { return false; };
-    c.get(health_url()).send().await.is_ok()
+    super::python_sidecar::server_alive(SERVER_PORT).await
 }
 
 fn find_python() -> Option<String> {
-    for cmd in ["python3", "python", "py"] {
-        if std::process::Command::new(cmd).arg("--version").output()
-            .map(|o| o.status.success()).unwrap_or(false) {
-            return Some(cmd.to_string());
-        }
-    }
-    // Fall back to bundled embed
-    let embed = dirs::home_dir()?.join(".more_ai").join("python_embed").join("python.exe");
-    if embed.exists() { return Some(embed.to_string_lossy().to_string()); }
-    None
+    super::python_sidecar::find_python()
 }
 
 async fn write_script(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    let p = dir.join("image_server.py");
-    tokio::fs::write(&p, SERVER_SCRIPT).await.map_err(|e| e.to_string())?;
-    Ok(p)
+    super::python_sidecar::write_script_if_changed(&dir, "image_server.py", SERVER_SCRIPT.as_bytes()).await
 }
 
 /// Start the image processing server, auto-installing dependencies if needed.
@@ -80,6 +66,7 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         std::process::Command::new(&python)
             .arg(&script)
+            .arg("--token").arg(crate::server_auth::get_session_token()) // CAT-5-002
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| e.to_string())?
@@ -87,6 +74,7 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     let child = std::process::Command::new(&python)
         .arg(&script)
+        .arg("--token").arg(crate::server_auth::get_session_token()) // CAT-5-002
         .spawn()
         .map_err(|e| e.to_string())?;
 
@@ -109,6 +97,11 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn image_server_health() -> bool {
     server_alive().await
+}
+
+/// Build an authenticated reqwest client for the image server. CAT-5-002
+fn auth_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    super::python_sidecar::auth_client(timeout)
 }
 
 /// Stop the image server.
@@ -140,7 +133,7 @@ pub async fn get_image_gpu_info(app: AppHandle) -> Result<GpuInfo, String> {
     if !server_alive().await {
         start_image_server(app).await?;
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(10))?;
     let resp: serde_json::Value = client.get(api_url("/gpu_info"))
         .send().await.map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -171,7 +164,7 @@ pub async fn remove_background(app: AppHandle, image_path: String) -> Result<Str
     if !server_alive().await { start_image_server(app.clone()).await?; }
 
     let b64 = image_to_b64(&image_path).await?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(120))?;
     let resp: serde_json::Value = client.post(api_url("/remove_background"))
         .json(&serde_json::json!({ "image_b64": b64 }))
         .send().await.map_err(|e| e.to_string())?
@@ -198,7 +191,7 @@ pub async fn upscale_image(app: AppHandle, image_path: String, scale: u32) -> Re
     if !server_alive().await { start_image_server(app.clone()).await?; }
 
     let b64 = image_to_b64(&image_path).await?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(300))?;
     let resp: serde_json::Value = client.post(api_url("/upscale"))
         .json(&serde_json::json!({ "image_b64": b64, "scale": scale }))
         .send().await.map_err(|e| e.to_string())?
@@ -233,7 +226,7 @@ pub async fn adjust_image(
     if !server_alive().await { start_image_server(app.clone()).await?; }
 
     let b64 = image_to_b64(&image_path).await?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(60))?;
     let resp: serde_json::Value = client.post(api_url("/adjust"))
         .json(&serde_json::json!({
             "image_b64": b64,
@@ -263,7 +256,7 @@ pub async fn adjust_image(
 #[tauri::command]
 pub async fn list_image_models(app: AppHandle) -> Result<serde_json::Value, String> {
     if !server_alive().await { start_image_server(app.clone()).await?; }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(10))?;
     let resp = client.get(api_url("/models"))
         .send().await.map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -276,7 +269,7 @@ pub async fn download_image_model(app: AppHandle, model_name: String) -> Result<
     if !server_alive().await { start_image_server(app.clone()).await?; }
 
     use futures::StreamExt;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(1800)).build().map_err(|e| e.to_string())?;
+    let client = auth_client(Duration::from_secs(1800))?;
     let resp = client.post(api_url("/download_model"))
         .json(&serde_json::json!({ "model_name": model_name }))
         .send().await.map_err(|e| e.to_string())?;

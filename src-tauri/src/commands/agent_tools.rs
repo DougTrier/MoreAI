@@ -34,7 +34,7 @@ use walkdir::WalkDir;
 use regex::Regex;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::AppState;
@@ -98,6 +98,35 @@ struct WorkspaceIndex {
     entries: std::collections::HashMap<String, WorkspaceIndexEntry>,
 }
 
+// CAT-10-004 / CAT-12-001: Cache the parsed workspace index to avoid 23 MB re-read on
+// every search_index call. Cache is keyed by (path, file_size) — invalidated when
+// index_workspace rewrites the file.
+static INDEX_CACHE: Mutex<Option<(String, u64, WorkspaceIndex)>> = Mutex::new(None);
+
+/// Load the workspace index from cache if the file on disk has the same size as
+/// the cached version; otherwise parse from disk and update the cache.
+fn load_index_cached(index_path: &std::path::Path) -> Result<std::sync::MutexGuard<'static, Option<(String, u64, WorkspaceIndex)>>, String> {
+    // We return the guard so the caller holds the data; it is released when the
+    // guard is dropped at end of the calling scope.  This avoids cloning 23 MB.
+    let path_str = index_path.to_string_lossy().to_string();
+    let disk_size = std::fs::metadata(index_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut guard = INDEX_CACHE.lock().map_err(|_| "index cache lock poisoned".to_string())?;
+    let stale = guard.as_ref().map_or(true, |(p, sz, _)| p != &path_str || *sz != disk_size);
+    if stale {
+        let raw = std::fs::read_to_string(index_path).map_err(|_| {
+            "Workspace index not found. The IDE will build it automatically on the next open, \
+             or you can call index_workspace manually.".to_string()
+        })?;
+        let parsed: WorkspaceIndex = serde_json::from_str(&raw)
+            .map_err(|e| format!("Index parse error: {e}"))?;
+        *guard = Some((path_str, disk_size, parsed));
+    }
+    Ok(guard)
+}
+
 #[derive(Serialize)]
 pub struct IndexWorkspaceResult {
     pub total:   u32,
@@ -107,10 +136,25 @@ pub struct IndexWorkspaceResult {
 
 /// Paths the agent is never allowed to write — secrets, databases, governance files.
 /// Checked case-insensitively against the relative path (forward-slashes).
+// GCAT-8: Expanded write denylist — includes secrets, CI/CD, Tauri config, package credentials
 const WRITE_DENYLIST: &[&str] = &[
+    // Environment / secrets
     ".env", ".env.local", ".env.production", ".env.development", ".env.staging",
+    ".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", ".netrc",
+    // Package manager credentials
+    ".cargo/credentials", ".cargo/credentials.toml",
+    // SSH / cloud credentials
+    ".ssh/", ".aws/credentials", ".azure/", ".gcloud/",
+    // Governance and audit
     "governance/hashes.json", "governance/determinism.md", "governance/",
+    // Databases
     "keys.db", "more_ai.db", "model_scores.db", "provenance.db", "memory.db",
+    // Tauri security config — changes here affect app sandbox
+    "src-tauri/capabilities/", "src-tauri/tauri.conf.json",
+    // CI/CD pipelines — changes here could inject malicious build steps
+    ".github/", ".gitlab-ci.yml", ".circleci/",
+    // Package manifests — dependency injection risk
+    "package.json", "Cargo.toml", "pyproject.toml", "requirements.txt",
 ];
 
 // ── Per-session message injection queue ──────────────────────────────────────
@@ -661,6 +705,8 @@ pub async fn index_workspace(
     }
     let json = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(&index_path, &json).map_err(|e| format!("Cannot write index: {e}"))?;
+    // CAT-10-004: Invalidate search_index cache after writing new index
+    if let Ok(mut g) = INDEX_CACHE.lock() { *g = None; }
 
     // Final progress signal (done == total, current_file empty)
     let _ = app.emit("workspace:index_progress", serde_json::json!({
@@ -2417,6 +2463,26 @@ async fn execute_tool(
             }
             std::fs::write(&full, content)
                 .map_err(|e| format!("Cannot write '{rel}': {e}"))?;
+
+            // CAT-10-002: Automatic provenance recording for every agent write_file
+            tokio::spawn({
+                let session_owned  = session_id.to_string();
+                let rel_owned      = rel.to_string();
+                let content_owned  = content.to_string();
+                async move {
+                    let line_count = content_owned.lines().count() as i64;
+                    let _ = crate::provenance_store::record_code_block(
+                        "ide-agent",
+                        "agent",
+                        "ide-agent",
+                        &content_owned,
+                        line_count,
+                        &session_owned,
+                        &rel_owned,
+                    ).await;
+                }
+            });
+
             Ok(format!("Written {} bytes to {rel}", content.len()))
         }
 
@@ -2886,12 +2952,11 @@ async fn execute_tool(
             let index_path = std::path::Path::new(workspace_path)
                 .join(".more_ai").join("workspace_index.json");
 
-            let raw = std::fs::read_to_string(&index_path).map_err(|_| {
-                "Workspace index not found. The IDE will build it automatically on the next open, \
-                 or you can call index_workspace manually.".to_string()
-            })?;
-            let index: WorkspaceIndex = serde_json::from_str(&raw)
-                .map_err(|e| format!("Index parse error: {e}"))?;
+            // CAT-10-004: Use cached index — avoids 23 MB read+parse on every call
+            let cache_guard = load_index_cached(&index_path)?;
+            let index = cache_guard.as_ref()
+                .map(|(_, _, idx)| idx)
+                .ok_or("Index cache unexpectedly empty")?;
 
             let keywords: Vec<String> = query.split_whitespace()
                 .map(|s| s.to_lowercase())
@@ -3196,7 +3261,7 @@ async fn execute_tool(
                 .ok_or_else(|| "semantic_search: 'query' required".to_string())?;
             let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
 
-            // Embedding server runs on port 7871
+            // Embedding server runs on port 7877
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
@@ -3224,7 +3289,7 @@ async fn execute_tool(
 
             // POST to embedding server
             let resp = client
-                .post("http://127.0.0.1:7871/search")
+                .post("http://127.0.0.1:7877/search")
                 .json(&serde_json::json!({
                     "query": query,
                     "index_path": index_path.to_string_lossy(),
@@ -3334,12 +3399,34 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
         ws.join(rel)
     };
 
-    // For existing paths canonicalize; for new files (write_file) just normalize
+    // GCAT-7: Reject paths with parent traversal components before canonicalization
+    // to block tricks like "../outside.txt" even for non-existent files.
+    let rel_lower = rel.replace('\\', "/");
+    if rel_lower.contains("/../") || rel_lower.starts_with("../") || rel_lower.ends_with("/..") || rel_lower == ".." {
+        return Err(format!("Path '{rel}' contains illegal parent traversal component"));
+    }
+
+    // For existing paths canonicalize; for new files canonicalize the nearest existing
+    // parent to prevent symlink/junction traversal tricks (AUDIT-MED-010).
     let resolved = if candidate.exists() {
         candidate.canonicalize()
             .map_err(|e| format!("Cannot resolve path '{rel}': {e}"))?
     } else {
-        candidate
+        // Walk up to the nearest existing ancestor, canonicalize it, then append the rest
+        let mut existing_base = candidate.clone();
+        let mut tail_parts: Vec<std::ffi::OsString> = Vec::new();
+        while !existing_base.exists() && existing_base.parent().is_some() {
+            if let Some(name) = existing_base.file_name() {
+                tail_parts.push(name.to_os_string());
+            }
+            existing_base = existing_base.parent().unwrap().to_path_buf();
+        }
+        let mut canon_base = existing_base.canonicalize()
+            .unwrap_or(existing_base);
+        for part in tail_parts.into_iter().rev() {
+            canon_base = canon_base.join(part);
+        }
+        canon_base
     };
 
     if !resolved.starts_with(&ws) {

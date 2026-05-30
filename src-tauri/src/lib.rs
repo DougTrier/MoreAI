@@ -50,6 +50,7 @@ pub mod adapters;
 pub mod commands;
 pub mod memory;
 pub mod error;
+pub mod server_auth; // CAT-5-002: per-session token for Python server auth
 mod db;
 mod key_store;
 pub mod tls;
@@ -173,6 +174,12 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
+
+            // GCAT-4: Open devtools only in debug builds — production stays closed
+            #[cfg(debug_assertions)]
+            if let Some(win) = app_handle.get_webview_window("main") {
+                win.open_devtools();
+            }
 
             // Initialize EngineState
             app_handle.manage(commands::engine::EngineState {
@@ -460,8 +467,9 @@ pub fn run() {
                                 }
                             }
 
-                            // Wait for UI to be fully mounted, then do final check.
-                            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                            // CAT-7-003: Increased from 1200ms to 2500ms so slow-starting
+                            // Python processes have time to die before the zombie alert fires.
+                            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
 
                             // ── Final check: alert only for genuinely stuck ports ─────────────
                             let statuses2 = commands::port_manager::check_all_ports();
@@ -527,6 +535,14 @@ pub fn run() {
 
                         // DugBee alarm ticker — fires bee:alarm_fired events on schedule.
                         crate::startup::spawn_alarm_ticker(app_handle.clone());
+
+                        // CAT-5-001: Pre-load doc_creator master key into MASTER_KEY cache
+                        // so sync encrypt_bytes/decrypt_bytes work without blocking
+                        tauri::async_runtime::spawn(async {
+                            if let Err(e) = crate::commands::doc_creator::ensure_master_key().await {
+                                eprintln!("[More AI] Warning: doc_creator master key init failed: {e}");
+                            }
+                        });
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -1958,15 +1974,6 @@ pub fn run() {
             memory::audit::export_audit,
             memory::audit::get_governance_health_report,
             memory::audit::rollback_governance_change,
-            // Memory — Phase 6 Stubs
-            memory::phase6_stubs::stub_counterfactual_memory,
-            memory::phase6_stubs::stub_memory_simulation,
-            memory::phase6_stubs::stub_predictive_orchestration,
-            memory::phase6_stubs::stub_adaptive_runtime_optimization,
-            memory::phase6_stubs::stub_cross_project_intelligence_transfer,
-            memory::phase6_stubs::stub_p2p_memory_exchange,
-            memory::phase6_stubs::stub_team_memory_sync,
-            memory::phase6_stubs::stub_workflow_synthesis,
             // Easy Button / Auto-Swarm (The Swarm Task List)
             commands::hardware_scan::scan_hardware,
             commands::swarm_headroom::calculate_headroom,

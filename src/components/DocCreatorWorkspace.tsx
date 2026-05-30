@@ -468,6 +468,7 @@ const WorkspaceScreen: React.FC<{
   const [showVersions, setShowVersions] = useState(false);
   const [fullscreen, setFullscreen]     = useState(false);
   const [isVoice, setIsVoice]           = useState(false);
+  const isSavingRef                     = useRef(false);
   const voiceRecRef                     = useRef<SpeechRecognition | null>(null);
   const [interviewStep, setInterviewStep] = useState(0);
   const [versions, setVersions]     = useState<any[]>([]);
@@ -663,9 +664,11 @@ const WorkspaceScreen: React.FC<{
     const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}${transparencyNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
 
     try {
+      // CAT-12-002: Trim to last 10 turns to avoid sending the full history each call
+      const trimmedMsgs = newMsgs.slice(-10);
       const response = await invoke<string>('doc_creator_ai_message', {
         systemPrompt,
-        messages: newMsgs.map(m => ({ role: m.role, content: m.text })),
+        messages: trimmedMsgs.map(m => ({ role: m.role, content: m.text })),
       });
 
       const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
@@ -713,11 +716,15 @@ const WorkspaceScreen: React.FC<{
   // ── Save / Load ───────────────────────────────────────────────────────────
 
   const autoSave = async (docId: string, title: string, c: DocContent) => {
-    try { await invoke('save_doc_document', { docId, title, contentJson: JSON.stringify(c), versionNotes: null }); }
-    catch {}
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
+    try { await invoke('save_doc_document', { docId, title, contentJson: JSON.stringify(c), versionNotes: 'auto-save' }); }
+    catch (e: any) { setStatusMsg('⚠️ Auto-save failed: ' + String(e)); setTimeout(() => setStatusMsg(''), 4000); }
+    finally { isSavingRef.current = false; }
   };
 
   const handleSave = async () => {
+    isSavingRef.current = true;
     setSaving(true);
     try {
       // Prompt for version notes (DOC-5-I-5)
@@ -732,7 +739,7 @@ const WorkspaceScreen: React.FC<{
       setStatusMsg('Saved ✓'); setTimeout(() => setStatusMsg(''), 2000);
       await loadDocs();
     } catch (e: any) { setStatusMsg(String(e)); }
-    finally { setSaving(false); }
+    finally { setSaving(false); isSavingRef.current = false; }
   };
 
   const loadVersions = async () => {
@@ -742,13 +749,17 @@ const WorkspaceScreen: React.FC<{
 
   const handleRestoreVersion = async (versionId: string) => {
     if (!activeDocId) return;
+    if (!window.confirm('Restore this version? Unsaved changes to the current document will be lost.')) return;
     try {
       const c = await invoke<DocContent>('restore_doc_version', { docId: activeDocId, versionId });
-      setContent(c ?? DEFAULT_CONTENT);
+      const restored = c ?? DEFAULT_CONTENT;
+      setContent(restored);
+      // Immediately persist the restoration so quick app-close doesn't lose it
+      await autoSave(activeDocId, docTitle, restored);
       setShowVersions(false);
-      setStatusMsg('Version restored.');
+      setStatusMsg('Version restored and saved.');
       setTimeout(() => setStatusMsg(''), 2000);
-    } catch {}
+    } catch (e: any) { setStatusMsg('Restore failed: ' + String(e)); }
   };
 
   // ── Export (DOC-6) ────────────────────────────────────────────────────────
@@ -1240,7 +1251,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
       {showVersions && (
         <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'7px 14px', flexShrink:0 }}>
           <div style={{ fontSize:11, fontWeight:600, marginBottom:6 }}>Version History</div>
-          {versions.length === 0 ? <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No versions saved yet.</span> : (
+          {versions.length === 0 ? <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No saved versions yet. Save the document to create your first version.</span> : (
             <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
               {versions.map(v => (
                 <div key={v.id} style={{ display:'flex', gap:2 }}>

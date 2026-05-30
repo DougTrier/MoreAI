@@ -118,6 +118,20 @@ The app uses four SQLite files. Each has its own connection pool managed by the 
 
 ---
 
+## DEFERRED / PRESERVED FEATURES
+
+- **WorkflowCoach** — `commands/workflow_coach.rs` is a preserved stub (CAT-8-005). `WorkflowCoachPanel` in `App.tsx` is commented out. Commands are registered but do nothing meaningful. Do NOT remove the file or stub commands until WorkflowCoach is fully designed. Do NOT un-comment the UI panel.
+
+---
+
+## SECURITY ARCHITECTURE NOTES
+
+- **`unsafe-eval` in CSP is required** — Monaco Editor (the code editor in IDE tab) requires `unsafe-eval` to function. Do NOT remove it without first replacing Monaco with an eval-free alternative. This is a known, accepted tradeoff documented here so future audits don't flag it as ignorance.
+- **Tauri filesystem scope is `$HOME/**`** — intentional to support user-selected workspace folders anywhere in the home directory. Do not expand back to `C:/**`. If a user reports they cannot open a workspace folder outside their home directory, the solution is to add a runtime scope grant via the dialog plugin, not to re-add root drive globs.
+- **devtools gated to debug builds** — `tauri.conf.json` has `devtools: false`. Debug builds re-enable via `#[cfg(debug_assertions)]` in `lib.rs::setup()`. Do NOT change `tauri.conf.json` to `devtools: true` in a release build.
+
+---
+
 ## OTHER STANDING RULES
 
 - **No mock/fake data** in production code. `mockTauriIPC` in `e2e/` is IPC bridge infrastructure only.

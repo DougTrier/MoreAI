@@ -6,7 +6,7 @@ pub mod confidence;
 pub mod audit;
 pub mod pipeline;
 pub mod pattern_extractor;
-pub mod phase6_stubs;
+// pub mod phase6_stubs; — CAT-8-004: no frontend callers; removed from generate_handler!
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;

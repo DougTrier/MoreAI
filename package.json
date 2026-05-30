@@ -7,7 +7,11 @@
     "dev": "node scripts/clear-dev-ports.cjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "typecheck": "tsc --noEmit",
+    "e2e": "playwright test",
+    "e2e:smoke": "playwright test e2e/smoke.spec.ts",
+    "lint": "eslint src --ext .ts,.tsx --max-warnings 0"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

@@ -352,13 +352,27 @@ Always verify your work before declaring success."""
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python claude_agent.py \"your task here\"")
-        print("\nExample:")
-        print('  python claude_agent.py "fix all TypeScript errors in src/"')
-        print('  python claude_agent.py "add a new feature that does X"')
-        print('  python claude_agent.py "run tests and fix any failures"')
+    # GCAT-12: Safety gate — this script has FULL shell and filesystem access.
+    # It executes arbitrary shell commands via subprocess(shell=True) with your API key.
+    # Only run this in a trusted development environment, never in production or on untrusted input.
+    _WARNING = """
+╔══════════════════════════════════════════════════════════════════╗
+║  ⚠  DEVELOPER TOOL — FULL SHELL + FILESYSTEM ACCESS             ║
+║  This script runs shell commands and writes files autonomously.  ║
+║  Only use in a trusted dev environment on trusted prompts.       ║
+║  Pass --i-understand-full-access to proceed.                     ║
+╚══════════════════════════════════════════════════════════════════╝
+"""
+    if "--i-understand-full-access" not in sys.argv:
+        print(_WARNING)
         sys.exit(1)
 
-    task = " ".join(sys.argv[1:])
+    # Remove the flag before parsing the task
+    args = [a for a in sys.argv[1:] if a != "--i-understand-full-access"]
+
+    if not args:
+        print("Usage: python claude_agent.py --i-understand-full-access \"your task here\"")
+        sys.exit(1)
+
+    task = " ".join(args)
     run_agent(task)

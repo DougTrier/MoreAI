@@ -545,13 +545,33 @@ async def _synthesize_piper(text: str) -> bytes:
 
 app = FastAPI(title="Bee TTS Server", version="3.0.0")
 
+# CAT-5-002: Token auth middleware
+import os as _os, sys as _sys
+_SESSION_TOKEN = ""
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--token" and _i + 1 < len(_sys.argv):
+        _SESSION_TOKEN = _sys.argv[_i + 1]
+        break
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if _SESSION_TOKEN and request.headers.get("x-more-ai-token","") != _SESSION_TOKEN:
+                return _SR("Unauthorized", status_code=401)
+            return await call_next(request)
+    app.add_middleware(_TokenAuth)
+except Exception:
+    pass  # If starlette not available, skip auth
+
 # CORS — required so the Tauri WebView (tauri://localhost in production,
 # http://localhost:1420 in dev) can make fetch() calls to this sidecar.
 # Without this every /speak, /diagnostics, /voices call is silently blocked
 # by the browser and the client sees "Connection refused".
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],       # localhost sidecar — no external traffic
+    allow_origins=["tauri://localhost", "http://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],       # localhost sidecar — no external traffic
     allow_methods=["*"],
     allow_headers=["*"],
 )

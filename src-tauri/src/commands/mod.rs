@@ -55,6 +55,7 @@ pub mod worker_registry;
 pub mod pipeline_engine;
 pub mod pipeline_executor;
 pub mod video_editor;
+pub mod python_sidecar;
 pub mod image_editor;
 pub mod doc_creator;
 pub mod site_survey;

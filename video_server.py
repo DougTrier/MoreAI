@@ -1,4 +1,4 @@
-"""
+﻿"""
 More AI — Universal Text-to-Video Server
 =========================================
 Supports CogVideoX, Wan 2.1, LTX-Video, and HunyuanVideo via a single server.
@@ -196,6 +196,26 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="More AI Video Server", version="2.0.0")
+
+# CAT-5-002: Token auth middleware
+import os as _os, sys as _sys
+_SESSION_TOKEN = ""
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--token" and _i + 1 < len(_sys.argv):
+        _SESSION_TOKEN = _sys.argv[_i + 1]
+        break
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if _SESSION_TOKEN and request.headers.get("x-more-ai-token","") != _SESSION_TOKEN:
+                return _SR("Unauthorized", status_code=401)
+            return await call_next(request)
+    app.add_middleware(_TokenAuth)
+except Exception:
+    pass  # If starlette not available, skip auth
 
 
 @app.get("/")

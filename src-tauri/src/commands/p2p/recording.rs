@@ -933,12 +933,71 @@ fn exports_dir() -> std::path::PathBuf {
 
 // ── Tauri commands ────────────────────────────────────────────────────────────
 
+/// Transcribe a recording using OpenAI Whisper API (if key available).
+/// Falls back to actionable error if no key is configured.
 #[tauri::command]
 pub async fn transcribe_recording(
-    _state: State<'_, AppState>,
-    _recording_id: String,
+    state: State<'_, AppState>,
+    recording_id: String,
 ) -> Result<(), String> {
-    Err("Transcription not yet implemented — requires Whisper integration".to_string())
+    use sqlx::Row;
+
+    // Get the recording file path
+    let row = sqlx::query("SELECT file_path FROM p2p_recordings WHERE recording_id = ?")
+        .bind(&recording_id)
+        .fetch_one(&*state.pool)
+        .await
+        .map_err(|_| "Recording not found.".to_string())?;
+    let file_path: String = row.get("file_path");
+
+    // Try OpenAI Whisper API
+    let api_key = crate::key_store::retrieve_key("direct_key_openai").await.unwrap_or_default();
+    if api_key.is_empty() {
+        return Err("Transcription requires an OpenAI API key. Add your OpenAI key in Settings → Services to enable auto-captions.".to_string());
+    }
+
+    let audio_bytes = tokio::fs::read(&file_path).await
+        .map_err(|e| format!("Cannot read recording file: {e}"))?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build().map_err(|e| e.to_string())?;
+
+    // Use OpenAI Whisper API via multipart form
+    let file_name = std::path::Path::new(&file_path)
+        .file_name().unwrap_or_default()
+        .to_string_lossy().to_string();
+    let part = reqwest::multipart::Part::bytes(audio_bytes)
+        .file_name(file_name)
+        .mime_str("audio/mpeg").map_err(|e| e.to_string())?;
+    let form = reqwest::multipart::Form::new()
+        .part("file", part)
+        .text("model", "whisper-1")
+        .text("response_format", "text");
+
+    let resp = client.post("https://api.openai.com/v1/audio/transcriptions")
+        .bearer_auth(&api_key)
+        .multipart(form)
+        .send().await.map_err(|e| format!("Whisper API error: {e}"))?;
+
+    if !resp.status().is_success() {
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("Whisper API returned error: {err}"));
+    }
+
+    let transcript = resp.text().await.map_err(|e| e.to_string())?;
+    let transcript = transcript.trim().to_string();
+
+    if transcript.is_empty() {
+        return Err("Transcription returned empty result.".to_string());
+    }
+
+    // Store transcript in the recording
+    sqlx::query("UPDATE p2p_recordings SET transcript = ? WHERE recording_id = ?")
+        .bind(&transcript).bind(&recording_id)
+        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 /// AI Polish (12-D-5): FFmpeg loudnorm + subtle color correction.
@@ -989,13 +1048,58 @@ pub async fn analyze_recording(
     Ok(())
 }
 
+/// Generate an instrumental music track via the music server (port 7861).
+/// Wires to the existing ACE-Step music generation infrastructure.
 #[tauri::command]
 pub async fn generate_instrumental_track(
-    _mood: String,
-    _tempo: i32,
-    _duration_s: Option<i32>,
+    _app: AppHandle,
+    mood: String,
+    tempo: i32,
+    duration_s: Option<i32>,
 ) -> Result<String, String> {
-    Err("Instrumental generation requires ACE Step — click Generate Music in the Music tab first, then attach the file here.".to_string())
+    // Check if music server is alive
+    let health_url = "http://127.0.0.1:7861/";
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3)).build()
+        .map_err(|e| e.to_string())?;
+
+    if client.get(health_url).send().await.is_err() {
+        return Err("Music server is not running. Open the Music Studio tab to start it, then try again.".to_string());
+    }
+
+    // Generate instrumental via music server
+    let duration = duration_s.unwrap_or(30);
+    let prompt = format!(
+        "{mood} instrumental, {tempo} BPM, no vocals, background music, high quality"
+    );
+
+    let gen_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(7200)).build()
+        .map_err(|e| e.to_string())?;
+
+    let body = serde_json::json!({
+        "inputs": prompt,
+        "lyrics": "",
+        "duration": duration,
+        "infer_steps": 60,
+        "guidance": 5.0,
+        "candidates": 1,
+        "mastering_preset": "stream",
+    });
+
+    let resp = gen_client.post("http://127.0.0.1:7861/generate")
+        .json(&body).send().await
+        .map_err(|e| format!("Music server unreachable: {e}"))?;
+
+    if !resp.status().is_success() {
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("Music generation failed: {err}"));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct GenResp { mp3_path: Option<String> }
+    let gen: GenResp = resp.json().await.map_err(|e| e.to_string())?;
+    gen.mp3_path.ok_or("Music server returned no file path.".to_string())
 }
 
 /// Full export with edits applied (12-A-1, 12-B-1, 12-C, 12-D).
@@ -1094,7 +1198,9 @@ pub async fn export_audio_only(
 
 #[tauri::command]
 pub async fn youtube_oauth_start(_app: AppHandle) -> Result<(), String> {
-    Err("YouTube OAuth not yet implemented".to_string())
+    // YouTube OAuth requires a Google Cloud project with YouTube Data API v3.
+    // See address Stub issues.MD STUB-001 for setup instructions.
+    Err("YouTube publishing requires Google OAuth credentials. Set up a Google Cloud project with YouTube Data API v3 access, then add your Client ID and Secret in Settings → Services.".to_string())
 }
 
 #[tauri::command]
@@ -1103,5 +1209,5 @@ pub async fn upload_to_youtube(
     _file_path: String,
     _metadata: serde_json::Value,
 ) -> Result<(), String> {
-    Err("YouTube upload not yet implemented".to_string())
+    Err("YouTube upload requires Google OAuth setup. See Settings → Services to connect your YouTube account.".to_string())
 }

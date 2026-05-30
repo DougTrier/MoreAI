@@ -58,44 +58,82 @@ pub struct DocSummary {
     pub updated_at: String,
 }
 
-// ── Encryption helpers (AES-256-GCM via existing key_store pattern) ────────────
+// ── Encryption helpers (AES-256-GCM with machine-unique key from keys.db) ────────
+// CAT-5-001 FIX: Key is generated once per machine, stored in keys.db under
+// "doc_creator_master_key", and cached in MASTER_KEY after first load.
+// This means an exfiltrated DB cannot be decrypted without the machine's keys.db.
 
-fn encrypt_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
+static MASTER_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+
+/// Get (or generate) the machine-unique AES-256-GCM master key.
+/// On first call: reads from keys.db; generates and stores if absent.
+/// Subsequent calls: returns cached value instantly.
+async fn get_master_key() -> Result<[u8; 32], String> {
+    if let Some(k) = MASTER_KEY.get() { return Ok(*k); }
+
+    let existing = crate::key_store::retrieve_key("doc_creator_master_key").await.unwrap_or_default();
+    let key: [u8; 32] = if existing.is_empty() {
+        // First run — generate a new random 32-byte key and persist it
+        use rand::RngCore;
+        let mut k = [0u8; 32];
+        OsRng.fill_bytes(&mut k);
+        let hex_key = hex::encode(k);
+        crate::key_store::store_key("doc_creator_master_key", &hex_key).await
+            .map_err(|e| format!("Cannot store master key: {e}"))?;
+        k
+    } else {
+        // Load existing key
+        let bytes = hex::decode(&existing).map_err(|e| format!("Master key corrupt: {e}"))?;
+        if bytes.len() != 32 { return Err("Master key wrong length — regenerate needed".into()); }
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&bytes);
+        k
+    };
+
+    let _ = MASTER_KEY.set(key);
+    Ok(key)
+}
+
+async fn encrypt_bytes_async(data: &[u8]) -> Result<Vec<u8>, String> {
     use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce, aead::Aead};
-    // Derive a deterministic app-level key from a constant + machine ID
-    // For simplicity we use a fixed app-level secret; production can upgrade to per-profile keys
-    let raw_key = derive_app_key();
-    let key  = Key::<Aes256Gcm>::from_slice(&raw_key);
+    let raw_key = get_master_key().await?;
+    let key    = Key::<Aes256Gcm>::from_slice(&raw_key);
     let cipher = Aes256Gcm::new(key);
     let nonce_bytes: [u8; 12] = rand_bytes_12();
     let nonce = Nonce::from_slice(&nonce_bytes);
     let mut ciphertext = cipher.encrypt(nonce, data)
         .map_err(|e| format!("Encrypt error: {e}"))?;
-    // Prepend 12-byte nonce so we can decrypt later
     let mut result = nonce_bytes.to_vec();
     result.append(&mut ciphertext);
     Ok(result)
 }
 
-fn decrypt_bytes(blob: &[u8]) -> Result<Vec<u8>, String> {
+async fn decrypt_bytes_async(blob: &[u8]) -> Result<Vec<u8>, String> {
     use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce, aead::Aead};
-    if blob.len() < 12 {
-        return Err("Invalid encrypted blob".into());
-    }
-    let raw_key = derive_app_key();
+    if blob.len() < 12 { return Err("Invalid encrypted blob".into()); }
+    let raw_key = get_master_key().await?;
+    // Try new machine-unique key first
     let key    = Key::<Aes256Gcm>::from_slice(&raw_key);
     let cipher = Aes256Gcm::new(key);
     let nonce  = Nonce::from_slice(&blob[..12]);
-    cipher.decrypt(nonce, &blob[12..])
-        .map_err(|e| format!("Decrypt error: {e}"))
+    if let Ok(plain) = cipher.decrypt(nonce, &blob[12..]) {
+        return Ok(plain);
+    }
+    // Migration path: try legacy hardcoded key for data encrypted before this fix
+    let legacy_key = legacy_key();
+    let lkey    = Key::<Aes256Gcm>::from_slice(&legacy_key);
+    let lcipher = Aes256Gcm::new(lkey);
+    lcipher.decrypt(nonce, &blob[12..])
+        .map_err(|_| "Decryption failed — blob may be corrupt or from a different machine".into())
 }
 
-fn derive_app_key() -> [u8; 32] {
-    // Stable 32-byte key derived from app identifier using SHA-256
+/// Legacy hardcoded key — only used as fallback migration path for existing data.
+/// DO NOT use for new encryption. Remove this after all users have been migrated.
+fn legacy_key() -> [u8; 32] {
     use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(b"more-ai-trier-os-doc-creator-v1");
-    hasher.finalize().into()
+    let mut h = Sha256::new();
+    h.update(b"more-ai-trier-os-doc-creator-v1");
+    h.finalize().into()
 }
 
 fn rand_bytes_12() -> [u8; 12] {
@@ -149,6 +187,11 @@ fn make_initials(first: &str, last: &str) -> String {
     let f = first.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
     let l = last.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
     format!("{f}{l}")
+}
+
+/// Called at startup to pre-load the master key into the OnceLock cache.
+pub async fn ensure_master_key() -> Result<(), String> {
+    get_master_key().await.map(|_| ())
 }
 
 // ── Profile commands ──────────────────────────────────────────────────────────
@@ -213,7 +256,7 @@ pub async fn create_doc_profile(
     let id           = Uuid::new_v4().to_string();
 
     let data_bytes = serde_json::to_vec(&profile_data).map_err(|e| e.to_string())?;
-    let enc_blob   = encrypt_bytes(&data_bytes)?;
+    let enc_blob   = encrypt_bytes_async(&data_bytes).await?;
 
     sqlx::query(
         "INSERT INTO doc_profiles (id, display_name, initials, avatar_color, avatar_path, pin_hash, profile_json_enc, completeness_score)
@@ -262,7 +305,7 @@ pub async fn unlock_doc_profile(
 
     if !verify_pin(&pin, &pin_hash) {
         let new_failed = failed + 1;
-        let lock_sql = if new_failed >= 3 {
+        let lockout_msg = if new_failed >= 3 {
             let until = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
             sqlx::query(
                 "UPDATE doc_profiles SET failed_attempts = ?, locked_until = ? WHERE id = ?"
@@ -276,7 +319,7 @@ pub async fn unlock_doc_profile(
                 .execute(&*state.pool).await.ok();
             String::new()
         };
-        return Err(format!("Incorrect PIN.{lock_sql}"));
+        return Err(format!("Incorrect PIN.{lockout_msg}"));
     }
 
     // Reset on success
@@ -290,7 +333,7 @@ pub async fn unlock_doc_profile(
 
     // Decrypt and return profile data
     let enc_blob: Vec<u8> = row.get("profile_json_enc");
-    let plain = decrypt_bytes(&enc_blob)?;
+    let plain = decrypt_bytes_async(&enc_blob).await?;
     let mut data: serde_json::Value = serde_json::from_slice(&plain)
         .map_err(|e| format!("Profile data corrupt: {e}"))?;
 
@@ -321,7 +364,7 @@ pub async fn update_doc_profile(
     let initials     = make_initials(&first, &last);
 
     let data_bytes = serde_json::to_vec(&profile_data).map_err(|e| e.to_string())?;
-    let enc_blob   = encrypt_bytes(&data_bytes)?;
+    let enc_blob   = encrypt_bytes_async(&data_bytes).await?;
 
     let new_score = compute_completeness(&profile_data, false);
     sqlx::query(
@@ -352,7 +395,7 @@ pub async fn save_doc_signature(
     let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
 
     let png_bytes = base64_decode(&signature_png_base64)?;
-    let enc_blob  = encrypt_bytes(&png_bytes)?;
+    let enc_blob  = encrypt_bytes_async(&png_bytes).await?;
 
     sqlx::query(
         "UPDATE doc_profiles SET signature_blob_enc = ?,
@@ -386,7 +429,7 @@ pub async fn get_doc_signature(
     match enc {
         None => Ok(None),
         Some(blob) => {
-            let plain = decrypt_bytes(&blob)?;
+            let plain = decrypt_bytes_async(&blob).await?;
             Ok(Some(base64_encode(&plain)))
         }
     }
@@ -641,7 +684,7 @@ pub async fn get_facts_vault(
         None => Ok(vec![]),
         Some(blob) if blob.is_empty() => Ok(vec![]),
         Some(blob) => {
-            let plain = decrypt_bytes(&blob)?;
+            let plain = decrypt_bytes_async(&blob).await?;
             serde_json::from_slice::<Vec<VaultFact>>(&plain).map_err(|e| e.to_string())
         }
     }
@@ -657,7 +700,7 @@ pub async fn save_facts_vault(
 ) -> Result<(), String> {
     let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
     let plain = serde_json::to_vec(&facts).map_err(|e| e.to_string())?;
-    let enc   = encrypt_bytes(&plain)?;
+    let enc   = encrypt_bytes_async(&plain).await?;
     sqlx::query(
         "UPDATE doc_profiles SET facts_vault_enc = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
     )
@@ -884,6 +927,7 @@ pub async fn save_doc_document(
             .bind(&old_content).bind(&version_notes)
             .execute(&*state.pool)
             .await
+            .map_err(|e| eprintln!("[More AI] doc_versions insert failed: {e}"))
             .ok();
         }
     }
@@ -987,7 +1031,13 @@ pub async fn doc_creator_ai_message(
     let anthropic_key = crate::key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
 
     if !anthropic_key.is_empty() {
-        return anthropic_chat(&anthropic_key, &system_prompt, &messages).await;
+        // Query the user's enabled Anthropic model; fall back to the api_catalog default
+        let ant_model = sqlx::query_scalar::<_, String>(
+            "SELECT model_name FROM models WHERE enabled = 1 AND provider_type = 'anthropic' LIMIT 1"
+        )
+        .fetch_optional(&*state.pool).await.ok().flatten()
+        .unwrap_or_else(|| "claude-sonnet-4-6".to_string());
+        return anthropic_chat(&anthropic_key, &ant_model, &system_prompt, &messages).await;
     }
 
     // Try OpenAI
@@ -1006,10 +1056,18 @@ pub async fn doc_creator_ai_message(
     .map_err(|e| e.to_string())?;
 
     if let Some(r) = row {
-        let provider: String = r.get("provider_type");
+        let provider:   String = r.get("provider_type");
+        let model_name: String = r.get("model_name");
         match provider.as_str() {
-            "anthropic" => return anthropic_chat(&anthropic_key, &system_prompt, &messages).await,
-            "openai"    => return openai_chat(&openai_key, &system_prompt, &messages).await,
+            "anthropic"  => return anthropic_chat(&anthropic_key, &model_name, &system_prompt, &messages).await,
+            "openai"     => return openai_chat(&openai_key, &system_prompt, &messages).await,
+            "openrouter" => {
+                let or_key = crate::key_store::retrieve_key("direct_key_openrouter").await.unwrap_or_default();
+                if or_key.is_empty() {
+                    return Err("OpenRouter API key not configured — go to Settings → Services to add it.".into());
+                }
+                return openrouter_chat(&or_key, &model_name, &system_prompt, &messages).await;
+            }
             _ => {}
         }
     }
@@ -1018,7 +1076,7 @@ pub async fn doc_creator_ai_message(
     ollama_chat(&system_prompt, &messages).await
 }
 
-async fn anthropic_chat(api_key: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+async fn anthropic_chat(api_key: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build().map_err(|e| e.to_string())?;
@@ -1028,7 +1086,7 @@ async fn anthropic_chat(api_key: &str, system: &str, messages: &[ChatMessage]) -
     })).collect();
 
     let body = serde_json::json!({
-        "model": "claude-sonnet-4-6",
+        "model": model,
         "max_tokens": 4096,
         "system": system,
         "messages": msgs,
@@ -1083,7 +1141,8 @@ async fn openai_chat(api_key: &str, system: &str, messages: &[ChatMessage]) -> R
     Ok(text)
 }
 
-async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+/// CAT-8-003 / CAT-11-001: OpenRouter chat implementation.
+async fn openrouter_chat(api_key: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build().map_err(|e| e.to_string())?;
@@ -1094,14 +1153,63 @@ async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, S
     }
 
     let body = serde_json::json!({
-        "model": "llama3",
+        "model": model,
+        "max_tokens": 4096,
+        "messages": msgs,
+    });
+
+    let resp = client.post("https://openrouter.ai/api/v1/chat/completions")
+        .bearer_auth(api_key)
+        .header("HTTP-Referer", "https://moreai.trierosai.com")
+        .json(&body)
+        .send().await.map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("OpenRouter error: {err}"));
+    }
+
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let text = val["choices"][0]["message"]["content"].as_str()
+        .unwrap_or("No response").to_string();
+    Ok(text)
+}
+
+async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build().map_err(|e| e.to_string())?;
+
+    // CAT-11-002: Query Ollama for the first available model instead of hardcoding "llama3"
+    let model = {
+        let tags: serde_json::Value = client
+            .get("http://127.0.0.1:11434/api/tags")
+            .timeout(std::time::Duration::from_secs(5))
+            .send().await
+            .map_err(|e| format!("Ollama unreachable — add an API key or start Ollama: {e}"))?
+            .json().await
+            .unwrap_or(serde_json::json!({}));
+        tags["models"].as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|m| m["name"].as_str())
+            .unwrap_or("llama3")
+            .to_string()
+    };
+
+    let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
+    for m in messages {
+        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+    }
+
+    let body = serde_json::json!({
+        "model": model,
         "messages": msgs,
         "stream": false,
     });
 
     let resp = client.post("http://127.0.0.1:11434/api/chat")
         .json(&body)
-        .send().await.map_err(|e| format!("Ollama unreachable — add an API key or start Ollama: {e}"))?;
+        .send().await.map_err(|e| format!("Ollama chat failed: {e}"))?;
 
     let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let text = val["message"]["content"].as_str()

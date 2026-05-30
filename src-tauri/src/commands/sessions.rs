@@ -74,10 +74,12 @@ pub async fn get_session_responses(
     session_id: String,
     state: State<'_, AppState>
 ) -> Result<Vec<SessionResponseRecord>, String> {
+    // CAT-12-003: Load only the most recent 200 messages to bound RAM usage on long sessions
     let rows = sqlx::query!(
         "SELECT id, session_id, model_id, content, chunks_received, status, error_message, started_at, completed_at
-         FROM session_responses 
-         WHERE session_id = ?",
+         FROM session_responses
+         WHERE session_id = ?
+         ORDER BY started_at DESC LIMIT 200",
         session_id
     )
     .fetch_all(&*state.pool)

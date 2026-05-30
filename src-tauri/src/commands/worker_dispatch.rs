@@ -61,7 +61,7 @@ pub async fn dispatch(
         "generate_voice" => dispatch_local_server(run_id, step, idempotency_key, 7864, "generate").await,
         "generate_music" => dispatch_local_server(run_id, step, idempotency_key, 7861, "generate").await,
         "generate_video" => dispatch_local_server(run_id, step, idempotency_key, 7862, "generate").await,
-        "generate_3d"    => dispatch_local_server(run_id, step, idempotency_key, 7865, "generate").await,
+        // generate_3d removed — 3D Studio is permanently removed per CLAUDE.md (STUB-004)
         other => Err(format!(
             "EXC-E-004: unknown worker '{}' — not registered in worker_dispatch; check compiled skill",
             other

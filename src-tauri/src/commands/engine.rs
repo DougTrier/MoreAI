@@ -1977,6 +1977,23 @@ pub async fn execute_prompt(
                                 });
                             }
 
+                            // CAT-1-003: Wire score_store::log_run so model_runs table is populated
+                            {
+                                let m_log   = m_id_rx.clone();
+                                let p_log   = provider_type_rx.clone();
+                                let tok_in  = final_tokens_in;
+                                let tok_out = final_tokens_out;
+                                let lat_log = latency_ms;
+                                let cost_log = actual_cost;
+                                tokio::spawn(async move {
+                                    crate::score_store::log_run(
+                                        &m_log, &p_log, &m_log,
+                                        "chat", lat_log, tok_in, tok_out, true,
+                                        if cost_log > 0.0 { Some(cost_log) } else { None },
+                                    ).await;
+                                });
+                            }
+
                             // I0: Publish session completion to context bus
                             {
                                 let pool_cb = pool_rx.clone();
