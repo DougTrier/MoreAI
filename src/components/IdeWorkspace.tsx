@@ -756,34 +756,38 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
    *  The conductor model itself is excluded from the worker pool. */
   const buildConductorTeam = (tier: 'budget' | 'balanced' | 'performance'): string[] => {
     const exclude = new Set([conductorModelId ?? '']);
-    const COST_RANK: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
+    const COST_RANK: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3, standard: 2 };
 
-    let pool: typeof allModels = [];
-    if (tier === 'budget') {
-      // Local-first; free/cheap online as fallback
-      pool = [...localModels, ...onlineModels.filter(m => COST_RANK[m.cost_tier] <= 1)];
-    } else if (tier === 'balanced') {
-      pool = [...onlineModels.filter(m => m.cost_tier === 'mid'), ...localModels, ...onlineModels.filter(m => COST_RANK[m.cost_tier] <= 1)];
-    } else {
-      pool = [...onlineModels.filter(m => m.cost_tier === 'premium'), ...onlineModels.filter(m => m.cost_tier === 'mid'), ...localModels];
-    }
+    // All non-conductor models across every source class (local, online, openrouter, peer, etc.)
+    const allWorkers = allModels.filter(m => !exclude.has(m.id) && m.enabled);
 
-    // Pick up to 3 diverse workers (one per provider family)
+    // Sort by tier preference — put preferred cost tiers first but NEVER exclude entirely.
+    // This ensures Assign Team always produces results regardless of how models are tagged.
+    const sortedByTier = [...allWorkers].sort((a, b) => {
+      const ra = COST_RANK[a.cost_tier ?? 'mid'] ?? 2;
+      const rb = COST_RANK[b.cost_tier ?? 'mid'] ?? 2;
+      if (tier === 'budget')      return ra - rb;  // cheapest first
+      if (tier === 'performance') return rb - ra;  // most expensive first
+      // balanced: prefer mid, put premium and free further away
+      const midDistA = Math.abs(ra - 2);
+      const midDistB = Math.abs(rb - 2);
+      return midDistA - midDistB;
+    });
+
+    // Pick up to 3 diverse workers (one per provider family where possible)
     const picked: string[] = [];
     const usedProviders = new Set<string>();
-    for (const m of pool) {
+    for (const m of sortedByTier) {
       if (picked.length >= 3) break;
-      if (exclude.has(m.id)) continue;
       const provider = m.provider_type ?? 'unknown';
       if (usedProviders.has(provider)) continue;
       picked.push(m.id);
       usedProviders.add(provider);
     }
-    // If diversity left gaps, fill from remaining pool (allow same provider)
-    for (const m of pool) {
+    // Fill remaining slots allowing same provider
+    for (const m of sortedByTier) {
       if (picked.length >= 3) break;
-      if (exclude.has(m.id) || picked.includes(m.id)) continue;
-      picked.push(m.id);
+      if (!picked.includes(m.id)) picked.push(m.id);
     }
     return picked;
   };
@@ -4573,10 +4577,15 @@ Rules:
             <button
               onClick={() => {
                 const team = buildConductorTeam(conductorTier);
-                if (team.length === 0) { alert('No models available for this tier. Add models in the model bar first.'); return; }
+                if (team.length === 0) {
+                  alert('No models found. Add models in Settings → Model Registry first.');
+                  return;
+                }
                 const teamModels = allModels.filter(m => team.includes(m.id));
-                const newLocal  = new Set(teamModels.filter(m => m.source_class === 'local_llm' || m.source_class === 'local_api').map(m => m.id));
-                const newOnline = new Set(teamModels.filter(m => m.source_class !== 'local_llm' && m.source_class !== 'local_api').map(m => m.id));
+                // Partition by source class into the correct state sets
+                const LOCAL_CLASSES = new Set(['local_llm', 'local_api', 'local_image', 'local_video']);
+                const newLocal  = new Set(teamModels.filter(m => LOCAL_CLASSES.has(m.source_class ?? '')).map(m => m.id));
+                const newOnline = new Set(teamModels.filter(m => !LOCAL_CLASSES.has(m.source_class ?? '')).map(m => m.id));
                 setSelectedLocalIdeIds(newLocal);
                 setSelectedIdeOnlineIds(newOnline);
               }}
