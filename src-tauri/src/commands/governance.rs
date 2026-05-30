@@ -310,7 +310,20 @@ pub fn create_default_governance_folder() -> Result<(), String> {
         fs::create_dir_all(&governance_dir)
             .map_err(|e| format!("Failed to create governance directory: {}", e))?;
 
-        let initial_rule = "## Default Governance\n\nThis is a placeholder rule. Any commands executed will be governed by this file.\n";
+        let initial_rule = "## Default Governance Rules\n\n\
+This file governs all agent actions in More AI. Edit it to restrict or expand what agents are allowed to do.\n\n\
+### Allowed\n\
+- Reading files within the workspace\n\
+- Writing code files (`.rs`, `.tsx`, `.ts`, `.py`, `.sql`)\n\
+- Running build and test commands\n\
+- Calling registered Tauri commands\n\n\
+### Blocked by default\n\
+- Deleting files without explicit user confirmation\n\
+- Accessing files outside the project directory\n\
+- Sending data to external services without API key configuration\n\
+- Executing shell commands not in the approved list\n\n\
+### Customization\n\
+Edit `allowed_actions` and `blocked_actions` in `boundaries.json` for fine-grained control.\n";
         fs::write(governance_dir.join("default_rules.md"), initial_rule)
             .map_err(|e| format!("Failed to write default rule file: {}", e))?;
     }

@@ -178,7 +178,11 @@ async fn require_bearer(
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if auth != format!("Bearer {}", state.config.api_key) {
+    // GCAT-9: Constant-time token comparison — compare SHA-256 digests to avoid timing leakage
+    let expected = format!("Bearer {}", state.config.api_key);
+    let digest_actual   = Sha256::digest(auth.as_bytes());
+    let digest_expected = Sha256::digest(expected.as_bytes());
+    if digest_actual != digest_expected {
         return Err((StatusCode::UNAUTHORIZED, "Invalid API key"));
     }
     Ok(next.run(request).await)

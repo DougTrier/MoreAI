@@ -240,6 +240,8 @@ const NAV_LABELS: Record<string, string> = {
   'editor':          'Video Editor',
   'doccreator':      'Doc Creator',
   'piceditor':       'Picture Editor',
+  'briefing':        "Today's Brief",
+  'journal':         'Journal',
 };
 
 // COE-1: Per-tab greeting messages spoken by DugBee when the user switches tabs
@@ -286,6 +288,10 @@ const ROUTE_TO_TAB: Record<string, string> = {
   'playbooks':       'playbooks',
   'emailrep':        'emailrep',
   'editor':          'editor',
+  'doccreator':      'doccreator',
+  'piceditor':       'piceditor',
+  'briefing':        'briefing',
+  'journal':         'journal',
 };
 
 /**
@@ -379,6 +385,12 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
   { words: ['take me to doc creator', 'go to doc creator', 'open doc creator', 'doc creator',
             'document creator', 'create a document', 'create document', 'make a resume', 'make a schematic',
             'schematic creator', 'doc schematic', 'document studio', 'doccreator'], route: 'doccreator' },
+  // Today's Brief / Briefing (CAT-2-004)
+  { words: ['take me to briefing', 'go to briefing', 'open briefing', 'today\'s brief',
+            'daily brief', 'morning brief', 'activity summary', 'briefing'], route: 'briefing' },
+  // Journal / Thinking Timeline (CAT-2-004)
+  { words: ['take me to journal', 'go to journal', 'open journal', 'thinking timeline',
+            'thought journal', 'journal tab', 'journal'], route: 'journal' },
 ];
 
 /**

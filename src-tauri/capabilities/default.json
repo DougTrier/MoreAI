@@ -29,6 +29,7 @@
     {
       "identifier": "fs:scope",
       "allow": [
+        { "path": "$HOME/**" },
         { "path": "$HOME/.more_ai/**" },
         { "path": "$HOME/.cache/more_ai/**" },
         { "path": "$APPDATA/more-ai-by-trier-os/**" },
@@ -36,15 +37,8 @@
         { "path": "$DOWNLOAD/**" },
         { "path": "$DOCUMENT/**" },
         { "path": "$DESKTOP/**" },
-        { "path": "$HOME/Downloads/**" },
-        { "path": "$HOME/Documents/**" },
-        { "path": "$HOME/Desktop/**" },
-        { "path": "$HOME/Videos/**" },
-        { "path": "$HOME/Pictures/**" },
         { "path": "$VIDEO/**" },
-        { "path": "C:/**" },
-        { "path": "D:/**" },
-        { "path": "E:/**" }
+        { "path": "$PICTURE/**" }
       ]
     }
   ]

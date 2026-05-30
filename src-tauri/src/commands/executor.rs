@@ -17,9 +17,9 @@
 //! dev database at compile time. Convert to sqlx::query! after first app launch
 //! applies migrations 0026-0031.
 //!
-//! Worker dispatch is delegated to dispatch_step() which Phase 11C will route
-//! to the Worker Registry. Currently returns a stub result so the executor
-//! framework is fully exercisable end-to-end before workers are wired in.
+//! Worker dispatch is delegated to dispatch_step() which routes to worker_dispatch.rs.
+//! Text/file/image/voice/music/video workers are wired. generate_3d removed (3D Studio removed).
+//! Social publishing workers require external API credentials (see address Stub issues.MD).
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};

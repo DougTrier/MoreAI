@@ -43,8 +43,10 @@ TEXT_MODEL_ID    = "Qwen/Qwen2.5-1.5B-Instruct"
 import argparse as _argparse
 _ap = _argparse.ArgumentParser(add_help=False)
 _ap.add_argument("--model", default="ACE-Step/ACE-Step-v1-3.5B")
+_ap.add_argument("--token", default="")  # CAT-5-002: session auth token
 _args, _ = _ap.parse_known_args()
 MODEL_ID = _args.model
+_SESSION_TOKEN = _args.token
 log.info(f"Model: {MODEL_ID}")
 
 # Force temp writes to C:\ — prevents heavy I/O from hitting the USB-attached NVMe (G:),
@@ -329,6 +331,20 @@ from starlette.exceptions import HTTPException as _StarletteHTTP
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="More AI ACE-Step", version="4.0.0")
+
+# CAT-5-002: Token auth middleware — rejects requests without valid session token
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response as _StarletteResponse
+
+class _TokenAuth(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        if _SESSION_TOKEN:  # Only enforce if a token was provided at launch
+            token = request.headers.get("x-more-ai-token", "")
+            if token != _SESSION_TOKEN:
+                return _StarletteResponse("Unauthorized", status_code=401)
+        return await call_next(request)
+
+app.add_middleware(_TokenAuth)
 
 
 # ── Exception handlers ────────────────────────────────────────────────────────
@@ -680,4 +696,10 @@ def analyze_audio(req: AnalyzeRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info")
+    import argparse as _ap
+    _p = _ap.ArgumentParser()
+    _p.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1; use 0.0.0.0 for LAN)")
+    _p.add_argument("--port", type=int, default=PORT)
+    _p.add_argument("--token", default="")
+    _args, _ = _p.parse_known_args()
+    uvicorn.run(app, host=_args.host, port=_args.port, log_level="info")

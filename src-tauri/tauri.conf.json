@@ -19,14 +19,21 @@
         "minHeight": 760,
         "resizable": true,
         "center": true,
-        "devtools": true
+        "devtools": false
       }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' http://127.0.0.1:* asset: http://asset.localhost https://asset.localhost; worker-src blob: data:",
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "$APPDATA/more-ai-by-trier-os/**",
+          "$APPDATA/More AI by Trier OS/**",
+          "$HOME/.more_ai/**",
+          "$AUDIO/**",
+          "$VIDEO/**",
+          "$PICTURE/**"
+        ]
       }
     }
   },

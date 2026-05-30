@@ -574,6 +574,8 @@ pub async fn log_run(
     let cid = catalog_id.to_string();
     tauri::async_runtime::spawn(async move {
         update_summary(&cid).await;
+        // CAT-10-003: Write a hash chain checkpoint every 100 runs
+        maybe_write_checkpoint().await;
     });
 }
 
@@ -1398,3 +1400,44 @@ pub async fn get_model_domain_profile(
     }
 }
 
+// CAT-10-003: Hash chain checkpoint — write every 100 model_runs
+async fn maybe_write_checkpoint() {
+    let pool = get_score_pool();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM model_runs")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    if count % 100 != 0 || count == 0 {
+        return;
+    }
+    // Compute checkpoint hash over the last 100 run IDs (deterministic ordering)
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT id FROM model_runs ORDER BY started_at DESC LIMIT 100"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    if rows.is_empty() { return; }
+    use sha2::{Sha256, Digest};
+    let mut hasher = Sha256::new();
+    for (id,) in &rows {
+        hasher.update(id.as_bytes());
+    }
+    let checkpoint_hash = hex::encode(hasher.finalize());
+    let last_hash = rows.first().map(|(id,)| id.as_str()).unwrap_or("");
+    let now = chrono::Utc::now().to_rfc3339();
+    let cp_id = uuid::Uuid::new_v4().to_string();
+    let _ = sqlx::query(
+        "INSERT INTO chain_checkpoints
+             (id, table_name, pruned_from, pruned_to, records_deleted,
+              last_hash, checkpoint_hash, created_at)
+         VALUES (?, 'model_runs', '', '', 0, ?, ?, ?)"
+    )
+    .bind(&cp_id)
+    .bind(last_hash)
+    .bind(&checkpoint_hash)
+    .bind(&now)
+    .execute(pool)
+    .await;
+    eprintln!("[More AI] score_store: checkpoint written at run_count={count} hash={}", &checkpoint_hash[..12]);
+}

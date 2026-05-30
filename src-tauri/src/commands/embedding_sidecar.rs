@@ -2,7 +2,7 @@
 
 //! embedding_sidecar.rs — Local Embedding Server Manager (4-B)
 //! =============================================================
-//! Manages embedding_server.py on port 7871 (sentence-transformers,
+//! Manages embedding_server.py on port 7877 (sentence-transformers,
 //! all-MiniLM-L6-v2). Exposes Tauri commands:
 //!
 //!   start_embedding_server   — extract + launch, idempotent
@@ -17,18 +17,15 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 const SERVER_SCRIPT: &str = include_str!("../../../embedding_server.py");
-const SERVER_PORT: u16 = 7871;
+const SERVER_PORT: u16 = 7877;
 static  SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 
-fn health_url() -> String { format!("http://127.0.0.1:{SERVER_PORT}/") }
 fn api_url(path: &str)    -> String { format!("http://127.0.0.1:{SERVER_PORT}{path}") }
 
 // ── Server lifecycle ──────────────────────────────────────────────────────────
 
 async fn server_alive() -> bool {
-    let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(2)).build()
-    else { return false; };
-    c.get(health_url()).send().await.is_ok()
+    super::python_sidecar::server_alive(SERVER_PORT).await
 }
 
 fn pid_on_port(port: u16) -> Option<u32> {
@@ -82,10 +79,7 @@ fn extract_script() -> Result<std::path::PathBuf, String> {
         .ok_or("Cannot resolve home dir")?
         .join(".more_ai")
         .join("servers");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join("embedding_server.py");
-    std::fs::write(&path, SERVER_SCRIPT).map_err(|e| e.to_string())?;
-    Ok(path)
+    super::python_sidecar::write_script_if_changed_sync(&dir, "embedding_server.py", SERVER_SCRIPT.as_bytes())
 }
 
 async fn wait_ready(secs: u64) -> bool {

@@ -27,9 +27,29 @@ from pydantic import BaseModel
 import uvicorn
 
 app = FastAPI(title="MoreAI Embedding Server")
+
+# CAT-5-002: Token auth middleware
+import os as _os, sys as _sys
+_SESSION_TOKEN = ""
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--token" and _i + 1 < len(_sys.argv):
+        _SESSION_TOKEN = _sys.argv[_i + 1]
+        break
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if _SESSION_TOKEN and request.headers.get("x-more-ai-token","") != _SESSION_TOKEN:
+                return _SR("Unauthorized", status_code=401)
+            return await call_next(request)
+    app.add_middleware(_TokenAuth)
+except Exception:
+    pass  # If starlette not available, skip auth
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["tauri://localhost", "http://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
