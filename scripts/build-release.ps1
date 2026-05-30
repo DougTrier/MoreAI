@@ -121,6 +121,7 @@ Write-Host "      Installing audio, ML, translation, and server packages..." -Fo
     fastapi uvicorn pydantic `
     edge-tts `
     Pillow pyttsx3 `
+    rembg onnxruntime `
     dnspython `
     playwright playwright-stealth requests
 if ($LASTEXITCODE -ne 0) {
