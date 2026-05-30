@@ -8,7 +8,7 @@
  * block support, version history, and export (HTML / Markdown / Plain Text / Print).
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
@@ -38,7 +38,7 @@ interface DocSummary {
 }
 
 type BlockType = 'heading' | 'paragraph' | 'bullet_list' | 'numbered_list'
-               | 'divider' | 'spacer' | 'table' | 'chart' | 'image' | 'signature';
+               | 'divider' | 'spacer' | 'table' | 'chart' | 'image' | 'signature' | 'mermaid';
 
 interface DocBlock {
   id: string;
@@ -62,6 +62,9 @@ interface DocBlock {
   signature_b64?: string;
   signature_name?: string;
   signature_date?: string;
+  // mermaid
+  mermaid_code?: string;
+  mermaid_title?: string;
 }
 
 interface PageSetup {
@@ -379,14 +382,20 @@ const WorkspaceScreen: React.FC<{
   const [input, setInput]           = useState('');
   const [sending, setSending]       = useState(false);
   const [mode, setMode]             = useState<'interview'|'refinement'>('interview');
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [highlightedText, setHighlightedText] = useState('');
   const [bubblePos, setBubblePos]   = useState<{ x: number; y: number } | null>(null);
   const [sources, setSources]       = useState<string[]>([]);
   const [urlInput, setUrlInput]     = useState('');
+  const [_summarizingSource, setSummarizingSource] = useState(false);
   const [saving, setSaving]         = useState(false);
   const [statusMsg, setStatusMsg]   = useState('');
   const [showDocList, setShowDocList] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const [fullscreen, setFullscreen]     = useState(false);
+  const [isVoice, setIsVoice]           = useState(false);
+  const voiceRecRef                     = useRef<SpeechRecognition | null>(null);
+  const [interviewStep, setInterviewStep] = useState(0);
   const [versions, setVersions]     = useState<any[]>([]);
   const [showStylePanel, setShowStylePanel] = useState(false);
   const [showExportPanel, setShowExportPanel] = useState(false);
@@ -447,6 +456,30 @@ const WorkspaceScreen: React.FC<{
 
   // ── AI send ────────────────────────────────────────────────────────────────
 
+  const toggleVoice = () => {
+    if (isVoice) {
+      voiceRecRef.current?.stop();
+      voiceRecRef.current = null;
+      setIsVoice(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { setStatusMsg('Speech recognition not available in this browser.'); return; }
+    const rec: SpeechRecognition = new SR();
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
+    rec.onresult = (e: SpeechRecognitionEvent) => {
+      const transcript = e.results[0]?.[0]?.transcript ?? '';
+      if (transcript) setInput(prev => prev + (prev ? ' ' : '') + transcript);
+    };
+    rec.onend = () => { setIsVoice(false); voiceRecRef.current = null; };
+    rec.onerror = () => { setIsVoice(false); voiceRecRef.current = null; };
+    voiceRecRef.current = rec;
+    rec.start();
+    setIsVoice(true);
+  };
+
   const handleSend = async () => {
     const text = input.trim();
     if (!text || sending) return;
@@ -461,7 +494,7 @@ const WorkspaceScreen: React.FC<{
       : `You are in INTERVIEW mode. Ask one focused question at a time. Build the document progressively.`;
     const toneLine = `Tone: ${content.style.tone}. Document type: ${docType}.`;
 
-    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
+    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
 
     try {
       const response = await invoke<string>('doc_creator_ai_message', {
@@ -482,6 +515,7 @@ const WorkspaceScreen: React.FC<{
       }
 
       setMessages(prev => [...prev, { role:'assistant', text: display }]);
+      if (mode === 'interview') setInterviewStep(s => s + 1);
       // Auto-save after AI update
       if (activeDocId && match) {
         setTimeout(() => autoSave(activeDocId, docTitle, { ...content, blocks: JSON.parse(match![1]).blocks ?? content.blocks }), 500);
@@ -602,6 +636,24 @@ Then briefly explain the key changes made (2-3 sentences).`;
     finally { setPolishing(false); }
   };
 
+  const addSource = async (source: string) => {
+    setSources(prev => [...prev, source]);
+    // AI auto-summarizes the source and posts a message (DOC-5-G-3)
+    setSummarizingSource(true);
+    try {
+      const isUrl = source.startsWith('http://') || source.startsWith('https://');
+      const prompt = isUrl
+        ? `I just added this URL as source material: ${source}\nBriefly tell me in one sentence what this source is about and how you'll use it to help write the document.`
+        : `I just added this file as source material: ${source}\nAcknowledge it briefly and tell me how you'll use it.`;
+      const summary = await invoke<string>('doc_creator_ai_message', {
+        systemPrompt: `You are helping write a ${docType} document. Be brief and friendly.`,
+        messages: [{ role:'user', content: prompt }],
+      });
+      setMessages(prev => [...prev, { role:'assistant', text: summary }]);
+    } catch { /* silent — source was added, summary just failed */ }
+    finally { setSummarizingSource(false); }
+  };
+
   // ── Style update helpers ──────────────────────────────────────────────────
 
   const updateStyle = (patch: Partial<DocStyle>) => setContent(prev => ({ ...prev, style: { ...prev.style, ...patch } }));
@@ -628,6 +680,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
           <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length}>{polishing?'Polishing…':'✨ Polish'}</Btn>
           <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length}>⬇ Export</Btn>
           <Btn onClick={handleSave} disabled={saving}>{saving?'Saving…':'💾 Save'}</Btn>
+          <Btn onClick={() => setFullscreen(v=>!v)} title="Toggle full-screen document preview — hides the left panel">{fullscreen ? '◀ Show Panel' : '⛶ Full Screen'}</Btn>
           <Btn onClick={onLock}>🔒</Btn>
         </div>
       </div>
@@ -681,7 +734,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
       <div style={{ display:'flex', flex:1, overflow:'hidden' }}>
 
         {/* ── Left pane ── */}
-        <div style={{ width:leftWidth, minWidth:240, display:'flex', flexDirection:'column', borderRight:'1px solid var(--color-border)', overflow:'hidden', flexShrink:0 }}>
+        {!fullscreen && <div style={{ width:leftWidth, minWidth:240, display:'flex', flexDirection:'column', borderRight:'1px solid var(--color-border)', overflow:'hidden', flexShrink:0 }}>
 
           {/* Doc type + mode */}
           <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
@@ -691,18 +744,41 @@ Then briefly explain the key changes made (2-3 sentences).`;
               {DOC_TYPES.map(g => <optgroup key={g.group} label={g.group}>{g.types.map(t => <option key={t} value={t}>{t}</option>)}</optgroup>)}
             </select>
 
-            {/* Interview / Refinement toggle */}
-            <div style={{ display:'flex', gap:6, marginTop:6 }}>
+            {/* Interview / Refinement toggle + Regenerate */}
+            <div style={{ display:'flex', gap:4, marginTop:6 }}>
               {(['interview','refinement'] as const).map(m => (
                 <button key={m} onClick={() => setMode(m)}
                   style={{ flex:1, padding:'4px', fontSize:10, background:mode===m?'var(--color-accent)':'var(--color-bg-elevated)', color:mode===m?'#fff':'var(--color-text-secondary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
                   {m === 'interview' ? '💬 Interview' : '✏️ Refine'}
                 </button>
               ))}
+              <button
+                onClick={() => {
+                  setContent({ blocks:[], style:content.style, page_setup:content.page_setup });
+                  setMessages([{ role:'assistant', text: INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'] }]);
+                  setMode('interview');
+                  setInterviewStep(0);
+                  setEditingBlockId(null);
+                }}
+                disabled={content.blocks.length === 0}
+                title="Regenerate entire document — restart interview from scratch using same profile"
+                style={{ padding:'4px 6px', fontSize:10, background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', borderRadius:3, cursor:'pointer', opacity:content.blocks.length===0?0.4:1 }}>
+                🔄
+              </button>
             </div>
             {mode === 'interview' && (
-              <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginTop:4 }}>
-                AI asks questions, document builds live. Press "Refine" when done.
+              <div style={{ marginTop:4 }}>
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)' }}>
+                  AI asks questions, document builds live. Press "Refine" when done.
+                </div>
+                {interviewStep > 0 && (
+                  <div style={{ marginTop:4, display:'flex', alignItems:'center', gap:6 }}>
+                    <div style={{ flex:1, height:3, background:'var(--color-border)', borderRadius:2, overflow:'hidden' }}>
+                      <div style={{ height:'100%', width:`${Math.min(100, interviewStep * 12.5)}%`, background:'var(--color-accent)', transition:'width .4s' }} />
+                    </div>
+                    <span style={{ fontSize:9, color:'var(--color-text-secondary)', whiteSpace:'nowrap' }}>Q {interviewStep}</span>
+                  </div>
+                )}
               </div>
             )}
             {mode === 'refinement' && (
@@ -765,8 +841,20 @@ Then briefly explain the key changes made (2-3 sentences).`;
                     ))}
                   </div>
                 </StyleRow>
+                {/* Apply style — AI reformats document */}
+                <button
+                  onClick={() => {
+                    const styleDesc = `Font: ${content.style.font_family} ${content.style.font_size}pt, Heading: ${content.style.heading_font} ${content.style.heading_size}pt, Spacing: ${content.style.line_spacing}, Tone: ${content.style.tone}`;
+                    setInput(`Reformat the entire document to use these style settings: ${styleDesc}. Keep all content exactly the same, only adjust formatting and tone.`);
+                    setTimeout(() => (document.querySelector('.doc-chat-input') as HTMLElement)?.focus(), 50);
+                    setMode('refinement');
+                  }}
+                  disabled={content.blocks.length === 0}
+                  style={{ width:'100%', marginTop:6, padding:'5px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer', fontSize:10, opacity:content.blocks.length===0?0.4:1 }}>
+                  Apply Style (AI Reformat)
+                </button>
                 {/* Page setup */}
-                <div style={{ borderTop:'1px solid var(--color-border)', paddingTop:6, marginTop:2 }}>
+                <div style={{ borderTop:'1px solid var(--color-border)', paddingTop:6, marginTop:8 }}>
                   <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}>Page Setup</div>
                   <StyleRow label="Watermark">
                     <input value={content.page_setup.watermark_text??''} onChange={e => updatePageSetup({ watermark_text: e.target.value })} placeholder="DRAFT / CONFIDENTIAL" style={sideInp} />
@@ -781,6 +869,71 @@ Then briefly explain the key changes made (2-3 sentences).`;
                       onChange={e => updatePageSetup({ footer_text: e.target.value })} style={sideInp} />
                   </StyleRow>
                 </div>
+                {/* Text & highlight color + quick insert (DOC-5-D-5/6) */}
+                <div style={{ borderTop:'1px solid var(--color-border)', paddingTop:6, marginTop:6 }}>
+                  <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}>Text & Highlight</div>
+                  <div style={{ display:'flex', gap:6, alignItems:'center', marginBottom:6 }}>
+                    <StyleRow label="Heading color">
+                      <input type="color" value={content.style.accent_color} onChange={e => updateStyle({ accent_color: e.target.value })}
+                        style={{ width:36, height:22, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }} />
+                    </StyleRow>
+                  </div>
+                  <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}>Quick Insert</div>
+                  <div style={{ display:'flex', gap:4, flexWrap:'wrap' }}>
+                    <button onClick={() => setContent(prev => ({ ...prev, blocks: [...prev.blocks, { id:`d_${Date.now()}`, type:'divider' as const }] }))}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert horizontal rule">— Rule</button>
+                    <button onClick={() => setContent(prev => ({ ...prev, blocks: [...prev.blocks, { id:`s_${Date.now()}`, type:'spacer' as const }] }))}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert vertical space">↕ Space</button>
+                    <button onClick={() => setContent(prev => ({ ...prev, blocks: [...prev.blocks, { id:`pg_${Date.now()}`, type:'divider' as const }] }))}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert page break marker">⏎ Page Break</button>
+                    <button onClick={async () => {
+                        const path = await open({ title:'Insert Image', filters:[{ name:'Images', extensions:['png','jpg','jpeg','webp','gif'] }], multiple:false }) as string|null;
+                        if (!path) return;
+                        const { convertFileSrc } = await import('@tauri-apps/api/core');
+                        const src = convertFileSrc(path);
+                        const caption = path.split(/[/\\]/).pop() ?? '';
+                        setContent(prev => ({ ...prev, blocks: [...prev.blocks, { id:`img_${Date.now()}`, type:'image' as const, image_src:src, image_caption:caption, image_align:'center' as const }] }));
+                      }}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert image from disk">🖼 Image</button>
+                    <button onClick={async () => {
+                        try {
+                          // Fetch signature from profile — ask for PIN first via prompt
+                          const pin = window.prompt('Enter your PIN to insert signature:');
+                          if (!pin) return;
+                          const b64 = await invoke<string|null>('get_doc_signature', { profileId: profile.id, pin });
+                          const today = new Date().toLocaleDateString();
+                          setContent(prev => ({ ...prev, blocks: [...prev.blocks, {
+                            id:`sig_${Date.now()}`, type:'signature' as const,
+                            signature_b64: b64 ?? undefined,
+                            signature_name: `${profileData.first_name} ${profileData.last_name}`,
+                            signature_date: today,
+                          }]}));
+                        } catch (e: any) { setStatusMsg(String(e)); }
+                      }}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert your digital signature from profile">✍ Signature</button>
+                    <button onClick={async () => {
+                        const url = window.prompt('URL or text for QR code:');
+                        if (!url) return;
+                        try {
+                          const QRCode = (await import('qrcode')).default;
+                          const dataUrl = await QRCode.toDataURL(url, { width: 200, margin: 1 });
+                          setContent(prev => ({ ...prev, blocks: [...prev.blocks, {
+                            id:`qr_${Date.now()}`, type:'image' as const,
+                            image_src: dataUrl,
+                            image_caption: url.length > 40 ? url.slice(0,40)+'…' : url,
+                            image_align: 'center' as const,
+                          }]}));
+                        } catch (e: any) { setStatusMsg(String(e)); }
+                      }}
+                      style={{ padding:'3px 8px', fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}
+                      title="Insert QR code — generates a scannable QR from any URL or text">⬛ QR Code</button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -791,13 +944,13 @@ Then briefly explain the key changes made (2-3 sentences).`;
             <div style={{ display:'flex', gap:4, marginBottom:4 }}>
               <input value={urlInput} onChange={e => setUrlInput(e.target.value)} placeholder="Paste a URL or job posting link…"
                 style={{ ...sideInp, flex:1 }}
-                onKeyDown={e => { if (e.key==='Enter' && urlInput.trim()) { setSources(prev=>[...prev, urlInput.trim()]); setUrlInput(''); } }} />
-              <button onClick={() => { if (urlInput.trim()) { setSources(prev=>[...prev, urlInput.trim()]); setUrlInput(''); } }}
+                onKeyDown={e => { if (e.key==='Enter' && urlInput.trim()) { addSource(urlInput.trim()); setUrlInput(''); } }} />
+              <button onClick={() => { if (urlInput.trim()) { addSource(urlInput.trim()); setUrlInput(''); } }}
                 style={{ background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, padding:'0 8px', cursor:'pointer', fontSize:12 }}>+</button>
             </div>
-            <div onDrop={e => { e.preventDefault(); Array.from(e.dataTransfer.files).forEach(f => setSources(prev=>[...prev, f.name])); }}
+            <div onDrop={e => { e.preventDefault(); Array.from(e.dataTransfer.files).forEach(f => addSource(f.name)); }}
               onDragOver={e => e.preventDefault()}
-              onClick={async () => { const p = await open({ multiple:false }) as string|null; if(p) setSources(prev=>[...prev, p.split(/[/\\]/).pop()??p]); }}
+              onClick={async () => { const p = await open({ multiple:false }) as string|null; if(p) addSource(p.split(/[/\\]/).pop()??p); }}
               style={{ border:'1px dashed var(--color-border)', borderRadius:3, padding:'4px 6px', minHeight:26, fontSize:10, color:'var(--color-text-secondary)', cursor:'pointer' }}>
               {sources.length === 0 ? 'Drop files here or click to browse…'
                 : sources.map((s, i) => (
@@ -830,17 +983,30 @@ Then briefly explain the key changes made (2-3 sentences).`;
                 onKeyDown={e => { if(e.key==='Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
                 placeholder={mode==='interview'?'Answer the question… (Enter to send)':'Describe the change you want… (Enter to send)'}
                 style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:5, padding:'6px 8px', fontSize:11, resize:'none', height:52, lineHeight:1.4 }} />
+              {mode === 'interview' && (
+                <button onClick={() => { setInput('Skip this question, move to the next.'); setTimeout(handleSend, 50); }}
+                  disabled={sending}
+                  title="Skip this question — leave this section blank for now"
+                  style={{ padding:'0 8px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', borderRadius:5, cursor:'pointer', fontSize:10, whiteSpace:'nowrap' }}>
+                  Skip ⏭
+                </button>
+              )}
+              <button onClick={toggleVoice}
+                title="Voice input — click to speak your answer"
+                style={{ padding:'0 10px', background:isVoice?'#ef4444':'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:isVoice?'#fff':'var(--color-text-primary)', borderRadius:5, cursor:'pointer', fontSize:14 }}>
+                {isVoice ? '⏹' : '🎤'}
+              </button>
               <button onClick={handleSend} disabled={!input.trim()||sending}
                 style={{ padding:'0 12px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:5, cursor:'pointer', fontSize:15, opacity:(!input.trim()||sending)?0.5:1 }}>↑</button>
             </div>
           </div>
-        </div>
+        </div>}
 
-        {/* Drag handle */}
-        <div onMouseDown={startDrag}
+        {/* Drag handle — hidden in fullscreen */}
+        {!fullscreen && <div onMouseDown={startDrag}
           style={{ width:4, cursor:'col-resize', background:'transparent', flexShrink:0 }}
           onMouseEnter={e=>(e.currentTarget.style.background='var(--color-accent)')}
-          onMouseLeave={e=>(e.currentTarget.style.background='transparent')} />
+          onMouseLeave={e=>(e.currentTarget.style.background='transparent')} />}
 
         {/* ── Right pane — document preview OR schematic canvas ── */}
         {SCHEMATIC_TYPES.has(docType) ? (
@@ -867,7 +1033,19 @@ Then briefly explain the key changes made (2-3 sentences).`;
 
             {/* Document */}
             <div ref={docPreviewRef} style={{ position:'relative' }}>
-              <DocPage content={content} title={docTitle} profileData={profileData} pageW={ps.w} pageH={ps.h} />
+              <DocPage
+                content={content} title={docTitle} profileData={profileData} pageW={ps.w} pageH={ps.h}
+                editingBlockId={editingBlockId}
+                onBlockClick={(id, type) => {
+                  setEditingBlockId(id);
+                  setMode('refinement');
+                  const block = content.blocks.find(b => b.id === id);
+                  const preview = block?.text?.slice(0,80) ?? block?.chart_title ?? (block?.table_headers?.join(', ')) ?? type;
+                  setInput(`[Editing ${type} block: "${preview}"] `);
+                  const el = document.querySelector('.doc-chat-input') as HTMLTextAreaElement;
+                  el?.focus();
+                }}
+              />
             </div>
           </div>
         )}
@@ -887,8 +1065,8 @@ const StyleRow: React.FC<{ label: string; children: React.ReactNode }> = ({ labe
 
 // ── Simple button ─────────────────────────────────────────────────────────────
 
-const Btn: React.FC<{ onClick(): void; disabled?: boolean; children: React.ReactNode }> = ({ onClick, disabled, children }) => (
-  <button onClick={onClick} disabled={disabled}
+const Btn: React.FC<{ onClick(): void; disabled?: boolean; title?: string; children: React.ReactNode }> = ({ onClick, disabled, title, children }) => (
+  <button onClick={onClick} disabled={disabled} title={title}
     style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 9px', borderRadius:4, cursor:disabled?'default':'pointer', opacity:disabled?0.5:1, whiteSpace:'nowrap' }}>
     {children}
   </button>
@@ -899,7 +1077,9 @@ const Btn: React.FC<{ onClick(): void; disabled?: boolean; children: React.React
 const DocPage: React.FC<{
   content: DocContent; title: string;
   profileData: Record<string,string>; pageW: number; pageH: number;
-}> = ({ content, profileData, pageW, pageH }) => {
+  onBlockClick?: (blockId: string, type: string) => void;
+  editingBlockId?: string | null;
+}> = ({ content, profileData, pageW, pageH, onBlockClick, editingBlockId }) => {
   const s   = content.style;
   const ps  = content.page_setup;
   const mt  = s.margin_top, mb = s.margin_bottom, ml = s.margin_left, mr = s.margin_right;
@@ -941,7 +1121,13 @@ const DocPage: React.FC<{
             Chat with the AI on the left to build your document…
           </div>
         ) : (
-          content.blocks.map(b => <BlockRenderer key={b.id} block={b} style={s} />)
+          content.blocks.map(b => (
+            <div key={b.id}
+              onClick={() => onBlockClick?.(b.id, b.type)}
+              style={{ outline: editingBlockId===b.id ? '2px solid #f59e0b' : 'none', outlineOffset:2, cursor: onBlockClick ? 'pointer' : 'default', borderRadius:2 }}>
+              <BlockRenderer block={b} style={s} />
+            </div>
+          ))
         )}
 
         {/* Footer */}
@@ -961,7 +1147,7 @@ const DocPage: React.FC<{
 const CHART_COLORS = ['#3b82f6','#8b5cf6','#10b981','#f59e0b','#ef4444','#6366f1','#14b8a6','#ec4899'];
 
 const BlockRenderer: React.FC<{ block: DocBlock; style: DocStyle }> = ({ block, style: s }) => {
-  const blockProps = { 'data-block-id': block.id };
+  const blockProps: Record<string, unknown> = { 'data-block-id': block.id };
 
   switch (block.type) {
     case 'heading':
@@ -1065,6 +1251,9 @@ const BlockRenderer: React.FC<{ block: DocBlock; style: DocStyle }> = ({ block, 
         </div>
       );
 
+    case 'mermaid':
+      return <MermaidBlock key={block.id} code={block.mermaid_code ?? ''} title={block.mermaid_title} blockProps={blockProps} />;
+
     case 'divider':
       return <hr {...blockProps} style={{ border:'none', borderTop:'1px solid #ddd', margin:'12px 0' }} />;
 
@@ -1074,6 +1263,48 @@ const BlockRenderer: React.FC<{ block: DocBlock; style: DocStyle }> = ({ block, 
     default:
       return null;
   }
+};
+
+// ── Mermaid diagram block ─────────────────────────────────────────────────────
+
+const MermaidBlock: React.FC<{ code: string; title?: string; blockProps: Record<string, unknown> }> = ({ code, title, blockProps }) => {
+  const [svg, setSvg]   = useState('');
+  const [error, setErr] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [editCode, setEditCode] = useState(code);
+
+  useLayoutEffect(() => {
+    if (!code.trim()) return;
+    let cancelled = false;
+    import('mermaid').then(m => {
+      m.default.initialize({ startOnLoad: false, theme: 'default' });
+      m.default.render(`mmd_${Date.now()}`, code)
+        .then(({ svg: s }) => { if (!cancelled) setSvg(s); setErr(''); })
+        .catch(e => { if (!cancelled) setErr(String(e)); });
+    });
+    return () => { cancelled = true; };
+  }, [code]);
+
+  return (
+    <div {...blockProps} style={{ margin:'0 0 14px 0' }}>
+      {title && <div style={{ fontSize:12, fontWeight:600, color:'#444', marginBottom:6, textAlign:'center' }}>{title}</div>}
+      {error
+        ? <div style={{ padding:8, background:'#fff3cd', border:'1px solid #ffc107', borderRadius:3, fontSize:11, color:'#856404' }}>Diagram error: {error}<br/><code style={{ fontSize:10 }}>{code}</code></div>
+        : svg ? <div dangerouslySetInnerHTML={{ __html: svg }} style={{ textAlign:'center' }} />
+              : <div style={{ padding:16, textAlign:'center', color:'#aaa', fontSize:11 }}>Rendering diagram…</div>
+      }
+      {editing ? (
+        <textarea value={editCode} onChange={e => setEditCode(e.target.value)}
+          style={{ width:'100%', fontFamily:'monospace', fontSize:11, border:'1px solid #ccc', borderRadius:3, padding:6, marginTop:4, height:80, resize:'vertical', boxSizing:'border-box' }} />
+      ) : null}
+      <div style={{ display:'flex', gap:6, marginTop:4, justifyContent:'flex-end' }}>
+        <button onClick={() => setEditing(v => !v)}
+          style={{ fontSize:9, padding:'2px 6px', background:'transparent', border:'1px solid #ccc', borderRadius:3, cursor:'pointer', color:'#666' }}>
+          {editing ? 'Close' : '✏️ Edit code'}
+        </button>
+      </div>
+    </div>
+  );
 };
 
 // ── Export helpers ────────────────────────────────────────────────────────────

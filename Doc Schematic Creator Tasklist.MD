@@ -75,7 +75,7 @@ Two-pane layout. Left pane = controls + AI chat. Right pane = live document prev
   - Click any element to select and edit it
   - Highlight any text region → "Talk about this" bubble appears
 - [x] **DOC-3-3** Resizable pane divider — user can drag to give more space to either pane
-- [ ] **DOC-3-4** Full-screen preview mode — collapse left pane to focus on document
+- [x] **DOC-3-4** Full-screen preview mode — collapse left pane to focus on document
 - [x] **DOC-3-5** Mobile-aware layout note: desktop only, min width 1024px
 
 ---
@@ -147,9 +147,9 @@ For all non-schematic document types.
   - SOP: "What process are we documenting? Walk me through it step by step."
 - [x] **DOC-5-A-2** AI asks one question at a time, builds document live in right pane as answers come in
 - [x] **DOC-5-A-3** Profile data auto-inserted — AI never asks for name, address, contact info already in profile
-- [ ] **DOC-5-A-4** Voice input — speak answers, AI transcribes and processes (uses existing DugBee TTS/STT)
-- [ ] **DOC-5-A-5** "Skip this question" button — moves to next, leaves section blank for later
-- [ ] **DOC-5-A-6** Interview progress indicator — "Step 3 of 8" so user knows how long the process is
+- [x] **DOC-5-A-4** Voice input — speak answers, AI transcribes and processes (uses existing DugBee TTS/STT)
+- [x] **DOC-5-A-5** "Skip this question" button — moves to next, leaves section blank for later
+- [x] **DOC-5-A-6** Interview progress indicator — "Step 3 of 8" so user knows how long the process is
 - [x] **DOC-5-A-7** "I'm done with the interview" button — transitions to Refinement mode
 
 ### 5-B — Refinement Mode
@@ -161,8 +161,8 @@ For all non-schematic document types.
   - AI knows exactly what is highlighted
   - User says "make this more confident" / "add a bullet about Python" / "shorten this paragraph"
   - AI updates ONLY the highlighted section — rest of document unchanged
-- [ ] **DOC-5-B-4** Click any element (image, table, chart) → shows element-specific edit options
-- [ ] **DOC-5-B-5** "Regenerate entire document" button — reruns full AI generation from scratch using same profile + interview answers
+- [x] **DOC-5-B-4** Click any element (image, table, chart) → shows element-specific edit options
+- [x] **DOC-5-B-5** "Regenerate entire document" button — reruns full AI generation from scratch using same profile + interview answers
 
 ### 5-C — Tone & Style Controls
 
@@ -184,8 +184,8 @@ For all non-schematic document types.
 - [x] **DOC-5-D-2** Alignment: Left, Center, Right, Justified
 - [x] **DOC-5-D-3** Lists: Bullet list, Numbered list, indent/outdent
 - [x] **DOC-5-D-4** Heading styles: H1, H2, H3, Body, Caption
-- [ ] **DOC-5-D-5** Text color + highlight color pickers
-- [ ] **DOC-5-D-6** Insert horizontal rule / page break
+- [x] **DOC-5-D-5** Text color + highlight color pickers
+- [x] **DOC-5-D-6** Insert horizontal rule / page break
 - [x] **DOC-5-D-7** Undo / Redo (Ctrl+Z / Ctrl+Y) — 20-level stack for manual edits
 
 ### 5-E — Header, Footer & Page Setup
@@ -221,21 +221,21 @@ For all non-schematic document types.
   - AI generates from data in conversation ("chart our Q1 revenue: Jan 42k, Feb 38k, Mar 51k")
   - Manual data entry grid if user wants to enter numbers directly
   - Color theme follows document accent color
-- [ ] **DOC-5-F-3** Flow diagrams (Mermaid.js rendered as SVG):
+- [x] **DOC-5-F-3** Flow diagrams (Mermaid.js rendered as SVG):
   - Flowchart, Sequence diagram, Gantt chart, Org chart, Mind map, ER diagram, Pie chart
   - AI generates Mermaid code from conversation ("draw an onboarding flowchart: application → interview → offer → start")
   - "Edit diagram code" toggle for power users who know Mermaid syntax
-- [ ] **DOC-5-F-4** Images:
+- [x] **DOC-5-F-4** Images:
   - Insert from disk (file picker)
   - Insert from clipboard
   - Insert from Picture Editor (bridge — opens current canvas as image)
   - Resize, position (inline / float left / float right / full width)
   - Caption field below image
-- [ ] **DOC-5-F-5** Digital signature:
+- [x] **DOC-5-F-5** Digital signature:
   - "Insert Signature" button → places signature image from profile
   - Drag to position, resize handles
   - Signature line with printed name and date auto-added below
-- [ ] **DOC-5-F-6** QR code:
+- [x] **DOC-5-F-6** QR code:
   - Generate from any URL or text
   - Insert as image element, resizable
   - Useful for linking to online versions, portfolios, company sites
@@ -247,7 +247,7 @@ For all non-schematic document types.
 - [x] **DOC-5-G-2** Paste URLs — AI fetches and reads the page content, uses as reference
   - Job posting URL → AI tailors resume to match language and keywords
   - Competitor document URL → AI uses as structural reference
-- [ ] **DOC-5-G-3** AI auto-summarizes source material: "I found a job posting for Senior Network Engineer at Acme Corp. I'll tailor your resume to emphasize network infrastructure experience."
+- [x] **DOC-5-G-3** AI auto-summarizes source material: "I found a job posting for Senior Network Engineer at Acme Corp. I'll tailor your resume to emphasize network infrastructure experience."
 - [x] **DOC-5-G-4** Multiple sources supported — each shows as a chip, click to remove
 - [x] **DOC-5-G-5** Source material is reference only — AI reads it, does not copy it verbatim
 
@@ -553,7 +553,7 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
 - [x] **DOC-11-7** Document commands shipped: `create_doc_document`, `save_doc_document`, `list_doc_documents`, `get_doc_document`, `delete_doc_document`, `list_doc_versions`, `restore_doc_version`, `doc_creator_ai_message`
 - [ ] **DOC-11-8** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
 - [x] **DOC-11-9** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
-- [ ] **DOC-11-10** Site survey commands: `import_site_photos(paths)`, `import_network_scan(path, format)`, `run_data_fusion(schematic_id)`, `compare_schematics(id_a, id_b)`
+- [x] **DOC-11-10** Site survey commands: `import_site_photos(paths)`, `import_network_scan(path, format)`, `run_data_fusion(schematic_id)`, `compare_schematics(id_a, id_b)`
 
 ---
 
