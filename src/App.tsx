@@ -55,6 +55,7 @@ import AgentsHubWorkspace from './components/AgentsHubWorkspace';
 import CatalogWorkspace from './components/CatalogWorkspace';
 import DocExtractorWorkspace from './components/DocExtractorWorkspace';
 import { DocCreatorWorkspace } from './components/DocCreatorWorkspace';
+import { PictureEditorWorkspace } from './components/PictureEditorWorkspace';
 import EmailReputationWorkspace from './components/EmailReputationWorkspace';
 import NegotiationOverlay from './components/NegotiationPanel';
 import TokenNegotiationModal from './components/TokenNegotiationModal';
@@ -84,7 +85,7 @@ import BeeStrip from './components/BeeStrip';
 import AiCursor from './components/AiCursor';
 import './App.css';
 
-type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'doccreator' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
+type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'doccreator' | 'piceditor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 
@@ -128,6 +129,7 @@ function AppInner() {
         { id: 'music',        label: t('app.tab.music', 'Music'),              sub: t('app.tab.musicSub', 'Music Studio'),            title: 'Generate AI music and audio using local or cloud models'                  },
         { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: 'Clone voices, generate speech, and manage voice profiles'                  },
         { id: 'editor',       label: 'Video Editor',                           sub: 'Session Polish',                                 title: 'AI-assisted video editor for polishing and publishing recorded sessions' },
+        { id: 'piceditor',    label: 'Picture Editor',                         sub: 'Image Studio',                                   title: 'Simple image editor: crop, text, adjustments, resize, 50+ platform presets' },
         { id: 'doccreator',   label: 'Doc Creator',                            sub: 'Documents & Diagrams',                           title: 'AI-driven document and schematic creator with multi-profile PIN protection' },
         { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
         { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: 'Extract structured data from documents into Excel spreadsheets'            },
@@ -932,6 +934,10 @@ function AppInner() {
 
         <div style={{ display: activeTab === 'docextractor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
           <DocExtractorWorkspace />
+        </div>
+
+        <div style={{ display: activeTab === 'piceditor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <PictureEditorWorkspace />
         </div>
 
         <div style={{ display: activeTab === 'doccreator' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>

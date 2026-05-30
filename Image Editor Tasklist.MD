@@ -1,4 +1,4 @@
-# Image Editor Tasklist
+﻿# Image Editor Tasklist
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-05-29*
 *Target: Picture Editor tab under Create — simple, powerful, for everyone*
@@ -21,21 +21,21 @@ Freehand brush strokes use a traditional Ctrl+Z undo stack (pixels have no ID).
 
 ## SECTION 1 — Tab & Navigation
 
-- [ ] **IMG-1-1** Add "Picture Editor" tab to the Create dropdown, between Video Editor and Grow Content
+- [x] **IMG-1-1** Add "Picture Editor" tab to the Create dropdown, between Video Editor and Grow Content
   - Tab label: `Picture Editor` / subtitle: `Image Studio`
-- [ ] **IMG-1-2** Fix Create tab order: Music | Voice | Video Editor | Picture Editor | Grow Content | Doc Extractor
-- [ ] **IMG-1-3** Create `PictureEditorWorkspace.tsx` component and wire it into `App.tsx`
-- [ ] **IMG-1-4** Add `picture_editor` to `MODEL_AWARE_TABS` exclusion list (no Brain/model bar needed)
+- [x] **IMG-1-2** Fix Create tab order: Music | Voice | Video Editor | Picture Editor | Grow Content | Doc Extractor
+- [x] **IMG-1-3** Create `PictureEditorWorkspace.tsx` component and wire it into `App.tsx`
+- [x] **IMG-1-4** Add `picture_editor` to `MODEL_AWARE_TABS` exclusion list (no Brain/model bar needed)
 
 ---
 
 ## SECTION 2 — Image Canvas & Sources
 
-- [ ] **IMG-2-1** Canvas area — displays the working image centered, zoom-to-fit by default
+- [x] **IMG-2-1** Canvas area — displays the working image centered, zoom-to-fit by default
   - Show checkerboard pattern behind transparent areas (PNG with alpha)
   - Zoom in/out with scroll wheel; zoom % shown in footer
-- [ ] **IMG-2-2** Import from disk — file picker, accepts JPG / PNG / WEBP / BMP / GIF / TIFF
-- [ ] **IMG-2-3** Paste from clipboard — Ctrl+V anywhere in the editor loads clipboard image onto canvas
+- [x] **IMG-2-2** Import from disk — file picker, accepts JPG / PNG / WEBP / BMP / GIF / TIFF
+- [x] **IMG-2-3** Paste from clipboard — Ctrl+V anywhere in the editor loads clipboard image onto canvas
 - [ ] **IMG-2-4** Screen region capture — dedicated Capture button in Image Editor header
   - Hides the app window temporarily
   - User drags a selection rectangle over any part of the screen
@@ -56,8 +56,8 @@ Freehand brush strokes use a traditional Ctrl+Z undo stack (pixels have no ID).
 One icon per tool. Clicking the icon activates the tool AND transforms the right panel.
 Active tool icon is highlighted. Tooltip on hover names the tool.
 
-- [ ] **IMG-3-1** Sidebar shell — vertical icon strip, ~48px wide, icons with tooltips
-- [ ] **IMG-3-2** Tool icons (in order from top):
+- [x] **IMG-3-1** Sidebar shell — vertical icon strip, ~48px wide, icons with tooltips
+- [x] **IMG-3-2** Tool icons (in order from top):
   - 🖱 Select / Move
   - ✂️ Crop
   - 🖌 Brush / Freehand
@@ -74,18 +74,18 @@ Active tool icon is highlighted. Tooltip on hover names the tool.
 ## SECTION 4 — Tool Panels (right panel content per tool)
 
 ### 4-A — Select / Move tool
-- [ ] **IMG-4-A-1** Click any placed element to select it (shows bounding box + handles)
-- [ ] **IMG-4-A-2** Drag selected element to reposition
+- [x] **IMG-4-A-1** Click any placed element to select it (shows bounding box + handles)
+- [x] **IMG-4-A-2** Drag selected element to reposition
 - [ ] **IMG-4-A-3** Drag corner handles to resize a placed element
-- [ ] **IMG-4-A-4** Hover over any element → show `×` remove button on the element (hover-to-remove pattern)
-- [ ] **IMG-4-A-5** Delete key removes selected element
+- [x] **IMG-4-A-4** Hover over any element → show `×` remove button on the element (hover-to-remove pattern)
+- [x] **IMG-4-A-5** Delete key removes selected element
 
 ### 4-B — Crop tool
-- [ ] **IMG-4-B-1** Freeform crop — drag handles on all 4 sides and corners
-- [ ] **IMG-4-B-2** "Crop For:" dropdown — platform presets (see Section 5 for full list)
+- [x] **IMG-4-B-1** Freeform crop — drag handles on all 4 sides and corners
+- [x] **IMG-4-B-2** "Crop For:" dropdown — platform presets (see Section 5 for full list)
   - Selecting a preset locks the aspect ratio and labels the crop box
-- [ ] **IMG-4-B-3** Custom ratio input — W : H fields
-- [ ] **IMG-4-B-4** "Apply Crop" button — trims the canvas to the selection
+- [x] **IMG-4-B-3** Custom ratio input — W : H fields
+- [x] **IMG-4-B-4** "Apply Crop" button — trims the canvas to the selection
 - [ ] **IMG-4-B-5** "Auto-center subject" — shifts crop box toward the most visually active area (brightness/contrast heuristic)
 
 ### 4-C — Brush / Freehand tool
@@ -121,22 +121,22 @@ Active tool icon is highlighted. Tooltip on hover names the tool.
 - [ ] **IMG-4-F-5** Hover-to-remove on placed highlight/blur regions
 
 ### 4-G — Text tool
-- [ ] **IMG-4-G-1** Click canvas to place a text box
-- [ ] **IMG-4-G-2** Font family dropdown (system fonts: Arial, Georgia, Impact, Courier, + 5 web-safe)
-- [ ] **IMG-4-G-3** Font size (12–200px) + Bold / Italic / Underline toggles
-- [ ] **IMG-4-G-4** Text color picker + background color (transparent default)
-- [ ] **IMG-4-G-5** Alignment: left / center / right
-- [ ] **IMG-4-G-6** Text stays editable until export — double-click placed text to re-edit
-- [ ] **IMG-4-G-7** Hover-to-remove: `×` on hover for placed text boxes
+- [x] **IMG-4-G-1** Click canvas to place a text box
+- [x] **IMG-4-G-2** Font family dropdown (system fonts: Arial, Georgia, Impact, Courier, + 5 web-safe)
+- [x] **IMG-4-G-3** Font size (12–200px) + Bold / Italic / Underline toggles
+- [x] **IMG-4-G-4** Text color picker + background color (transparent default)
+- [x] **IMG-4-G-5** Alignment: left / center / right
+- [x] **IMG-4-G-6** Text stays editable until export — double-click placed text to re-edit
+- [x] **IMG-4-G-7** Hover-to-remove: `×` on hover for placed text boxes
 
 ### 4-H — Adjustments tool
-- [ ] **IMG-4-H-1** Brightness slider (-100 to +100), live preview
-- [ ] **IMG-4-H-2** Contrast slider (-100 to +100), live preview
-- [ ] **IMG-4-H-3** Saturation slider (-100 to +100), live preview
-- [ ] **IMG-4-H-4** Temperature slider (cool → warm), live preview
-- [ ] **IMG-4-H-5** Sharpness slider (0 to +100), live preview
-- [ ] **IMG-4-H-6** "Auto Enhance" button — one-click smart adjust (moderate boost to all sliders)
-- [ ] **IMG-4-H-7** "Reset All" button — returns all sliders to 0
+- [x] **IMG-4-H-1** Brightness slider (-100 to +100), live preview
+- [x] **IMG-4-H-2** Contrast slider (-100 to +100), live preview
+- [x] **IMG-4-H-3** Saturation slider (-100 to +100), live preview
+- [x] **IMG-4-H-4** Temperature slider (cool → warm), live preview
+- [x] **IMG-4-H-5** Sharpness slider (0 to +100), live preview
+- [x] **IMG-4-H-6** "Auto Enhance" button — one-click smart adjust (moderate boost to all sliders)
+- [x] **IMG-4-H-7** "Reset All" button — returns all sliders to 0
 - [ ] **IMG-4-H-8** Adjustments are applied non-destructively until export
 
 ### 4-I — AI Tools panel
@@ -164,11 +164,11 @@ Active tool icon is highlighted. Tooltip on hover names the tool.
 - [ ] **IMG-4-I-8** All AI operations run in the background with a spinner; canvas stays interactive
 
 ### 4-J — Resize & Rotate tool
-- [ ] **IMG-4-J-1** Width / Height fields (px) with lock-aspect-ratio toggle (chain icon)
-- [ ] **IMG-4-J-2** Percentage resize (50%, 75%, 150%, 200%, custom %)
-- [ ] **IMG-4-J-3** Rotate: 90° left, 90° right, 180°, custom degrees (-360 to +360)
-- [ ] **IMG-4-J-4** Flip horizontal / Flip vertical
-- [ ] **IMG-4-J-5** DPI field (72 for screen, 150 for web, 300 for print)
+- [x] **IMG-4-J-1** Width / Height fields (px) with lock-aspect-ratio toggle (chain icon)
+- [x] **IMG-4-J-2** Percentage resize (50%, 75%, 150%, 200%, custom %)
+- [x] **IMG-4-J-3** Rotate: 90° left, 90° right, 180°, custom degrees (-360 to +360)
+- [x] **IMG-4-J-4** Flip horizontal / Flip vertical
+- [x] **IMG-4-J-5** DPI field (72 for screen, 150 for web, 300 for print)
 - [ ] **IMG-4-J-6** "Apply" confirms resize/rotate (non-reversible — warn if downsizing significantly)
 
 ---
@@ -178,81 +178,81 @@ Active tool icon is highlighted. Tooltip on hover names the tool.
 Full dropdown list — grouped by category:
 
 ### Social Media — Profile Pictures
-- [ ] **IMG-5-1** Instagram Profile (1:1, 320×320)
-- [ ] **IMG-5-2** Facebook Profile (1:1, 180×180)
-- [ ] **IMG-5-3** Twitter / X Profile (1:1, 400×400)
-- [ ] **IMG-5-4** LinkedIn Profile (1:1, 400×400)
-- [ ] **IMG-5-5** YouTube Channel Icon (1:1, 800×800)
-- [ ] **IMG-5-6** TikTok Profile (1:1, 200×200)
-- [ ] **IMG-5-7** Pinterest Profile (1:1, 165×165)
-- [ ] **IMG-5-8** Snapchat Bitmoji (1:1, 320×320)
-- [ ] **IMG-5-9** Discord Avatar (1:1, 512×512)
-- [ ] **IMG-5-10** Reddit Avatar (1:1, 256×256)
-- [ ] **IMG-5-11** Twitch Profile (1:1, 600×600)
-- [ ] **IMG-5-12** GitHub Avatar (1:1, 500×500)
-- [ ] **IMG-5-13** Steam Avatar (1:1, 184×184)
-- [ ] **IMG-5-14** Xbox Gamerpic (1:1, 1080×1080)
-- [ ] **IMG-5-15** PlayStation Avatar (1:1, 256×256)
-- [ ] **IMG-5-16** Microsoft Account Picture (1:1, 448×448)
-- [ ] **IMG-5-17** Apple ID Photo (1:1, 256×256)
-- [ ] **IMG-5-18** Google Account Photo (1:1, 512×512)
-- [ ] **IMG-5-19** Zoom Profile (1:1, 400×400)
-- [ ] **IMG-5-20** Teams Profile (1:1, 648×648)
+- [x] **IMG-5-1** Instagram Profile (1:1, 320×320)
+- [x] **IMG-5-2** Facebook Profile (1:1, 180×180)
+- [x] **IMG-5-3** Twitter / X Profile (1:1, 400×400)
+- [x] **IMG-5-4** LinkedIn Profile (1:1, 400×400)
+- [x] **IMG-5-5** YouTube Channel Icon (1:1, 800×800)
+- [x] **IMG-5-6** TikTok Profile (1:1, 200×200)
+- [x] **IMG-5-7** Pinterest Profile (1:1, 165×165)
+- [x] **IMG-5-8** Snapchat Bitmoji (1:1, 320×320)
+- [x] **IMG-5-9** Discord Avatar (1:1, 512×512)
+- [x] **IMG-5-10** Reddit Avatar (1:1, 256×256)
+- [x] **IMG-5-11** Twitch Profile (1:1, 600×600)
+- [x] **IMG-5-12** GitHub Avatar (1:1, 500×500)
+- [x] **IMG-5-13** Steam Avatar (1:1, 184×184)
+- [x] **IMG-5-14** Xbox Gamerpic (1:1, 1080×1080)
+- [x] **IMG-5-15** PlayStation Avatar (1:1, 256×256)
+- [x] **IMG-5-16** Microsoft Account Picture (1:1, 448×448)
+- [x] **IMG-5-17** Apple ID Photo (1:1, 256×256)
+- [x] **IMG-5-18** Google Account Photo (1:1, 512×512)
+- [x] **IMG-5-19** Zoom Profile (1:1, 400×400)
+- [x] **IMG-5-20** Teams Profile (1:1, 648×648)
 
 ### Social Media — Banners & Covers
-- [ ] **IMG-5-21** Facebook Cover (205:78, 820×312)
-- [ ] **IMG-5-22** Twitter / X Header (3:1, 1500×500)
-- [ ] **IMG-5-23** LinkedIn Banner (4:1, 1584×396)
-- [ ] **IMG-5-24** YouTube Channel Art (16:9, 2560×1440)
-- [ ] **IMG-5-25** Twitch Offline Banner (16:9, 1920×1080)
-- [ ] **IMG-5-26** LinkedIn Company Cover (8:1, 1128×191)
-- [ ] **IMG-5-27** Steam Profile Background (16:9, 1920×1080)
+- [x] **IMG-5-21** Facebook Cover (205:78, 820×312)
+- [x] **IMG-5-22** Twitter / X Header (3:1, 1500×500)
+- [x] **IMG-5-23** LinkedIn Banner (4:1, 1584×396)
+- [x] **IMG-5-24** YouTube Channel Art (16:9, 2560×1440)
+- [x] **IMG-5-25** Twitch Offline Banner (16:9, 1920×1080)
+- [x] **IMG-5-26** LinkedIn Company Cover (8:1, 1128×191)
+- [x] **IMG-5-27** Steam Profile Background (16:9, 1920×1080)
 
 ### Content & Thumbnails
-- [ ] **IMG-5-28** YouTube Thumbnail (16:9, 1280×720)
-- [ ] **IMG-5-29** Instagram Post Square (1:1, 1080×1080)
-- [ ] **IMG-5-30** Instagram Post Portrait (4:5, 1080×1350)
-- [ ] **IMG-5-31** Instagram Story / TikTok (9:16, 1080×1920)
-- [ ] **IMG-5-32** Pinterest Pin (2:3, 1000×1500)
-- [ ] **IMG-5-33** Twitter / X Post Image (16:9, 1200×675)
-- [ ] **IMG-5-34** Facebook Post (1.91:1, 1200×630)
-- [ ] **IMG-5-35** LinkedIn Post Image (1.91:1, 1200×627)
-- [ ] **IMG-5-36** Open Graph / Link Preview (1.91:1, 1200×630)
+- [x] **IMG-5-28** YouTube Thumbnail (16:9, 1280×720)
+- [x] **IMG-5-29** Instagram Post Square (1:1, 1080×1080)
+- [x] **IMG-5-30** Instagram Post Portrait (4:5, 1080×1350)
+- [x] **IMG-5-31** Instagram Story / TikTok (9:16, 1080×1920)
+- [x] **IMG-5-32** Pinterest Pin (2:3, 1000×1500)
+- [x] **IMG-5-33** Twitter / X Post Image (16:9, 1200×675)
+- [x] **IMG-5-34** Facebook Post (1.91:1, 1200×630)
+- [x] **IMG-5-35** LinkedIn Post Image (1.91:1, 1200×627)
+- [x] **IMG-5-36** Open Graph / Link Preview (1.91:1, 1200×630)
 
 ### Professional & Print
-- [ ] **IMG-5-37** Business Card (3.5:2in, 1050×600 @300dpi)
-- [ ] **IMG-5-38** Resume / CV Headshot (passport, 35×45mm @300dpi)
-- [ ] **IMG-5-39** Email Signature Banner (3:1, 600×200)
-- [ ] **IMG-5-40** A4 Document Header (794×150 @96dpi)
-- [ ] **IMG-5-41** Letter Document Header (816×150 @96dpi)
-- [ ] **IMG-5-42** Presentation Slide 16:9 (1920×1080)
-- [ ] **IMG-5-43** Presentation Slide 4:3 (1024×768)
+- [x] **IMG-5-37** Business Card (3.5:2in, 1050×600 @300dpi)
+- [x] **IMG-5-38** Resume / CV Headshot (passport, 35×45mm @300dpi)
+- [x] **IMG-5-39** Email Signature Banner (3:1, 600×200)
+- [x] **IMG-5-40** A4 Document Header (794×150 @96dpi)
+- [x] **IMG-5-41** Letter Document Header (816×150 @96dpi)
+- [x] **IMG-5-42** Presentation Slide 16:9 (1920×1080)
+- [x] **IMG-5-43** Presentation Slide 4:3 (1024×768)
 
 ### Gaming
-- [ ] **IMG-5-44** Steam Capsule / Game Header (460×215)
-- [ ] **IMG-5-45** Itch.io Game Cover (630×500)
-- [ ] **IMG-5-46** Xbox Store Art (2:1, 1920×1080)
-- [ ] **IMG-5-47** Discord Server Banner (16:9, 960×540)
-- [ ] **IMG-5-48** Discord Server Icon (1:1, 512×512)
+- [x] **IMG-5-44** Steam Capsule / Game Header (460×215)
+- [x] **IMG-5-45** Itch.io Game Cover (630×500)
+- [x] **IMG-5-46** Xbox Store Art (2:1, 1920×1080)
+- [x] **IMG-5-47** Discord Server Banner (16:9, 960×540)
+- [x] **IMG-5-48** Discord Server Icon (1:1, 512×512)
 
 ### Wallpapers
-- [ ] **IMG-5-49** Desktop Wallpaper 1080p (16:9, 1920×1080)
-- [ ] **IMG-5-50** Desktop Wallpaper 4K (16:9, 3840×2160)
-- [ ] **IMG-5-51** Desktop Wallpaper Ultrawide (21:9, 2560×1080)
-- [ ] **IMG-5-52** Phone Wallpaper (9:16, 1080×1920)
-- [ ] **IMG-5-53** Tablet Wallpaper (4:3, 2048×1536)
+- [x] **IMG-5-49** Desktop Wallpaper 1080p (16:9, 1920×1080)
+- [x] **IMG-5-50** Desktop Wallpaper 4K (16:9, 3840×2160)
+- [x] **IMG-5-51** Desktop Wallpaper Ultrawide (21:9, 2560×1080)
+- [x] **IMG-5-52** Phone Wallpaper (9:16, 1080×1920)
+- [x] **IMG-5-53** Tablet Wallpaper (4:3, 2048×1536)
 
 ---
 
 ## SECTION 6 — Export & Save
 
-- [ ] **IMG-6-1** Export button — always opens Save As dialog (remembers last path in localStorage)
-- [ ] **IMG-6-2** Format picker in export dialog: PNG / JPEG / WEBP
+- [x] **IMG-6-1** Export button — always opens Save As dialog (remembers last path in localStorage)
+- [x] **IMG-6-2** Format picker in export dialog: PNG / JPEG / WEBP
   - PNG: preserves transparency
   - JPEG: quality slider (60–100%)
   - WEBP: quality slider (60–100%)
 - [ ] **IMG-6-3** "Convert to PNG (remove background)" shortcut — runs background removal then Save As in one click
-- [ ] **IMG-6-4** Copy to clipboard button — copies the current canvas as an image (no save dialog)
+- [x] **IMG-6-4** Copy to clipboard button — copies the current canvas as an image (no save dialog)
 - [ ] **IMG-6-5** "Open in Video Editor" — exports current canvas as PNG → loads it as an overlay in the Video Editor
 
 ---
@@ -293,8 +293,8 @@ Full dropdown list — grouped by category:
 - [ ] **IMG-9-1** All sidebar tool icons have `title=` tooltips
 - [ ] **IMG-9-2** Grayed AI features show tooltip with exact VRAM requirement and current GPU info
 - [ ] **IMG-9-3** Download buttons show model size and estimated download time
-- [ ] **IMG-9-4** "Picture Editor" added to DugBee navigation intents ("open image editor", "go to picture editor")
-- [ ] **IMG-9-5** Picture Editor added to UI map constant for agent awareness
+- [x] **IMG-9-4** "Picture Editor" added to DugBee navigation intents ("open image editor", "go to picture editor")
+- [x] **IMG-9-5** Picture Editor added to UI map constant for agent awareness
 
 ---
 
