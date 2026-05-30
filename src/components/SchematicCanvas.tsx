@@ -13,6 +13,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { SiteSurveyPanel } from './SiteSurveyPanel';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -299,6 +300,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
   const [showProps, setShowProps] = useState(false);
   const [showHeader, setShowHeader] = useState(false);
   const [showPartsList, setShowPartsList] = useState(false);
+  const [showSiteSurvey, setShowSiteSurvey] = useState(false);
   const [header, setHeader] = useState<SchematicHeader>(data.header ?? {
     company: profileData.company ?? '', site_name: '', site_code: '',
     drawing_title: subtype, drawing_number: 'DWG-001', revision: 'A',
@@ -548,6 +550,11 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
           <button onClick={() => setShowPartsList(v=>!v)} style={{ fontSize:10, padding:'3px 8px', background:showPartsList?'var(--color-accent)':'var(--color-bg-elevated)', color:showPartsList?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📊 Parts</button>
           <button onClick={exportSvg} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ SVG</button>
           <button onClick={exportCsv} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ CSV</button>
+          <div style={{ width:1, height:16, background:'var(--color-border)' }} />
+          <button onClick={() => setShowSiteSurvey(v=>!v)}
+            style={{ fontSize:10, padding:'3px 8px', background:showSiteSurvey?'#7c3aed':'var(--color-bg-elevated)', color:showSiteSurvey?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
+            🛰 Site Survey
+          </button>
         </div>
       </div>
 
@@ -781,6 +788,16 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
           </div>
         )}
       </div>
+
+      {/* Site Survey panel — bottom drawer */}
+      {showSiteSurvey && (
+        <div style={{ height:380, borderTop:'2px solid #7c3aed', background:'var(--color-bg-surface)', flexShrink:0 }}>
+          <SiteSurveyPanel
+            onPlaceElements={newEls => update({ elements: [...elements, ...newEls] })}
+            onClose={() => setShowSiteSurvey(false)}
+          />
+        </div>
+      )}
     </div>
   );
 };

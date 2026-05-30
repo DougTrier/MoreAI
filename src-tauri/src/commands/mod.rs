@@ -56,6 +56,7 @@ pub mod pipeline_engine;
 pub mod pipeline_executor;
 pub mod video_editor;
 pub mod doc_creator;
+pub mod site_survey;
 pub mod brand_memory;
 pub mod channel_presets;
 pub mod writing_studio;
