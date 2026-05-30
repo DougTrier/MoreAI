@@ -496,7 +496,13 @@ export const PictureEditorWorkspace: React.FC = () => {
     if (activeTool === 'brush' && imageUrl) {
       requestAnimationFrame(() => syncBrushCanvas());
     }
-  }, [activeTool, imageUrl]);
+    // FIX: clear all drawing states when tool changes — prevents "stuck in mode" bug
+    setDrawingArrow(null);
+    setShapeStart(null);
+    setPlacingShape(false);
+    setDrawingHl(null);
+    setDragCurrent(null);
+  }, [activeTool]);
 
   // ── Shape tool handlers (IMG-4-D) ─────────────────────────────────────────
 
@@ -522,8 +528,9 @@ export const PictureEditorWorkspace: React.FC = () => {
   const handleCanvasMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!imgRef.current) return;
     const imgRect = imgRef.current.getBoundingClientRect();
-    const xPct = (e.clientX - imgRect.left) / imgRect.width;
-    const yPct = (e.clientY - imgRect.top)  / imgRect.height;
+    // Clamp to image bounds so releasing outside doesn't produce out-of-range coordinates
+    const xPct = Math.max(0, Math.min(1, (e.clientX - imgRect.left) / imgRect.width));
+    const yPct = Math.max(0, Math.min(1, (e.clientY - imgRect.top)  / imgRect.height));
 
     if (activeTool === 'shapes' && shapeStart && placingShape) {
       const w = Math.abs(xPct - shapeStart.x);
@@ -1035,9 +1042,9 @@ export const PictureEditorWorkspace: React.FC = () => {
                 {arrowElements.map(ar => (
                   <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
                     onMouseEnter={()=>setHoveredElId(ar.id)} onMouseLeave={()=>setHoveredElId(null)}>
-                    {/* Invisible thick hit area */}
+                    {/* Wide transparent stroke for easy hover hit detection — must use rgba not "transparent" */}
                     <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
-                      stroke="transparent" strokeWidth={Math.max(ar.width, 12)} />
+                      stroke="rgba(0,0,0,0)" strokeWidth={Math.max(ar.width + 16, 20)} />
                     <line
                       x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`}
                       x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
@@ -1046,6 +1053,13 @@ export const PictureEditorWorkspace: React.FC = () => {
                       markerEnd={ar.arrowEnd?'url(#arrowhead-img)':undefined}
                       markerStart={ar.arrowStart?'url(#arrowhead-img)':undefined}
                     />
+                    {/* Hover highlight circle at midpoint */}
+                    {hoveredElId===ar.id && (
+                      <circle
+                        cx={`${(ar.x1+ar.x2)/2*100}%`} cy={`${(ar.y1+ar.y2)/2*100}%`}
+                        r="10" fill="#f59e0b" opacity={0.3}
+                      />
+                    )}
                   </g>
                 ))}
 
@@ -1071,7 +1085,18 @@ export const PictureEditorWorkspace: React.FC = () => {
               {arrowElements.map(ar => hoveredElId===ar.id && (
                 <button key={`del-ar-${ar.id}`}
                   onClick={e => { e.stopPropagation(); removeArrow(ar.id); }}
-                  style={{ position:'absolute', left:`${ar.x2*100}%`, top:`${ar.y2*100}%`, transform:'translate(6px,-50%)', width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:13, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:20, lineHeight:1 }}>
+                  style={{
+                    position:'absolute',
+                    // Place at arrow MIDPOINT — easy to reach from any angle
+                    left:`${(ar.x1+ar.x2)/2*100}%`,
+                    top:`${(ar.y1+ar.y2)/2*100}%`,
+                    transform:'translate(-50%,-50%)',
+                    width:24, height:24, borderRadius:'50%',
+                    background:'#ef4444', border:'2px solid #fff',
+                    color:'#fff', fontSize:14, cursor:'pointer',
+                    display:'flex', alignItems:'center', justifyContent:'center',
+                    zIndex:20, lineHeight:1, fontWeight:700,
+                  }}>
                   ×
                 </button>
               ))}
