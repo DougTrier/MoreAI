@@ -402,6 +402,10 @@ const WorkspaceScreen: React.FC<{
   const [leftWidth, setLeftWidth]   = useState(310);
   const [dragging, setDragging]     = useState(false);
   const [polishing, setPolishing]   = useState(false);
+  const [polishDiff, setPolishDiff] = useState<{ id: string; old: DocBlock; new: DocBlock; accepted: boolean | null }[]>([]);
+  const [showPolishPanel, setShowPolishPanel] = useState(false);
+  const [diffVersion, setDiffVersion] = useState<{ version_num: number; blocks: DocBlock[] } | null>(null);
+  const [_keywordScore, setKeywordScore] = useState<{ score: number; matched: string[]; missing: string[] } | null>(null);
   const chatEndRef                  = useRef<HTMLDivElement>(null);
   const docPreviewRef               = useRef<HTMLDivElement>(null);
 
@@ -538,12 +542,14 @@ const WorkspaceScreen: React.FC<{
   const handleSave = async () => {
     setSaving(true);
     try {
+      // Prompt for version notes (DOC-5-I-5)
+      const versionNotes = window.prompt('Version notes (optional — describe what changed):') ?? null;
       if (!activeDocId) {
         const id = await invoke<string>('create_doc_document', { profileId: profile.id, docType, title: docTitle || 'Untitled' });
         setActiveDocId(id);
-        await invoke('save_doc_document', { docId: id, title: docTitle, contentJson: JSON.stringify(content), versionNotes: null });
+        await invoke('save_doc_document', { docId: id, title: docTitle, contentJson: JSON.stringify(content), versionNotes });
       } else {
-        await invoke('save_doc_document', { docId: activeDocId, title: docTitle, contentJson: JSON.stringify(content), versionNotes: null });
+        await invoke('save_doc_document', { docId: activeDocId, title: docTitle, contentJson: JSON.stringify(content), versionNotes });
       }
       setStatusMsg('Saved ✓'); setTimeout(() => setStatusMsg(''), 2000);
       await loadDocs();
@@ -569,12 +575,86 @@ const WorkspaceScreen: React.FC<{
 
   // ── Export (DOC-6) ────────────────────────────────────────────────────────
 
-  const exportDoc = async (fmt: 'html' | 'markdown' | 'txt' | 'print') => {
+  const exportDocx = async () => {
+    const lastPath = localStorage.getItem(`doc_export_path_${profile.id}`) || '';
+    const savePath = await save({
+      title: 'Export as Word',
+      defaultPath: lastPath ? `${lastPath}/${docTitle}.docx` : `${docTitle}.docx`,
+      filters: [{ name: 'Word Document', extensions: ['docx'] }],
+    }) as string | null;
+    if (!savePath) return;
+
+    try {
+      const { Document, Paragraph, TextRun, HeadingLevel, Packer } = await import('docx');
+      const { writeFile } = await import('@tauri-apps/plugin-fs');
+
+      const children: InstanceType<typeof Paragraph>[] = [];
+
+      // Author header
+      children.push(new Paragraph({
+        text: `${profileData.first_name} ${profileData.last_name}${profileData.title ? ' — ' + profileData.title : ''}`,
+        heading: HeadingLevel.HEADING_1,
+      }));
+      if (profileData.email || profileData.phone) {
+        children.push(new Paragraph({ children: [new TextRun({ text: [profileData.email, profileData.phone].filter(Boolean).join(' | '), size: 20 })] }));
+      }
+      children.push(new Paragraph(''));
+
+      for (const block of content.blocks) {
+        switch (block.type) {
+          case 'heading':
+            children.push(new Paragraph({ text: block.text ?? '', heading: block.level === 1 ? HeadingLevel.HEADING_1 : block.level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3 }));
+            break;
+          case 'paragraph':
+            children.push(new Paragraph({ children: [new TextRun({ text: block.text ?? '' })] }));
+            break;
+          case 'bullet_list':
+            (block.items ?? []).forEach(item => children.push(new Paragraph({ text: item, bullet: { level: 0 } })));
+            break;
+          case 'numbered_list':
+            (block.items ?? []).forEach((item, i) => children.push(new Paragraph({ children: [new TextRun({ text: `${i+1}. ${item}` })] })));
+            break;
+          case 'divider':
+            children.push(new Paragraph({ children: [new TextRun({ text: '─'.repeat(60) })] }));
+            break;
+          case 'spacer':
+            children.push(new Paragraph(''));
+            break;
+          default:
+            if (block.text) children.push(new Paragraph({ children: [new TextRun({ text: block.text })] }));
+        }
+      }
+
+      const doc = new Document({ sections: [{ properties: {}, children }] });
+      const buffer = await Packer.toBuffer(doc);
+      await writeFile(savePath, new Uint8Array(buffer));
+      const dir = savePath.split(/[/\\]/).slice(0,-1).join('/');
+      localStorage.setItem(`doc_export_path_${profile.id}`, dir);
+      setStatusMsg(`Exported ${savePath.split(/[/\\]/).pop()}`);
+      setTimeout(() => setStatusMsg(''), 3000);
+    } catch (e: any) { setStatusMsg(`DOCX export failed: ${e}`); }
+  };
+
+  const exportDoc = async (fmt: 'html' | 'markdown' | 'txt' | 'print' | 'docx') => {
     const lastPath = localStorage.getItem(`doc_export_path_${profile.id}`) || '';
     setShowExportPanel(false);
 
     if (fmt === 'print') {
+      // Inject document metadata for PDF (DOC-6-3)
+      const existingTitle = document.title;
+      document.title = `${docTitle} — ${profileData.first_name} ${profileData.last_name}`;
+      // Add print-specific meta
+      const metaAuthor = document.createElement('meta');
+      metaAuthor.name = 'author'; metaAuthor.content = `${profileData.first_name} ${profileData.last_name}`;
+      document.head.appendChild(metaAuthor);
       window.print();
+      document.title = existingTitle;
+      document.head.removeChild(metaAuthor);
+      return;
+    }
+
+    if (fmt === 'docx') {
+      await exportDocx();
       return;
     }
 
@@ -629,9 +709,47 @@ Then briefly explain the key changes made (2-3 sentences).`;
       const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
       const display = response.replace(/<DOC_UPDATE>[\s\S]*?<\/DOC_UPDATE>/g, '').trim();
       if (match) {
-        try { const upd = JSON.parse(match[1]); if (upd.blocks) setContent(prev => ({ ...prev, blocks: upd.blocks })); } catch {}
+        try {
+          const upd = JSON.parse(match[1]);
+          if (Array.isArray(upd.blocks)) {
+            // Build tracked-change diff — only show blocks that changed
+            const newBlocks: DocBlock[] = upd.blocks;
+            const diffs: typeof polishDiff = [];
+            newBlocks.forEach(nb => {
+              const ob = content.blocks.find(b => b.id === nb.id);
+              const textOld = JSON.stringify(ob ?? {});
+              const textNew = JSON.stringify(nb);
+              if (ob && textOld !== textNew) {
+                diffs.push({ id: nb.id, old: ob, new: nb, accepted: null });
+              }
+            });
+            if (diffs.length > 0) {
+              setPolishDiff(diffs);
+              setShowPolishPanel(true);
+            } else {
+              setContent(prev => ({ ...prev, blocks: newBlocks }));
+            }
+          }
+        } catch {}
       }
-      setMessages(prev => [...prev, { role:'assistant', text: `✨ Polish complete: ${display}` }]);
+      setMessages(prev => [...prev, { role:'assistant', text: `✨ Polish: ${display}` }]);
+
+      // DOC-5-H-4: keyword match if a URL source looks like a job posting
+      const jobSource = sources.find(s => s.startsWith('http'));
+      if (jobSource) {
+        try {
+          const kwResp = await invoke<string>('doc_creator_ai_message', {
+            systemPrompt: 'You are a resume keyword analyzer. Be concise.',
+            messages: [{ role:'user', content: `Job source: ${jobSource}\nResume text: ${content.blocks.map(b => b.text ?? (b.items ?? []).join(' ')).join(' ')}\n\nReturn JSON: {"score":0-100,"matched":["word",...],"missing":["word",...]}` }],
+          });
+          const kwJson = kwResp.match(/\{[\s\S]*\}/)?.[0];
+          if (kwJson) {
+            const kw = JSON.parse(kwJson);
+            setKeywordScore(kw);
+            setMessages(prev => [...prev, { role:'assistant', text: `📊 Keyword match: ${kw.score}% — ✅ ${kw.matched?.slice(0,5).join(', ')} | ❌ Missing: ${kw.missing?.slice(0,5).join(', ')}` }]);
+          }
+        } catch {}
+      }
     } catch (e: any) { setStatusMsg(String(e)); }
     finally { setPolishing(false); }
   };
@@ -689,12 +807,30 @@ Then briefly explain the key changes made (2-3 sentences).`;
       {showExportPanel && (
         <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', display:'flex', gap:8, alignItems:'center', flexShrink:0 }}>
           <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>Export as:</span>
-          {[['html','HTML'],['markdown','Markdown'],['txt','Plain Text'],['print','Print / PDF']].map(([fmt, label]) => (
+          {[['docx','Word (.docx)'],['html','HTML'],['markdown','Markdown'],['txt','Plain Text'],['print','Print / PDF']].map(([fmt, label]) => (
             <button key={fmt} onClick={() => exportDoc(fmt as any)}
               style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
               {label}
             </button>
           ))}
+          <button
+            title="Export as HTML and open in Doc Extractor for data extraction"
+            onClick={async () => {
+              // Export HTML to temp file then navigate to Doc Extractor (DOC-6-5)
+              const html = buildHtmlExport(content, docTitle, profileData, profile.avatar_color);
+              const tempPath = `${(window as any).__TAURI_INTERNALS__?.metadata?.currentDir ?? ''}doc_creator_export.html`;
+              try {
+                const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+                await writeTextFile(tempPath, html);
+                // Navigate to doc extractor
+                window.dispatchEvent(new CustomEvent('coe:navigate', { detail: 'docextractor' }));
+                setStatusMsg('Exported — open the file in Doc Extractor');
+              } catch (e: any) { setStatusMsg(String(e)); }
+              setShowExportPanel(false);
+            }}
+            style={{ fontSize:11, background:'#7c3aed', border:'none', color:'#fff', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
+            → Doc Extractor
+          </button>
           <button onClick={() => setShowExportPanel(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
         </div>
       )}
@@ -720,13 +856,91 @@ Then briefly explain the key changes made (2-3 sentences).`;
           {versions.length === 0 ? <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No versions saved yet.</span> : (
             <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
               {versions.map(v => (
-                <button key={v.id} onClick={() => handleRestoreVersion(v.id)}
-                  style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
-                  v{v.version_num} — {v.created_at.slice(0,10)} {v.notes ? `(${v.notes})` : ''}
-                </button>
+                <div key={v.id} style={{ display:'flex', gap:2 }}>
+                  <button onClick={() => handleRestoreVersion(v.id)}
+                    style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:'4px 0 0 4px', cursor:'pointer' }}>
+                    v{v.version_num} — {v.created_at.slice(0,10)} {v.notes ? `(${v.notes})` : ''}
+                  </button>
+                  <button
+                    title="Compare this version with current document"
+                    onClick={async () => {
+                      try {
+                        const restored = await invoke<DocContent>('restore_doc_version', { docId: activeDocId, versionId: v.id });
+                        setDiffVersion({ version_num: v.version_num, blocks: restored?.blocks ?? [] });
+                      } catch {}
+                    }}
+                    style={{ fontSize:10, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderLeft:'none', color:'var(--color-text-secondary)', padding:'4px 6px', borderRadius:'0 4px 4px 0', cursor:'pointer' }}>
+                    ⇄
+                  </button>
+                </div>
               ))}
             </div>
           )}
+          {diffVersion && (
+            <div style={{ marginTop:10, borderTop:'1px solid var(--color-border)', paddingTop:8 }}>
+              <div style={{ display:'flex', justifyContent:'space-between', marginBottom:6 }}>
+                <span style={{ fontSize:11, fontWeight:600 }}>Diff: v{diffVersion.version_num} vs current</span>
+                <button onClick={() => setDiffVersion(null)} style={{ background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:13 }}>×</button>
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, maxHeight:200, overflowY:'auto' }}>
+                <div>
+                  <div style={{ fontSize:10, fontWeight:600, color:'#ef4444', marginBottom:4 }}>v{diffVersion.version_num}</div>
+                  {diffVersion.blocks.map(b => (
+                    <div key={b.id} style={{ fontSize:10, padding:'3px 0', borderBottom:'1px solid var(--color-border)', color: content.blocks.find(cb=>cb.id===b.id&&JSON.stringify(cb)!==JSON.stringify(b))?'#ef4444':'var(--color-text-secondary)' }}>
+                      {(b.text ?? b.items?.join(' ') ?? b.type)?.slice(0,80)}
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div style={{ fontSize:10, fontWeight:600, color:'#16a34a', marginBottom:4 }}>Current</div>
+                  {content.blocks.map(b => (
+                    <div key={b.id} style={{ fontSize:10, padding:'3px 0', borderBottom:'1px solid var(--color-border)', color: diffVersion.blocks.find(vb=>vb.id===b.id&&JSON.stringify(vb)!==JSON.stringify(b))?'#16a34a':'var(--color-text-secondary)' }}>
+                      {(b.text ?? b.items?.join(' ') ?? b.type)?.slice(0,80)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Polish tracked-changes panel (DOC-5-H-2/3) */}
+      {showPolishPanel && polishDiff.length > 0 && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', flexShrink:0 }}>
+          <div style={{ padding:'6px 14px', display:'flex', alignItems:'center', gap:10 }}>
+            <span style={{ fontSize:12, fontWeight:600 }}>✨ Polish Suggestions ({polishDiff.filter(d=>d.accepted===null).length} pending)</span>
+            <button onClick={() => {
+                const accepted = polishDiff.filter(d => d.accepted !== false);
+                setContent(prev => ({ ...prev, blocks: prev.blocks.map(b => { const d = accepted.find(x => x.id === b.id); return d ? d.new : b; }) }));
+                setShowPolishPanel(false); setPolishDiff([]);
+              }}
+              style={{ fontSize:11, background:'#16a34a', border:'none', color:'#fff', padding:'3px 10px', borderRadius:4, cursor:'pointer' }}>
+              ✅ Accept All
+            </button>
+            <button onClick={() => { setShowPolishPanel(false); setPolishDiff([]); }}
+              style={{ fontSize:11, background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', padding:'3px 10px', borderRadius:4, cursor:'pointer' }}>
+              ✗ Reject All
+            </button>
+          </div>
+          <div style={{ maxHeight:180, overflowY:'auto', padding:'0 14px 8px' }}>
+            {polishDiff.map((d, i) => (
+              <div key={d.id} style={{ display:'flex', gap:8, alignItems:'flex-start', padding:'6px 0', borderBottom:'1px solid var(--color-border)', opacity:d.accepted!==null?0.5:1 }}>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:10, color:'#ef4444', textDecoration:'line-through', marginBottom:2 }}>{(d.old.text ?? d.old.items?.join(' ') ?? '')?.slice(0,100)}</div>
+                  <div style={{ fontSize:10, color:'#16a34a' }}>{(d.new.text ?? d.new.items?.join(' ') ?? '')?.slice(0,100)}</div>
+                </div>
+                <div style={{ display:'flex', gap:4, flexShrink:0 }}>
+                  <button onClick={() => { setPolishDiff(prev => prev.map((x,j)=>j===i?{...x,accepted:true}:x)); setContent(prev=>({...prev,blocks:prev.blocks.map(b=>b.id===d.id?d.new:b)})); }}
+                    disabled={d.accepted!==null}
+                    style={{ fontSize:10, background:'#16a34a', border:'none', color:'#fff', padding:'2px 7px', borderRadius:3, cursor:'pointer' }}>✓</button>
+                  <button onClick={() => setPolishDiff(prev => prev.map((x,j)=>j===i?{...x,accepted:false}:x))}
+                    disabled={d.accepted!==null}
+                    style={{ fontSize:10, background:'#ef4444', border:'none', color:'#fff', padding:'2px 7px', borderRadius:3, cursor:'pointer' }}>✗</button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

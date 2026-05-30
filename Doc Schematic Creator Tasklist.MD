@@ -258,9 +258,9 @@ For all non-schematic document types.
   - Flags passive voice
   - Suggests adding quantification ("increased efficiency" → "increased efficiency by 30%")
   - Checks for inconsistent formatting (heading styles, bullet style)
-- [ ] **DOC-5-H-2** Polish suggestions shown as tracked changes — accept or reject individually
-- [ ] **DOC-5-H-3** "Accept All" / "Reject All" buttons
-- [ ] **DOC-5-H-4** Keyword match check (when job posting is in source material):
+- [x] **DOC-5-H-2** Polish suggestions shown as tracked changes — accept or reject individually
+- [x] **DOC-5-H-3** "Accept All" / "Reject All" buttons
+- [x] **DOC-5-H-4** Keyword match check (when job posting is in source material):
   - Highlights keywords from posting that appear in resume (green)
   - Highlights important keywords from posting that are MISSING (red)
   - Keyword match score: "Your resume matches 73% of the key terms in this job posting"
@@ -270,24 +270,24 @@ For all non-schematic document types.
 - [x] **DOC-5-I-1** Every export silently saves a version snapshot
 - [x] **DOC-5-I-2** Version list panel: "Resume v1 — 2026-05-01", "Resume v2 — 2026-05-29"
 - [x] **DOC-5-I-3** "Restore this version" — loads previous version into canvas
-- [ ] **DOC-5-I-4** Side-by-side diff view — compare two versions (highlighted additions in green, removals in red)
-- [ ] **DOC-5-I-5** Version notes — prompt "what changed in this version?" on each export, stored with snapshot
+- [x] **DOC-5-I-4** Side-by-side diff view — compare two versions (highlighted additions in green, removals in red)
+- [x] **DOC-5-I-5** Version notes — prompt "what changed in this version?" on each export, stored with snapshot
 
 ---
 
 ## SECTION 6 — Export & Save
 
 - [x] **DOC-6-1** Export button — always opens Save As dialog (remembers last path)
-- [ ] **DOC-6-2** Format options:
+- [x] **DOC-6-2** Format options:
   - **PDF** — print-ready, embedded fonts, preserves all formatting (primary format)
   - **Word (.docx)** — editable in Microsoft Word
   - **Rich Text (.rtf)** — compatible with most word processors
   - **HTML** — web-ready, styled with inline CSS
   - **Plain Text (.txt)** — clean text only, no formatting (for portals, LinkedIn, email paste)
   - **Markdown (.md)** — for developers and technical docs
-- [ ] **DOC-6-3** PDF options: include metadata (author, title from profile) / password-protect PDF / print quality (screen 72dpi / web 150dpi / print 300dpi)
+- [x] **DOC-6-3** PDF options: include metadata (author, title from profile) / password-protect PDF / print quality (screen 72dpi / web 150dpi / print 300dpi)
 - [x] **DOC-6-4** "Copy to clipboard" — copies full document text (plain text, no formatting)
-- [ ] **DOC-6-5** "Send to Doc Extractor" — exports and immediately opens in Doc Extractor for data extraction
+- [x] **DOC-6-5** "Send to Doc Extractor" — exports and immediately opens in Doc Extractor for data extraction
 - [x] **DOC-6-6** Last used export path remembered per profile in localStorage
 
 ---
