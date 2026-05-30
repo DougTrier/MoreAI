@@ -206,6 +206,10 @@ export const PictureEditorWorkspace: React.FC = () => {
   const [textElements, setTextElements] = useState<TextElement[]>([]);
   const [selectedElId, setSelectedElId] = useState<string | null>(null);
   const [hoveredElId, setHoveredElId]   = useState<string | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Immediate show, delayed hide — so cursor can move to the × without it vanishing
+  const showHover  = (id: string) => { if (hoverTimer.current) clearTimeout(hoverTimer.current); setHoveredElId(id); };
+  const hideHover  = ()           => { hoverTimer.current = setTimeout(() => setHoveredElId(null), 250); };
   const [crop, setCrop]                 = useState<CropState>({ x:0, y:0, w:1, h:1, lockRatio:false, preset:'Custom' });
   const [resizeW, setResizeW]           = useState(0);
   const [resizeH, setResizeH]           = useState(0);
@@ -1069,8 +1073,8 @@ export const PictureEditorWorkspace: React.FC = () => {
               {/* IMG-4-F: Highlight/blur overlays */}
               {highlightElements.map(hl => (
                 <div key={hl.id}
-                  onMouseEnter={() => setHoveredElId(hl.id)}
-                  onMouseLeave={() => setHoveredElId(null)}
+                  onMouseEnter={() => showHover(hl.id)}
+                  onMouseLeave={hideHover}
                   style={{ position:'absolute', left:`${hl.x*100}%`, top:`${hl.y*100}%`, width:`${hl.w*100}%`, height:`${hl.h*100}%`, pointerEvents:'auto',
                     background: hl.mode==='highlight' ? hl.color : hl.mode==='redact' ? '#000' : 'transparent',
                     opacity: hl.mode==='highlight'||hl.mode==='redact' ? hl.opacity : 1,
@@ -1078,7 +1082,7 @@ export const PictureEditorWorkspace: React.FC = () => {
                     border: hoveredElId===hl.id ? '2px dashed #f59e0b' : 'none',
                     cursor:'pointer',
                   }}>
-                  {hoveredElId===hl.id && <button onClick={()=>removeHighlight(hl.id)} style={{ position:'absolute',top:-10,right:-10,width:20,height:20,borderRadius:'50%',background:'#ef4444',border:'2px solid #fff',color:'#fff',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center' }}>×</button>}
+                  {hoveredElId===hl.id && <button onMouseDown={e=>e.stopPropagation()} onClick={()=>removeHighlight(hl.id)} onMouseEnter={()=>showHover(hl.id)} style={{ position:'absolute',top:4,right:4,width:22,height:22,borderRadius:'50%',background:'#ef4444',border:'2px solid #fff',color:'#fff',fontSize:13,fontWeight:700,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',zIndex:30 }}>×</button>}
                 </div>
               ))}
 
@@ -1088,10 +1092,10 @@ export const PictureEditorWorkspace: React.FC = () => {
                 return (
                   <div
                     key={sh.id}
-                    onMouseEnter={() => setHoveredElId(sh.id)}
-                    onMouseLeave={() => setHoveredElId(null)}
+                    onMouseEnter={() => showHover(sh.id)}
+                    onMouseLeave={hideHover}
                     onMouseDown={e => {
-                      if (activeTool !== 'select') return;
+                      // Allow drag-to-move in ANY tool mode — stop propagation so wrapper doesn't start a new shape
                       e.stopPropagation();
                       setDraggingShapeId(sh.id);
                       const wrapper = imageWrapperRef.current!;
@@ -1105,7 +1109,7 @@ export const PictureEditorWorkspace: React.FC = () => {
                       position: 'absolute',
                       left: `${sh.x * 100}%`, top: `${sh.y * 100}%`,
                       width: `${sh.w * 100}%`, height: `${sh.h * 100}%`,
-                      cursor: activeTool === 'select' ? 'move' : 'default',
+                      cursor: hoveredElId===sh.id ? 'move' : 'default',
                       outline: hov ? '2px dashed #f59e0b' : 'none',
                       outlineOffset: 2,
                       zIndex: hov ? 10 : 5,
@@ -1115,8 +1119,10 @@ export const PictureEditorWorkspace: React.FC = () => {
                     </svg>
                     {hov && (
                       <button
+                        onMouseDown={e => e.stopPropagation()}
                         onClick={e => { e.stopPropagation(); removeShape(sh.id); }}
-                        style={{ position:'absolute', top:-10, right:-10, width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:14, cursor:'pointer', zIndex:20, display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700 }}>
+                        onMouseEnter={() => showHover(sh.id)}
+                        style={{ position:'absolute', top:4, right:4, width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:14, cursor:'pointer', zIndex:30, display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700 }}>
                         ×
                       </button>
                     )}
@@ -1150,7 +1156,7 @@ export const PictureEditorWorkspace: React.FC = () => {
                 {/* Arrows */}
                 {arrowElements.map(ar => (
                   <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
-                    onMouseEnter={()=>setHoveredElId(ar.id)} onMouseLeave={()=>setHoveredElId(null)}>
+                    onMouseEnter={()=>showHover(ar.id)} onMouseLeave={hideHover}>
                     {/* Wide transparent stroke for easy hover hit detection — must use rgba not "transparent" */}
                     <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
                       stroke="rgba(0,0,0,0)" strokeWidth={Math.max(ar.width + 16, 20)} />
@@ -1186,18 +1192,22 @@ export const PictureEditorWorkspace: React.FC = () => {
               {/* Shape delete buttons are now inside each shape div — see shape map above */}
               {arrowElements.map(ar => hoveredElId===ar.id && (
                 <button key={`del-ar-${ar.id}`}
+                  onMouseDown={e => e.stopPropagation()}
                   onClick={e => { e.stopPropagation(); removeArrow(ar.id); }}
+                  onMouseEnter={() => showHover(ar.id)}
+                  onMouseLeave={hideHover}
                   style={{
                     position:'absolute',
-                    // Place at arrow MIDPOINT — easy to reach from any angle
                     left:`${(ar.x1+ar.x2)/2*100}%`,
                     top:`${(ar.y1+ar.y2)/2*100}%`,
                     transform:'translate(-50%,-50%)',
-                    width:24, height:24, borderRadius:'50%',
-                    background:'#ef4444', border:'2px solid #fff',
-                    color:'#fff', fontSize:14, cursor:'pointer',
+                    // Larger target — 32px makes it easy to click
+                    width:32, height:32, borderRadius:'50%',
+                    background:'#ef4444', border:'3px solid #fff',
+                    color:'#fff', fontSize:16, cursor:'pointer',
                     display:'flex', alignItems:'center', justifyContent:'center',
-                    zIndex:20, lineHeight:1, fontWeight:700,
+                    zIndex:30, lineHeight:1, fontWeight:700,
+                    boxShadow:'0 2px 8px rgba(0,0,0,0.5)',
                   }}>
                   ×
                 </button>
@@ -1244,8 +1254,8 @@ export const PictureEditorWorkspace: React.FC = () => {
               {/* Text overlays — hover to remove */}
               {textElements.map(el => (
                 <div key={el.id}
-                  onMouseEnter={() => setHoveredElId(el.id)}
-                  onMouseLeave={() => setHoveredElId(null)}
+                  onMouseEnter={() => showHover(el.id)}
+                  onMouseLeave={hideHover}
                   onClick={e => { e.stopPropagation(); setSelectedElId(el.id); }}
                   style={{ position:'absolute', left:`${el.x*100}%`, top:`${el.y*100}%`, transform:'translate(-50%,-50%)', cursor:'move', outline:selectedElId===el.id?'2px dashed #f59e0b':'none', outlineOffset:4 }}>
                   <span style={{ fontFamily:el.fontFamily, fontSize:el.fontSize, fontWeight:el.bold?'bold':'normal', fontStyle:el.italic?'italic':'normal', color:el.color, background:el.bgColor === 'transparent' ? undefined : el.bgColor, padding:'4px 8px', textAlign:el.align, whiteSpace:'nowrap', display:'block', textShadow:'0 1px 3px rgba(0,0,0,.8)' }}>
@@ -1253,8 +1263,9 @@ export const PictureEditorWorkspace: React.FC = () => {
                   </span>
                   {hoveredElId === el.id && (
                     <>
-                      <button onClick={e=>{e.stopPropagation();removeElement(el.id);}}
-                        style={{ position:'absolute', top:-10, right:-10, width:20, height:20, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:12, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', lineHeight:1 }}>×</button>
+                      <button onMouseDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();removeElement(el.id);}}
+                        onMouseEnter={() => showHover(el.id)}
+                        style={{ position:'absolute', top:2, right:2, width:20, height:20, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:12, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:30 }}>×</button>
                       {/* IMG-4-A-3: Resize handle (bottom-right) — adjusts font size */}
                       <div
                         onMouseDown={e => {
@@ -1296,7 +1307,7 @@ export const PictureEditorWorkspace: React.FC = () => {
                     <div key={el.id} style={{ display:'flex', alignItems:'center', gap:6, marginBottom:4, padding:'4px 6px', background:selectedElId===el.id?'var(--color-bg-elevated)':'transparent', borderRadius:3, cursor:'pointer' }}
                       onClick={() => setSelectedElId(el.id)}>
                       <span style={{ flex:1, fontSize:11, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{el.text}</span>
-                      <button onClick={e=>{e.stopPropagation();removeElement(el.id);}}
+                      <button onMouseDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();removeElement(el.id);}}
                         style={{ background:'transparent', border:'none', color:'#ef4444', cursor:'pointer', fontSize:14, lineHeight:1 }}>×</button>
                     </div>
                   ))}
