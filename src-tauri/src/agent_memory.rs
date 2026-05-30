@@ -1075,7 +1075,12 @@ pub async fn what_changed_briefing(workspace_path: &str) -> String {
     }
 
     // Also pull recent git log from the workspace directly
-    let git_log = if !workspace_path.is_empty() {
+    // AGCAT-2: Validate workspace_path is an existing directory before passing to git
+    let git_log = if !workspace_path.is_empty()
+        && std::path::Path::new(workspace_path).is_dir()
+    {
+        // is_dir() above already rejects flag-like strings (e.g. "--upload-pack=x")
+        // since they won't resolve to actual directories.
         let output = std::process::Command::new("git")
             .args(["-C", workspace_path, "log", "--oneline", "-5",
                    "--pretty=format:%h %s (%an)"])
@@ -1909,7 +1914,9 @@ pub async fn check_pending_outcomes(workspace_path: String) -> Result<OutcomeChe
 
 async fn check_git_revert(workspace_path: &str, files: &[String], since_date: &str) -> bool {
     // Run `git log --oneline --since=DATE -- FILES` and check for "revert" in commit messages
+    // AGCAT-2: Validate workspace_path is a real directory before using as current_dir
     if files.is_empty() { return false; }
+    if !std::path::Path::new(workspace_path).is_dir() { return false; }
     let since_arg = format!("--since={since_date}");
     let file_args: Vec<&str> = files.iter().take(5).map(|f| f.as_str()).collect();
     let mut args = vec!["log", "--oneline", &since_arg, "--"];
