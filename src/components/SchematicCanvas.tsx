@@ -11,8 +11,9 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { writeTextFile, writeFile } from '@tauri-apps/plugin-fs';
 import { SiteSurveyPanel } from './SiteSurveyPanel';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -484,6 +485,175 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
     setTimeout(()=>setStatusMsg(''), 2000);
   };
 
+  // ── Draw.io XML export ────────────────────────────────────────────────────
+
+  const exportDrawio = async () => {
+    const STYLE: Record<string, string> = {
+      server_1u:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      server_2u:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      server_4u:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      switch_l2:'shape=mxgraph.cisco.switches.layer_2_catalyst_702x_702x;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      switch_l3:'shape=mxgraph.cisco.switches.layer_3_catalyst_702x_702x;fillColor=#dae8fc;strokeColor=#023d7b;',
+      switch_1u:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      switch_2u:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      router:'shape=mxgraph.cisco.routers.router;fillColor=#f8cecc;strokeColor=#b85450;',
+      firewall:'shape=mxgraph.cisco.firewalls.firewall;fillColor=#ffe6cc;strokeColor=#d6b656;',
+      firewall_1u:'rounded=1;fillColor=#ffe6cc;strokeColor=#d6b656;',
+      server:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      workstation:'shape=mxgraph.cisco.computers_and_peripherals.pc;fillColor=#dae8fc;',
+      laptop:'shape=mxgraph.cisco.computers_and_peripherals.workstation;fillColor=#dae8fc;',
+      ap:'ellipse;fillColor=#d5e8d4;strokeColor=#82b366;',
+      camera:'shape=mxgraph.cisco.computers_and_peripherals.video_camera;',
+      nas:'rounded=1;fillColor=#f5f5f5;strokeColor=#666666;',
+      cloud_aws:'shape=cloud;fillColor=#ff9900;strokeColor=#d6b656;fontStyle=1;',
+      cloud_azure:'shape=cloud;fillColor=#dae8fc;strokeColor=#0078d4;fontStyle=1;',
+      internet:'ellipse;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      vlan_box:'rounded=1;fillColor=none;strokeColor=#3b82f6;dashed=1;dashPattern=8 4;',
+      room:'rounded=0;fillColor=none;strokeColor=#666666;dashed=1;',
+      rack_frame:'rounded=0;fillColor=#f5f5f5;strokeColor=#374151;',
+      ups_2u:'rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;',
+      ups_4u:'rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;',
+      start_end:'ellipse;fillColor=#d5e8d4;strokeColor=#82b366;',
+      process:'rounded=0;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      decision:'rhombus;fillColor=#ffe6cc;strokeColor=#d6b656;',
+      org_person:'rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;',
+      org_dept:'rounded=1;fillColor=#e1d5e7;strokeColor=#9673a6;',
+    };
+    const CONN_STYLE: Record<string, string> = {
+      solid:  'edgeStyle=orthogonalEdgeStyle;',
+      dashed: 'edgeStyle=orthogonalEdgeStyle;dashed=1;dashPattern=8 4;',
+      dotted: 'edgeStyle=orthogonalEdgeStyle;dashed=1;dashPattern=2 4;',
+      thick:  'edgeStyle=orthogonalEdgeStyle;strokeWidth=3;',
+    };
+
+    const cells = elements.map(el => {
+      const style = STYLE[el.type] ?? `rounded=1;fillColor=${el.color};strokeColor=#000000;fontColor=#ffffff;`;
+      const tooltip = [
+        el.props.make && `Make: ${el.props.make}`,
+        el.props.model && `Model: ${el.props.model}`,
+        el.props.serial && `Serial: ${el.props.serial}`,
+        el.props.ip && `IP: ${el.props.ip}`,
+        el.props.hostname && `Host: ${el.props.hostname}`,
+        el.props.status && `Status: ${el.props.status}`,
+      ].filter(Boolean).join('&#xa;');
+      return `<mxCell id="${el.id}" value="${el.label.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}" style="${style}" vertex="1" parent="1" tooltip="${tooltip}"><mxGeometry x="${el.x}" y="${el.y}" width="${el.w}" height="${el.h}" as="geometry"/></mxCell>`;
+    });
+
+    const connCells = connections.map(conn => {
+      const style = CONN_STYLE[conn.style] ?? CONN_STYLE.solid;
+      return `<mxCell id="${conn.id}" value="${conn.label}" style="${style}strokeColor=${conn.color};" edge="1" source="${conn.from}" target="${conn.to}" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>`;
+    });
+
+    const rev = header.revision || 'A';
+    const xml = `<mxfile host="More AI by Trier OS" modified="${new Date().toISOString()}">
+  <diagram name="${(header.drawing_title||subtype).replace(/&/g,'&amp;')}" id="diagram-1">
+    <mxGraphModel dx="1422" dy="762" grid="1" gridSize="20" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        ${cells.join('\n        ')}
+        ${connCells.join('\n        ')}
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>`;
+
+    const newRev = String.fromCharCode(rev.charCodeAt(0) + 1);
+    const bump = window.confirm(`Export as Rev ${newRev}? (Cancel to keep Rev ${rev})`);
+    if (bump) updateHeader({ revision: newRev });
+
+    const savePath = await save({ title:'Export Draw.io', defaultPath:`${header.drawing_title || 'schematic'}_Rev${bump?newRev:rev}.drawio`, filters:[{name:'Draw.io',extensions:['drawio','xml']}] }) as string|null;
+    if (!savePath) return;
+    await writeTextFile(savePath, xml);
+    setStatusMsg('Draw.io exported ✓');
+    setTimeout(()=>setStatusMsg(''), 2000);
+  };
+
+  // ── PNG export (via offscreen canvas) ────────────────────────────────────
+
+  const exportPng = async () => {
+    if (!svgRef.current || !containerRef.current) return;
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(svgRef.current);
+    const rect = containerRef.current.getBoundingClientRect();
+
+    return new Promise<void>(resolve => {
+      const canvas = document.createElement('canvas');
+      canvas.width = rect.width * 2;
+      canvas.height = rect.height * 2;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#1a1a2e';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const img = new Image();
+      const blob = new Blob([svgStr], { type:'image/svg+xml' });
+      const url  = URL.createObjectURL(blob);
+      img.onload = async () => {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob(async (b) => {
+          if (!b) { resolve(); return; }
+          const ab = await b.arrayBuffer();
+          const savePath = await save({ title:'Export PNG', defaultPath:`${header.drawing_title || 'schematic'}.png`, filters:[{name:'PNG',extensions:['png']}] }) as string|null;
+          if (savePath) {
+            await writeFile(savePath, new Uint8Array(ab));
+            setStatusMsg('PNG exported ✓');
+            setTimeout(()=>setStatusMsg(''), 2000);
+          }
+          resolve();
+        }, 'image/png');
+      };
+      img.src = url;
+    });
+  };
+
+  // ── Schematic save / load ─────────────────────────────────────────────────
+
+  const [savedSchematics, setSavedSchematics]  = useState<any[]>([]);
+  const [showSavePanel, setShowSavePanel]       = useState(false);
+  const [schematicTitle, setSchematicTitle]     = useState(header.drawing_title || subtype);
+  const [schematicId, setSchematicId]           = useState<string | null>(null);
+
+  const handleSaveSchematic = async () => {
+    try {
+      const id = await invoke<string>('save_schematic', {
+        profileId: '', // workspace already locked to profile
+        schematicId,
+        subtype,
+        title: schematicTitle || subtype,
+        canvasJson: JSON.stringify({ ...data, header }),
+        siteCode: header.site_code || null,
+        revision: header.revision,
+      });
+      setSchematicId(id);
+      setStatusMsg('Schematic saved ✓');
+      setTimeout(()=>setStatusMsg(''), 2000);
+    } catch (e: any) { setStatusMsg(String(e)); }
+  };
+
+  const handleLoadSchematics = async () => {
+    try {
+      const list = await invoke<any[]>('list_schematics', { profileId: '' });
+      setSavedSchematics(list.filter((s: any) => s.subtype === subtype));
+      setShowSavePanel(true);
+    } catch {}
+  };
+
+  const handleLoadSchematic = async (id: string) => {
+    try {
+      const sc = await invoke<any>('get_schematic', { schematicId: id });
+      if (sc.canvas) {
+        onDataChange(sc.canvas);
+        if (sc.canvas.header) updateHeader(sc.canvas.header);
+      }
+      setSchematicId(id);
+      setSchematicTitle(sc.title);
+      setShowSavePanel(false);
+      setStatusMsg(`Loaded: ${sc.title}`);
+      setTimeout(()=>setStatusMsg(''), 2000);
+    } catch {}
+  };
+
   const fitToScreen = () => {
     if (elements.length === 0) { setView({ x:40, y:40, zoom:1 }); return; }
     const bounds = elements.reduce((b, el) => ({
@@ -548,8 +718,15 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
           <div style={{ width:1, height:16, background:'var(--color-border)' }} />
           <button onClick={() => setShowHeader(v=>!v)} style={{ fontSize:10, padding:'3px 8px', background:showHeader?'var(--color-accent)':'var(--color-bg-elevated)', color:showHeader?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📋 Header</button>
           <button onClick={() => setShowPartsList(v=>!v)} style={{ fontSize:10, padding:'3px 8px', background:showPartsList?'var(--color-accent)':'var(--color-bg-elevated)', color:showPartsList?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📊 Parts</button>
-          <button onClick={exportSvg} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ SVG</button>
-          <button onClick={exportCsv} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ CSV</button>
+          <button onClick={exportSvg}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ SVG</button>
+          <button onClick={exportPng}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ PNG</button>
+          <button onClick={exportDrawio} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ Draw.io</button>
+          <button onClick={exportCsv}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ CSV</button>
+          <div style={{ width:1, height:16, background:'var(--color-border)' }} />
+          <button onClick={handleSaveSchematic}
+            style={{ fontSize:10, padding:'3px 8px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer' }}>💾 Save</button>
+          <button onClick={handleLoadSchematics}
+            style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📂 Load</button>
           <div style={{ width:1, height:16, background:'var(--color-border)' }} />
           <button onClick={() => setShowSiteSurvey(v=>!v)}
             style={{ fontSize:10, padding:'3px 8px', background:showSiteSurvey?'#7c3aed':'var(--color-bg-elevated)', color:showSiteSurvey?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
@@ -579,6 +756,33 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
       )}
 
       {/* Parts list panel */}
+      {/* Save panel — title field */}
+      <div style={{ padding:'4px 12px', borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', display:'flex', gap:8, alignItems:'center', flexShrink:0 }}>
+        <span style={{ fontSize:10, color:'var(--color-text-secondary)', whiteSpace:'nowrap' }}>Title:</span>
+        <input value={schematicTitle} onChange={e => setSchematicTitle(e.target.value)}
+          style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'2px 6px', fontSize:11 }} />
+      </div>
+
+      {/* Load panel */}
+      {showSavePanel && (
+        <div style={{ padding:'8px 12px', borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', flexShrink:0 }}>
+          <div style={{ fontSize:11, fontWeight:600, marginBottom:6 }}>Saved {subtype} Schematics</div>
+          {savedSchematics.length === 0
+            ? <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No saved schematics found.</div>
+            : <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                {savedSchematics.map(s => (
+                  <button key={s.id} onClick={() => handleLoadSchematic(s.id)}
+                    style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
+                    {s.title} <span style={{ color:'var(--color-text-secondary)' }}>Rev {s.revision} · {s.updated_at?.slice(0,10)}</span>
+                  </button>
+                ))}
+              </div>
+          }
+          <button onClick={() => setShowSavePanel(false)}
+            style={{ marginTop:6, fontSize:10, background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer' }}>Close</button>
+        </div>
+      )}
+
       {showPartsList && (
         <div style={{ padding:'8px 12px', borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', maxHeight:200, overflowY:'auto', flexShrink:0 }}>
           <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Parts List / Bill of Materials ({partRows.length} items)</div>

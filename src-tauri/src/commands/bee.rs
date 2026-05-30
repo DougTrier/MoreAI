@@ -533,6 +533,27 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── Doc / Schematic Creator navigation ───────────────────────────────────
+    if contains_any(&lower, &[
+        "open doc creator", "go to doc creator", "create a resume", "make a resume",
+        "write my resume", "build my resume", "create a schematic", "make a schematic",
+        "draw a network diagram", "network diagram", "rack diagram", "server rack diagram",
+        "draw a rack", "org chart", "create an org chart", "floor plan schematic",
+        "make a proposal", "write a proposal", "create a cover letter", "write a cover letter",
+        "create an invoice", "make an invoice", "write an nda",
+        "doc creator", "schematic creator", "document creator",
+    ]) {
+        return Some(BeeResponse {
+            response: "Opening Doc / Schematic Creator. Pick your document type and I'll help you build it through conversation.".to_string(),
+            source: "skill".to_string(),
+            intent: Some("doc_creator:navigate".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("📄".to_string()),
+            navigate_to: Some("doccreator".to_string()),
+        });
+    }
+
     // ── D8: Assemble the Room — Meeting Facilitation ─────────────────────────
     if matches_any(&lower, &[
         // formal
