@@ -168,6 +168,34 @@ function buildFilter(adj: Adjustments): string {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+// ── Shape SVG renderer (normalized 0→w, 0→h coordinate space) ─────────────────
+
+const ShapeSVG: React.FC<{ sh: ShapeElement; hov: boolean }> = ({ sh, hov }) => {
+  const stroke = hov ? '#f59e0b' : sh.stroke;
+  const sw = sh.strokeWidth;
+  const W = 100, H = 100; // viewBox units
+  const cx = W/2, cy = H/2;
+  switch (sh.kind) {
+    case 'rect':      return <rect x={0} y={0} width={W} height={H} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} rx={3} />;
+    case 'circle':    return <ellipse cx={cx} cy={cy} rx={W/2} ry={H/2} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+    case 'triangle':  return <polygon points={`${cx},0 ${W},${H} 0,${H}`} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+    case 'star':      return <polygon
+      points={[0,1,2,3,4].flatMap(i=>{const a=i*72-90,b=a+36;return [`${cx+cx*Math.cos(a*Math.PI/180)},${cy+cy*Math.sin(a*Math.PI/180)}`,`${cx+cx*0.4*Math.cos(b*Math.PI/180)},${cy+cy*0.4*Math.sin(b*Math.PI/180)}`]}).join(' ')}
+      fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+    case 'heart':     return <path
+      d={`M ${cx} ${H*0.3} C ${cx} 0, 0 0, 0 ${H*0.3} C 0 ${H*0.6}, ${cx} ${H*0.85}, ${cx} ${H} C ${cx} ${H*0.85}, ${W} ${H*0.6}, ${W} ${H*0.3} C ${W} 0, ${cx} 0, ${cx} ${H*0.3} Z`}
+      fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+    case 'hexagon':   return <polygon
+      points={[0,1,2,3,4,5].map(i=>`${cx+cx*Math.cos((i*60-30)*Math.PI/180)},${cy+cy*Math.sin((i*60-30)*Math.PI/180)}`).join(' ')}
+      fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+    case 'speech':    return <><rect x={0} y={0} width={W} height={H*0.8} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} rx={5} /><polygon points={`${W*0.2},${H*0.8} ${W*0.35},${H*0.8} ${W*0.25},${H}`} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} /></>;
+    case 'checkmark': return <polyline points={`0,${H*0.5} ${W*0.4},${H} ${W},0`} fill="none" stroke={sh.fill} strokeWidth={sw*2} opacity={sh.opacity} strokeLinecap="round" strokeLinejoin="round" />;
+    default:          return <rect x={0} y={0} width={W} height={H} fill={sh.fill} stroke={stroke} strokeWidth={sw} opacity={sh.opacity} />;
+  }
+};
+
+// ── Main component ──────────────────────────────────────────────────────────────
+
 export const PictureEditorWorkspace: React.FC = () => {
   const [imageUrl, setImageUrl]         = useState<string | null>(null);
   const [_imageFile, setImageFile]       = useState<string | null>(null);
@@ -207,6 +235,8 @@ export const PictureEditorWorkspace: React.FC = () => {
   const [placingShape, setPlacingShape]   = useState(false);
   const [shapeStart, setShapeStart]       = useState<{x:number;y:number}|null>(null);
   const [dragCurrent, setDragCurrent]     = useState<{x:number;y:number}|null>(null); // live preview
+  const [draggingShapeId, setDraggingShapeId] = useState<string|null>(null);
+  const [draggingShapeOffset, setDraggingShapeOffset] = useState<{dx:number;dy:number}>({dx:0,dy:0});
 
   // IMG-4-E: Arrows & Lines
   const [arrowElements, setArrowElements] = useState<ArrowElement[]>([]);
@@ -483,6 +513,25 @@ export const PictureEditorWorkspace: React.FC = () => {
     window.addEventListener('keydown', kd);
     return () => window.removeEventListener('keydown', kd);
   }, [activeTool, brushUndoStack]);
+
+  // Window-level mouse tracking for shape drag-to-move (works even when cursor leaves shape div)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingShapeId || !imageWrapperRef.current) return;
+      const rect = imageWrapperRef.current.getBoundingClientRect();
+      const xPct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const yPct = Math.max(0, Math.min(1, (e.clientY - rect.top)  / rect.height));
+      setShapeElements(prev => prev.map(sh =>
+        sh.id === draggingShapeId
+          ? { ...sh, x: Math.max(0, Math.min(1 - sh.w, xPct - draggingShapeOffset.dx)), y: Math.max(0, Math.min(1 - sh.h, yPct - draggingShapeOffset.dy)) }
+          : sh
+      ));
+    };
+    const onUp = () => setDraggingShapeId(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+  }, [draggingShapeId, draggingShapeOffset]);
 
   // Sync brush canvas whenever user switches to brush tool (fix: brush was 0×0 if switched after load)
   useEffect(() => {
@@ -1033,60 +1082,70 @@ export const PictureEditorWorkspace: React.FC = () => {
                 </div>
               ))}
 
-              {/* IMG-4-D/E: Shape + Arrow SVG overlay — pure drawing, no foreignObject */}
+              {/* IMG-4-D: Shapes as absolutely-positioned divs — drag to place, drag to move */}
+              {shapeElements.map(sh => {
+                const hov = hoveredElId === sh.id;
+                return (
+                  <div
+                    key={sh.id}
+                    onMouseEnter={() => setHoveredElId(sh.id)}
+                    onMouseLeave={() => setHoveredElId(null)}
+                    onMouseDown={e => {
+                      if (activeTool !== 'select') return;
+                      e.stopPropagation();
+                      setDraggingShapeId(sh.id);
+                      const wrapper = imageWrapperRef.current!;
+                      const rect = wrapper.getBoundingClientRect();
+                      setDraggingShapeOffset({
+                        dx: (e.clientX - rect.left) / rect.width - sh.x,
+                        dy: (e.clientY - rect.top) / rect.height - sh.y,
+                      });
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: `${sh.x * 100}%`, top: `${sh.y * 100}%`,
+                      width: `${sh.w * 100}%`, height: `${sh.h * 100}%`,
+                      cursor: activeTool === 'select' ? 'move' : 'default',
+                      outline: hov ? '2px dashed #f59e0b' : 'none',
+                      outlineOffset: 2,
+                      zIndex: hov ? 10 : 5,
+                    }}>
+                    <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ overflow:'visible', display:'block' }}>
+                      <ShapeSVG sh={sh} hov={hov} />
+                    </svg>
+                    {hov && (
+                      <button
+                        onClick={e => { e.stopPropagation(); removeShape(sh.id); }}
+                        style={{ position:'absolute', top:-10, right:-10, width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:14, cursor:'pointer', zIndex:20, display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700 }}>
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Shape drag preview while drawing */}
+              {placingShape && shapeStart && dragCurrent && (
+                <div style={{
+                  position:'absolute',
+                  left:`${Math.min(shapeStart.x, dragCurrent.x)*100}%`,
+                  top:`${Math.min(shapeStart.y, dragCurrent.y)*100}%`,
+                  width:`${Math.abs(dragCurrent.x - shapeStart.x)*100}%`,
+                  height:`${Math.abs(dragCurrent.y - shapeStart.y)*100}%`,
+                  border:'2px dashed #f59e0b',
+                  background:'rgba(245,158,11,0.1)',
+                  pointerEvents:'none',
+                  zIndex:15,
+                }} />
+              )}
+
+              {/* IMG-4-E: Arrows — SVG-based (lines work better as SVG) */}
               <svg style={{ position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none' }}>
                 <defs>
                   <marker id="arrowhead-img" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
                     <polygon points="0 0, 10 4, 0 8" fill="currentColor" />
                   </marker>
                 </defs>
-
-                {/* Shapes */}
-                {shapeElements.map(sh => {
-                  const hov = hoveredElId===sh.id;
-                  const stroke = hov ? '#f59e0b' : sh.stroke;
-                  const sw2 = sh.strokeWidth;
-                  const cx = (sh.x+sh.w/2)*100, cy = (sh.y+sh.h/2)*100;
-                  const rx = sh.w/2*100, ry = sh.h/2*100;
-                  return (
-                    <g key={sh.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
-                      onMouseEnter={()=>setHoveredElId(sh.id)}
-                      onMouseLeave={()=>setHoveredElId(null)}>
-                      {sh.kind==='rect' && <rect x={`${sh.x*100}%`} y={`${sh.y*100}%`} width={`${sh.w*100}%`} height={`${sh.h*100}%`} fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity} rx="3" />}
-                      {sh.kind==='circle' && <ellipse cx={`${cx}%`} cy={`${cy}%`} rx={`${rx}%`} ry={`${ry}%`} fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity} />}
-                      {sh.kind==='triangle' && <polygon points={`${cx}%,${sh.y*100}% ${(sh.x+sh.w)*100}%,${(sh.y+sh.h)*100}% ${sh.x*100}%,${(sh.y+sh.h)*100}%`} fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity} />}
-                      {sh.kind==='star' && <polygon
-                        points={[0,1,2,3,4].flatMap(i=>{
-                          const a=i*72-90, b=a+36;
-                          return [`${cx+rx*Math.cos(a*Math.PI/180)}%,${cy+ry*Math.sin(a*Math.PI/180)}%`, `${cx+rx*0.4*Math.cos(b*Math.PI/180)}%,${cy+ry*0.4*Math.sin(b*Math.PI/180)}%`];
-                        }).join(' ')}
-                        fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity}
-                      />}
-                      {sh.kind==='heart' && <path
-                        d={`M ${cx}% ${(sh.y+sh.h*0.3)*100}% C ${cx}% ${sh.y*100}%, ${sh.x*100}% ${sh.y*100}%, ${sh.x*100}% ${(sh.y+sh.h*0.3)*100}% C ${sh.x*100}% ${(sh.y+sh.h*0.6)*100}%, ${cx}% ${(sh.y+sh.h*0.85)*100}%, ${cx}% ${(sh.y+sh.h)*100}% C ${cx}% ${(sh.y+sh.h*0.85)*100}%, ${(sh.x+sh.w)*100}% ${(sh.y+sh.h*0.6)*100}%, ${(sh.x+sh.w)*100}% ${(sh.y+sh.h*0.3)*100}% C ${(sh.x+sh.w)*100}% ${sh.y*100}%, ${cx}% ${sh.y*100}%, ${cx}% ${(sh.y+sh.h*0.3)*100}% Z`}
-                        fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity}
-                      />}
-                      {sh.kind==='hexagon' && <polygon
-                        points={[0,1,2,3,4,5].map(i=>`${cx+rx*Math.cos((i*60-30)*Math.PI/180)}%,${cy+ry*Math.sin((i*60-30)*Math.PI/180)}%`).join(' ')}
-                        fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity}
-                      />}
-                      {sh.kind==='speech' && <><rect x={`${sh.x*100}%`} y={`${sh.y*100}%`} width={`${sh.w*100}%`} height={`${sh.h*0.8*100}%`} fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity} rx="5" /><polygon points={`${(sh.x+sh.w*0.2)*100}%,${(sh.y+sh.h*0.8)*100}% ${(sh.x+sh.w*0.35)*100}%,${(sh.y+sh.h*0.8)*100}% ${(sh.x+sh.w*0.25)*100}%,${(sh.y+sh.h)*100}%`} fill={sh.fill} stroke={stroke} strokeWidth={sw2} opacity={sh.opacity} /></>}
-                      {sh.kind==='checkmark' && <polyline points={`${sh.x*100}%,${(sh.y+sh.h*0.5)*100}% ${(sh.x+sh.w*0.4)*100}%,${(sh.y+sh.h)*100}% ${(sh.x+sh.w)*100}%,${sh.y*100}%`} fill="none" stroke={sh.fill} strokeWidth={sw2*2} opacity={sh.opacity} strokeLinecap="round" strokeLinejoin="round" />}
-                    </g>
-                  );
-                })}
-
-                {/* Drag preview while drawing shape */}
-                {placingShape && shapeStart && dragCurrent && (
-                  <rect
-                    x={`${Math.min(shapeStart.x, dragCurrent.x)*100}%`}
-                    y={`${Math.min(shapeStart.y, dragCurrent.y)*100}%`}
-                    width={`${Math.abs(dragCurrent.x - shapeStart.x)*100}%`}
-                    height={`${Math.abs(dragCurrent.y - shapeStart.y)*100}%`}
-                    fill={shapeFill} fillOpacity={0.3}
-                    stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 3"
-                  />
-                )}
 
                 {/* Arrows */}
                 {arrowElements.map(ar => (
@@ -1124,14 +1183,7 @@ export const PictureEditorWorkspace: React.FC = () => {
                 )}
               </svg>
 
-              {/* Delete buttons as plain HTML — rendered ABOVE the SVG, no foreignObject */}
-              {shapeElements.map(sh => hoveredElId===sh.id && (
-                <button key={`del-sh-${sh.id}`}
-                  onClick={e => { e.stopPropagation(); removeShape(sh.id); }}
-                  style={{ position:'absolute', left:`${(sh.x+sh.w)*100}%`, top:`${sh.y*100}%`, transform:'translate(-50%,-50%)', width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:13, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:20, lineHeight:1 }}>
-                  ×
-                </button>
-              ))}
+              {/* Shape delete buttons are now inside each shape div — see shape map above */}
               {arrowElements.map(ar => hoveredElId===ar.id && (
                 <button key={`del-ar-${ar.id}`}
                   onClick={e => { e.stopPropagation(); removeArrow(ar.id); }}
