@@ -2558,39 +2558,38 @@ Rules:
       // Sub-agents receive the shared workspace system prompt unchanged, so they
       // never see the private plan/roadmap files even when the Conductor reads them.
       let perModelSystemPrompts: Record<string, string> | null = null;
-      if (isOrchestra && conductorModelId && conductorFiles.length > 0 && !isContinue) {
-        try {
-          const fileContentParts = await Promise.all(
-            conductorFiles.map(async f => {
-              try {
-                // Use the file's parent dir as workspacePath to satisfy the boundary check
-                const normalPath = f.path.replace(/\\/g, '/');
-                const lastSlash = normalPath.lastIndexOf('/');
-                const parentDir = lastSlash > 0 ? normalPath.slice(0, lastSlash) : normalPath;
-                const content = await invoke<string>('read_file_content', {
-                  workspacePath: parentDir,
-                  targetPath: f.path,
-                });
-                return `\n---\n📋 CONDUCTOR FILE: ${f.name}\n\`\`\`\n${content.slice(0, 8000)}${content.length > 8000 ? '\n… (truncated)' : ''}\n\`\`\``;
-              } catch {
-                return `\n---\n📋 CONDUCTOR FILE: ${f.name} (could not read — file may have moved)`;
-              }
-            })
-          );
-          const conductorFileSection =
-            '\n\n== CONDUCTOR PRIVATE FILES ==\n' +
-            'The following files are your private planning context (task lists, roadmaps, specs).\n' +
-            'RULES:\n' +
-            '1. Use them to guide your decisions and task delegation to other agents.\n' +
-            '2. Do NOT reveal their raw contents to other agents or include them verbatim in generated code.\n' +
-            '3. Do NOT reference their filenames unless the user specifically asks.\n' +
-            fileContentParts.join('');
-          perModelSystemPrompts = {
-            [conductorModelId]: (workspaceSysPrompt ?? '') + conductorFileSection,
-          };
-        } catch {
-          // Silently fall back to shared system prompt if file injection fails
-        }
+      // FIX: Changed isOrchestra → isConductorMode so files are injected even when
+      // the Conductor is used alone (no sub-agents). Previously files were silently
+      // ignored whenever the user hadn't added sub-agent models to the bar.
+      if (isConductorMode && conductorModelId && conductorFiles.length > 0 && !isContinue) {
+        const fileContentParts = await Promise.all(
+          conductorFiles.map(async f => {
+            try {
+              // FIX: Use read_conductor_file which bypasses workspace boundary check.
+              // Previously used read_file_content which silently failed for outside-workspace
+              // files, causing the conductor to respond from memory instead of the documents.
+              const content = await invoke<string>('read_conductor_file', { targetPath: f.path });
+              return `\n---\n📋 CONDUCTOR FILE: ${f.name}\n\`\`\`\n${content.slice(0, 8000)}${content.length > 8000 ? '\n… (truncated)' : ''}\n\`\`\``;
+            } catch (e: any) {
+              // FIX: Surface the error so the user knows a file couldn't be read
+              // instead of silently falling through to the conductor's memory.
+              return `\n---\n📋 CONDUCTOR FILE: ${f.name}\n⚠ Could not read this file: ${String(e)}\nPath: ${f.path}`;
+            }
+          })
+        );
+        const conductorFileSection =
+          '\n\n== CONDUCTOR PRIVATE FILES ==\n' +
+          'The following files are your private planning context (task lists, roadmaps, specs).\n' +
+          'IMPORTANT: Base ALL your responses on these documents. Do not use prior knowledge or memory.\n' +
+          'If the documents do not contain information needed to answer, say so explicitly.\n' +
+          'RULES:\n' +
+          '1. Use them to guide your decisions and task delegation to other agents.\n' +
+          '2. Do NOT reveal their raw contents to other agents or include them verbatim in generated code.\n' +
+          '3. Do NOT reference their filenames unless the user specifically asks.\n' +
+          fileContentParts.join('');
+        perModelSystemPrompts = {
+          [conductorModelId]: (workspaceSysPrompt ?? '') + conductorFileSection,
+        };
       }
 
       // Add user message and AI placeholders to IDE conversation
@@ -5468,7 +5467,14 @@ Rules:
               style={{ height: conductorFilesHeight }}
             >
               <div className="ide-conductor-files-hdr">
-                <span className="ide-conductor-files-title">📋 Conductor Files</span>
+                <span className="ide-conductor-files-title">
+                  📋 Conductor Files
+                  {conductorFiles.length > 0 && (
+                    <span style={{ fontSize: '0.7rem', color: 'var(--color-success)', marginLeft: 6, fontWeight: 400 }}>
+                      ✓ {conductorFiles.length} injected into every message
+                    </span>
+                  )}
+                </span>
                 <button
                   className="ide-conductor-files-add-btn"
                   onClick={handleConductorFileAdd}
