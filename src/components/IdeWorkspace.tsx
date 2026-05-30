@@ -585,7 +585,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   };
 
   // ── Per-model instance counts for online API + local models (feature = 'ide') ──
-  const [ideInstanceCounts, setIdeInstanceCounts] = useState<Record<string, number>>({});
+  const [ideInstanceCounts, setIdeInstanceCounts] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_instance_counts') ?? '{}'); } catch { return {}; }
+  });
 
   useEffect(() => {
     if (selectedIdeOnlineIds.size === 0) return;
@@ -712,7 +714,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   interface OrchestratorStatus { session_id: string; phase: string; workers_total: number; workers_done: number; workers_failed: number; plan?: OrchestratorPlan; worker_results: OrchestratorWorkerResult[]; synthesis?: string; error?: string; }
   const [orchOpen, setOrchOpen] = useState(false);
   const [orchTask, setOrchTask] = useState('');
-  const [orchTier, setOrchTier] = useState<'budget' | 'balanced' | 'performance'>('balanced');
+  const [orchTier, setOrchTier] = useState<'budget' | 'balanced' | 'performance'>(
+    () => (localStorage.getItem('ide_orch_tier') as 'budget' | 'balanced' | 'performance' | null) ?? 'balanced'
+  );
   const [conductorTier, setConductorTier] = useState<'budget' | 'balanced' | 'performance'>(() => {
     try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as 'budget' | 'balanced' | 'performance'; } catch { return 'balanced'; }
   });
@@ -988,7 +992,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const v = parseInt(localStorage.getItem('agent_max_tool_calls') ?? '500', 10);
     return isNaN(v) ? 500 : v;
   });
-  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
+  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_agent_messages') ?? '[]'); } catch { return []; }
+  });
   const [agentRunning, setAgentRunning] = useState(false);
   const agentCleanupRef    = useRef<(() => void) | null>(null);
   /** Full messages JSON from the last completed/stopped run — used to continue. */
@@ -1471,7 +1477,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   };
 
   const [promptText, setPromptText] = useState('');
-  const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [contextFiles, setContextFiles] = useState<ContextFile[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_context_files') ?? '[]'); } catch { return []; }
+  });
   const [isSending, setIsSending] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -1480,14 +1488,18 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const modelsRef = useRef<ModelRecord[]>([]);
   const [swarmActiveModelIds, setSwarmActiveModelIds] = useState<Set<string>>(new Set());
   const swarmModelIdsRef = useRef<{ local: Set<string>; online: Set<string> }>({ local: new Set(), online: new Set() });
-  const [ideMessages, setIdeMessages] = useState<IdeMessage[]>([]);
+  const [ideMessages, setIdeMessages] = useState<IdeMessage[]>(() => {
+    try { return JSON.parse(localStorage.getItem('ide_messages') ?? '[]'); } catch { return []; }
+  });
   const activeSessionModelIds = useRef<string[]>([]);
   const ideScrollRef = useRef<HTMLDivElement>(null);
   const [boundaryEval, setBoundaryEval] = useState<BoundaryEvaluation | null>(null);
   const [ideCopied, setIdeCopied] = useState(false);
 
   // ── Context Scope Controls (Phase 2 — ROADMAP) ──
-  const [contextScope, setContextScope] = useState<ContextScope>('custom');
+  const [contextScope, setContextScope] = useState<ContextScope>(
+    () => (localStorage.getItem('ide_context_scope') as ContextScope | null) ?? 'custom'
+  );
   const [isLoadingProject, setIsLoadingProject] = useState(false);
   const [projectFileCount, setProjectFileCount] = useState(0);
   const [ideSaved, setIdeSaved] = useState(false);
@@ -1718,6 +1730,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
+  // Persist conversation history and UI state across refreshes
+  useEffect(() => { try { localStorage.setItem('ide_agent_messages', JSON.stringify(agentMessages.slice(-100))); } catch {} }, [agentMessages]);
+  useEffect(() => { try { localStorage.setItem('ide_messages', JSON.stringify(ideMessages.slice(-100))); } catch {} }, [ideMessages]);
+  useEffect(() => { try { localStorage.setItem('ide_context_files', JSON.stringify(contextFiles)); } catch {} }, [contextFiles]);
+  useEffect(() => { localStorage.setItem('ide_context_scope', contextScope); }, [contextScope]);
+  useEffect(() => { try { localStorage.setItem('ide_instance_counts', JSON.stringify(ideInstanceCounts)); } catch {} }, [ideInstanceCounts]);
+  useEffect(() => { localStorage.setItem('ide_orch_tier', orchTier); }, [orchTier]);
   useEffect(() => { localStorage.setItem('agent_plan_first', String(planFirst)); }, [planFirst]);
 
   // 3-E: Trigger tooltip overlay when user first enters agent mode after first-run completion
