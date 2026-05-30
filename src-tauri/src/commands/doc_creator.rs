@@ -1,0 +1,702 @@
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+//! doc_creator.rs — Doc / Schematic Creator backend
+//! ==================================================
+//! Profile CRUD with PIN-based authentication (Argon2id hash).
+//! Profile personal data is AES-256-GCM encrypted at rest.
+//! Document and version CRUD for the live editor.
+
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use rand::rngs::OsRng;
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use tauri::State;
+use uuid::Uuid;
+
+use crate::AppState;
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ProfileTile {
+    pub id:           String,
+    pub display_name: String,
+    pub initials:     String,
+    pub avatar_color: String,
+    pub avatar_path:  Option<String>,
+    pub is_locked:    bool,
+    pub created_at:   String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ProfileData {
+    pub first_name:   String,
+    pub last_name:    String,
+    pub title:        String,
+    pub company:      String,
+    pub phone:        String,
+    pub email:        String,
+    pub address:      String,
+    pub city:         String,
+    pub state:        String,
+    pub zip:          String,
+    pub country:      String,
+    pub department:   String,
+    pub website:      String,
+    pub linkedin:     String,
+    pub bio:          String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct DocSummary {
+    pub id:         String,
+    pub profile_id: String,
+    pub doc_type:   String,
+    pub title:      String,
+    pub version:    i64,
+    pub updated_at: String,
+}
+
+// ── Encryption helpers (AES-256-GCM via existing key_store pattern) ────────────
+
+fn encrypt_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce, aead::Aead};
+    // Derive a deterministic app-level key from a constant + machine ID
+    // For simplicity we use a fixed app-level secret; production can upgrade to per-profile keys
+    let raw_key = derive_app_key();
+    let key  = Key::<Aes256Gcm>::from_slice(&raw_key);
+    let cipher = Aes256Gcm::new(key);
+    let nonce_bytes: [u8; 12] = rand_bytes_12();
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let mut ciphertext = cipher.encrypt(nonce, data)
+        .map_err(|e| format!("Encrypt error: {e}"))?;
+    // Prepend 12-byte nonce so we can decrypt later
+    let mut result = nonce_bytes.to_vec();
+    result.append(&mut ciphertext);
+    Ok(result)
+}
+
+fn decrypt_bytes(blob: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce, aead::Aead};
+    if blob.len() < 12 {
+        return Err("Invalid encrypted blob".into());
+    }
+    let raw_key = derive_app_key();
+    let key    = Key::<Aes256Gcm>::from_slice(&raw_key);
+    let cipher = Aes256Gcm::new(key);
+    let nonce  = Nonce::from_slice(&blob[..12]);
+    cipher.decrypt(nonce, &blob[12..])
+        .map_err(|e| format!("Decrypt error: {e}"))
+}
+
+fn derive_app_key() -> [u8; 32] {
+    // Stable 32-byte key derived from app identifier using SHA-256
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"more-ai-trier-os-doc-creator-v1");
+    hasher.finalize().into()
+}
+
+fn rand_bytes_12() -> [u8; 12] {
+    use rand::RngCore;
+    let mut buf = [0u8; 12];
+    OsRng.fill_bytes(&mut buf);
+    buf
+}
+
+// ── PIN hashing ───────────────────────────────────────────────────────────────
+
+fn hash_pin(pin: &str) -> Result<String, String> {
+    let salt   = SaltString::generate(&mut OsRng);
+    let argon2 = Argon2::default();
+    argon2.hash_password(pin.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| format!("Hash error: {e}"))
+}
+
+fn verify_pin(pin: &str, hash: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(hash) else { return false; };
+    Argon2::default().verify_password(pin.as_bytes(), &parsed).is_ok()
+}
+
+fn make_initials(first: &str, last: &str) -> String {
+    let f = first.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
+    let l = last.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
+    format!("{f}{l}")
+}
+
+// ── Profile commands ──────────────────────────────────────────────────────────
+
+/// List all profiles as tiles (no decrypted data, safe to show before PIN).
+#[tauri::command]
+pub async fn list_doc_profiles(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProfileTile>, String> {
+    let now = chrono::Utc::now();
+    let rows = sqlx::query(
+        "SELECT id, display_name, initials, avatar_color, avatar_path,
+                failed_attempts, locked_until, created_at
+         FROM doc_profiles ORDER BY created_at"
+    )
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows.iter().map(|r| {
+        let locked_until: Option<String> = r.try_get("locked_until").ok().flatten();
+        let is_locked = locked_until
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&chrono::Utc) > now)
+            .unwrap_or(false);
+        ProfileTile {
+            id:           r.get("id"),
+            display_name: r.get("display_name"),
+            initials:     r.get("initials"),
+            avatar_color: r.get("avatar_color"),
+            avatar_path:  r.try_get("avatar_path").ok().flatten(),
+            is_locked,
+            created_at:   r.get("created_at"),
+        }
+    }).collect())
+}
+
+/// Create a new profile. Returns the new profile ID.
+#[tauri::command]
+pub async fn create_doc_profile(
+    state: State<'_, AppState>,
+    profile_data: serde_json::Value,
+    pin: String,
+    avatar_color: String,
+    avatar_path: Option<String>,
+) -> Result<String, String> {
+    if pin.len() != 6 || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err("PIN must be exactly 6 digits.".into());
+    }
+
+    let first = profile_data["first_name"].as_str().unwrap_or("").trim().to_string();
+    let last  = profile_data["last_name"].as_str().unwrap_or("").trim().to_string();
+    if first.is_empty() && last.is_empty() {
+        return Err("First or last name is required.".into());
+    }
+
+    let display_name = format!("{} {}", first, last).trim().to_string();
+    let initials     = make_initials(&first, &last);
+    let pin_hash     = hash_pin(&pin)?;
+    let id           = Uuid::new_v4().to_string();
+
+    let data_bytes = serde_json::to_vec(&profile_data).map_err(|e| e.to_string())?;
+    let enc_blob   = encrypt_bytes(&data_bytes)?;
+
+    sqlx::query(
+        "INSERT INTO doc_profiles (id, display_name, initials, avatar_color, avatar_path, pin_hash, profile_json_enc)
+         VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&id).bind(&display_name).bind(&initials)
+    .bind(&avatar_color).bind(&avatar_path).bind(&pin_hash)
+    .bind(&enc_blob)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(id)
+}
+
+/// Verify PIN and return decrypted profile data. Enforces lockout on failures.
+#[tauri::command]
+pub async fn unlock_doc_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+) -> Result<serde_json::Value, String> {
+    let row = sqlx::query(
+        "SELECT pin_hash, failed_attempts, locked_until, profile_json_enc
+         FROM doc_profiles WHERE id = ?"
+    )
+    .bind(&profile_id)
+    .fetch_one(&*state.pool)
+    .await
+    .map_err(|_| "Profile not found.".to_string())?;
+
+    // Check lockout
+    let locked_until: Option<String> = row.try_get("locked_until").ok().flatten();
+    if let Some(lu) = &locked_until {
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(lu) {
+            if dt.with_timezone(&chrono::Utc) > chrono::Utc::now() {
+                let secs = (dt.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
+                return Err(format!("Profile locked. Try again in {secs} seconds."));
+            }
+        }
+    }
+
+    let pin_hash: String = row.get("pin_hash");
+    let failed: i64      = row.get("failed_attempts");
+
+    if !verify_pin(&pin, &pin_hash) {
+        let new_failed = failed + 1;
+        let lock_sql = if new_failed >= 3 {
+            let until = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
+            sqlx::query(
+                "UPDATE doc_profiles SET failed_attempts = ?, locked_until = ? WHERE id = ?"
+            )
+            .bind(new_failed).bind(&until).bind(&profile_id)
+            .execute(&*state.pool).await.ok();
+            format!(" Profile locked for 30 seconds after {new_failed} failed attempts.")
+        } else {
+            sqlx::query("UPDATE doc_profiles SET failed_attempts = ? WHERE id = ?")
+                .bind(new_failed).bind(&profile_id)
+                .execute(&*state.pool).await.ok();
+            String::new()
+        };
+        return Err(format!("Incorrect PIN.{lock_sql}"));
+    }
+
+    // Reset on success
+    sqlx::query(
+        "UPDATE doc_profiles SET failed_attempts = 0, locked_until = NULL WHERE id = ?"
+    )
+    .bind(&profile_id)
+    .execute(&*state.pool)
+    .await
+    .ok();
+
+    // Decrypt and return profile data
+    let enc_blob: Vec<u8> = row.get("profile_json_enc");
+    let plain = decrypt_bytes(&enc_blob)?;
+    let data: serde_json::Value = serde_json::from_slice(&plain)
+        .map_err(|e| format!("Profile data corrupt: {e}"))?;
+
+    Ok(data)
+}
+
+/// Update profile data (PIN required for confirmation).
+#[tauri::command]
+pub async fn update_doc_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+    profile_data: serde_json::Value,
+    avatar_color: Option<String>,
+    avatar_path: Option<String>,
+) -> Result<(), String> {
+    // Verify PIN first
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+
+    let first = profile_data["first_name"].as_str().unwrap_or("").trim().to_string();
+    let last  = profile_data["last_name"].as_str().unwrap_or("").trim().to_string();
+    let display_name = format!("{} {}", first, last).trim().to_string();
+    let initials     = make_initials(&first, &last);
+
+    let data_bytes = serde_json::to_vec(&profile_data).map_err(|e| e.to_string())?;
+    let enc_blob   = encrypt_bytes(&data_bytes)?;
+
+    sqlx::query(
+        "UPDATE doc_profiles
+         SET display_name = ?, initials = ?, avatar_color = COALESCE(?, avatar_color),
+             avatar_path = COALESCE(?, avatar_path), profile_json_enc = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?"
+    )
+    .bind(&display_name).bind(&initials).bind(&avatar_color)
+    .bind(&avatar_path).bind(&enc_blob).bind(&profile_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Save digital signature blob (PNG bytes) encrypted for this profile.
+#[tauri::command]
+pub async fn save_doc_signature(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+    signature_png_base64: String,
+) -> Result<(), String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+
+    let png_bytes = base64_decode(&signature_png_base64)?;
+    let enc_blob  = encrypt_bytes(&png_bytes)?;
+
+    sqlx::query(
+        "UPDATE doc_profiles SET signature_blob_enc = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
+    )
+    .bind(&enc_blob).bind(&profile_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Retrieve signature as base64 PNG (PIN required).
+#[tauri::command]
+pub async fn get_doc_signature(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+) -> Result<Option<String>, String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+
+    let row = sqlx::query("SELECT signature_blob_enc FROM doc_profiles WHERE id = ?")
+        .bind(&profile_id)
+        .fetch_one(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let enc: Option<Vec<u8>> = row.try_get("signature_blob_enc").ok().flatten();
+    match enc {
+        None => Ok(None),
+        Some(blob) => {
+            let plain = decrypt_bytes(&blob)?;
+            Ok(Some(base64_encode(&plain)))
+        }
+    }
+}
+
+/// Delete profile (PIN required).
+#[tauri::command]
+pub async fn delete_doc_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+) -> Result<(), String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+
+    sqlx::query("DELETE FROM doc_profiles WHERE id = ?")
+        .bind(&profile_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+// ── Document commands ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn list_doc_documents(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<DocSummary>, String> {
+    let rows = sqlx::query(
+        "SELECT id, profile_id, doc_type, title, version, updated_at
+         FROM doc_documents WHERE profile_id = ? ORDER BY updated_at DESC"
+    )
+    .bind(&profile_id)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows.iter().map(|r| DocSummary {
+        id:         r.get("id"),
+        profile_id: r.get("profile_id"),
+        doc_type:   r.get("doc_type"),
+        title:      r.get("title"),
+        version:    r.get("version"),
+        updated_at: r.get("updated_at"),
+    }).collect())
+}
+
+#[tauri::command]
+pub async fn create_doc_document(
+    state: State<'_, AppState>,
+    profile_id: String,
+    doc_type: String,
+    title: String,
+) -> Result<String, String> {
+    let id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO doc_documents (id, profile_id, doc_type, title, content_json)
+         VALUES (?, ?, ?, ?, '{}')"
+    )
+    .bind(&id).bind(&profile_id).bind(&doc_type).bind(&title)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn get_doc_document(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<serde_json::Value, String> {
+    let row = sqlx::query(
+        "SELECT id, profile_id, doc_type, title, content_json, version, created_at, updated_at
+         FROM doc_documents WHERE id = ?"
+    )
+    .bind(&doc_id)
+    .fetch_one(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let content_str: String = row.get("content_json");
+    let content: serde_json::Value = serde_json::from_str(&content_str).unwrap_or_default();
+
+    Ok(serde_json::json!({
+        "id":         row.get::<String,_>("id"),
+        "profile_id": row.get::<String,_>("profile_id"),
+        "doc_type":   row.get::<String,_>("doc_type"),
+        "title":      row.get::<String,_>("title"),
+        "content":    content,
+        "version":    row.get::<i64,_>("version"),
+        "created_at": row.get::<String,_>("created_at"),
+        "updated_at": row.get::<String,_>("updated_at"),
+    }))
+}
+
+#[tauri::command]
+pub async fn save_doc_document(
+    state: State<'_, AppState>,
+    doc_id: String,
+    title: String,
+    content_json: String,
+    version_notes: Option<String>,
+) -> Result<(), String> {
+    // Snapshot current version before overwriting
+    let current = sqlx::query("SELECT content_json, version FROM doc_documents WHERE id = ?")
+        .bind(&doc_id)
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Some(cur) = current {
+        let old_content: String = cur.get("content_json");
+        let old_version: i64    = cur.get("version");
+
+        if old_content != content_json {
+            let snap_id = Uuid::new_v4().to_string();
+            sqlx::query(
+                "INSERT INTO doc_versions (id, document_id, version_num, content_json, notes)
+                 VALUES (?, ?, ?, ?, ?)"
+            )
+            .bind(&snap_id).bind(&doc_id).bind(old_version)
+            .bind(&old_content).bind(&version_notes)
+            .execute(&*state.pool)
+            .await
+            .ok();
+        }
+    }
+
+    sqlx::query(
+        "UPDATE doc_documents
+         SET title = ?, content_json = ?, version = version + 1,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?"
+    )
+    .bind(&title).bind(&content_json).bind(&doc_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_doc_document(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM doc_documents WHERE id = ?")
+        .bind(&doc_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_doc_versions(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let rows = sqlx::query(
+        "SELECT id, version_num, notes, created_at FROM doc_versions
+         WHERE document_id = ? ORDER BY version_num DESC"
+    )
+    .bind(&doc_id)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows.iter().map(|r| serde_json::json!({
+        "id":          r.get::<String,_>("id"),
+        "version_num": r.get::<i64,_>("version_num"),
+        "notes":       r.try_get::<String,_>("notes").ok(),
+        "created_at":  r.get::<String,_>("created_at"),
+    })).collect())
+}
+
+#[tauri::command]
+pub async fn restore_doc_version(
+    state: State<'_, AppState>,
+    doc_id: String,
+    version_id: String,
+) -> Result<serde_json::Value, String> {
+    let row = sqlx::query("SELECT content_json FROM doc_versions WHERE id = ? AND document_id = ?")
+        .bind(&version_id).bind(&doc_id)
+        .fetch_one(&*state.pool)
+        .await
+        .map_err(|_| "Version not found.".to_string())?;
+
+    let content_str: String = row.get("content_json");
+    let content: serde_json::Value = serde_json::from_str(&content_str).unwrap_or_default();
+    Ok(content)
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn base64_encode(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(s)
+        .map_err(|e| format!("Base64 decode error: {e}"))
+}
+
+// ── AI message command ────────────────────────────────────────────────────────
+
+#[derive(serde::Deserialize)]
+pub struct ChatMessage {
+    pub role:    String,
+    pub content: String,
+}
+
+/// Send a message to the AI for document building.
+/// Uses the best available API key (Anthropic → OpenAI → OpenRouter → Ollama fallback).
+#[tauri::command]
+pub async fn doc_creator_ai_message(
+    state: State<'_, AppState>,
+    system_prompt: String,
+    messages: Vec<ChatMessage>,
+) -> Result<String, String> {
+    // Try Anthropic first
+    let anthropic_key = crate::key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
+
+    if !anthropic_key.is_empty() {
+        return anthropic_chat(&anthropic_key, &system_prompt, &messages).await;
+    }
+
+    // Try OpenAI
+    let openai_key = crate::key_store::retrieve_key("direct_key_openai").await.unwrap_or_default();
+    if !openai_key.is_empty() {
+        return openai_chat(&openai_key, &system_prompt, &messages).await;
+    }
+
+    // Try best enabled model from DB
+    let row = sqlx::query(
+        "SELECT model_name, provider_type FROM models WHERE enabled = 1 AND provider_type IN ('anthropic','openai','openrouter')
+         ORDER BY CASE provider_type WHEN 'anthropic' THEN 1 WHEN 'openai' THEN 2 ELSE 3 END LIMIT 1"
+    )
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(r) = row {
+        let provider: String = r.get("provider_type");
+        match provider.as_str() {
+            "anthropic" => return anthropic_chat(&anthropic_key, &system_prompt, &messages).await,
+            "openai"    => return openai_chat(&openai_key, &system_prompt, &messages).await,
+            _ => {}
+        }
+    }
+
+    // Fallback: Ollama local
+    ollama_chat(&system_prompt, &messages).await
+}
+
+async fn anthropic_chat(api_key: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build().map_err(|e| e.to_string())?;
+
+    let msgs: Vec<serde_json::Value> = messages.iter().map(|m| serde_json::json!({
+        "role": m.role, "content": m.content
+    })).collect();
+
+    let body = serde_json::json!({
+        "model": "claude-sonnet-4-6",
+        "max_tokens": 4096,
+        "system": system,
+        "messages": msgs,
+    });
+
+    let resp = client.post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&body)
+        .send().await.map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("Anthropic error: {err}"));
+    }
+
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let text = val["content"][0]["text"].as_str()
+        .unwrap_or("No response").to_string();
+    Ok(text)
+}
+
+async fn openai_chat(api_key: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build().map_err(|e| e.to_string())?;
+
+    let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
+    for m in messages {
+        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+    }
+
+    let body = serde_json::json!({
+        "model": "gpt-4o",
+        "max_tokens": 4096,
+        "messages": msgs,
+    });
+
+    let resp = client.post("https://api.openai.com/v1/chat/completions")
+        .bearer_auth(api_key)
+        .json(&body)
+        .send().await.map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        let err = resp.text().await.unwrap_or_default();
+        return Err(format!("OpenAI error: {err}"));
+    }
+
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let text = val["choices"][0]["message"]["content"].as_str()
+        .unwrap_or("No response").to_string();
+    Ok(text)
+}
+
+async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build().map_err(|e| e.to_string())?;
+
+    let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
+    for m in messages {
+        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+    }
+
+    let body = serde_json::json!({
+        "model": "llama3",
+        "messages": msgs,
+        "stream": false,
+    });
+
+    let resp = client.post("http://127.0.0.1:11434/api/chat")
+        .json(&body)
+        .send().await.map_err(|e| format!("Ollama unreachable — add an API key or start Ollama: {e}"))?;
+
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let text = val["message"]["content"].as_str()
+        .unwrap_or("No response").to_string();
+    Ok(text)
+}

@@ -920,6 +920,7 @@ fn build_ffmpeg_args(
     Ok(args)
 }
 
+#[allow(dead_code)]
 fn exports_dir() -> std::path::PathBuf {
     let base = dirs::video_dir()
         .unwrap_or_else(|| {

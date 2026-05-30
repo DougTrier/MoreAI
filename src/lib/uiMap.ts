@@ -412,6 +412,20 @@ export const UI_MAP: Record<string, UITabInfo> = {
       { element: 'Results panel', action: 'view reputation score, record details, and actionable recommendations' },
     ],
   },
+  doccreator: {
+    id: 'doccreator',
+    label: 'Doc Creator',
+    subtitle: 'Documents & Diagrams',
+    description: 'AI-driven document and schematic creator. Create professional resumes, proposals, SOPs, invoices, and technical schematics through conversation. Multi-profile with PIN protection. Documents build live as you talk.',
+    controls: [
+      { element: 'Profile selector', action: 'choose which profile to use (each is PIN-protected)' },
+      { element: 'Document type dropdown', action: 'select the type of document or schematic to create' },
+      { element: 'Chat window', action: 'talk to the AI — answer questions to build your document, or speak refinements' },
+      { element: 'Document preview', action: 'see the live document as it builds; highlight any section to refine it' },
+      { element: 'Save button', action: 'save the current document with version history' },
+      { element: 'Source material zone', action: 'drop files or URLs as reference material for the AI' },
+    ],
+  },
   docextractor: {
     id: 'docextractor',
     label: 'Doc Extractor',
@@ -461,7 +475,7 @@ const NAV_SECTIONS: Array<{ label: string; standalone?: boolean; tabs: string[] 
   { label: 'AI COLOSSEUM (standalone tab)', standalone: true, tabs: ['colosseum'] },
   { label: 'AI WEBVIEW (standalone tab)',   standalone: true, tabs: ['webview'] },
   { label: 'COLLABORATE (standalone tab)',  standalone: true, tabs: ['p2p'] },
-  { label: 'CREATE (dropdown menu)',        standalone: false, tabs: ['music', 'voice', 'docextractor', 'editor', 'growth'] },
+  { label: 'CREATE (dropdown menu)',        standalone: false, tabs: ['music', 'voice', 'editor', 'doccreator', 'growth', 'docextractor'] },
   { label: 'PLATFORM (dropdown menu)',      standalone: false, tabs: ['agents', 'catalog', 'settings', 'emailrep', 'manual'] },
 ];
 
