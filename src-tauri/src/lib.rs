@@ -627,6 +627,8 @@ pub fn run() {
             commands::fs::read_dir,
             commands::fs::read_file_content,
             commands::fs::write_file_content,
+            commands::fs::read_conductor_file,
+            commands::fs::write_conductor_file,
             commands::fs::list_workspace_tree,
             commands::fs::save_text_file,
             commands::fs::save_binary_file,
