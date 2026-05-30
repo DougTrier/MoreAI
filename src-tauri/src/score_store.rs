@@ -838,6 +838,32 @@ pub async fn get_summary_for_swarm(catalog_ids: &[String]) -> Vec<ScoreSummary> 
     results
 }
 
+/// Return all catalog_id → ScoreSummary mappings from model_score_summary.
+/// Used by get_conductor_team_recommendation to overlay quality history.
+pub async fn get_all_active_summaries() -> Vec<(String, ScoreSummary)> {
+    let pool = get_score_pool();
+    let rows = sqlx::query(
+        "SELECT catalog_id, runs_total, success_rate, mean_audit_score,
+                p50_latency_ms, cost_efficiency
+         FROM model_score_summary WHERE runs_total > 0"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.into_iter().filter_map(|r| {
+        let cid: String = r.try_get("catalog_id").ok()?;
+        Some((cid.clone(), ScoreSummary {
+            catalog_id:       cid,
+            runs_total:       r.try_get("runs_total").unwrap_or(0),
+            success_rate:     r.try_get("success_rate").unwrap_or(0.8),
+            mean_audit_score: r.try_get("mean_audit_score").ok().flatten(),
+            p50_latency_ms:   r.try_get("p50_latency_ms").ok().flatten(),
+            cost_efficiency:  r.try_get("cost_efficiency").ok().flatten(),
+        }))
+    }).collect()
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CalibrationRecommendation {
     pub model_id: String,

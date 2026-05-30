@@ -716,6 +716,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [conductorTier, setConductorTier] = useState<'budget' | 'balanced' | 'performance'>(() => {
     try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as 'budget' | 'balanced' | 'performance'; } catch { return 'balanced'; }
   });
+  const [conductorHardwareNote, setConductorHardwareNote] = useState<string>('');
+  const [conductorTaskType, setConductorTaskType] = useState<string>('');
   const [orchSessionId, setOrchSessionId] = useState<string | null>(null);
   const [orchStatus, setOrchStatus] = useState<OrchestratorStatus | null>(null);
   const [orchBusy, setOrchBusy] = useState(false);
@@ -1254,7 +1256,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     invoke<any>('get_governance_state').then(state => setGovValid(state.is_valid)).catch(() => setGovValid(false));
   }, []);
   
-  const [activeFile, setActiveFile] = useState<FileEntry | null>(null);
+  const [activeFile, setActiveFile] = useState<FileEntry | null>(() => {
+    try {
+      const s = localStorage.getItem('ide_active_file');
+      return s ? JSON.parse(s) : null;
+    } catch { return null; }
+  });
   const [fileContent, setFileContent] = useState<string>('');
   const [fileError, setFileError] = useState<string | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
@@ -1263,6 +1270,22 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const IMAGE_EXTENSIONS = new Set(['png','jpg','jpeg','gif','webp','bmp','svg','ico','tiff','tif','avif']);
   const isImageFile = (name: string) => IMAGE_EXTENSIONS.has(name.split('.').pop()?.toLowerCase() ?? '');
+
+  // Reload active file content after refresh — path is restored from localStorage but content is lost
+  useEffect(() => {
+    if (!activeFile || !workspacePath || fileContent || isLoadingFile) return;
+    if (isImageFile(activeFile.name)) { setImagePreviewUrl(convertFileSrc(activeFile.path)); return; }
+    setIsLoadingFile(true);
+    const isConductorFile = conductorFiles.some(f => f.path === activeFile.path);
+    const readCmd = isConductorFile
+      ? invoke<string>('read_conductor_file', { targetPath: activeFile.path })
+      : invoke<string>('read_file_content', { workspacePath, targetPath: activeFile.path });
+    readCmd.then(content => {
+      setFileContent(content);
+      editedContentRef.current = content;
+    }).catch(e => setFileError(String(e)))
+    .finally(() => setIsLoadingFile(false));
+  }, [workspacePath, activeFile?.path]);
 
   const handleOpenFolder = async () => {
     try {
@@ -1691,6 +1714,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
   useEffect(() => { localStorage.setItem('ide_mode', ideMode); }, [ideMode]);
   useEffect(() => { localStorage.setItem('ide_agent_submode', agentSubMode); }, [agentSubMode]);
+  useEffect(() => { try { localStorage.setItem('ide_active_file', activeFile ? JSON.stringify(activeFile) : ''); } catch {} }, [activeFile?.path]);
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
@@ -2272,7 +2296,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [directivesSent, setDirectivesSent] = useState(false);
 
   // ── Right panel tabs: 'ai' | <module ids> ──
-  const [rightTab, setRightTab] = useState<string>('ai');
+  const [rightTab, setRightTab] = useState<string>(
+    () => localStorage.getItem('ide_right_tab') ?? 'ai'
+  );
+  useEffect(() => { localStorage.setItem('ide_right_tab', rightTab); }, [rightTab]);
 
   // ── File editing (Monaco) ──
   const [isDirty, setIsDirty] = useState(false);
@@ -4575,19 +4602,32 @@ Rules:
               >{opt.label}</button>
             ))}
             <button
-              onClick={() => {
-                const team = buildConductorTeam(conductorTier);
-                if (team.length === 0) {
-                  alert('No models found. Add models in Settings → Model Registry first.');
-                  return;
+              onClick={async () => {
+                // Try smart hardware-aware recommendation first
+                try {
+                  const taskHint = conductorFiles.map(f => f.name).join(' ') || 'code audit analysis';
+                  const rec = await invoke<{ members: {model_id:string;model_name:string;reason:string;source:string;cost_tier:string;task_match:number}[]; hardware_note:string; task_type:string }>(
+                    'get_conductor_team_recommendation',
+                    { tier: conductorTier, taskHint, maxWorkers: 3 }
+                  );
+                  if (rec.members.length === 0) throw new Error('empty');
+                  const teamIds = rec.members.map(m => m.model_id);
+                  const teamModels = allModels.filter(m => teamIds.includes(m.id));
+                  const LOCAL_CLASSES = new Set(['local_llm','local_api','local_image','local_video']);
+                  setSelectedLocalIdeIds(new Set(teamModels.filter(m => LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
+                  setSelectedIdeOnlineIds(new Set(teamModels.filter(m => !LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
+                  setConductorHardwareNote(rec.hardware_note);
+                  setConductorTaskType(rec.task_type);
+                  console.info('[Conductor] Team assigned:', rec.members.map(m=>`${m.model_name}(${m.source})`).join(', '), '|', rec.hardware_note);
+                } catch {
+                  // Fall back to client-side sort if backend unavailable
+                  const team = buildConductorTeam(conductorTier);
+                  if (team.length === 0) { alert('No models found. Add models in Settings → Model Registry first.'); return; }
+                  const teamModels = allModels.filter(m => team.includes(m.id));
+                  const LOCAL_CLASSES = new Set(['local_llm','local_api','local_image','local_video']);
+                  setSelectedLocalIdeIds(new Set(teamModels.filter(m=>LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
+                  setSelectedIdeOnlineIds(new Set(teamModels.filter(m=>!LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
                 }
-                const teamModels = allModels.filter(m => team.includes(m.id));
-                // Partition by source class into the correct state sets
-                const LOCAL_CLASSES = new Set(['local_llm', 'local_api', 'local_image', 'local_video']);
-                const newLocal  = new Set(teamModels.filter(m => LOCAL_CLASSES.has(m.source_class ?? '')).map(m => m.id));
-                const newOnline = new Set(teamModels.filter(m => !LOCAL_CLASSES.has(m.source_class ?? '')).map(m => m.id));
-                setSelectedLocalIdeIds(newLocal);
-                setSelectedIdeOnlineIds(newOnline);
               }}
               title="Auto-select sub-agent workers based on the chosen tier"
               style={{
@@ -5590,6 +5630,17 @@ Rules:
                   {conductorFiles.length > 0 ? `✓ ${conductorFiles.length} loaded` : 'None'}
                 </span>
               </div>
+              {conductorTaskType && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+                  <span style={{ color: 'var(--color-text-secondary)' }}>Detected task</span>
+                  <span style={{ color: 'var(--color-accent)' }}>{conductorTaskType}</span>
+                </div>
+              )}
+              {conductorHardwareNote && (
+                <div style={{ marginTop: 6, fontSize: 10, color: 'var(--color-text-secondary)', borderTop: '1px solid var(--color-border)', paddingTop: 4 }}>
+                  💻 {conductorHardwareNote}
+                </div>
+              )}
             </div>
 
             {/* Conductor model */}
