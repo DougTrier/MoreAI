@@ -2012,6 +2012,12 @@
   background: rgba(248,113,113,0.1);
 }
 
+.ide-context-menu-sep {
+  height: 1px;
+  background: var(--color-border, #1e2235);
+  margin: 3px 0;
+}
+
 /* ── Modal overlays (New File / Rename) ── */
 .ide-overlay {
   position: fixed;
