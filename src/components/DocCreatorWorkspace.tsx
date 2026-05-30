@@ -12,6 +12,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { SchematicCanvas, SchematicData } from './SchematicCanvas';
+
+const SCHEMATIC_TYPES = new Set([
+  'Server Rack Diagram','Network Topology','Floor Plan / Site Map',
+  'Electrical Panel','Cable Run Diagram','Process Flow / Plant Floor',
+  'Org Chart','Schematic','Network Documentation',
+]);
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -363,6 +370,7 @@ const WorkspaceScreen: React.FC<{
 }> = ({ profile, profileData, onLock }) => {
 
   const [docType, setDocType]       = useState('Resume / CV');
+  const [schematicData, setSchematicData] = useState<SchematicData>({ subtype: '', elements:[], connections:[], header:{ company:'', site_name:'', site_code:'', drawing_title:'', drawing_number:'DWG-001', revision:'A', date: new Date().toISOString().slice(0,10), author:'', reviewed_by:'', classification:'Internal' }, view:{ x:40, y:40, zoom:1 } });
   const [docTitle, setDocTitle]     = useState('Untitled');
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [docs, setDocs]             = useState<DocSummary[]>([]);
@@ -834,24 +842,35 @@ Then briefly explain the key changes made (2-3 sentences).`;
           onMouseEnter={e=>(e.currentTarget.style.background='var(--color-accent)')}
           onMouseLeave={e=>(e.currentTarget.style.background='transparent')} />
 
-        {/* ── Right pane — document preview ── */}
-        <div style={{ flex:1, overflow:'auto', background:'#2a2a2a', display:'flex', justifyContent:'center', padding:'20px 16px', position:'relative' }}
-          onMouseUp={handleDocMouseUp}>
-
-          {/* Refinement bubble */}
-          {bubblePos && mode==='refinement' && (
-            <button onClick={handleBubbleClick}
-              style={{ position:'absolute', left:bubblePos.x + parseInt(ps.w.toString())/2 - 60, top:bubblePos.y + 20, zIndex:999,
-                background:'var(--color-accent)', color:'#fff', border:'none', borderRadius:20, padding:'5px 12px', fontSize:11, cursor:'pointer', boxShadow:'0 2px 8px rgba(0,0,0,.4)', whiteSpace:'nowrap' }}>
-              ✏️ Edit this
-            </button>
-          )}
-
-          {/* Document */}
-          <div ref={docPreviewRef} style={{ position:'relative' }}>
-            <DocPage content={content} title={docTitle} profileData={profileData} pageW={ps.w} pageH={ps.h} />
+        {/* ── Right pane — document preview OR schematic canvas ── */}
+        {SCHEMATIC_TYPES.has(docType) ? (
+          <div style={{ flex:1, overflow:'hidden', display:'flex', flexDirection:'column' }}>
+            <SchematicCanvas
+              subtype={docType}
+              profileData={profileData}
+              data={{ ...schematicData, subtype: docType, header: { ...schematicData.header, company: profileData.company??'', author:`${profileData.first_name} ${profileData.last_name}`, drawing_title: docTitle } }}
+              onDataChange={d => setSchematicData(d)}
+            />
           </div>
-        </div>
+        ) : (
+          <div style={{ flex:1, overflow:'auto', background:'#2a2a2a', display:'flex', justifyContent:'center', padding:'20px 16px', position:'relative' }}
+            onMouseUp={handleDocMouseUp}>
+
+            {/* Refinement bubble */}
+            {bubblePos && mode==='refinement' && (
+              <button onClick={handleBubbleClick}
+                style={{ position:'absolute', left:bubblePos.x + parseInt(ps.w.toString())/2 - 60, top:bubblePos.y + 20, zIndex:999,
+                  background:'var(--color-accent)', color:'#fff', border:'none', borderRadius:20, padding:'5px 12px', fontSize:11, cursor:'pointer', boxShadow:'0 2px 8px rgba(0,0,0,.4)', whiteSpace:'nowrap' }}>
+                ✏️ Edit this
+              </button>
+            )}
+
+            {/* Document */}
+            <div ref={docPreviewRef} style={{ position:'relative' }}>
+              <DocPage content={content} title={docTitle} profileData={profileData} pageW={ps.w} pageH={ps.h} />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
