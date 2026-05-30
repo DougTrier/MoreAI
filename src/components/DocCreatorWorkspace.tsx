@@ -424,6 +424,16 @@ const WorkspaceScreen: React.FC<{
 }> = ({ profile, profileData, onLock }) => {
 
   const [docType, setDocType]       = useState('Resume / CV');
+  // DCE-5: Per-type Knowledge Sources
+  const [typeSources, setTypeSources] = useState<Record<string, string[]>>({});
+  const [typeSourcesPin, setTypeSourcesPin] = useState('');
+  const [typeSourcesLoaded, setTypeSourcesLoaded] = useState(false);
+
+  // DCE-4: Company profile
+  const [companyProfile, setCompanyProfile] = useState<{ id: string; company_name: string; primary_color: string; secondary_color: string; header_text?: string; footer_text?: string; logo_path?: string } | null>(null);
+  const [showCompanyPanel, setShowCompanyPanel] = useState(false);
+  const [companyList, setCompanyList] = useState<typeof companyProfile[]>([]);
+
   const [schematicData, setSchematicData] = useState<SchematicData>({ subtype: '', elements:[], connections:[], header:{ company:'', site_name:'', site_code:'', drawing_title:'', drawing_number:'DWG-001', revision:'A', date: new Date().toISOString().slice(0,10), author:'', reviewed_by:'', classification:'Internal' }, view:{ x:40, y:40, zoom:1 } });
   const [docTitle, setDocTitle]     = useState('Untitled');
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
@@ -463,11 +473,37 @@ const WorkspaceScreen: React.FC<{
   const [newFact, setNewFact]         = useState({ category: 'Technical Skills', label: '', value: '' });
   const VAULT_CATEGORIES = ['Technical Skills','Certifications','Tools Used','Projects','Sites Managed','Clients','Other'];
   const [diffVersion, setDiffVersion] = useState<{ version_num: number; blocks: DocBlock[] } | null>(null);
+  // DCE-3: Use Previous Document mode
+  const [showPreviousPrompt, setShowPreviousPrompt] = useState(false);
+  const [previousDocsOfType, setPreviousDocsOfType] = useState<DocSummary[]>([]);
   const [_keywordScore, setKeywordScore] = useState<{ score: number; matched: string[]; missing: string[] } | null>(null);
   const chatEndRef                  = useRef<HTMLDivElement>(null);
   const docPreviewRef               = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { loadDocs(); }, []);
+  useEffect(() => {
+    loadDocs();
+    // DCE-4-2/3: Load linked company profile and apply standards
+    invoke<any>('get_linked_company', { profileId: profile.id }).then(cp => {
+      if (cp) {
+        setCompanyProfile(cp);
+        // DCE-4-4: override accent color
+        setContent(prev => ({ ...prev, style: { ...prev.style, accent_color: cp.primary_color ?? prev.style.accent_color } }));
+        // DCE-4-3/5: apply header/footer
+        if (cp.footer_text) setContent(prev => ({ ...prev, page_setup: { ...prev.page_setup, footer_text: cp.footer_text } }));
+      }
+    }).catch(() => {});
+    invoke<any[]>('list_company_profiles').then(list => setCompanyList(list)).catch(() => {});
+  }, []);
+  // DCE-5-3: Auto-load type-specific sources when doc type changes
+  useEffect(() => {
+    if (typeSourcesLoaded && typeSources[docType]) {
+      const typeSpecific = typeSources[docType].filter(s => !sources.includes(s));
+      if (typeSpecific.length > 0) {
+        typeSpecific.forEach(s => setSources(prev => [...prev, s]));
+      }
+    }
+  }, [docType, typeSourcesLoaded]);
+
   useEffect(() => {
     if (messages.length === 0 && docType) {
       const opener = INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'];
@@ -935,6 +971,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
         <div style={{ display:'flex', gap:6, flexShrink:0 }}>
           <Btn onClick={() => setShowDocList(v=>!v)} title="My documents — open, switch, or create a new document"         >📁 {docs.length}</Btn>
           <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId} title="Version history — view, compare, or restore previous versions">🕐 History</Btn>
+          <Btn onClick={() => setShowCompanyPanel(v=>!v)} title="Company Standards — link to a company profile for shared branding and standards">🏢 {companyProfile ? companyProfile.company_name.slice(0,10) : 'Company'}</Btn>
           <Btn onClick={() => { if (!showVault) { const pin = window.prompt('Enter PIN to access Facts Vault:'); if (pin) loadVault(pin); } setShowVault(v=>!v); }} title="Facts Vault — your reusable knowledge base injected into every document">🗄 Vault</Btn>
           <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length} title="AI Polish — runs a second AI pass to strengthen language, fix passive voice, and add quantification">✨ Polish</Btn>
           <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length} title="Export — save as Word, HTML, Markdown, Plain Text, or Print to PDF">⬇ Export</Btn>
@@ -977,6 +1014,55 @@ Then briefly explain the key changes made (2-3 sentences).`;
       )}
 
       {/* Doc list panel */}
+      {/* Company Profile panel (DCE-4-1/2) */}
+      {showCompanyPanel && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', flexShrink:0 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <span style={{ fontSize:12, fontWeight:600 }}>🏢 Company Standards</span>
+            {companyProfile && <span style={{ fontSize:11, color:'#16a34a' }}>✓ Linked: {companyProfile.company_name}</span>}
+            <button onClick={() => setShowCompanyPanel(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
+          </div>
+          <div style={{ display:'flex', gap:8, flexWrap:'wrap', alignItems:'center' }}>
+            {companyList.map(cp => cp && (
+              <button key={cp.id}
+                onClick={async () => {
+                  await invoke('link_company_profile', { profileId: profile.id, companyProfileId: cp.id });
+                  setCompanyProfile(cp);
+                  setContent(prev => ({ ...prev, style: { ...prev.style, accent_color: cp.primary_color }, page_setup: { ...prev.page_setup, footer_text: cp.footer_text ?? prev.page_setup.footer_text } }));
+                  setShowCompanyPanel(false);
+                }}
+                style={{ fontSize:11, padding:'4px 10px', background: companyProfile?.id === cp.id ? 'var(--color-accent)' : 'var(--color-bg-elevated)', color: companyProfile?.id === cp.id ? '#fff' : 'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:4, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+                <div style={{ width:12, height:12, borderRadius:'50%', background: cp.primary_color }} />
+                {cp.company_name}
+              </button>
+            ))}
+            <button onClick={async () => {
+                const name = window.prompt('Company name:');
+                if (!name) return;
+                const color = window.prompt('Primary color (hex, e.g. #1e40af):') ?? '#1e40af';
+                await invoke<string>('create_company_profile', { companyName:name, primaryColor:color, secondaryColor:'#374151', headerText:null, footerText:null });
+                const updated = await invoke<any[]>('list_company_profiles');
+                setCompanyList(updated);
+                setStatusMsg(`Company "${name}" created`);
+                setTimeout(()=>setStatusMsg(''), 2000);
+              }}
+              style={{ fontSize:11, padding:'4px 10px', background:'transparent', border:'1px dashed var(--color-border)', color:'var(--color-text-secondary)', borderRadius:4, cursor:'pointer' }}>
+              + New Company
+            </button>
+            {companyProfile && (
+              <button onClick={async () => {
+                  await invoke('link_company_profile', { profileId: profile.id, companyProfileId: null });
+                  setCompanyProfile(null);
+                  setShowCompanyPanel(false);
+                }}
+                style={{ fontSize:11, padding:'4px 10px', background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:4, cursor:'pointer' }}>
+                Unlink
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Facts Vault panel (DCE-2-1) */}
       {showVault && (
         <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', flexShrink:0, maxHeight:280, overflowY:'auto' }}>
@@ -1136,10 +1222,83 @@ Then briefly explain the key changes made (2-3 sentences).`;
           {/* Doc type + mode */}
           <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
             <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:3 }}>Document Type</div>
-            <select value={docType} onChange={e => { setDocType(e.target.value); setMessages([]); setMode('interview'); }}
+            <select value={docType} onChange={e => {
+              const newType = e.target.value;
+              setDocType(newType);
+              setMessages([]);
+              setMode('interview');
+              // DCE-3-1: check for prior documents of this type
+              const prior = docs.filter(d => d.doc_type === newType);
+              if (prior.length > 0) {
+                setPreviousDocsOfType(prior);
+                setShowPreviousPrompt(true);
+              } else {
+                setShowPreviousPrompt(false);
+              }
+            }}
               style={{ width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11 }}>
               {DOC_TYPES.map(g => <optgroup key={g.group} label={g.group}>{g.types.map(t => <option key={t} value={t}>{t}</option>)}</optgroup>)}
             </select>
+
+            {/* DCE-3-1: Use Previous Document prompt */}
+            {showPreviousPrompt && previousDocsOfType.length > 0 && (
+              <div style={{ marginTop:8, padding:'8px 10px', background:'rgba(59,130,246,.1)', border:'1px solid rgba(59,130,246,.3)', borderRadius:6 }}>
+                <div style={{ fontSize:11, fontWeight:600, color:'#3b82f6', marginBottom:6 }}>
+                  I found {previousDocsOfType.length} previous {docType}{previousDocsOfType.length > 1 ? 's' : ''}. How would you like to start?
+                </div>
+                <div style={{ display:'flex', gap:5, flexWrap:'wrap' }}>
+                  {/* DCE-3-2: Start Fresh */}
+                  <button onClick={() => setShowPreviousPrompt(false)}
+                    style={{ fontSize:10, padding:'4px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}>
+                    🆕 Start Fresh
+                  </button>
+                  {/* DCE-3-4: Use Previous Style */}
+                  <button onClick={async () => {
+                      const last = previousDocsOfType[0];
+                      try { const full = await invoke<any>('get_doc_document',{docId:last.id}); if(full.content?.style) setContent(prev=>({...prev,style:{...DEFAULT_STYLE,...full.content.style}})); } catch {}
+                      setShowPreviousPrompt(false);
+                    }}
+                    style={{ fontSize:10, padding:'4px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}>
+                    🎨 Use Previous Style
+                  </button>
+                  {/* DCE-3-3: Use Previous Structure */}
+                  <button onClick={async () => {
+                      const last = previousDocsOfType[0];
+                      try {
+                        const full = await invoke<any>('get_doc_document',{docId:last.id});
+                        if (full.content?.blocks) {
+                          // Keep block types/structure but clear text content
+                          const skeleton = (full.content.blocks as DocBlock[]).map(b => ({ ...b, text:'', items:[], id:`new_${Date.now()}_${b.id}` }));
+                          setContent(prev => ({ ...prev, blocks: skeleton }));
+                        }
+                      } catch {}
+                      setShowPreviousPrompt(false);
+                      // DCE-3-6: interview shortening — ask only what's new
+                      setMessages([{ role:'assistant', text:`I've loaded the structure from your last ${docType}. Tell me what's changed or different since then, and I'll fill in the updated content.` }]);
+                    }}
+                    style={{ fontSize:10, padding:'4px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer' }}>
+                    🏗 Use Previous Structure
+                  </button>
+                  {/* DCE-3-5: Clone Last */}
+                  <button onClick={async () => {
+                      const last = previousDocsOfType[0];
+                      try {
+                        const full = await invoke<any>('get_doc_document',{docId:last.id});
+                        if (full.content) setContent(full.content);
+                        setDocTitle(last.title + ' (copy)');
+                        setMode('refinement');
+                      } catch {}
+                      setShowPreviousPrompt(false);
+                      // DCE-3-7: "what changed?" prompt
+                      const dateStr = previousDocsOfType[0].updated_at?.slice(0,10);
+                      setMessages([{ role:'assistant', text:`I've cloned your ${docType} from ${dateStr ?? 'last time'}. What has changed since then? Tell me and I'll update the relevant sections.` }]);
+                    }}
+                    style={{ fontSize:10, padding:'4px 8px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer' }}>
+                    📋 Clone Last
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* DCE-1-3/1-5: Profile completeness hints */}
             {(() => {
@@ -1366,7 +1525,32 @@ Then briefly explain the key changes made (2-3 sentences).`;
 
           {/* Source material zone */}
           <div style={{ padding:'6px 10px', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
-            <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:3 }}>Source Material</div>
+            <div style={{ display:'flex', alignItems:'center', marginBottom:3 }}>
+              <span style={{ fontSize:10, color:'var(--color-text-secondary)', flex:1 }}>Source Material</span>
+              {/* DCE-5-5: Manage Sources button */}
+              <button onClick={async () => {
+                  if (!typeSourcesLoaded) {
+                    const pin = window.prompt('Enter PIN to manage saved sources:');
+                    if (!pin) return;
+                    try {
+                      const ts = await invoke<Record<string,string[]>>('get_type_sources', { profileId: profile.id, pin });
+                      setTypeSources(ts); setTypeSourcesPin(pin); setTypeSourcesLoaded(true);
+                    } catch (e: any) { setStatusMsg(String(e)); return; }
+                  }
+                  // Toggle current sources into/out of type sources
+                  const current = typeSources[docType] ?? [];
+                  const updated = sources.length > 0 ? [...new Set([...current, ...sources])] : current;
+                  const newMap = { ...typeSources, [docType]: updated };
+                  setTypeSources(newMap);
+                  await invoke('save_type_sources', { profileId: profile.id, pin: typeSourcesPin, sourcesJson: JSON.stringify(newMap) });
+                  setStatusMsg(`Saved ${updated.length} sources for ${docType}`);
+                  setTimeout(()=>setStatusMsg(''), 2000);
+                }}
+                style={{ fontSize:9, padding:'1px 6px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', borderRadius:3, cursor:'pointer' }}
+                title="Save current sources as defaults for this document type">
+                💾 Save for {docType.split(' / ')[0].slice(0,10)}
+              </button>
+            </div>
             <div style={{ display:'flex', gap:4, marginBottom:4 }}>
               <input value={urlInput} onChange={e => setUrlInput(e.target.value)} placeholder="Paste a URL or job posting link…"
                 style={{ ...sideInp, flex:1 }}

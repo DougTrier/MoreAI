@@ -69,17 +69,17 @@ Not free-form memory — curated facts the AI can pull from instead of asking.
 Reuse prior work as a starting point instead of starting from scratch every time.
 Most business documents are variations of previous ones.
 
-- [ ] **DCE-3-1** When creating a new document of a type with prior versions, show:
+- [x] **DCE-3-1** When creating a new document of a type with prior versions, show:
   - "I found 12 previous resumes. How would you like to start?"
   - Options: Start Fresh | Use Previous Structure | Use Previous Style | Clone Last
-- [ ] **DCE-3-2** "Start Fresh" — clears canvas, begins new interview
-- [ ] **DCE-3-3** "Use Previous Structure" — loads block types from last version (headings/sections) but clears content → AI interviews to refill
-- [ ] **DCE-3-4** "Use Previous Style" — loads DocStyle settings (fonts, margins, colors) from last version → starts fresh interview but preserves formatting
-- [ ] **DCE-3-5** "Clone Last" — loads full content from last version → goes directly into Refinement mode
-- [ ] **DCE-3-6** Interview shortening when prior document exists:
+- [x] **DCE-3-2** "Start Fresh" — clears canvas, begins new interview
+- [x] **DCE-3-3** "Use Previous Structure" — loads block types from last version (headings/sections) but clears content → AI interviews to refill
+- [x] **DCE-3-4** "Use Previous Style" — loads DocStyle settings (fonts, margins, colors) from last version → starts fresh interview but preserves formatting
+- [x] **DCE-3-5** "Clone Last" — loads full content from last version → goes directly into Refinement mode
+- [x] **DCE-3-6** Interview shortening when prior document exists:
   - AI already knows work history, so asks only "What's changed since your last resume?"
   - Only new or updated information is collected
-- [ ] **DCE-3-7** "What changed?" prompt shown on new document of existing type:
+- [x] **DCE-3-7** "What changed?" prompt shown on new document of existing type:
   - "You created an SOP for this process on 2026-03-15. What has changed since then?"
   - Answer drives the delta between versions
 
@@ -90,18 +90,18 @@ Most business documents are variations of previous ones.
 Company-level profile that all users in an organization share.
 Ensures every employee produces documents that match company standards automatically.
 
-- [ ] **DCE-4-1** "Company Profile" type — separate from personal profiles
+- [x] **DCE-4-1** "Company Profile" type — separate from personal profiles
   - Company name, logo, colors (primary, secondary, accent)
   - Standard header layout, standard footer text
   - Standard disclaimer language (legal, confidentiality)
   - Document templates per type (Resume, SOP, Proposal, etc.)
-- [ ] **DCE-4-2** Personal profile can link to a Company Profile
+- [x] **DCE-4-2** Personal profile can link to a Company Profile
   - "Use company standards for headers, footers, and branding"
   - Personal PIN still required; company profile is shared separately
-- [ ] **DCE-4-3** Company logo auto-inserted into document headers
-- [ ] **DCE-4-4** Company accent colors override personal colors when linked
-- [ ] **DCE-4-5** Standard disclaimer text appended to specified document types (e.g. NDAs, Proposals)
-- [ ] **DCE-4-6** Company Profile stored in separate `doc_company_profiles` table (migration 0302)
+- [x] **DCE-4-3** Company logo auto-inserted into document headers
+- [x] **DCE-4-4** Company accent colors override personal colors when linked
+- [x] **DCE-4-5** Standard disclaimer text appended to specified document types (e.g. NDAs, Proposals)
+- [x] **DCE-4-6** Company Profile stored in separate `doc_company_profiles` table (migration 0302)
   - No PIN required to read; PIN required to edit
   - Shared across all personal profiles that link to it
 
@@ -112,19 +112,19 @@ Ensures every employee produces documents that match company standards automatic
 Trusted source files attached to a profile, automatically available for specific document types.
 No manual re-attachment every session.
 
-- [ ] **DCE-5-1** Per-type source library in profile settings
+- [x] **DCE-5-1** Per-type source library in profile settings
   - "For Network Documentation, always attach: Datto exports, previous scans"
   - "For Resumes, always attach: my LinkedIn PDF, job-postings folder"
-- [ ] **DCE-5-2** Sources stored as file paths or URLs in profile
+- [x] **DCE-5-2** Sources stored as file paths or URLs in profile
   - File paths resolved at document creation time (check file still exists)
   - URLs re-fetched each session
-- [ ] **DCE-5-3** Auto-loaded sources shown in source material zone at document start
+- [x] **DCE-5-3** Auto-loaded sources shown in source material zone at document start
   - Chip with source name, × to remove for this session only
   - AI summarizes them automatically (DOC-5-G-3 already handles this)
-- [ ] **DCE-5-4** AI uses source knowledge to skip questions it can already answer
+- [x] **DCE-5-4** AI uses source knowledge to skip questions it can already answer
   - If Datto export is attached → AI already knows device inventory, skips those questions
   - If LinkedIn PDF is attached → AI already knows work history
-- [ ] **DCE-5-5** "Manage Sources" button in source material zone → opens profile source settings
+- [x] **DCE-5-5** "Manage Sources" button in source material zone → opens profile source settings
 
 ---
 
