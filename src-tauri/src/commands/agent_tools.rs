@@ -877,18 +877,24 @@ pub async fn execute_agent_loop(
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
     // Queries the same governance_state table that verify_governance_internal writes to.
     // Fail-closed: if any file is tampered and not opted-out, block the entire agent loop.
-    let compromised: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM governance_state WHERE status='tampered' AND user_opted_out=0",
+    // FAIL-12: Return specific tampered file names so user can identify and fix the issue.
+    let tampered_files: Vec<String> = sqlx::query(
+        "SELECT file_path FROM governance_state WHERE status='tampered' AND user_opted_out=0",
     )
-    .fetch_one(&*state.pool)
+    .fetch_all(&*state.pool)
     .await
-    .unwrap_or(0);
-    if compromised > 0 {
-        return Err(
-            "Agent loop blocked: governance posture is 'compromised'. \
-             Verify the governance pack in Settings → Governance before running the agent."
-                .to_string(),
-        );
+    .unwrap_or_default()
+    .into_iter()
+    .filter_map(|r| r.try_get::<String, _>("file_path").ok())
+    .collect();
+    if !tampered_files.is_empty() {
+        return Err(format!(
+            "Agent loop blocked: {} governance file(s) have been tampered with:\n{}\n\n\
+             Go to Settings → Governance → \"Recalculate Hashes\" to restore your governance posture, \
+             or use the opt-out toggle next to each file if the change was intentional.",
+            tampered_files.len(),
+            tampered_files.iter().map(|f| format!("  • {f}")).collect::<Vec<_>>().join("\n")
+        ));
     }
 
     let sid   = input.session_id.clone();
@@ -947,6 +953,10 @@ pub async fn execute_agent_loop(
     // If continuation_messages is provided, seed from the prior run's full message array
     // and append the new user prompt on top.  Otherwise, build fresh from scratch.
     let mut messages: Vec<serde_json::Value> = if let Some(mut cont) = input.continuation_messages {
+        // FAIL-05: Pre-prune the continuation snapshot before the first API call.
+        // The snapshot may have been taken at the point of a context overflow 400.
+        // Without pruning here, the first call retries with identical oversized context.
+        prune_old_tool_results(&mut cont, KEEP_RECENT_MSGS);
         cont.push(json!({ "role": "user", "content": input.prompt }));
         cont
     } else {
@@ -1125,6 +1135,9 @@ pub async fn execute_agent_loop(
     let mut total_output:    u64 = 0;
     // File-read deduplication: path → (content, turn_first_read)
     let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
+    // FAIL-13: Session-level cache for get_notes_for_file — lessons don't change mid-session
+    // Avoids N DB LIKE queries for N file reads (especially under parallel tool execution)
+    let mut notes_for_file_cache: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     // ROOT-3: In-memory loop detection — track (tool_name + key_arg) fingerprints
     // consecutive_same_call counts consecutive identical tool calls; reset on any different call
     let mut last_tool_fingerprint: Option<String> = None;
@@ -1319,13 +1332,21 @@ pub async fn execute_agent_loop(
         let notes_block = if agent_notes.is_empty() {
             String::new()
         } else {
-            format!(
-                "\n\n---\n## Your Working Notes (from agent_note — survive context pruning)\n{}",
-                agent_notes.iter().enumerate()
-                    .map(|(i, n)| format!("{}. {n}", i + 1))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
+            // FAIL-08: Cap notes block at 8,000 chars — 50 notes × 500 chars = 25K uncapped.
+            // Keep most recent notes (highest index) if truncating.
+            const MAX_NOTES_BLOCK: usize = 8_000;
+            let full_block = agent_notes.iter().enumerate()
+                .map(|(i, n)| format!("{}. {n}", i + 1))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let notes_content = if full_block.len() > MAX_NOTES_BLOCK {
+                let trimmed: String = full_block.chars().rev().take(MAX_NOTES_BLOCK).collect::<String>()
+                    .chars().rev().collect();
+                format!("[…older notes truncated…]\n{trimmed}")
+            } else {
+                full_block
+            };
+            format!("\n\n---\n## Your Working Notes (from agent_note — survive context pruning)\n{notes_content}")
         };
 
         // C2: COE ambient context — where the human is right now (live)
@@ -1359,12 +1380,16 @@ pub async fn execute_agent_loop(
             String::new()
         };
 
-        // C4-1: Inject context budget hint — agent can decide how much more to read
-        let ctx_chars = estimate_context_chars(&messages);
-        let ctx_pct   = ((ctx_chars as f64 / MAX_CONTEXT_CHARS as f64) * 100.0).round() as u32;
+        // C4-1: Context budget hint — FAIL-09 fix: include system prompt size in estimate.
+        // The sys prompt can be 40K+ chars and was previously excluded, causing severe underreporting.
+        let sys_chars   = sys.len();  // base sys (pre-notes; full effective_sys computed below)
+        let msg_chars   = estimate_context_chars(&messages);
+        let ctx_chars   = msg_chars + sys_chars;
+        let ctx_pct     = ((ctx_chars as f64 / MAX_CONTEXT_CHARS as f64) * 100.0).round() as u32;
         let budget_hint = format!(
-            "\n\n[Context budget: ~{}K / {}K chars used ({ctx_pct}%) \u{2014} pruning auto-starts at 100%]",
-            ctx_chars / 1000, MAX_CONTEXT_CHARS / 1000
+            "\n\n[Context budget: ~{}K / {}K chars used ({ctx_pct}%) — sys:{}K msgs:{}K — pruning at 100%]",
+            ctx_chars / 1000, MAX_CONTEXT_CHARS / 1000,
+            sys_chars / 1000, msg_chars / 1000
         );
 
         // ── Sprint 8: Collaboration Intelligence system prompt injections ──
@@ -1421,7 +1446,26 @@ pub async fn execute_agent_loop(
             _ => String::new(),
         };
 
-        let effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}{momentum_hint}{divergence_hint}{load_hint}");
+        let mut effective_sys = format!("{sys}{notes_block}{ambient_block}{budget_hint}{momentum_hint}{divergence_hint}{load_hint}");
+
+        // FAIL-17: Guard total system prompt size. Local models (Ollama) have 4K–8K context;
+        // a 40K+ char system prompt causes immediate context-length errors before any message.
+        // For all models, cap at 20K chars. Strip components in reverse-priority order.
+        const MAX_SYS_CHARS: usize = 20_000;
+        if effective_sys.len() > MAX_SYS_CHARS {
+            // Rebuild without optional components until under limit
+            for stripped in [
+                &load_hint as &str, &divergence_hint, &momentum_hint,
+            ] {
+                if effective_sys.len() <= MAX_SYS_CHARS { break; }
+                effective_sys = effective_sys.replacen(stripped, "", 1);
+            }
+            // If still over, hard-truncate with a note
+            if effective_sys.len() > MAX_SYS_CHARS {
+                effective_sys.truncate(MAX_SYS_CHARS);
+                effective_sys.push_str("\n[system prompt truncated — context budget conserved]");
+            }
+        }
 
         // J1: Rebuild tool list each turn to pick up session tools registered mid-session.
         let turn_tools = {
@@ -1459,9 +1503,9 @@ pub async fn execute_agent_loop(
         // StreamResult carries the accumulated text + tool calls + token counts.
         // E2-3: Retry on transient 5xx / connection-reset (max 2 retries, exponential backoff).
         let mut stream_result = if is_anthropic {
-            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
+            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
         } else {
-            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
+            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
         };
         for retry_num in 1u32..=2 {
             let is_transient = match &stream_result {
@@ -1475,14 +1519,26 @@ pub async fn execute_agent_loop(
             let delay_secs = if retry_num == 1 { 1u64 } else { 4 };
             tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
             stream_result = if is_anthropic {
-                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
+                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
             } else {
-                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens).await
+                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
             };
         }
 
         let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out, reasoning_content } = match stream_result {
             Ok(r) => r,
+            Err(e) if e == "__CANCELLED__" => {
+                // FAIL-02: Mid-stream cancel — emit snapshot and exit cleanly (same as turn-boundary cancel)
+                let snapshot = serde_json::to_string(&messages).unwrap_or_default();
+                let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
+                let _ = app.emit("agent:done", EvDone {
+                    session_id: sid.clone(),
+                    tool_calls_made, turns_made,
+                    total_input_tokens: total_input,
+                    total_output_tokens: total_output,
+                });
+                return Ok(());
+            }
             Err(e) => {
                 let snapshot = serde_json::to_string(&messages).unwrap_or_default();
                 let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
@@ -1700,11 +1756,44 @@ pub async fn execute_agent_loop(
             let par_results: Vec<Result<String, String>> = futures::future::join_all(futs).await;
 
             // Emit results and build messages in the original call order
-            for ((call_id, _, _), result) in tool_uses.iter().zip(par_results.into_iter()) {
+            for ((call_id, tool_name, tool_input), result) in tool_uses.iter().zip(par_results.into_iter()) {
                 let (result_text, is_error) = match result {
                     Ok(s)  => (s, false),
                     Err(e) => (e, true),
                 };
+
+                // FAIL-06: Apply loop-guard and file-read tracking for parallel path too
+                // (sequential path does this post-execute; parallel used dummy_notes and discarded)
+                if !is_error {
+                    let key_arg = match tool_name.as_str() {
+                        "read_file" | "outline_file" => tool_input["path"].as_str().unwrap_or("").to_string(),
+                        "search_index" => tool_input["query"].as_str().unwrap_or("").to_string(),
+                        _ => String::new(),
+                    };
+                    if !key_arg.is_empty() {
+                        let fingerprint = format!("{tool_name}:{key_arg}");
+                        if last_tool_fingerprint.as_deref() == Some(&fingerprint) {
+                            consecutive_same_call += 1;
+                            if consecutive_same_call >= 2 {
+                                agent_notes.push(format!(
+                                    "\n\n⚠ [LOOP GUARD] You have called `{tool_name}` with the same args {} consecutive time(s). Stop immediately.",
+                                    consecutive_same_call + 1
+                                ));
+                            }
+                        } else {
+                            consecutive_same_call = 0;
+                            last_tool_fingerprint = Some(fingerprint);
+                        }
+                    }
+                    if tool_name == "read_file" || tool_name == "outline_file" {
+                        let rel = tool_input["path"].as_str().unwrap_or("").to_string();
+                        if !rel.is_empty() { distinct_files_read.insert(rel); }
+                        if distinct_files_read.len() == 20 {
+                            agent_notes.push("\n\n⚠ [AUDIT LIMIT] 20 distinct files read. Produce your final report now. Do not read more files.".to_string());
+                        }
+                    }
+                }
+
                 let truncated = result_text.len() > RESULT_PREVIEW;
                 let preview = if truncated {
                     format!("{}…", &result_text[..RESULT_PREVIEW])
@@ -2084,12 +2173,12 @@ pub async fn execute_agent_loop(
         // Pass 2: if still over limit, aggressively cap recent messages too (> 10KB → 10KB).
         // This prevents context overflow when 10 × 50KB file reads sit in the recent window.
         const RECENT_CAP: usize = 10_000; // 10KB per recent message when emergency-pruning
-        let ctx_now = estimate_context_chars(&messages);
+        // FAIL-09: Include effective system prompt size when deciding to prune
+        let ctx_now = estimate_context_chars(&messages) + effective_sys.len();
         if ctx_now > MAX_CONTEXT_CHARS {
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
         }
-        // If still over 90% of limit after pass 1, apply a softer cap to recent messages too
-        if estimate_context_chars(&messages) > (MAX_CONTEXT_CHARS * 9 / 10) {
+        if (estimate_context_chars(&messages) + effective_sys.len()) > (MAX_CONTEXT_CHARS * 9 / 10) {
             let len = messages.len();
             for msg in messages.iter_mut() {
                 let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
@@ -2686,11 +2775,14 @@ async fn execute_tool(
                 governance_hash: String::new(),
             }).await;
 
-            // AUDIT-CRIT-001: 30-second timeout on agent shell commands.
+            // AUDIT-CRIT-001: Timeout on agent shell commands.
+            // FAIL-14: Accept optional timeout_secs (default 30, max 300) so agents can run
+            // longer commands like cargo test, npm test, playwright test without 30s cutoff.
+            let cmd_timeout = (tool_input["timeout_secs"].as_u64().unwrap_or(30)).min(300);
             let cmd_str = command.to_string();
             let full_wd_str = full_wd.to_string_lossy().to_string();
             let result_str = tokio::time::timeout(
-                std::time::Duration::from_secs(30),
+                std::time::Duration::from_secs(cmd_timeout),
                 tokio::task::spawn_blocking(move || -> Result<String, String> {
                     let out = if cfg!(target_os = "windows") {
                         std::process::Command::new("cmd")
@@ -2720,7 +2812,7 @@ async fn execute_tool(
                 })
             )
             .await
-            .map_err(|_| "run_command timed out after 30 seconds".to_string())?
+            .map_err(|_| format!("run_command timed out after {cmd_timeout}s. Use timeout_secs parameter (max 300) for long-running commands."))?
             .map_err(|e| format!("run_command task panicked: {e}"))?;
 
             result_str
@@ -2935,6 +3027,8 @@ async fn execute_tool(
 
             // ROOT-7: Cache the result
             if let Ok(mut guard) = cache.lock() {
+                // FAIL-10: Evict entries older than 600s before inserting to prevent unbounded growth
+                guard.retain(|_, (ts, _)| ts.elapsed().as_secs() < 600);
                 guard.insert(cache_key, (std::time::Instant::now(), raw.1.clone()));
             }
 
@@ -3202,7 +3296,7 @@ async fn execute_tool(
             let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
 
             // Split query into meaningful keywords (strip stop-words)
-            let stop: &[&str] = &[
+            let stop_words: &[&str] = &[
                 "the", "a", "an", "and", "or", "in", "on", "at", "to", "of", "is", "are",
                 "was", "be", "for", "with", "that", "this", "it", "as", "by", "do", "does",
                 "has", "have", "not", "but", "from", "we", "i", "you", "all", "any",
@@ -3210,65 +3304,67 @@ async fn execute_tool(
             let keywords: Vec<String> = query
                 .split_whitespace()
                 .map(|w| w.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string())
-                .filter(|w| w.len() >= 2 && !stop.contains(&w.as_str()))
+                .filter(|w| w.len() >= 2 && !stop_words.contains(&w.as_str()))
                 .collect();
 
             if keywords.is_empty() {
                 return Ok("No searchable keywords extracted from query".to_string());
             }
 
-            // Text file extensions to search
-            const TEXT_EXTS: &[&str] = &[
-                "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "cs", "cpp", "c", "h",
-                "md", "txt", "toml", "json", "yaml", "yml", "sql", "css", "html", "svelte",
-                "vue", "sh", "bash", "ps1", "rb",
-            ];
-            const MAX_FILE_SIZE: u64 = 200_000; // 200 KB
+            let ws_owned = workspace_path.to_string();
+            let kw_owned = keywords.clone();
 
-            // Walk workspace and score files by keyword hit count
-            let mut scored: Vec<(String, usize, Vec<String>)> = Vec::new(); // (path, score, snippets)
+            // FAIL-03: Wrap synchronous WalkDir + file-read in spawn_blocking so
+            // the Tokio executor is not blocked for 5-20 seconds on large codebases.
+            let scored = tokio::task::spawn_blocking(move || {
+                const TEXT_EXTS: &[&str] = &[
+                    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "cs", "cpp", "c", "h",
+                    "md", "txt", "toml", "json", "yaml", "yml", "sql", "css", "html", "svelte",
+                    "vue", "sh", "bash", "ps1", "rb",
+                ];
+                const MAX_FILE_SIZE: u64 = 200_000; // 200 KB
+                let mut scored: Vec<(String, usize, Vec<String>)> = Vec::new();
 
-            for entry in WalkDir::new(workspace_path).into_iter().filter_map(|e| e.ok()) {
-                if entry.file_type().is_dir() { continue; }
-                if entry.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE_SIZE { continue; }
+                for entry in WalkDir::new(&ws_owned).into_iter().filter_map(|e| e.ok()) {
+                    if entry.file_type().is_dir() { continue; }
+                    if entry.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE_SIZE { continue; }
 
-                let path = entry.path();
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                if !TEXT_EXTS.contains(&ext.as_str()) { continue; }
+                    let path = entry.path();
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                    if !TEXT_EXTS.contains(&ext.as_str()) { continue; }
 
-                let rel = path.strip_prefix(workspace_path)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+                    let rel = path.strip_prefix(&ws_owned)
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
 
-                // Skip vendor/build directories
-                if GREP_SKIP.iter().any(|skip| rel.contains(skip)) { continue; }
+                    if GREP_SKIP.iter().any(|skip| rel.contains(skip)) { continue; }
 
-                let content = match std::fs::read_to_string(path) {
-                    Ok(c) => c,
-                    Err(_) => continue,
-                };
-                let content_lower = content.to_lowercase();
+                    let content = match std::fs::read_to_string(path) {
+                        Ok(c) => c,
+                        Err(_) => continue,
+                    };
+                    let content_lower = content.to_lowercase();
+                    let score: usize = kw_owned.iter()
+                        .map(|kw| content_lower.matches(kw.as_str()).count())
+                        .sum();
+                    if score == 0 { continue; }
 
-                // Count total keyword hits (TF-style scoring)
-                let score: usize = keywords.iter()
-                    .map(|kw| content_lower.matches(kw.as_str()).count())
-                    .sum();
+                    let snippets: Vec<String> = content
+                        .lines()
+                        .filter(|l| {
+                            let ll = l.to_lowercase();
+                            kw_owned.iter().any(|kw| ll.contains(kw.as_str()))
+                        })
+                        .take(3)
+                        .map(|l| l.trim().chars().take(160).collect())
+                        .collect();
 
-                if score == 0 { continue; }
-
-                // Collect up to 3 matching line snippets
-                let snippets: Vec<String> = content
-                    .lines()
-                    .filter(|l| {
-                        let ll = l.to_lowercase();
-                        keywords.iter().any(|kw| ll.contains(kw.as_str()))
-                    })
-                    .take(3)
-                    .map(|l| l.trim().chars().take(160).collect())
-                    .collect();
-
-                scored.push((rel, score, snippets));
-            }
+                    scored.push((rel, score, snippets));
+                }
+                scored
+            })
+            .await
+            .map_err(|e| format!("search_concepts task error: {e}"))?;
 
             if scored.is_empty() {
                 return Ok(format!(
@@ -3277,15 +3373,13 @@ async fn execute_tool(
                 ));
             }
 
-            // Sort by score descending and take top_k
+            let mut scored = scored;
             scored.sort_by(|a, b| b.1.cmp(&a.1));
             scored.truncate(top_k);
 
             let mut out = format!(
                 "Concept search: \"{}\"\nKeywords: {}\n\nTop {} results:\n",
-                query,
-                keywords.join(", "),
-                scored.len()
+                query, keywords.join(", "), scored.len()
             );
             for (path, score, snippets) in &scored {
                 out.push_str(&format!("\n📄 {} (relevance: {})\n", path, score));
@@ -4104,7 +4198,8 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
         tools.push(json!({
             "name": "run_command",
             "description": "Run a shell command in the workspace directory. \
-                Returns stdout and stderr. Use for builds, tests, linting.",
+                Returns stdout and stderr. Use for builds, tests, linting. \
+                Default timeout is 30s. Use timeout_secs (max 300) for slow commands like cargo test, npm test, playwright test.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -4112,6 +4207,10 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
                     "working_dir": {
                         "type": "string",
                         "description": "Working directory relative to workspace (default: '.')"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Timeout in seconds (default: 30, max: 300). Use higher values for cargo test, npm test, playwright."
                     }
                 },
                 "required": ["command"]
@@ -4309,16 +4408,17 @@ struct StreamResult {
 /// Call the Anthropic Messages API in streaming (SSE) mode.
 /// Emits `agent:text_chunk` events in real-time as the model generates text.
 async fn call_anthropic_stream(
-    app:        &AppHandle,
-    sid:        &str,
-    client:     &reqwest::Client,
-    base_url:   &str,
-    api_key:    &str,
-    model_name: &str,
-    system:     &str,
-    messages:   &[serde_json::Value],
-    tools:      &serde_json::Value,
-    max_tokens: u32,
+    app:         &AppHandle,
+    sid:         &str,
+    client:      &reqwest::Client,
+    base_url:    &str,
+    api_key:     &str,
+    model_name:  &str,
+    system:      &str,
+    messages:    &[serde_json::Value],
+    tools:       &serde_json::Value,
+    max_tokens:  u32,
+    cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>, // FAIL-02
 ) -> Result<StreamResult, String> {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
     let body = json!({
@@ -4375,6 +4475,10 @@ async fn call_anthropic_stream(
             Ok(None) => break, // stream ended cleanly
             Ok(Some(r)) => r,
         };
+        // FAIL-02: Check cancel flag on every SSE chunk so Stop responds within one chunk (~100ms)
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("__CANCELLED__".to_string());
+        }
         let event = event_result.map_err(|e| format!("Anthropic SSE error: {e}"))?;
         let ev_type = event.event.as_str();
         if ev_type == "message_stop" || event.data == "[DONE]" { break; }
@@ -4443,16 +4547,17 @@ async fn call_anthropic_stream(
 /// Handles OpenAI, OpenRouter, Groq, DeepSeek, Ollama, etc.
 /// Emits `agent:text_chunk` events in real-time as the model generates text.
 async fn call_openai_stream(
-    app:        &AppHandle,
-    sid:        &str,
-    client:     &reqwest::Client,
-    base_url:   &str,
-    api_key:    &str,
-    model_name: &str,
-    system:     &str,
-    messages:   &[serde_json::Value],
-    tools:      &serde_json::Value,
-    max_tokens: u32,
+    app:         &AppHandle,
+    sid:         &str,
+    client:      &reqwest::Client,
+    base_url:    &str,
+    api_key:     &str,
+    model_name:  &str,
+    system:      &str,
+    messages:    &[serde_json::Value],
+    tools:       &serde_json::Value,
+    max_tokens:  u32,
+    cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>, // FAIL-02
 ) -> Result<StreamResult, String> {
     let url = openai_chat_url(base_url);
 
@@ -4525,6 +4630,10 @@ async fn call_openai_stream(
             Ok(None) => break, // stream ended cleanly
             Ok(Some(r)) => r,
         };
+        // FAIL-02: Check cancel flag on every SSE chunk so Stop responds within one chunk (~100ms)
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("__CANCELLED__".to_string());
+        }
         let event = event_result.map_err(|e| format!("OpenAI SSE error: {e}"))?;
         if event.data == "[DONE]" { break; }
 

@@ -982,11 +982,21 @@ pub async fn inject_memory_context(workspace_path: &str) -> String {
         return String::new();
     }
 
+    let body = parts.join("\n\n");
+    // FAIL-07: Cap total memory context at 6,000 chars — prevents 9K+ char system prompt bloat
+    // that exhausts context on local models and wastes budget on API models.
+    const MAX_MEMORY_CHARS: usize = 6_000;
+    let body = if body.len() > MAX_MEMORY_CHARS {
+        format!("{}…\n[Memory truncated to {}K chars — oldest entries omitted]",
+            &body[..MAX_MEMORY_CHARS], MAX_MEMORY_CHARS / 1000)
+    } else {
+        body
+    };
+
     format!(
-        "\n\n---\n## Your Memory of This Project\n\n{}\n\n\
+        "\n\n---\n## Your Memory of This Project\n\n{body}\n\n\
          Use this memory to avoid repeating past mistakes and to build on prior work.\n\
-         When a lesson contradicts something you're about to do, stop and explain why.\n---",
-        parts.join("\n\n")
+         When a lesson contradicts something you're about to do, stop and explain why.\n---"
     )
 }
 
@@ -1127,7 +1137,14 @@ pub async fn what_changed_briefing(workspace_path: &str) -> String {
 
     if lines.len() <= 1 { return String::new(); }
 
-    format!("\n\n---\n{}\n---", lines.join("\n"))
+    let briefing = lines.join("\n");
+    // FAIL-11: Cap briefing at 2,000 chars to prevent large git histories bloating the system prompt
+    let briefing = if briefing.len() > 2_000 {
+        format!("{}…[truncated]", &briefing[..2_000])
+    } else {
+        briefing
+    };
+    format!("\n\n---\n{briefing}\n---")
 }
 
 // ── P1-1 / Sprint 9: Project Temperament Inference ───────────────────────────
