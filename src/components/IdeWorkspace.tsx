@@ -713,6 +713,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [orchOpen, setOrchOpen] = useState(false);
   const [orchTask, setOrchTask] = useState('');
   const [orchTier, setOrchTier] = useState<'budget' | 'balanced' | 'performance'>('balanced');
+  const [conductorTier, setConductorTier] = useState<'budget' | 'balanced' | 'performance'>(() => {
+    try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as 'budget' | 'balanced' | 'performance'; } catch { return 'balanced'; }
+  });
   const [orchSessionId, setOrchSessionId] = useState<string | null>(null);
   const [orchStatus, setOrchStatus] = useState<OrchestratorStatus | null>(null);
   const [orchBusy, setOrchBusy] = useState(false);
@@ -743,6 +746,46 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const mid = onlineModels.filter(m => m.cost_tier === 'mid');
     if (mid.length > 0) return mid[0].id;
     return onlineModels[0]?.id ?? localModels[0]?.id ?? null;
+  };
+
+  // Persist conductor tier
+  useEffect(() => { try { localStorage.setItem('ide_conductor_tier', conductorTier); } catch {} }, [conductorTier]);
+
+  /** Auto-assign sub-agent team based on conductor tier.
+   *  Returns up to 3 diverse model IDs (different providers where possible).
+   *  The conductor model itself is excluded from the worker pool. */
+  const buildConductorTeam = (tier: 'budget' | 'balanced' | 'performance'): string[] => {
+    const exclude = new Set([conductorModelId ?? '']);
+    const COST_RANK: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
+
+    let pool: typeof allModels = [];
+    if (tier === 'budget') {
+      // Local-first; free/cheap online as fallback
+      pool = [...localModels, ...onlineModels.filter(m => COST_RANK[m.cost_tier] <= 1)];
+    } else if (tier === 'balanced') {
+      pool = [...onlineModels.filter(m => m.cost_tier === 'mid'), ...localModels, ...onlineModels.filter(m => COST_RANK[m.cost_tier] <= 1)];
+    } else {
+      pool = [...onlineModels.filter(m => m.cost_tier === 'premium'), ...onlineModels.filter(m => m.cost_tier === 'mid'), ...localModels];
+    }
+
+    // Pick up to 3 diverse workers (one per provider family)
+    const picked: string[] = [];
+    const usedProviders = new Set<string>();
+    for (const m of pool) {
+      if (picked.length >= 3) break;
+      if (exclude.has(m.id)) continue;
+      const provider = m.provider_type ?? 'unknown';
+      if (usedProviders.has(provider)) continue;
+      picked.push(m.id);
+      usedProviders.add(provider);
+    }
+    // If diversity left gaps, fill from remaining pool (allow same provider)
+    for (const m of pool) {
+      if (picked.length >= 3) break;
+      if (exclude.has(m.id) || picked.includes(m.id)) continue;
+      picked.push(m.id);
+    }
+    return picked;
   };
 
   const handleOrchDecompose = async () => {
@@ -4505,6 +4548,47 @@ Rules:
             </div>
           );
         })()}
+
+        {/* ── Conductor Team Tier selector (outside IIFE, rendered independently) ── */}
+        {isConductorMode && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap', padding: '0 4px' }}>
+            <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', flexShrink: 0 }}>Team:</span>
+            {([
+              { value: 'budget',      label: '💰 Cost Effective' },
+              { value: 'balanced',    label: '⚖ Balanced' },
+              { value: 'performance', label: '🚀 Top End' },
+            ] as const).map(opt => (
+              <button
+                key={opt.value}
+                onClick={() => setConductorTier(opt.value)}
+                style={{
+                  fontSize: 10, padding: '3px 8px', borderRadius: 4, cursor: 'pointer',
+                  background: conductorTier === opt.value ? 'var(--color-accent)' : 'var(--color-bg-elevated)',
+                  color: conductorTier === opt.value ? '#fff' : 'var(--color-text-secondary)',
+                  border: conductorTier === opt.value ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
+                  fontWeight: conductorTier === opt.value ? 700 : 400,
+                }}
+              >{opt.label}</button>
+            ))}
+            <button
+              onClick={() => {
+                const team = buildConductorTeam(conductorTier);
+                if (team.length === 0) { alert('No models available for this tier. Add models in the model bar first.'); return; }
+                const teamModels = allModels.filter(m => team.includes(m.id));
+                const newLocal  = new Set(teamModels.filter(m => m.source_class === 'local_llm' || m.source_class === 'local_api').map(m => m.id));
+                const newOnline = new Set(teamModels.filter(m => m.source_class !== 'local_llm' && m.source_class !== 'local_api').map(m => m.id));
+                setSelectedLocalIdeIds(newLocal);
+                setSelectedIdeOnlineIds(newOnline);
+              }}
+              title="Auto-select sub-agent workers based on the chosen tier"
+              style={{
+                fontSize: 10, padding: '3px 10px', borderRadius: 4, cursor: 'pointer',
+                background: 'var(--color-accent)', color: '#fff',
+                border: '1px solid var(--color-accent)', marginLeft: 4, fontWeight: 600,
+              }}
+            >⚡ Assign Team</button>
+          </div>
+        )}
 
         {/* ── Manual mode: show active models list when no models are selected ── */}
         {ideMode === 'manual' && activeIdeModelIds.length === 0 && (
