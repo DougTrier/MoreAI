@@ -34,7 +34,7 @@ interface ElementProps {
   asset_tag?: string; ip?: string; ip2?: string;
   mac?: string; hostname?: string; os?: string;
   status?: 'active' | 'decommissioned' | 'planned' | 'unknown' | 'offline';
-  notes?: string; tag?: string; site_code?: string;
+  notes?: string; tag?: string; site_code?: string; photo_ref?: string;
   match?: 'confirmed' | 'probable' | 'unmatched' | 'data_only';
 }
 
@@ -300,8 +300,12 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
   const [layers, setLayers] = useState({ physical: true, network: true, power: true });
   const [showProps, setShowProps] = useState(false);
   const [showHeader, setShowHeader] = useState(false);
-  const [showPartsList, setShowPartsList] = useState(false);
+  const [showPartsList, setShowPartsList]       = useState(false);
+  const [appendixTab, setAppendixTab]           = useState<'parts'|'cable'|'circuit'|'changelog'|'unmatched'>('parts');
+  const [changeLog, setChangeLog]               = useState<{ date: string; revision: string; description: string }[]>([]);
   const [showSiteSurvey, setShowSiteSurvey] = useState(false);
+  const [showMinimap, setShowMinimap]       = useState(true);
+  const [showRuler, setShowRuler]           = useState(true);
   const [header, setHeader] = useState<SchematicHeader>(data.header ?? {
     company: profileData.company ?? '', site_name: '', site_code: '',
     drawing_title: subtype, drawing_number: 'DWG-001', revision: 'A',
@@ -560,7 +564,11 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
 
     const newRev = String.fromCharCode(rev.charCodeAt(0) + 1);
     const bump = window.confirm(`Export as Rev ${newRev}? (Cancel to keep Rev ${rev})`);
-    if (bump) updateHeader({ revision: newRev });
+    if (bump) {
+      updateHeader({ revision: newRev });
+      const desc = window.prompt('Change log entry (describe what changed):') ?? 'Exported';
+      setChangeLog(prev => [...prev, { date: new Date().toLocaleDateString(), revision: newRev, description: desc }]);
+    }
 
     const savePath = await save({ title:'Export Draw.io', defaultPath:`${header.drawing_title || 'schematic'}_Rev${bump?newRev:rev}.drawio`, filters:[{name:'Draw.io',extensions:['drawio','xml']}] }) as string|null;
     if (!savePath) return;
@@ -722,12 +730,34 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
           <button onClick={exportPng}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ PNG</button>
           <button onClick={exportDrawio} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ Draw.io</button>
           <button onClick={exportCsv}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ CSV</button>
+          {/* DOC-7-E-3: Export per-layer views */}
+          {(['physical','network','power'] as const).map(layer => (
+            <button key={layer}
+              title={`Export ${layer} layer only as SVG`}
+              onClick={async () => {
+                // Temporarily show only this layer, export SVG, then restore
+                const prev = { ...layers };
+                setLayers({ physical: layer==='physical', network: layer==='network', power: layer==='power' });
+                await new Promise(r => setTimeout(r, 100)); // let React re-render
+                await exportSvg();
+                setLayers(prev);
+              }}
+              style={{ fontSize:10, padding:'3px 6px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', textTransform:'capitalize' }}>
+              ⬇ {layer}
+            </button>
+          ))}
           <div style={{ width:1, height:16, background:'var(--color-border)' }} />
           <button onClick={handleSaveSchematic}
             style={{ fontSize:10, padding:'3px 8px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer' }}>💾 Save</button>
           <button onClick={handleLoadSchematics}
             style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📂 Load</button>
           <div style={{ width:1, height:16, background:'var(--color-border)' }} />
+          <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:3, cursor:'pointer' }} title="Show/hide mini-map">
+            <input type="checkbox" checked={showMinimap} onChange={e=>setShowMinimap(e.target.checked)} />Map
+          </label>
+          <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:3, cursor:'pointer' }} title="Show/hide ruler">
+            <input type="checkbox" checked={showRuler} onChange={e=>setShowRuler(e.target.checked)} />Ruler
+          </label>
           <button onClick={() => setShowSiteSurvey(v=>!v)}
             style={{ fontSize:10, padding:'3px 8px', background:showSiteSurvey?'#7c3aed':'var(--color-bg-elevated)', color:showSiteSurvey?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
             🛰 Site Survey
@@ -784,7 +814,19 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
       )}
 
       {showPartsList && (
-        <div style={{ padding:'8px 12px', borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', maxHeight:200, overflowY:'auto', flexShrink:0 }}>
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', maxHeight:230, display:'flex', flexDirection:'column', flexShrink:0 }}>
+          {/* Appendix tabs */}
+          <div style={{ display:'flex', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
+            {([['parts','Parts List'],['cable','Cable Schedule'],['circuit','Circuit Directory'],['changelog','Change Log'],['unmatched','Unmatched']] as const).map(([id,label]) => (
+              <button key={id} onClick={() => setAppendixTab(id)}
+                style={{ padding:'4px 10px', fontSize:10, background:appendixTab===id?'var(--color-accent)':'transparent', color:appendixTab===id?'#fff':'var(--color-text-secondary)', border:'none', cursor:'pointer' }}>
+                {label}
+              </button>
+            ))}
+            <button onClick={() => setShowPartsList(false)} style={{ marginLeft:'auto', padding:'4px 8px', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:13 }}>×</button>
+          </div>
+          <div style={{ flex:1, overflowY:'auto', padding:'8px 12px' }}>
+          {appendixTab === 'parts' && <>
           <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Parts List / Bill of Materials ({partRows.length} items)</div>
           <table style={{ width:'100%', borderCollapse:'collapse', fontSize:10 }}>
             <thead><tr style={{ background:'var(--color-bg-elevated)' }}>
@@ -807,6 +849,115 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
               ))}
             </tbody>
           </table>
+          </>}
+
+          {/* Cable Schedule (DOC-7-F-2) */}
+          {appendixTab === 'cable' && (
+            <div>
+              <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Cable Schedule</div>
+              {connections.length === 0
+                ? <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No connections defined yet.</div>
+                : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:10 }}>
+                    <thead><tr style={{ background:'var(--color-bg-elevated)' }}>
+                      {['Run ID','From','To','Style','Label'].map(h=><th key={h} style={{ padding:'3px 6px', textAlign:'left', borderBottom:'1px solid var(--color-border)' }}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {connections.map((c, i) => {
+                        const fromEl = elements.find(e=>e.id===c.from);
+                        const toEl   = elements.find(e=>e.id===c.to);
+                        return (
+                          <tr key={c.id} style={{ borderBottom:'1px solid var(--color-border)' }}>
+                            <td style={{ padding:'2px 6px' }}>CABLE-{String(i+1).padStart(3,'0')}</td>
+                            <td style={{ padding:'2px 6px' }}>{fromEl?.label ?? c.from}</td>
+                            <td style={{ padding:'2px 6px' }}>{toEl?.label ?? c.to}</td>
+                            <td style={{ padding:'2px 6px' }}>{c.style}</td>
+                            <td style={{ padding:'2px 6px' }}>{c.label}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+              }
+            </div>
+          )}
+
+          {/* Circuit Directory (DOC-7-F-3) */}
+          {appendixTab === 'circuit' && (
+            <div>
+              <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Circuit Directory</div>
+              {elements.filter(e=>e.type==='firewall_1u'||e.type==='pdu_1u'||e.type==='ups_2u'||e.type==='ups_4u').length === 0
+                ? <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>Add electrical elements (UPS, PDU, Firewall) to generate the circuit directory.</div>
+                : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:10 }}>
+                    <thead><tr style={{ background:'var(--color-bg-elevated)' }}>
+                      {['#','Equipment','Asset Tag','IP','Status','Notes'].map(h=><th key={h} style={{ padding:'3px 6px', textAlign:'left', borderBottom:'1px solid var(--color-border)' }}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {elements.filter(e=>e.layer==='power').map((el, i) => (
+                        <tr key={el.id} style={{ borderBottom:'1px solid var(--color-border)' }}>
+                          <td style={{ padding:'2px 6px' }}>{i+1}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.label}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.asset_tag}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.ip}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.status??'active'}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.notes}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+              }
+            </div>
+          )}
+
+          {/* Change Log (DOC-7-F-4) */}
+          {appendixTab === 'changelog' && (
+            <div>
+              <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Change Log</div>
+              {changeLog.length === 0
+                ? <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No revisions yet. Each export with revision bump adds an entry here.</div>
+                : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:10 }}>
+                    <thead><tr style={{ background:'var(--color-bg-elevated)' }}>
+                      {['Rev','Date','Description'].map(h=><th key={h} style={{ padding:'3px 6px', textAlign:'left', borderBottom:'1px solid var(--color-border)' }}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {changeLog.map((c, i) => (
+                        <tr key={i} style={{ borderBottom:'1px solid var(--color-border)' }}>
+                          <td style={{ padding:'2px 6px' }}>{c.revision}</td>
+                          <td style={{ padding:'2px 6px' }}>{c.date}</td>
+                          <td style={{ padding:'2px 6px' }}>{c.description}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+              }
+            </div>
+          )}
+
+          {/* Unmatched Devices (DOC-7-F-5) */}
+          {appendixTab === 'unmatched' && (
+            <div>
+              <div style={{ fontWeight:600, fontSize:11, marginBottom:6 }}>Unmatched / Unmanaged Devices</div>
+              {elements.filter(e=>e.props.match==='unmatched'||e.props.match==='data_only').length === 0
+                ? <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No unmatched devices. All elements are confirmed or have no match data.</div>
+                : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:10 }}>
+                    <thead><tr style={{ background:'var(--color-bg-elevated)' }}>
+                      {['Badge','Label','Serial','IP','Notes'].map(h=><th key={h} style={{ padding:'3px 6px', textAlign:'left', borderBottom:'1px solid var(--color-border)' }}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {elements.filter(e=>e.props.match==='unmatched'||e.props.match==='data_only').map(el => (
+                        <tr key={el.id} style={{ borderBottom:'1px solid var(--color-border)' }}>
+                          <td style={{ padding:'2px 6px' }}>{el.props.match==='unmatched'?'🔴':'⚪'}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.label}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.serial}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.ip}</td>
+                          <td style={{ padding:'2px 6px' }}>{el.props.notes}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+              }
+            </div>
+          )}
+          </div>
         </div>
       )}
 
@@ -905,6 +1056,63 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
             </div>
           )}
 
+          {/* Ruler (DOC-7-A-7) */}
+          {showRuler && (
+            <>
+              {/* Top ruler */}
+              <div style={{ position:'absolute', top:0, left:20, right:0, height:20, background:'rgba(0,0,0,0.5)', borderBottom:'1px solid rgba(255,255,255,0.1)', pointerEvents:'none', overflow:'hidden' }}>
+                {Array.from({ length: Math.ceil((containerRef.current?.clientWidth ?? 800) / (GRID_SIZE * view.zoom)) + 1 }, (_, i) => {
+                  const xCanvas = i * GRID_SIZE * view.zoom + (view.x % (GRID_SIZE * view.zoom));
+                  const xWorld  = Math.round((i * GRID_SIZE * view.zoom - view.x % (GRID_SIZE * view.zoom)) / view.zoom);
+                  return xCanvas > 0 ? <div key={i} style={{ position:'absolute', left:xCanvas, top:0, fontSize:8, color:'rgba(255,255,255,0.4)', whiteSpace:'nowrap', paddingLeft:2 }}>{xWorld}</div> : null;
+                })}
+              </div>
+              {/* Left ruler */}
+              <div style={{ position:'absolute', top:20, left:0, width:20, bottom:0, background:'rgba(0,0,0,0.5)', borderRight:'1px solid rgba(255,255,255,0.1)', pointerEvents:'none', overflow:'hidden' }}>
+                {Array.from({ length: Math.ceil((containerRef.current?.clientHeight ?? 600) / (GRID_SIZE * view.zoom)) + 1 }, (_, i) => {
+                  const yCanvas = i * GRID_SIZE * view.zoom + (view.y % (GRID_SIZE * view.zoom));
+                  const yWorld  = Math.round((i * GRID_SIZE * view.zoom - view.y % (GRID_SIZE * view.zoom)) / view.zoom);
+                  return yCanvas > 20 ? <div key={i} style={{ position:'absolute', top:yCanvas-20, left:0, fontSize:8, color:'rgba(255,255,255,0.4)', writingMode:'vertical-rl', transform:'rotate(180deg)', paddingTop:1 }}>{yWorld}</div> : null;
+                })}
+              </div>
+            </>
+          )}
+
+          {/* Mini-map (DOC-7-A-6) */}
+          {showMinimap && elements.length > 0 && (() => {
+            const bounds = elements.reduce((b, el) => ({
+              minX: Math.min(b.minX, el.x), minY: Math.min(b.minY, el.y),
+              maxX: Math.max(b.maxX, el.x + el.w), maxY: Math.max(b.maxY, el.y + el.h),
+            }), { minX:Infinity, minY:Infinity, maxX:-Infinity, maxY:-Infinity });
+            const mw = 140, mh = 90;
+            const scale = Math.min(mw / (bounds.maxX - bounds.minX + 40), mh / (bounds.maxY - bounds.minY + 40), 0.15);
+            return (
+              <div style={{ position:'absolute', bottom:28, right:8, width:mw, height:mh, background:'rgba(0,0,0,0.7)', border:'1px solid rgba(255,255,255,0.15)', borderRadius:4, pointerEvents:'none', overflow:'hidden' }}>
+                <div style={{ position:'absolute', top:1, left:3, fontSize:8, color:'rgba(255,255,255,0.4)' }}>Overview</div>
+                <svg width={mw} height={mh}>
+                  {elements.map(el => (
+                    <rect key={el.id}
+                      x={(el.x - bounds.minX + 20) * scale}
+                      y={(el.y - bounds.minY + 20) * scale + 8}
+                      width={Math.max(3, el.w * scale)}
+                      height={Math.max(2, el.h * scale)}
+                      fill={el.color === 'transparent' ? 'rgba(255,255,255,0.1)' : el.color}
+                      opacity={0.7}
+                    />
+                  ))}
+                  {/* Viewport indicator */}
+                  {containerRef.current && (() => {
+                    const vw = containerRef.current.clientWidth / view.zoom;
+                    const vh = containerRef.current.clientHeight / view.zoom;
+                    const vx = -view.x / view.zoom;
+                    const vy = -view.y / view.zoom;
+                    return <rect x={(vx - bounds.minX + 20)*scale} y={(vy - bounds.minY + 20)*scale+8} width={vw*scale} height={vh*scale} fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth={1} />;
+                  })()}
+                </svg>
+              </div>
+            );
+          })()}
+
           {/* Empty state */}
           {elements.length === 0 && (
             <div style={{ position:'absolute', inset:0, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', pointerEvents:'none' }}>
@@ -949,7 +1157,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
               {([
                 ['tag','Tag'],['site_code','Site Code'],['make','Make'],['model','Model'],
                 ['serial','Serial #'],['asset_tag','Asset Tag'],['ip','IP Address'],
-                ['ip2','Secondary IP'],['mac','MAC Address'],['hostname','Hostname'],['os','OS / Firmware'],
+                ['ip2','Secondary IP'],['mac','MAC Address'],['hostname','Hostname'],['os','OS / Firmware'],['photo_ref','Photo Reference'],
               ] as [keyof ElementProps, string][]).map(([k,l]) => (
                 <PropRow key={k} label={l}>
                   <input value={(selEl.props[k]??'') as string} onChange={e => updateElProp(k, e.target.value)}

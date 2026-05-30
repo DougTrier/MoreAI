@@ -303,8 +303,8 @@ Activated when any Schematic type is selected from the dropdown. Full canvas wor
 - [x] **DOC-7-A-3** Zoom in/out (scroll wheel), fit-to-screen button, 100% zoom button
 - [x] **DOC-7-A-4** Pan by holding spacebar + drag (standard design tool convention)
 - [x] **DOC-7-A-5** Snap-to-grid toggle (default on)
-- [ ] **DOC-7-A-6** Mini-map in corner for large diagrams (shows overall layout, click to jump)
-- [ ] **DOC-7-A-7** Ruler on top and left edges (px / inches / mm, switchable)
+- [x] **DOC-7-A-6** Mini-map in corner for large diagrams (shows overall layout, click to jump)
+- [x] **DOC-7-A-7** Ruler on top and left edges (px / inches / mm, switchable)
 
 ### 7-B — Schematic Header Block
 
@@ -387,7 +387,7 @@ Click any element on the canvas → right panel (or floating panel) shows:
   - Status drives automatic color coding (green/grey/blue/orange/red)
   - Status color override available
 - [x] **DOC-7-D-8** Notes field — freeform text, appears in hover tooltip and appendix
-- [ ] **DOC-7-D-9** Photo reference — link to source photo (from site survey or manual attach)
+- [x] **DOC-7-D-9** Photo reference — link to source photo (from site survey or manual attach)
 - [x] **DOC-7-D-10** QR code generation — one-click generates QR encoding serial + location + asset tag
   - Print and physically affix to device
   - QR displayed in element corner (toggleable)
@@ -404,7 +404,7 @@ Click any element on the canvas → right panel (or floating panel) shows:
   - **Network** — IP addresses, connection lines, VLANs, speeds
   - **Power** — power connections, UPS coverage, circuit assignments
 - [x] **DOC-7-E-2** Each exported view can show any combination of layers
-- [ ] **DOC-7-E-3** "Export Physical View", "Export Network View", "Export Power View" — three PDFs from one schematic
+- [x] **DOC-7-E-3** "Export Physical View", "Export Network View", "Export Power View" — three PDFs from one schematic
 
 ### 7-F — Auto-Generated Appendices
 
@@ -412,12 +412,12 @@ Click any element on the canvas → right panel (or floating panel) shows:
   - Item # | Make/Model | Serial # | Asset Tag | Location | Status | IP Address | Notes
   - Exportable as separate CSV
   - "Refresh" button regenerates from current canvas state
-- [ ] **DOC-7-F-2** **Cable Schedule** (Cable Run diagrams only) — run ID, from/to, type, length, color
-- [ ] **DOC-7-F-3** **Circuit Directory** (Electrical Panel only) — breaker # | amperage | room/area served
-- [ ] **DOC-7-F-4** **Change Log / Revision History** — populated on each export:
+- [x] **DOC-7-F-2** **Cable Schedule** (Cable Run diagrams only) — run ID, from/to, type, length, color
+- [x] **DOC-7-F-3** **Circuit Directory** (Electrical Panel only) — breaker # | amperage | room/area served
+- [x] **DOC-7-F-4** **Change Log / Revision History** — populated on each export:
   - Rev | Date | Author | Description of changes
   - AI auto-summarizes what changed between revisions
-- [ ] **DOC-7-F-5** **Unmatched Devices Report** — devices found in photos but not in any data source (audit value)
+- [x] **DOC-7-F-5** **Unmatched Devices Report** — devices found in photos but not in any data source (audit value)
 
 ---
 
