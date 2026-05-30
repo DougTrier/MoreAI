@@ -18,7 +18,7 @@ The single most damaging failure is **FAIL-03**: `search_concepts` (the fallback
 
 ---
 
-### FAIL-01 — `agent:thinking` heartbeat events fired to no listener
+### FAIL-01 — `agent:thinking` heartbeat events fired to no listener ✅ FIXED
 **Category:** UI Bug  
 **Severity:** High  
 **Deterministic:** Yes (100% of get_diagnostics calls)  
@@ -39,7 +39,7 @@ The recent fix (ROOT-1a) emits `agent:thinking` events during the 60–90 second
 
 ---
 
-### FAIL-02 — Cancel flag never checked mid-stream; Stop button does nothing for up to 120 seconds
+### FAIL-02 — Cancel flag never checked mid-stream; Stop button does nothing for up to 120 seconds ✅ FIXED
 **Category:** Orchestration Bug  
 **Severity:** High  
 **Deterministic:** Yes — always delayed by at least one full model turn  
@@ -62,7 +62,7 @@ The `cancel_flag: Arc<AtomicBool>` is checked only **once per iteration of the o
 
 ---
 
-### FAIL-03 — `search_concepts` (fallback) blocks Tokio executor with synchronous WalkDir
+### FAIL-03 — `search_concepts` (fallback) blocks Tokio executor with synchronous WalkDir ✅ FIXED
 **Category:** Backend Bug  
 **Severity:** Critical  
 **Deterministic:** Yes — triggers whenever the embedding server is not running  
@@ -94,7 +94,7 @@ This entire operation runs **directly in the async context** with no `tokio::tas
 
 ---
 
-### FAIL-04 — `planFirst` sticky after audit auto-detection; permanently ON after first audit
+### FAIL-04 — `planFirst` sticky after audit auto-detection; permanently ON after first audit ✅ FIXED
 **Category:** UI Bug  
 **Severity:** High  
 **Deterministic:** Yes — affects all users who have run any audit  
@@ -126,7 +126,7 @@ useEffect(() => { localStorage.setItem('agent_plan_first', String(planFirst)); }
 
 ---
 
-### FAIL-05 — Continuation snapshot context overflow loop
+### FAIL-05 — Continuation snapshot context overflow loop ✅ FIXED
 **Category:** Orchestration Bug  
 **Severity:** Critical  
 **Deterministic:** Yes after context overflow  
@@ -152,7 +152,7 @@ The pruning logic only runs **inside** the agent loop (end of each turn), never 
 
 ---
 
-### FAIL-06 — `search_concepts` fallback not in `PARALLEL_SAFE_TOOLS`; loop detection skipped in parallel path
+### FAIL-06 — `search_concepts` fallback not in `PARALLEL_SAFE_TOOLS`; loop detection skipped in parallel path ✅ FIXED
 **Category:** Orchestration Bug  
 **Severity:** Medium  
 **Deterministic:** Yes for parallel tool batches  
@@ -177,7 +177,7 @@ Models that batch multiple tool calls (Claude, GPT-4) can issue `outline_file` f
 
 ---
 
-### FAIL-07 — `inject_memory_context` has no total size cap; can inject 7K+ chars of system prompt overhead
+### FAIL-07 — `inject_memory_context` has no total size cap; can inject 7K+ chars of system prompt overhead ✅ FIXED
 **Category:** Context Exhaustion  
 **Severity:** Medium  
 **Deterministic:** Yes after extended use  
@@ -201,7 +201,7 @@ After many sessions, the memory context grows. There is no total cap on `inject_
 
 ---
 
-### FAIL-08 — `agent_notes` injected into system prompt every turn without size cap
+### FAIL-08 — `agent_notes` injected into system prompt every turn without size cap ✅ FIXED
 **Category:** Context Exhaustion  
 **Severity:** Medium  
 **Deterministic:** Yes after 20+ notes  
@@ -218,7 +218,7 @@ Additionally, the loop guard warnings injected by ROOT-3 (`agent_notes.push(warn
 
 ---
 
-### FAIL-09 — `estimate_context_chars` measures raw chars, not tokens; budget hint is misleading
+### FAIL-09 — `estimate_context_chars` measures raw chars, not tokens; budget hint is misleading ✅ FIXED
 **Category:** Context Exhaustion  
 **Severity:** Medium  
 **Deterministic:** Yes  
@@ -246,7 +246,7 @@ Conversely: JSON serialization of the messages array adds ~10–20% overhead (ke
 
 ---
 
-### FAIL-10 — `get_diagnostics` result cache (`DIAG_CACHE`) never cleaned up; accumulates stale entries
+### FAIL-10 — `get_diagnostics` result cache (`DIAG_CACHE`) never cleaned up; accumulates stale entries ✅ FIXED
 **Category:** Backend Bug  
 **Severity:** Low  
 **Deterministic:** Yes (slow memory leak)  
@@ -265,7 +265,7 @@ Conversely: JSON serialization of the messages array adds ~10–20% overhead (ke
 
 ---
 
-### FAIL-11 — `what_changed_briefing` injects uncapped git log output
+### FAIL-11 — `what_changed_briefing` injects uncapped git log output ✅ FIXED
 **Category:** Context Exhaustion  
 **Severity:** Low  
 **Deterministic:** Only after many commits  
@@ -284,7 +284,7 @@ Five commits × one line each is manageable. However, the full briefing output a
 
 ---
 
-### FAIL-12 — Governance check blocks agent on `status='tampered'` without clear recovery path
+### FAIL-12 — Governance check blocks agent on `status='tampered'` without clear recovery path ✅ FIXED
 **Category:** Governance Bug  
 **Severity:** Medium  
 **Deterministic:** Yes when governance state is tampered  
@@ -313,7 +313,7 @@ Users who encounter this — especially after system migrations or file permissi
 
 ---
 
-### FAIL-13 — `get_notes_for_file` fires a DB query on every `read_file` and `outline_file` call
+### FAIL-13 — `get_notes_for_file` fires a DB query on every `read_file` and `outline_file` call ✅ FIXED
 **Category:** Backend Bug  
 **Severity:** Low  
 **Deterministic:** Yes  
@@ -332,7 +332,7 @@ This hits `long_term_lessons` with a `LIKE` query on two columns. In a session w
 
 ---
 
-### FAIL-14 — `run_command` timeout of 30 seconds is too short for common audit tools
+### FAIL-14 — `run_command` timeout of 30 seconds is too short for common audit tools ✅ FIXED
 **Category:** Tool Execution Bug  
 **Severity:** Medium  
 **Deterministic:** Yes for slow commands  
@@ -359,7 +359,7 @@ These all time out at 30 seconds and return `"run_command timed out after 30 sec
 
 ---
 
-### FAIL-15 — Parallel path `dummy_notes` discards loop guard injections silently
+### FAIL-15 — Parallel path `dummy_notes` discards loop guard injections silently ✅ FIXED (covered by FAIL-06)
 **Category:** Orchestration Bug  
 **Severity:** Medium  
 **Deterministic:** Yes for multi-tool batches  
@@ -377,7 +377,7 @@ Agent sends `[outline_file(A), outline_file(B), outline_file(C)]` as a single ba
 
 ---
 
-### FAIL-16 — `plan_first` execution run (`skipPlanForNextSend`) uses a fragile ref that resets on component remount
+### FAIL-16 — `plan_first` execution run (`skipPlanForNextSend`) uses a fragile ref that resets on component remount ✅ FIXED
 **Category:** UI Bug  
 **Severity:** Low  
 **Deterministic:** Intermittent  
@@ -392,7 +392,7 @@ Agent sends `[outline_file(A), outline_file(B), outline_file(C)]` as a single ba
 
 ---
 
-### FAIL-17 — System prompt assembled from 8 injections with no total size guard
+### FAIL-17 — System prompt assembled from 8 injections with no total size guard ✅ FIXED
 **Category:** Context Exhaustion  
 **Severity:** High  
 **Deterministic:** Yes after extended sessions  

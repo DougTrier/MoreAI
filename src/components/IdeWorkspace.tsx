@@ -968,7 +968,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   /** True after a plan-only response completes — shows Proceed / Edit Plan buttons. */
   const [planAwaitingApproval, setPlanAwaitingApproval] = useState(false);
   /** Set before handlePlanProceed's auto-submit to suppress plan_first on the execution run. */
-  const skipPlanForNextSend = useRef(false);
+  // FAIL-16: Check sessionStorage at init so skip survives a component remount between plan and execute
+  const _skipInit = (() => { try { if (sessionStorage.getItem('ide_skip_plan_once') === '1') { sessionStorage.removeItem('ide_skip_plan_once'); return true; } } catch {} return false; })();
+  const skipPlanForNextSend = useRef<boolean>(_skipInit);
+  const planFirstWasAutoSet = useRef(false); // FAIL-04: tracks auto-detected vs user-toggled
   /** Set by handlePlanProceed to trigger a send after promptText state update. */
   const autoSubmitAgentRef = useRef(false);
 
@@ -2712,12 +2715,11 @@ Rules:
     setPromptText('');
     setSendError(null);
 
-    // B2-2: Auto-detect audit/review prompts → enable Plan First automatically
+    // B2-2: Auto-detect audit/review prompts → enable Plan First for this send only
+    // FAIL-04: Do NOT call setPlanFirst(true) — that persists to localStorage and sticks
+    // permanently. Instead, use a local flag so planFirst resets after agent:done.
     const PLAN_KEYWORDS = ['audit', 'review', 'analyze', 'analyse', 'scan', 'inspect', 'assess'];
     const autoAuditDetected = PLAN_KEYWORDS.some(kw => userText.toLowerCase().includes(kw));
-    if (autoAuditDetected && !planFirst) {
-      setPlanFirst(true);
-    }
 
     // E2-4: Budget auto-scaling — short questions get a smaller budget so they don't burn 500 calls
     const AUDIT_KW = ['audit', 'review', 'analyze', 'analyse', 'scan', 'inspect', 'assess', 'find bugs', 'find issues'];
@@ -2734,6 +2736,8 @@ Rules:
     // B2-1: Determine if this send is a plan run or execution run
     const shouldPlanFirst = (planFirst || autoAuditDetected) && !skipPlanForNextSend.current;
     if (skipPlanForNextSend.current) skipPlanForNextSend.current = false;
+    // FAIL-04: Track if planFirst was triggered by auto-detection so it can be reset after done
+    if (autoAuditDetected && !planFirst) planFirstWasAutoSet.current = true;
 
     // ── Mid-run inject path ───────────────────────────────────────────────
     // If a loop is already running, inject the message instead of starting a new loop.
@@ -2803,7 +2807,7 @@ Rules:
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
         // 2-A: Accumulate text for intent narration (last sentence before a tool call)
@@ -2860,6 +2864,8 @@ Rules:
         setAgentLastAction(''); // B5-1: clear action description on completion
         lastTextBeforeToolRef.current = '';
         setLastIntentText('');
+        // FAIL-04: Auto-reset planFirst if it was auto-detected (not user-toggled)
+        if (planFirstWasAutoSet.current) { setPlanFirst(false); planFirstWasAutoSet.current = false; }
         // B1-2: Accumulate session cost from this run
         const pricing = catalogPricing[runModelName];
         if (pricing && ev.payload.total_input_tokens > 0) {
@@ -2974,8 +2980,13 @@ Rules:
           new_content: ev.payload.new_content,
         });
       }),
+      // FAIL-01: agent:thinking — heartbeat from get_diagnostics and other slow tools
+      listen<{ session_id: string; message: string }>('agent:thinking', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setAgentLastAction(ev.payload.message);
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); onThinking(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -3056,9 +3067,11 @@ Rules:
   /** B2-1: Proceed after a plan-first response — auto-sends the execution prompt. */
   const handlePlanProceed = () => {
     setPlanAwaitingApproval(false);
-    skipPlanForNextSend.current = true;   // execution run — no planning instruction
+    skipPlanForNextSend.current = true;
+    // FAIL-16: Also persist to sessionStorage so the skip survives a component remount
+    try { sessionStorage.setItem('ide_skip_plan_once', '1'); } catch {}
     setPromptText('✅ Proceed. Execute the plan exactly as described.');
-    autoSubmitAgentRef.current = true;    // triggers auto-send via the promptText effect
+    autoSubmitAgentRef.current = true;
   };
 
   /** B2-1: Edit Plan — dismisses approval bar, lets user modify the plan in the textarea. */
