@@ -1979,6 +1979,7 @@ pub fn run() {
             // Easy Button / Auto-Swarm (The Swarm Task List)
             commands::hardware_scan::scan_hardware,
             commands::swarm_headroom::calculate_headroom,
+            commands::swarm_headroom::get_conductor_team_recommendation,
             // BitNet Engine
             commands::bitnet_server::get_bitnet_engine_status,
             commands::bitnet_server::list_bitnet_model_files,
