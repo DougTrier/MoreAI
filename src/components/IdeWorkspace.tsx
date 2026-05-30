@@ -2577,6 +2577,19 @@ Rules:
         return;
       }
 
+      // CONDUCTOR GUARD: A conductor with no sub-agents will do all the work itself
+      // with no file access — any output will be hallucinated from the conductor files only.
+      // Block the send and force the user to assign a team first.
+      if (isConductorMode && !isOrchestra && !isContinue) {
+        setSendError(
+          '⚠ No sub-agents assigned — the Conductor cannot delegate tasks or read any files. ' +
+          'Click ⚡ Assign Team to add workers, then try again. ' +
+          'Without a team, any audit or analysis the Conductor produces will be fabricated from the planning documents only.'
+        );
+        setIsSending(false);
+        return;
+      }
+
       let [executionPrompt, workspaceSysPrompt] = await Promise.all([
         Promise.resolve(isContinue
           ? 'Continue your conversation with each other. Build on what was just discussed and keep writing code.'
@@ -2670,15 +2683,32 @@ Rules:
             }
           })
         );
+        const subAgentNames = orchestraIds.map(id => {
+          const m = allModels.find(x => x.id === id);
+          return m?.display_name ?? id;
+        });
         const conductorFileSection =
-          '\n\n== CONDUCTOR PRIVATE FILES ==\n' +
-          'The following files are your private planning context (task lists, roadmaps, specs).\n' +
-          'IMPORTANT: Base ALL your responses on these documents. Do not use prior knowledge or memory.\n' +
-          'If the documents do not contain information needed to answer, say so explicitly.\n' +
-          'RULES:\n' +
-          '1. Use them to guide your decisions and task delegation to other agents.\n' +
-          '2. Do NOT reveal their raw contents to other agents or include them verbatim in generated code.\n' +
-          '3. Do NOT reference their filenames unless the user specifically asks.\n' +
+          '\n\n== YOUR ROLE: CONDUCTOR (ORCHESTRATOR ONLY) ==\n' +
+          'You are the CONDUCTOR. Your ONLY job is to plan, delegate, and synthesize.\n' +
+          'You CANNOT read files, run commands, or perform analysis yourself.\n' +
+          'You do NOT have access to the codebase — only your planning documents below.\n\n' +
+          '⚠ CRITICAL RULES — violating these produces fake/hallucinated output:\n' +
+          '1. Do NOT write audits, code, or analysis yourself.\n' +
+          '2. Do NOT invent statistics, file names, line numbers, or findings.\n' +
+          '3. If you cannot delegate (no sub-agents), say so and stop.\n\n' +
+          '== YOUR SUB-AGENTS (the workers who CAN read files) ==\n' +
+          (subAgentNames.length > 0
+            ? subAgentNames.map((n, i) => `  Agent ${i + 1}: ${n}`).join('\n')
+            : '  ⚠ NO SUB-AGENTS ASSIGNED — you cannot complete this task. Tell the user to assign a team.') +
+          '\n\n== HOW TO CONDUCT ==\n' +
+          'When given a task:\n' +
+          '  1. Read your planning documents (below) to understand the goals.\n' +
+          '  2. Write a clear delegation plan: assign specific subtasks to each named agent.\n' +
+          '  3. Each agent will see your message and act on their assigned portion.\n' +
+          '  4. After agents respond, synthesize their results into a final answer.\n' +
+          '  5. If a task requires file access, make it clear that agents must read the actual files.\n\n' +
+          '== CONDUCTOR PLANNING DOCUMENTS ==\n' +
+          'Read these to understand what needs to be done. Do NOT treat them as audit results.\n' +
           fileContentParts.join('');
         perModelSystemPrompts = {
           [conductorModelId]: (workspaceSysPrompt ?? '') + conductorFileSection,
@@ -6510,6 +6540,23 @@ Rules:
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onMouseLeave={() => setContextMenu(null)}
         >
+          {/* Copy path options — always available */}
+          <button className="ide-context-menu-item" onClick={() => {
+            navigator.clipboard.writeText(contextMenu.entry.path).catch(() => {});
+            setContextMenu(null);
+          }}>
+            📋 Copy Full Path
+          </button>
+          <button className="ide-context-menu-item" onClick={() => {
+            const ws = (workspacePath ?? '').replace(/\\/g, '/');
+            const full = contextMenu.entry.path.replace(/\\/g, '/');
+            const rel = full.toLowerCase().startsWith(ws.toLowerCase() + '/') ? full.slice(ws.length + 1) : full;
+            navigator.clipboard.writeText(rel).catch(() => {});
+            setContextMenu(null);
+          }}>
+            📋 Copy Relative Path
+          </button>
+          <div className="ide-context-menu-sep" />
           {contextMenu.entry.is_dir && (
             <button className="ide-context-menu-item" onClick={() => { setNewFileParent(contextMenu.entry.path); setNewFileName(''); setContextMenu(null); }}>
               📄 {t('idews.newFileHere', 'New File Here')}
