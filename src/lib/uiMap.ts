@@ -412,6 +412,20 @@ export const UI_MAP: Record<string, UITabInfo> = {
       { element: 'Results panel', action: 'view reputation score, record details, and actionable recommendations' },
     ],
   },
+  piceditor: {
+    id: 'piceditor',
+    label: 'Picture Editor',
+    subtitle: 'Image Studio',
+    description: 'Simple image editor for everyone. Import, crop with 50+ platform presets, add text overlays, adjust brightness/contrast/saturation, resize, rotate, flip, and export as PNG/JPEG/WEBP.',
+    controls: [
+      { element: 'Import button', action: 'open an image from disk or drop one onto the canvas' },
+      { element: 'Crop tool', action: 'crop to a custom size or pick a platform preset from the dropdown' },
+      { element: 'Text tool', action: 'type text and click the image to place it; hover to remove' },
+      { element: 'Adjustments tool', action: 'slide brightness, contrast, saturation, temperature, sharpness sliders; Auto Enhance is one click' },
+      { element: 'Resize & Rotate tool', action: 'set width/height in pixels, rotate, flip, choose DPI for print/web' },
+      { element: 'Export buttons', action: 'save as PNG, JPEG, or WEBP with a Save As dialog' },
+    ],
+  },
   doccreator: {
     id: 'doccreator',
     label: 'Doc Creator',
