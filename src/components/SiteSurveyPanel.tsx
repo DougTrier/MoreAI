@@ -74,7 +74,8 @@ interface SiteSurveyPanelProps {
 }
 
 export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElements, onClose }) => {
-  const [tab, setTab] = useState<'photos' | 'scan' | 'fusion' | 'delta'>('photos');
+  const [tab, setTab] = useState<'photos' | 'scan' | 'fusion' | 'delta' | 'floorplan'>('photos');
+  const [floorplanUrl, setFloorplanUrl] = useState<string | null>(null);
 
   // Photos
   const [photos, setPhotos]           = useState<PhotoAnalysis[]>([]);
@@ -203,11 +204,14 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
             os:        sd?.os       ?? '',
             status:    'active' as const,
             match:     fd.match_type as any,
+            // DOC-8-B-4: compass heading stored in notes for icon orientation
             notes:     [
               sd?.last_seen ? `Last seen: ${sd.last_seen}` : '',
               fd.gps ? `GPS: ${fd.gps.lat.toFixed(5)}, ${fd.gps.lon.toFixed(5)}` : '',
+              (fd.gps as any)?.heading != null ? `Heading: ${Math.round((fd.gps as any).heading)}°` : '',
               fd.file_path ? `Photo: ${fd.file_path.split(/[/\\]/).pop()}` : '',
             ].filter(Boolean).join(' | '),
+            photo_ref: fd.file_path ?? undefined,
           },
         };
       });
@@ -225,7 +229,16 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
 
   const handleCompareDelta = async () => {
     if (!deltaA || !deltaB) return;
-    try { setDelta(await invoke('compare_schematics', { schematicIdA: deltaA, schematicIdB: deltaB })); }
+    try {
+      const result = await invoke<any>('compare_schematics', { schematicIdA: deltaA, schematicIdB: deltaB });
+      setDelta(result);
+      // DOC-8-E-4: auto-add to change log in schematic
+      const totalChanges = (result.new_devices?.length ?? 0) + (result.removed_devices?.length ?? 0) + (result.changed_devices?.length ?? 0) + (result.moved_devices?.length ?? 0);
+      if (totalChanges > 0) {
+        const desc = `Delta: ${result.new_devices?.length ?? 0} new, ${result.removed_devices?.length ?? 0} removed, ${result.changed_devices?.length ?? 0} changed, ${result.moved_devices?.length ?? 0} moved`;
+        window.dispatchEvent(new CustomEvent('schematic:changelog_entry', { detail: desc }));
+      }
+    }
     catch (e: any) { console.error(e); }
   };
 
@@ -284,6 +297,7 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
         {tabBtn('scan', scan ? `Scan (${scan.device_count})` : 'Scan')}
         {tabBtn('fusion', fused.length > 0 ? `Fusion (${fused.length})` : 'Fusion')}
         {tabBtn('delta', 'Audit Delta')}
+        {tabBtn('floorplan', floorplanUrl ? '🗺 Floor Plan ✓' : '🗺 Floor Plan')}
       </div>
 
       {/* Tab content */}
@@ -419,6 +433,22 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
                     </div>
                   ))}
                 </div>
+                {/* DOC-8-E-5: Unmanaged / Shadow IT devices */}
+                {fused.filter(f => f.match_type === 'unmatched').length > 0 && (
+                  <div style={{ marginTop:12, padding:10, background:'rgba(239,68,68,.08)', border:'1px solid rgba(239,68,68,.3)', borderRadius:6 }}>
+                    <div style={{ fontSize:11, fontWeight:600, color:'#ef4444', marginBottom:6 }}>
+                      ⚠️ Potential Shadow IT / Unmanaged Devices ({fused.filter(f=>f.match_type==='unmatched').length})
+                    </div>
+                    <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:6 }}>
+                      These devices appear in your site photos but were NOT found in any network scan (Datto, Auvik, Nmap, etc.). They may be unmanaged or unknown assets.
+                    </div>
+                    {fused.filter(f => f.match_type === 'unmatched').map((fd, i) => (
+                      <div key={i} style={{ fontSize:10, padding:'4px 0', borderBottom:'1px solid rgba(239,68,68,.2)' }}>
+                        🔴 {fd.hardware?.make} {fd.hardware?.model} {fd.hardware?.service_tag ? `(${fd.hardware.service_tag})` : ''} — {fd.file_path?.split(/[/\\]/).pop()}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -452,6 +482,13 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
                     style={{ fontSize:11, background:'var(--color-accent)', border:'none', color:'#fff', padding:'4px 10px', borderRadius:4, cursor:'pointer', alignSelf:'flex-end' }}>
                     Compare
                   </button>
+                  {delta && (
+                    <button onClick={() => window.print()}
+                      title="Export delta report as PDF"
+                      style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer', alignSelf:'flex-end' }}>
+                      ⬇ Print / PDF
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -485,6 +522,44 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
                 {delta.new_devices?.length === 0 && delta.removed_devices?.length === 0 && delta.changed_devices?.length === 0 && delta.moved_devices?.length === 0 && (
                   <div style={{ fontSize:13, color:'#16a34a', textAlign:'center', padding:20 }}>✅ No differences found between the two schematics.</div>
                 )}
+              </div>
+            )}
+          </div>
+        )}
+        {/* Floor Plan (DOC-8-B-5) */}
+        {tab === 'floorplan' && (
+          <div>
+            <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Floor Plan Background Layer</div>
+            <div style={{ fontSize:11, color:'var(--color-text-secondary)', marginBottom:10 }}>
+              Import a building floor plan (PNG, JPG, or PDF screenshot) as a background layer.
+              GPS-positioned devices will overlay on top when you click "Place on Canvas".
+            </div>
+            <button onClick={async () => {
+                const path = await open({ title:'Import Floor Plan', filters:[{ name:'Images', extensions:['png','jpg','jpeg','webp','pdf'] }], multiple:false }) as string | null;
+                if (!path) return;
+                const { convertFileSrc } = await import('@tauri-apps/api/core');
+                setFloorplanUrl(convertFileSrc(path));
+              }}
+              style={{ fontSize:11, background:'var(--color-accent)', border:'none', color:'#fff', padding:'6px 14px', borderRadius:4, cursor:'pointer', marginBottom:10 }}>
+              📂 Import Floor Plan Image
+            </button>
+            {floorplanUrl && (
+              <div>
+                <img src={floorplanUrl} alt="Floor plan" style={{ maxWidth:'100%', borderRadius:4, border:'1px solid var(--color-border)', marginBottom:8 }} />
+                <div style={{ display:'flex', gap:8 }}>
+                  <button onClick={() => {
+                      // Notify parent to use this as background — pass via custom event
+                      window.dispatchEvent(new CustomEvent('schematic:floorplan', { detail: floorplanUrl }));
+                      setTab('fusion');
+                    }}
+                    style={{ flex:1, fontSize:11, background:'var(--color-accent)', border:'none', color:'#fff', padding:'6px', borderRadius:4, cursor:'pointer' }}>
+                    Apply as Canvas Background
+                  </button>
+                  <button onClick={() => setFloorplanUrl(null)}
+                    style={{ fontSize:11, background:'transparent', border:'1px solid #ef4444', color:'#ef4444', padding:'6px 10px', borderRadius:4, cursor:'pointer' }}>
+                    Remove
+                  </button>
+                </div>
               </div>
             )}
           </div>

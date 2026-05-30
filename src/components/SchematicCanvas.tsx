@@ -304,6 +304,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
   const [appendixTab, setAppendixTab]           = useState<'parts'|'cable'|'circuit'|'changelog'|'unmatched'>('parts');
   const [changeLog, setChangeLog]               = useState<{ date: string; revision: string; description: string }[]>([]);
   const [showSiteSurvey, setShowSiteSurvey] = useState(false);
+  const [floorplanBg, setFloorplanBg]       = useState<string | null>(null);
+  const [exportPageSize, setExportPageSize] = useState('Letter');
   const [showMinimap, setShowMinimap]       = useState(true);
   const [showRuler, setShowRuler]           = useState(true);
   const [header, setHeader] = useState<SchematicHeader>(data.header ?? {
@@ -325,6 +327,23 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
   }, [data, elements, connections, header, view, onDataChange]);
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
+
+  // DOC-8-B-5: Listen for floor plan background from SiteSurveyPanel
+  useEffect(() => {
+    const handler = (e: Event) => setFloorplanBg((e as CustomEvent<string>).detail);
+    window.addEventListener('schematic:floorplan', handler);
+    return () => window.removeEventListener('schematic:floorplan', handler);
+  }, []);
+
+  // DOC-8-E-4: Auto-add delta comparison result to change log
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const desc = (e as CustomEvent<string>).detail;
+      setChangeLog(prev => [...prev, { date: new Date().toLocaleDateString(), revision: header.revision, description: desc }]);
+    };
+    window.addEventListener('schematic:changelog_entry', handler);
+    return () => window.removeEventListener('schematic:changelog_entry', handler);
+  }, [header.revision]);
 
   useEffect(() => {
     const kd = (e: KeyboardEvent) => {
@@ -726,19 +745,39 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
           <div style={{ width:1, height:16, background:'var(--color-border)' }} />
           <button onClick={() => setShowHeader(v=>!v)} style={{ fontSize:10, padding:'3px 8px', background:showHeader?'var(--color-accent)':'var(--color-bg-elevated)', color:showHeader?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📋 Header</button>
           <button onClick={() => setShowPartsList(v=>!v)} style={{ fontSize:10, padding:'3px 8px', background:showPartsList?'var(--color-accent)':'var(--color-bg-elevated)', color:showPartsList?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>📊 Parts</button>
+          {/* DOC-9-4: Page size for export */}
+          <select value={exportPageSize} onChange={e => setExportPageSize(e.target.value)}
+            title="Page size for schematic export"
+            style={{ fontSize:10, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'2px 4px' }}>
+            {['Letter','A4','Legal','A3','A2','A1','A0','Arch D','Custom'].map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
           <button onClick={exportSvg}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ SVG</button>
           <button onClick={exportPng}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ PNG</button>
           <button onClick={exportDrawio} style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ Draw.io</button>
           <button onClick={exportCsv}    style={{ fontSize:10, padding:'3px 8px', background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>⬇ CSV</button>
-          {/* DOC-7-E-3: Export per-layer views */}
+          {/* DOC-7-E-3 + DOC-9-3: Export per-layer views + Export all views */}
+          <button
+            title="Export all three views (Physical, Network, Power) as separate SVG files"
+            onClick={async () => {
+              for (const layer of ['physical','network','power'] as const) {
+                const prev = { ...layers };
+                setLayers({ physical: layer==='physical', network: layer==='network', power: layer==='power' });
+                await new Promise(r => setTimeout(r, 150));
+                await exportSvg();
+                setLayers(prev);
+                await new Promise(r => setTimeout(r, 100));
+              }
+            }}
+            style={{ fontSize:10, padding:'3px 8px', background:'#7c3aed', border:'none', color:'#fff', borderRadius:3, cursor:'pointer' }}>
+            ⬇ All Views
+          </button>
           {(['physical','network','power'] as const).map(layer => (
             <button key={layer}
               title={`Export ${layer} layer only as SVG`}
               onClick={async () => {
-                // Temporarily show only this layer, export SVG, then restore
                 const prev = { ...layers };
                 setLayers({ physical: layer==='physical', network: layer==='network', power: layer==='power' });
-                await new Promise(r => setTimeout(r, 100)); // let React re-render
+                await new Promise(r => setTimeout(r, 100));
                 await exportSvg();
                 setLayers(prev);
               }}
@@ -762,6 +801,13 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
             style={{ fontSize:10, padding:'3px 8px', background:showSiteSurvey?'#7c3aed':'var(--color-bg-elevated)', color:showSiteSurvey?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
             🛰 Site Survey
           </button>
+          {floorplanBg && (
+            <button onClick={() => setFloorplanBg(null)}
+              style={{ fontSize:10, padding:'3px 8px', background:'rgba(59,130,246,.2)', border:'1px solid #3b82f6', color:'#90cdf4', borderRadius:3, cursor:'pointer' }}
+              title="Remove floor plan background">
+              🗺 Clear Floor Plan
+            </button>
+          )}
         </div>
       </div>
 
@@ -1015,6 +1061,11 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({ subtype, profi
 
             {/* Canvas group (pan/zoom transform) */}
             <g transform={`translate(${view.x}, ${view.y}) scale(${view.zoom})`}>
+
+              {/* Floor plan background image (DOC-8-B-5) */}
+              {floorplanBg && (
+                <image href={floorplanBg} x={0} y={0} width={1200} height={800} opacity={0.35} preserveAspectRatio="xMidYMid meet" />
+              )}
 
               {/* Connections */}
               {connections.map(conn => {
