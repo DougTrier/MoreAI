@@ -410,6 +410,141 @@ pub async fn delete_doc_profile(
     Ok(())
 }
 
+// ── Per-type Knowledge Sources commands (DCE-5) ──────────────────────────────
+
+/// Get the source map for all document types (DCE-5-1/2).
+/// Returns: { "Resume / CV": ["path1", "url2"], ... }
+#[tauri::command]
+pub async fn get_type_sources(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+) -> Result<serde_json::Value, String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+    let row = sqlx::query("SELECT type_sources_json FROM doc_profiles WHERE id = ?")
+        .bind(&profile_id).fetch_one(&*state.pool).await.map_err(|e| e.to_string())?;
+    let json: String = row.try_get("type_sources_json").unwrap_or_else(|_| "{}".to_string());
+    Ok(serde_json::from_str(&json).unwrap_or_default())
+}
+
+/// Save the source map (DCE-5-2).
+#[tauri::command]
+pub async fn save_type_sources(
+    state: State<'_, AppState>,
+    profile_id: String,
+    pin: String,
+    sources_json: String,
+) -> Result<(), String> {
+    let _ = unlock_doc_profile(state.clone(), profile_id.clone(), pin).await?;
+    sqlx::query(
+        "UPDATE doc_profiles SET type_sources_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
+    )
+    .bind(&sources_json).bind(&profile_id)
+    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ── Organizational Standards commands (DCE-4) ────────────────────────────────
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct CompanyProfile {
+    pub id:              String,
+    pub company_name:    String,
+    pub logo_path:       Option<String>,
+    pub primary_color:   String,
+    pub secondary_color: String,
+    pub header_text:     Option<String>,
+    pub footer_text:     Option<String>,
+    pub disclaimer_json: String,
+    pub created_at:      String,
+    pub updated_at:      String,
+}
+
+/// Create a new company profile (DCE-4-1).
+#[tauri::command]
+pub async fn create_company_profile(
+    state: State<'_, AppState>,
+    company_name: String,
+    primary_color: String,
+    secondary_color: String,
+    header_text: Option<String>,
+    footer_text: Option<String>,
+) -> Result<String, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO doc_company_profiles (id, company_name, primary_color, secondary_color, header_text, footer_text)
+         VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&id).bind(&company_name).bind(&primary_color).bind(&secondary_color)
+    .bind(&header_text).bind(&footer_text)
+    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+/// List all company profiles.
+#[tauri::command]
+pub async fn list_company_profiles(
+    state: State<'_, AppState>,
+) -> Result<Vec<CompanyProfile>, String> {
+    let rows = sqlx::query("SELECT * FROM doc_company_profiles ORDER BY company_name")
+        .fetch_all(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(rows.iter().map(|r| CompanyProfile {
+        id:              r.get("id"),
+        company_name:    r.get("company_name"),
+        logo_path:       r.try_get("logo_path").ok().flatten(),
+        primary_color:   r.get("primary_color"),
+        secondary_color: r.get("secondary_color"),
+        header_text:     r.try_get("header_text").ok().flatten(),
+        footer_text:     r.try_get("footer_text").ok().flatten(),
+        disclaimer_json: r.try_get("disclaimer_json").unwrap_or_else(|_| "{}".to_string()),
+        created_at:      r.get("created_at"),
+        updated_at:      r.get("updated_at"),
+    }).collect())
+}
+
+/// Link a personal profile to a company profile (DCE-4-2).
+#[tauri::command]
+pub async fn link_company_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    company_profile_id: Option<String>,
+) -> Result<(), String> {
+    sqlx::query("UPDATE doc_profiles SET company_profile_id = ? WHERE id = ?")
+        .bind(&company_profile_id).bind(&profile_id)
+        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Get the company profile linked to a personal profile (DCE-4-3/4/5).
+#[tauri::command]
+pub async fn get_linked_company(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Option<CompanyProfile>, String> {
+    let row = sqlx::query("SELECT company_profile_id FROM doc_profiles WHERE id = ?")
+        .bind(&profile_id).fetch_optional(&*state.pool).await.map_err(|e| e.to_string())?;
+    let cid: Option<String> = row.and_then(|r| r.try_get("company_profile_id").ok().flatten());
+    match cid {
+        None => Ok(None),
+        Some(id) => {
+            let cp = sqlx::query("SELECT * FROM doc_company_profiles WHERE id = ?")
+                .bind(&id).fetch_optional(&*state.pool).await.map_err(|e| e.to_string())?;
+            Ok(cp.map(|r| CompanyProfile {
+                id:              r.get("id"),
+                company_name:    r.get("company_name"),
+                logo_path:       r.try_get("logo_path").ok().flatten(),
+                primary_color:   r.get("primary_color"),
+                secondary_color: r.get("secondary_color"),
+                header_text:     r.try_get("header_text").ok().flatten(),
+                footer_text:     r.try_get("footer_text").ok().flatten(),
+                disclaimer_json: r.try_get("disclaimer_json").unwrap_or_else(|_| "{}".to_string()),
+                created_at:      r.get("created_at"),
+                updated_at:      r.get("updated_at"),
+            }))
+        }
+    }
+}
+
 // ── Facts Vault commands (DCE-2) ─────────────────────────────────────────────
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
