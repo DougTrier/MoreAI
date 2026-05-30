@@ -16,13 +16,13 @@ No manual data re-entry — profiles store who you are, scan files store what yo
 
 ## SECTION 1 — Tab & Navigation
 
-- [ ] **DOC-1-1** Add "Doc Creator" tab to the Create dropdown, to the LEFT of Doc Extractor
-- [ ] **DOC-1-2** Rename combined tab area label: `Doc / Schematic Creator` with subtitle `Documents & Diagrams`
-- [ ] **DOC-1-3** Fix Create tab order: Music | Voice | Video Editor | Picture Editor | Grow Content | Doc / Schematic Creator | Doc Extractor
-- [ ] **DOC-1-4** Create `DocCreatorWorkspace.tsx` component and wire into `App.tsx`
-- [ ] **DOC-1-5** Add `doc_creator` to `MODEL_AWARE_TABS` set (Brain/model bar visible — AI is central)
-- [ ] **DOC-1-6** Add DugBee navigation intents: "open doc creator", "create a document", "make a schematic", "go to doc creator"
-- [ ] **DOC-1-7** Add Doc/Schematic Creator to UI map constant for agent awareness
+- [x] **DOC-1-1** Add "Doc Creator" tab to the Create dropdown, to the LEFT of Doc Extractor
+- [x] **DOC-1-2** Rename combined tab area label: `Doc / Schematic Creator` with subtitle `Documents & Diagrams`
+- [x] **DOC-1-3** Fix Create tab order: Music | Voice | Video Editor | Picture Editor | Grow Content | Doc / Schematic Creator | Doc Extractor
+- [x] **DOC-1-4** Create `DocCreatorWorkspace.tsx` component and wire into `App.tsx`
+- [x] **DOC-1-5** Add `doc_creator` to `MODEL_AWARE_TABS` set (Brain/model bar visible — AI is central)
+- [x] **DOC-1-6** Add DugBee navigation intents: "open doc creator", "create a document", "make a schematic", "go to doc creator"
+- [x] **DOC-1-7** Add Doc/Schematic Creator to UI map constant for agent awareness
 
 ---
 
@@ -30,31 +30,31 @@ No manual data re-entry — profiles store who you are, scan files store what yo
 
 Multi-profile with PIN protection. One profile per person or persona. Encrypted at rest.
 
-- [ ] **DOC-2-1** Profile selection screen — shown before workspace loads
+- [x] **DOC-2-1** Profile selection screen — shown before workspace loads
   - Grid of profile tiles (avatar image or initials, name, role/title)
   - "No Profile" state: only option is "Create Profile"
   - "Add Profile" button always visible
-- [ ] **DOC-2-2** Create Profile flow:
+- [x] **DOC-2-2** Create Profile flow:
   - Step 1: Personal info (First name, Last name, Title/Role, Company, Phone, Email, Address, City, State, Zip, Country)
   - Step 2: Professional info (Department, Website, LinkedIn URL, Professional bio — short paragraph)
   - Step 3: Avatar (upload photo or choose initials + color)
   - Step 4: Set 6-digit PIN (enter twice to confirm)
   - Step 5: Digital signature setup (see DOC-2-5)
   - Profile saved, encrypted in SQLite (`doc_profiles` table, migration 0300)
-- [ ] **DOC-2-3** PIN authentication
+- [x] **DOC-2-3** PIN authentication
   - Select profile tile → PIN entry screen (6 large digit circles)
-  - bcrypt hash comparison — PIN never stored plain
+  - Argon2id hash comparison — PIN never stored plain
   - 3 failed attempts → 30-second lockout
   - "Forgot PIN" — shows security question or requires deleting and recreating profile
   - Session stays unlocked until user manually locks or app closes
-- [ ] **DOC-2-4** "Lock Profile" button in workspace header — re-locks without closing app
-- [ ] **DOC-2-5** Digital signature per profile — two methods:
+- [x] **DOC-2-4** "Lock Profile" button in workspace header — re-locks without closing app
+- [x] **DOC-2-5** Digital signature per profile — two methods:
   - **Draw**: canvas with pen tool, black ink on white, 400×150px, save when satisfied
   - **Upload**: import a scanned signature image (PNG/JPG, auto-cropped to signature area, background removed)
   - Stored encrypted in profile record
   - Placed in document via "Insert Signature" — user drags to position, resize handles
-- [ ] **DOC-2-6** Edit Profile — update any field, re-enter PIN to confirm changes
-- [ ] **DOC-2-7** Delete Profile — PIN required, confirmation dialog, all associated documents deleted
+- [x] **DOC-2-6** Edit Profile — update any field, re-enter PIN to confirm changes
+- [x] **DOC-2-7** Delete Profile — PIN required, confirmation dialog, all associated documents deleted
 
 ---
 
@@ -62,21 +62,21 @@ Multi-profile with PIN protection. One profile per person or persona. Encrypted 
 
 Two-pane layout. Left pane = controls + AI chat. Right pane = live document preview.
 
-- [ ] **DOC-3-1** Left pane — contains (top to bottom):
+- [x] **DOC-3-1** Left pane — contains (top to bottom):
   - Active profile card (avatar, name, title — compact)
   - Document type selector (dropdown — see Section 4)
   - Context-sensitive tool panel (changes based on document type)
   - Source material zone (drag/drop files, paste URLs)
   - Chat + Voice window (AI conversation)
-- [ ] **DOC-3-2** Right pane — live WYSIWYG document preview
+- [x] **DOC-3-2** Right pane — live WYSIWYG document preview
   - Renders as close to final output as possible
   - Page size shown with margins visible
   - Scroll if document is multiple pages
   - Click any element to select and edit it
   - Highlight any text region → "Talk about this" bubble appears
-- [ ] **DOC-3-3** Resizable pane divider — user can drag to give more space to either pane
+- [x] **DOC-3-3** Resizable pane divider — user can drag to give more space to either pane
 - [ ] **DOC-3-4** Full-screen preview mode — collapse left pane to focus on document
-- [ ] **DOC-3-5** Mobile-aware layout note: desktop only, min width 1024px
+- [x] **DOC-3-5** Mobile-aware layout note: desktop only, min width 1024px
 
 ---
 
@@ -84,7 +84,7 @@ Two-pane layout. Left pane = controls + AI chat. Right pane = live document prev
 
 Single dropdown. Selection drives the entire workspace — tools, AI behavior, canvas, header fields.
 
-- [ ] **DOC-4-1** Dropdown groups and types:
+- [x] **DOC-4-1** Dropdown groups and types:
 
   **Professional Documents**
   - Resume / CV
@@ -127,7 +127,7 @@ Single dropdown. Selection drives the entire workspace — tools, AI behavior, c
   - Process Flow / Plant Floor
   - Org Chart
 
-- [ ] **DOC-4-2** On type selection:
+- [x] **DOC-4-2** On type selection:
   - AI chat resets with type-appropriate greeting and first interview question
   - Tool panel in left pane transforms to show type-relevant controls
   - Right pane canvas switches to correct template/canvas style
@@ -546,12 +546,12 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
 
 - [ ] **DOC-11-1** `start_doc_server(app)` — extract doc_server.py, launch on port 7878
 - [ ] **DOC-11-2** `doc_server_health()` → bool
-- [ ] **DOC-11-3** Migration 0300: `doc_profiles` table (id, name, pin_hash, profile_json_encrypted, signature_blob_encrypted, created_at, updated_at)
-- [ ] **DOC-11-4** Migration 0301: `doc_documents` table (id, profile_id, type, title, content_json, version, created_at, updated_at)
-- [ ] **DOC-11-5** Migration 0302: `doc_schematics` table (id, profile_id, subtype, title, canvas_json, scan_data_json, site_code, revision, created_at, updated_at)
-- [ ] **DOC-11-6** Migration 0303: `doc_versions` table (id, document_id, version_number, content_json, notes, created_at)
-- [ ] **DOC-11-7** Profile CRUD commands: `create_doc_profile`, `list_doc_profiles`, `unlock_doc_profile(pin)`, `update_doc_profile`, `delete_doc_profile`
-- [ ] **DOC-11-8** Document commands: `create_document`, `save_document`, `list_documents`, `get_document`, `delete_document`, `export_document(format, save_path)`
+- [x] **DOC-11-3** Migration 0300: `doc_profiles` + `doc_documents` + `doc_versions` tables
+- [x] **DOC-11-4** `doc_creator.rs`: Argon2id PIN hashing, AES-256-GCM profile encryption, full CRUD
+- [ ] **DOC-11-5** Migration 0301: `doc_schematics` table (id, profile_id, subtype, title, canvas_json, scan_data_json, site_code, revision, created_at, updated_at)
+- [x] **DOC-11-6** Profile CRUD commands shipped: `create_doc_profile`, `list_doc_profiles`, `unlock_doc_profile`, `update_doc_profile`, `delete_doc_profile`, `save_doc_signature`, `get_doc_signature`
+- [x] **DOC-11-7** Document commands shipped: `create_doc_document`, `save_doc_document`, `list_doc_documents`, `get_doc_document`, `delete_doc_document`, `list_doc_versions`, `restore_doc_version`, `doc_creator_ai_message`
+- [ ] **DOC-11-8** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
 - [ ] **DOC-11-9** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
 - [ ] **DOC-11-10** Site survey commands: `import_site_photos(paths)`, `import_network_scan(path, format)`, `run_data_fusion(schematic_id)`, `compare_schematics(id_a, id_b)`
 

@@ -238,6 +238,7 @@ const NAV_LABELS: Record<string, string> = {
   'playbooks':       'Playbooks',
   'emailrep':        'Email Reputation',
   'editor':          'Video Editor',
+  'doccreator':      'Doc Creator',
 };
 
 // COE-1: Per-tab greeting messages spoken by DugBee when the user switches tabs
@@ -369,6 +370,10 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
   // Video Editor
   { words: ['take me to video editor', 'go to video editor', 'open video editor', 'video editor',
             'session editor', 'session polish', 'edit video', 'video tab', 'editor tab', 'editor'], route: 'editor' },
+  // Doc Creator / Schematic Creator
+  { words: ['take me to doc creator', 'go to doc creator', 'open doc creator', 'doc creator',
+            'document creator', 'create a document', 'create document', 'make a resume', 'make a schematic',
+            'schematic creator', 'doc schematic', 'document studio', 'doccreator'], route: 'doccreator' },
 ];
 
 /**
