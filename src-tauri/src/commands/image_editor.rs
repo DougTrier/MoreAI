@@ -58,16 +58,18 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
     let python = find_python().ok_or("Python not found. Install Python 3.10+.")?;
     let script = write_script(&app).await?;
 
-    // Auto-install minimal deps (Pillow, fastapi, uvicorn, rembg)
-    let deps = ["Pillow", "fastapi", "uvicorn", "rembg", "numpy"];
-    for dep in &deps {
+    // In dev: auto-install if missing. In production these are bundled in python_env.zip.
+    // rembg and Pillow are included via build-release.ps1.
+    let minimal_deps = ["fastapi", "uvicorn", "PIL"];
+    for dep in &minimal_deps {
         let check = std::process::Command::new(&python)
-            .args(["-c", &format!("import {}", dep.to_lowercase().replace('-', "_"))])
+            .args(["-c", &format!("import {}", dep.to_lowercase())])
             .output().map(|o| o.status.success()).unwrap_or(false);
         if !check {
-            let _ = app.emit("image:progress", serde_json::json!({ "msg": format!("Installing {dep}…") }));
+            let _ = app.emit("image:progress", serde_json::json!({ "msg": format!("Installing {dep} (dev only)…") }));
+            let pkg = if *dep == "PIL" { "Pillow" } else { dep };
             std::process::Command::new(&python)
-                .args(["-m", "pip", "install", "--quiet", dep])
+                .args(["-m", "pip", "install", "--quiet", pkg])
                 .status().ok();
         }
     }
