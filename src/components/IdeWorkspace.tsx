@@ -5101,6 +5101,15 @@ Rules:
                 <span className="ide-notes-unread-badge">{notesUnread}</span>
               )}
             </button>
+            {isConductorMode && (
+              <button
+                className={`ide-terminal-tab${rightTab === 'monitor' ? ' active' : ''}`}
+                onClick={() => setRightTab('monitor')}
+              >
+                📡 MONITOR
+                {isExecuting && <span style={{ marginLeft: 4, color: '#4ade80', animation: 'pulse 1s infinite' }}>●</span>}
+              </button>
+            )}
             {loadedModules.filter(m => m.metadata.panel === 'right_tab').map(m => (
               <button
                 key={m.metadata.id}
@@ -5536,6 +5545,174 @@ Rules:
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ── Conductor Monitor ── */}
+        {rightTab === 'monitor' && isConductorMode && (
+          <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Header */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                📡 Conductor Monitor
+              </span>
+              <span style={{ fontSize: 10, color: isExecuting ? '#4ade80' : 'var(--color-text-dim)', fontWeight: isExecuting ? 700 : 400 }}>
+                {isExecuting ? '● LIVE' : '○ Idle'}
+              </span>
+            </div>
+
+            {/* Session info */}
+            <div style={{ background: 'var(--color-bg-elevated)', borderRadius: 6, padding: '8px 10px', fontSize: 11 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ color: 'var(--color-text-secondary)' }}>Session</span>
+                <span style={{ color: 'var(--color-text-primary)', fontFamily: 'monospace', fontSize: 10 }}>
+                  {activeSessionId ? activeSessionId.slice(0, 12) + '…' : '—'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ color: 'var(--color-text-secondary)' }}>Tier</span>
+                <span style={{ color: 'var(--color-accent)' }}>
+                  {conductorTier === 'budget' ? '💰 Cost Effective' : conductorTier === 'balanced' ? '⚖ Balanced' : '🚀 Top End'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--color-text-secondary)' }}>Conductor files</span>
+                <span style={{ color: conductorFiles.length > 0 ? '#4ade80' : 'var(--color-text-dim)' }}>
+                  {conductorFiles.length > 0 ? `✓ ${conductorFiles.length} loaded` : 'None'}
+                </span>
+              </div>
+            </div>
+
+            {/* Conductor model */}
+            {conductorModelId && (() => {
+              const cm = allModels.find(m => m.id === conductorModelId);
+              const cmMsg = ideMessages.find(m => m.modelId === conductorModelId || m.modelId?.startsWith(conductorModelId + ':'));
+              const charCount = cmMsg?.content?.length ?? 0;
+              return (
+                <div>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    🎼 Conductor
+                  </div>
+                  <div style={{ background: 'var(--color-bg-elevated)', borderRadius: 6, padding: '8px 10px', border: '1px solid var(--color-accent)', fontSize: 11 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                      <span style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>{cm?.display_name ?? conductorModelId}</span>
+                      <span style={{
+                        fontSize: 10, padding: '1px 6px', borderRadius: 10,
+                        background: cmMsg?.streaming ? '#4ade8033' : cmMsg?.error ? '#f8717133' : cmMsg ? '#4ade8022' : '#ffffff11',
+                        color: cmMsg?.streaming ? '#4ade80' : cmMsg?.error ? '#f87171' : cmMsg ? '#86efac' : 'var(--color-text-dim)',
+                      }}>
+                        {cmMsg?.streaming ? 'Thinking…' : cmMsg?.error ? 'Error' : cmMsg ? 'Done' : 'Waiting'}
+                      </span>
+                    </div>
+                    {charCount > 0 && (
+                      <div style={{ color: 'var(--color-text-secondary)', fontSize: 10 }}>
+                        {charCount.toLocaleString()} chars · {Math.round(charCount / 4).toLocaleString()} ~tokens
+                      </div>
+                    )}
+                    {cmMsg?.error && (
+                      <div style={{ color: '#f87171', fontSize: 10, marginTop: 4, wordBreak: 'break-word' }}>{cmMsg.error}</div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Sub-agents / orchestra */}
+            {isOrchestra && (
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  🤖 Sub-Agents ({orchestraIds.length})
+                </div>
+                {orchestraIds.map(mid => {
+                  const m = allModels.find(x => x.id === mid);
+                  const msgs = ideMessages.filter(x => x.modelId === mid || x.modelId?.startsWith(mid + ':'));
+                  const latest = msgs[msgs.length - 1];
+                  const charCount = msgs.reduce((s, x) => s + (x.content?.length ?? 0), 0);
+                  const allDone = msgs.length > 0 && msgs.every(x => !x.streaming);
+                  const anyError = msgs.some(x => !!x.error);
+                  const streaming = msgs.some(x => x.streaming);
+                  return (
+                    <div key={mid} style={{ background: 'var(--color-bg-elevated)', borderRadius: 6, padding: '8px 10px', marginBottom: 6, fontSize: 11 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                        <span style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>{m?.display_name ?? mid}</span>
+                        <span style={{
+                          fontSize: 10, padding: '1px 6px', borderRadius: 10,
+                          background: streaming ? '#4ade8033' : anyError ? '#f8717133' : allDone ? '#4ade8022' : '#ffffff11',
+                          color: streaming ? '#4ade80' : anyError ? '#f87171' : allDone ? '#86efac' : 'var(--color-text-dim)',
+                        }}>
+                          {streaming ? 'Working…' : anyError ? 'Error' : allDone ? `Done (${msgs.length} msg${msgs.length !== 1 ? 's' : ''})` : 'Waiting'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 12, color: 'var(--color-text-secondary)', fontSize: 10 }}>
+                        <span>{m?.cost_tier ?? '?'} tier</span>
+                        {charCount > 0 && <span>{charCount.toLocaleString()} chars</span>}
+                        {m?.provider_type && <span>{m.provider_type}</span>}
+                      </div>
+                      {latest?.error && (
+                        <div style={{ color: '#f87171', fontSize: 10, marginTop: 4, wordBreak: 'break-word' }}>{latest.error}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {!isOrchestra && (
+              <div style={{ background: 'var(--color-bg-elevated)', borderRadius: 6, padding: '10px', fontSize: 11, color: 'var(--color-text-secondary)', textAlign: 'center' }}>
+                No sub-agents assigned.<br/>
+                Use <strong>⚡ Assign Team</strong> to add workers, or add models to the model bar.
+              </div>
+            )}
+
+            {/* Conductor file status */}
+            {conductorFiles.length > 0 && (
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  📋 Loaded Documents
+                </div>
+                {conductorFiles.map(f => (
+                  <div key={f.path} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0', fontSize: 11, borderBottom: '1px solid var(--color-border)' }}>
+                    <span style={{ color: '#4ade80', fontSize: 10 }}>✓</span>
+                    <span style={{ color: 'var(--color-text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                    <span style={{ color: 'var(--color-text-dim)', fontSize: 10, flexShrink: 0 }}>injected</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Total output summary */}
+            {ideMessages.filter(m => m.role === 'assistant').length > 0 && (
+              <div style={{ background: 'var(--color-bg-elevated)', borderRadius: 6, padding: '8px 10px', fontSize: 11 }}>
+                <div style={{ fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: 6, fontSize: 10, textTransform: 'uppercase' }}>📊 Session Totals</div>
+                {(() => {
+                  const assistantMsgs = ideMessages.filter(m => m.role === 'assistant');
+                  const totalChars = assistantMsgs.reduce((s, m) => s + (m.content?.length ?? 0), 0);
+                  const doneCount = assistantMsgs.filter(m => !m.streaming && !m.error).length;
+                  const errorCount = assistantMsgs.filter(m => !!m.error).length;
+                  const streamingCount = assistantMsgs.filter(m => m.streaming).length;
+                  return (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                      <span style={{ color: 'var(--color-text-secondary)' }}>Agents assigned</span>
+                      <span style={{ color: 'var(--color-text-primary)', textAlign: 'right' }}>{orchestraIds.length + (conductorModelId ? 1 : 0)}</span>
+                      <span style={{ color: 'var(--color-text-secondary)' }}>Responses</span>
+                      <span style={{ color: '#4ade80', textAlign: 'right' }}>{doneCount} done</span>
+                      {streamingCount > 0 && <>
+                        <span style={{ color: 'var(--color-text-secondary)' }}>Active</span>
+                        <span style={{ color: '#4ade80', textAlign: 'right' }}>● {streamingCount}</span>
+                      </>}
+                      {errorCount > 0 && <>
+                        <span style={{ color: 'var(--color-text-secondary)' }}>Errors</span>
+                        <span style={{ color: '#f87171', textAlign: 'right' }}>{errorCount}</span>
+                      </>}
+                      <span style={{ color: 'var(--color-text-secondary)' }}>Total output</span>
+                      <span style={{ color: 'var(--color-text-primary)', textAlign: 'right' }}>{totalChars.toLocaleString()} chars</span>
+                      <span style={{ color: 'var(--color-text-secondary)' }}>~Tokens</span>
+                      <span style={{ color: 'var(--color-text-primary)', textAlign: 'right' }}>{Math.round(totalChars / 4).toLocaleString()}</span>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </div>
         )}
 
