@@ -245,7 +245,14 @@ export const PictureEditorWorkspace: React.FC = () => {
   const [capturing, setCapturing]         = useState(false);
   const [captureScreenUrl, setCaptureScreenUrl] = useState<string|null>(null);
 
+  // Text tool: draw-box-then-type redesign
+  const [textDraftBox, setTextDraftBox] = useState<{x:number;y:number;w:number;h:number}|null>(null);
+  const [textDraftStart, setTextDraftStart] = useState<{x:number;y:number}|null>(null);
+  const [inlineText, setInlineText]     = useState('');
+  const inlineRef                       = useRef<HTMLTextAreaElement>(null);
+
   const imgRef                          = useRef<HTMLImageElement>(null);
+  const imageWrapperRef                 = useRef<HTMLDivElement>(null); // events go here, not outer div
   const canvasRef                       = useRef<HTMLDivElement>(null);
   const exportCanvasRef                 = useRef<HTMLCanvasElement>(null);
 
@@ -340,21 +347,7 @@ export const PictureEditorWorkspace: React.FC = () => {
 
   // ── Text placement ─────────────────────────────────────────────────────────
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (activeTool !== 'text' || !newText.trim() || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const xPct = (e.clientX - rect.left) / rect.width;
-    const yPct = (e.clientY - rect.top)  / rect.height;
-    const el: TextElement = {
-      id: `txt_${Date.now()}`, text: newText,
-      x: xPct, y: yPct,
-      fontSize: textSize, fontFamily: textFont,
-      color: textColor, bgColor: textBg,
-      bold: textBold, italic: textItalic, align: textAlign,
-    };
-    setTextElements(prev => [...prev, el]);
-    setSelectedElId(el.id);
-  };
+  // handleCanvasClick replaced by handleWrapperMouseDown/Up on imageWrapperRef
 
   const removeElement = (id: string) => {
     setTextElements(prev => prev.filter(e => e.id !== id));
@@ -504,76 +497,138 @@ export const PictureEditorWorkspace: React.FC = () => {
     setDragCurrent(null);
   }, [activeTool]);
 
-  // ── Shape tool handlers (IMG-4-D) ─────────────────────────────────────────
+  // ── Unified image-wrapper mouse handlers ─────────────────────────────────
+  // All events are on imageWrapperRef (the div that wraps the image), not the outer
+  // flex container. Coordinates are calculated directly from the wrapper's bounds.
 
-  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!canvasRef.current || !imageUrl) return;
-    const imgEl = imgRef.current;
-    if (!imgEl) return;
-    const imgRect = imgEl.getBoundingClientRect();
-    const xPct = (e.clientX - imgRect.left) / imgRect.width;
-    const yPct = (e.clientY - imgRect.top)  / imgRect.height;
-    if (xPct < 0 || xPct > 1 || yPct < 0 || yPct > 1) return;
+  const getWrapperPct = (e: React.MouseEvent): { x: number; y: number } | null => {
+    const wrapper = imageWrapperRef.current;
+    if (!wrapper) return null;
+    const rect = wrapper.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left)  / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top)   / rect.height)),
+    };
+  };
 
-    if (activeTool === 'shapes') {
-      setShapeStart({ x: xPct, y: yPct });
+  const handleWrapperMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!imageUrl) return;
+    const p = getWrapperPct(e);
+    if (!p) return;
+    e.preventDefault(); // stop text selection during drag
+
+    if (activeTool === 'text') {
+      // Start drawing text box
+      setTextDraftStart({ x: p.x, y: p.y });
+      setTextDraftBox({ x: p.x, y: p.y, w: 0, h: 0 });
+      setInlineText('');
+    } else if (activeTool === 'shapes') {
+      setShapeStart({ x: p.x, y: p.y });
       setPlacingShape(true);
     } else if (activeTool === 'arrows') {
-      setDrawingArrow({ x1: xPct, y1: yPct });
+      setDrawingArrow({ x1: p.x, y1: p.y });
     } else if (activeTool === 'highlights') {
-      setDrawingHl({ x: xPct, y: yPct });
+      setDrawingHl({ x: p.x, y: p.y });
     }
   };
 
-  const handleCanvasMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!imgRef.current) return;
-    const imgRect = imgRef.current.getBoundingClientRect();
-    // Clamp to image bounds so releasing outside doesn't produce out-of-range coordinates
-    const xPct = Math.max(0, Math.min(1, (e.clientX - imgRect.left) / imgRect.width));
-    const yPct = Math.max(0, Math.min(1, (e.clientY - imgRect.top)  / imgRect.height));
+  const handleWrapperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const p = getWrapperPct(e);
+    if (!p) return;
+    setDragCurrent(p);
+
+    if (activeTool === 'text' && textDraftStart && textDraftBox !== null) {
+      setTextDraftBox({
+        x: Math.min(p.x, textDraftStart.x),
+        y: Math.min(p.y, textDraftStart.y),
+        w: Math.abs(p.x - textDraftStart.x),
+        h: Math.abs(p.y - textDraftStart.y),
+      });
+    }
+  };
+
+  const handleWrapperMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    const p = getWrapperPct(e);
+    if (!p) return;
+
+    if (activeTool === 'text' && textDraftStart && textDraftBox) {
+      const w = Math.abs(p.x - textDraftStart.x);
+      const h = Math.abs(p.y - textDraftStart.y);
+      if (w > 0.02 || h > 0.02) {
+        // Box was drawn — focus the inline textarea
+        setTextDraftBox({
+          x: Math.min(p.x, textDraftStart.x),
+          y: Math.min(p.y, textDraftStart.y),
+          w: Math.max(w, 0.1), h: Math.max(h, 0.04),
+        });
+        setTimeout(() => inlineRef.current?.focus(), 30);
+      }
+      setTextDraftStart(null);
+      setDragCurrent(null);
+      return;
+    }
 
     if (activeTool === 'shapes' && shapeStart && placingShape) {
-      const w = Math.abs(xPct - shapeStart.x);
-      const h = Math.abs(yPct - shapeStart.y);
-      if (w > 0.01 && h > 0.01) {
-        const el: ShapeElement = {
-          id: `sh_${Date.now()}`, kind: newShapeKind,
-          x: Math.min(xPct, shapeStart.x), y: Math.min(yPct, shapeStart.y),
-          w, h, fill: shapeFill, stroke: shapeStroke,
-          strokeWidth: shapeStrokeW, opacity: shapeOpacity,
-        };
-        setShapeElements(prev => [...prev, el]);
-      }
+      const w = Math.abs(p.x - shapeStart.x);
+      const h = Math.abs(p.y - shapeStart.y);
+      // Accept even a small placement (click without drag = 5% box)
+      const fw = w > 0.01 ? w : 0.08;
+      const fh = h > 0.01 ? h : 0.06;
+      setShapeElements(prev => [...prev, {
+        id: `sh_${Date.now()}`, kind: newShapeKind,
+        x: Math.min(p.x, shapeStart.x), y: Math.min(p.y, shapeStart.y),
+        w: fw, h: fh,
+        fill: shapeFill, stroke: shapeStroke,
+        strokeWidth: shapeStrokeW, opacity: shapeOpacity,
+      }]);
       setShapeStart(null); setPlacingShape(false);
     }
 
     if (activeTool === 'arrows' && drawingArrow) {
-      const dx = xPct - drawingArrow.x1, dy = yPct - drawingArrow.y1;
-      if (Math.sqrt(dx*dx+dy*dy) > 0.02) {
-        const el: ArrowElement = {
+      const dx = p.x - drawingArrow.x1, dy = p.y - drawingArrow.y1;
+      if (Math.sqrt(dx*dx + dy*dy) > 0.01) {
+        setArrowElements(prev => [...prev, {
           id: `ar_${Date.now()}`,
-          x1: drawingArrow.x1, y1: drawingArrow.y1, x2: xPct, y2: yPct,
+          x1: drawingArrow.x1, y1: drawingArrow.y1, x2: p.x, y2: p.y,
           color: arrowColor, width: arrowWidth,
           style: arrowStyle, arrowStart, arrowEnd,
-        };
-        setArrowElements(prev => [...prev, el]);
+        }]);
       }
       setDrawingArrow(null);
     }
 
     if (activeTool === 'highlights' && drawingHl) {
-      const w = Math.abs(xPct - drawingHl.x);
-      const h = Math.abs(yPct - drawingHl.y);
+      const w = Math.abs(p.x - drawingHl.x);
+      const h = Math.abs(p.y - drawingHl.y);
       if (w > 0.01 && h > 0.01) {
-        const el: HighlightElement = {
+        setHighlightElements(prev => [...prev, {
           id: `hl_${Date.now()}`,
-          x: Math.min(xPct, drawingHl.x), y: Math.min(yPct, drawingHl.y),
+          x: Math.min(p.x, drawingHl.x), y: Math.min(p.y, drawingHl.y),
           w, h, mode: hlMode, color: hlColor, opacity: hlOpacity, blurAmount: hlBlur,
-        };
-        setHighlightElements(prev => [...prev, el]);
+        }]);
       }
       setDrawingHl(null);
     }
+
+    setDragCurrent(null);
+  };
+
+  // Confirm inline text box (Enter key or click outside)
+  const confirmTextBox = () => {
+    if (!textDraftBox || !inlineText.trim()) {
+      setTextDraftBox(null); setTextDraftStart(null); setInlineText('');
+      return;
+    }
+    setTextElements(prev => [...prev, {
+      id: `txt_${Date.now()}`,
+      text: inlineText,
+      x: textDraftBox.x + textDraftBox.w / 2,
+      y: textDraftBox.y + textDraftBox.h / 2,
+      fontSize: textSize, fontFamily: textFont,
+      color: textColor, bgColor: textBg,
+      bold: textBold, italic: textItalic, align: textAlign,
+    }]);
+    setTextDraftBox(null); setTextDraftStart(null); setInlineText('');
   };
 
   // ── AI Tools (IMG-4-I) ────────────────────────────────────────────────────
@@ -931,18 +986,7 @@ export const PictureEditorWorkspace: React.FC = () => {
 
         {/* ── Canvas area ── */}
         <div ref={canvasRef}
-          onClick={handleCanvasClick}
-          onMouseDown={handleCanvasMouseDown}
-          onMouseUp={e => { handleCanvasMouseUp(e); setDragCurrent(null); }}
-          onMouseMove={e => {
-            if (!imgRef.current) return;
-            if ((placingShape && shapeStart) || drawingArrow || drawingHl) {
-              const r = imgRef.current.getBoundingClientRect();
-              setDragCurrent({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
-            }
-          }}
-          onMouseLeave={() => setDragCurrent(null)}
-          style={{ flex:1, overflow:'auto', background:'#1a1a2e', display:'flex', alignItems:'center', justifyContent:'center', cursor:(['text','shapes','arrows','highlights','brush'] as ActiveTool[]).includes(activeTool)?'crosshair':'default', position:'relative', minWidth:0 }}>
+          style={{ flex:1, overflow:'auto', background:'#1a1a2e', display:'flex', alignItems:'center', justifyContent:'center', position:'relative', minWidth:0 }}>
 
           {!imageUrl ? (
             <div style={{ textAlign:'center', color:'rgba(255,255,255,0.3)', userSelect:'none' }}
@@ -952,7 +996,13 @@ export const PictureEditorWorkspace: React.FC = () => {
               <div style={{ fontSize:14 }}>Drop an image here, click Import, or press Ctrl+V to paste</div>
             </div>
           ) : (
-            <div style={{ position:'relative', display:'inline-block', boxShadow:'0 4px 24px rgba(0,0,0,.6)' }}>
+            <div
+              ref={imageWrapperRef}
+              onMouseDown={handleWrapperMouseDown}
+              onMouseMove={handleWrapperMouseMove}
+              onMouseUp={handleWrapperMouseUp}
+              onMouseLeave={() => { setDragCurrent(null); }}
+              style={{ position:'relative', display:'inline-block', boxShadow:'0 4px 24px rgba(0,0,0,.6)', cursor:(['text','shapes','arrows','highlights','brush'] as ActiveTool[]).includes(activeTool)?'crosshair':'default', userSelect:'none' }}>
               <img ref={imgRef} src={imageUrl} alt=""
                 style={{ display:'block', maxWidth:'100%', maxHeight:'calc(100vh - 200px)', filter:buildFilter(adj), transform:imgTransform, transformOrigin:'center center' }}
                 onLoad={e => { const i=e.currentTarget; setImageW(i.naturalWidth); setImageH(i.naturalHeight); setResizeW(i.naturalWidth); setResizeH(i.naturalHeight); syncBrushCanvas(); }}
@@ -1115,6 +1165,30 @@ export const PictureEditorWorkspace: React.FC = () => {
                 </div>
               )}
 
+              {/* Inline text box — draw then type, Enter to confirm */}
+              {textDraftBox && (
+                <div style={{ position:'absolute', left:`${textDraftBox.x*100}%`, top:`${textDraftBox.y*100}%`, width:`${textDraftBox.w*100}%`, minHeight:`${Math.max(textDraftBox.h*100, 4)}%`, border:'2px solid #3b82f6', background:'rgba(0,0,0,0.4)', boxSizing:'border-box', zIndex:30 }}>
+                  {textDraftStart === null ? (
+                    // Box drawn — show textarea
+                    <textarea
+                      ref={inlineRef}
+                      value={inlineText}
+                      onChange={e => setInlineText(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); confirmTextBox(); }
+                        if (e.key === 'Escape') { setTextDraftBox(null); setInlineText(''); }
+                      }}
+                      onBlur={confirmTextBox}
+                      placeholder="Type here, Enter to save…"
+                      style={{ width:'100%', height:'100%', minHeight:40, background:'transparent', border:'none', outline:'none', color:textColor, fontSize:textSize, fontFamily:textFont, fontWeight:textBold?'bold':'normal', fontStyle:textItalic?'italic':'normal', textAlign:textAlign, padding:'4px 6px', resize:'none', boxSizing:'border-box' }}
+                    />
+                  ) : (
+                    // Still dragging — show preview
+                    <div style={{ width:'100%', height:'100%', minHeight:8 }} />
+                  )}
+                </div>
+              )}
+
               {/* Text overlays — hover to remove */}
               {textElements.map(el => (
                 <div key={el.id}
@@ -1249,7 +1323,7 @@ export const PictureEditorWorkspace: React.FC = () => {
             <div>
               <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Title Cards</div>
               <div style={{ fontSize:11, color: imageUrl?'var(--color-accent)':'var(--color-text-secondary)', marginBottom:8 }}>
-                {imageUrl ? 'Type text below then click the image to place it.' : 'Import an image first.'}
+                {imageUrl ? '① Drag a box on the image to position the text ② Type ③ Press Enter to save' : 'Import an image first.'}
               </div>
               <textarea value={newText} onChange={e=>setNewText(e.target.value)} placeholder="Your text here…"
                 style={{ ...inpStyle, height:60, resize:'vertical', marginBottom:8 }} />
