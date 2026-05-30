@@ -180,13 +180,23 @@ function AppInner() {
     } catch { return true; }
   });
   // Default landing tab is briefing
-  const [activeTab, setActiveTab] = useState<TabId>('chat');
+  const [activeTab, setActiveTab] = useState<TabId>(
+    () => (localStorage.getItem('app_active_tab') as TabId | null) ?? 'chat'
+  );
   // Tracks which tabs have ever been visited so we can lazy-mount heavy servers.
   // Tabs in this set are rendered (but may be hidden); tabs not in it are never mounted.
-  const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['chat']));
-  const [aiSubTab, setAiSubTab] = useState<'registry' | 'performance'>('registry');
-  const [expandedCat, setExpandedCat] = useState<CategoryId | null>(null);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('governance');
+  const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('app_mounted_tabs') ?? '["chat"]')); } catch { return new Set(['chat']); }
+  });
+  const [aiSubTab, setAiSubTab] = useState<'registry' | 'performance'>(
+    () => (localStorage.getItem('app_ai_sub_tab') as 'registry' | 'performance' | null) ?? 'registry'
+  );
+  const [expandedCat, setExpandedCat] = useState<CategoryId | null>(
+    () => localStorage.getItem('app_expanded_cat') as CategoryId | null
+  );
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(
+    () => (localStorage.getItem('app_settings_section') as SettingsSection | null) ?? 'governance'
+  );
   const [aboutOpen, setAboutOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
   // ── Global COE (Cognitive Operating Environment) toggle ──
@@ -196,6 +206,13 @@ function AppInner() {
     try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
   });
   const [coeInfoOpen, setCoeInfoOpen] = useState(false);
+
+  // Persist navigation state so the app survives a refresh
+  useEffect(() => { try { localStorage.setItem('app_active_tab', activeTab); } catch {} }, [activeTab]);
+  useEffect(() => { try { localStorage.setItem('app_mounted_tabs', JSON.stringify([...mountedTabs])); } catch {} }, [mountedTabs]);
+  useEffect(() => { try { localStorage.setItem('app_ai_sub_tab', aiSubTab); } catch {} }, [aiSubTab]);
+  useEffect(() => { try { localStorage.setItem('app_expanded_cat', expandedCat ?? ''); } catch {} }, [expandedCat]);
+  useEffect(() => { try { localStorage.setItem('app_settings_section', settingsSection); } catch {} }, [settingsSection]);
 
   // COE-3-2: AI Cursor state — position and label exposed via window.setCoeAiCursor
   const [aiCursorPos,    setAiCursorPos]    = useState<{ x: number; y: number } | null>(null);
