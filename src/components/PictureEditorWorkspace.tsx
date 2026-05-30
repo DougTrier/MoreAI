@@ -1,21 +1,14 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * PictureEditorWorkspace.tsx — More AI Picture Editor (P1)
- * =========================================================
+ * PictureEditorWorkspace.tsx — More AI Picture Editor (P1-P3)
+ * ===========================================================
  * Dead simple for everyone. Left sidebar tool icons — click a tool,
  * the right panel transforms to show only that tool's controls.
- *
- * P1 covers: IMG-1/2/3/4-A/4-B/4-G/4-H/4-J/5/6
- * - Import (disk, clipboard), canvas with CSS-filter adjustments
- * - Crop with 50+ platform presets
- * - Text overlays (hover-to-remove element model)
- * - Adjustments (brightness, contrast, saturation, temperature, sharpness)
- * - Resize & Rotate (with DPI, flip, percentage)
- * - Export (PNG/JPEG/WEBP) with Save As dialog, remembers last path
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
 
@@ -43,7 +36,31 @@ interface CropState {
   lockRatio: boolean; preset: string;
 }
 
-type ActiveTool = 'select' | 'crop' | 'text' | 'adjust' | 'resize';
+// IMG-4-D: Shape elements
+interface ShapeElement {
+  id: string; kind: 'rect'|'circle'|'triangle'|'star'|'speech'|'heart'|'hexagon'|'checkmark';
+  x: number; y: number; w: number; h: number;  // percent
+  fill: string; stroke: string; strokeWidth: number; opacity: number;
+}
+
+// IMG-4-E: Arrow/line elements
+interface ArrowElement {
+  id: string;
+  x1: number; y1: number; x2: number; y2: number;  // percent
+  color: string; width: number;
+  style: 'solid'|'dashed';
+  arrowStart: boolean; arrowEnd: boolean;
+}
+
+// IMG-4-F: Highlight/blur regions
+interface HighlightElement {
+  id: string;
+  x: number; y: number; w: number; h: number;  // percent
+  mode: 'highlight'|'blur'|'redact';
+  color: string; opacity: number; blurAmount: number;
+}
+
+type ActiveTool = 'select' | 'crop' | 'brush' | 'shapes' | 'arrows' | 'highlights' | 'text' | 'adjust' | 'ai' | 'resize';
 
 const DEFAULT_ADJ: Adjustments = { brightness:0, contrast:0, saturation:0, temperature:0, sharpness:0 };
 
@@ -115,11 +132,27 @@ const PRESET_GROUPS = [...new Set(CROP_PRESETS.map(p => p.group))];
 const FONTS = ['Arial','Georgia','Times New Roman','Impact','Courier New','Helvetica','Roboto','Verdana'];
 
 const TOOLS: { id: ActiveTool; icon: string; title: string }[] = [
-  { id:'select',  icon:'🖱',  title:'Select / Move — click elements to select, drag to reposition' },
-  { id:'crop',    icon:'✂️',  title:'Crop — drag handles or pick a platform preset' },
-  { id:'text',    icon:'T',   title:'Text — click canvas to place a title card' },
-  { id:'adjust',  icon:'🎨',  title:'Adjustments — brightness, contrast, saturation, temperature, sharpness' },
-  { id:'resize',  icon:'📐',  title:'Resize & Rotate — change dimensions, DPI, flip, rotate' },
+  { id:'select',     icon:'🖱',  title:'Select / Move — click elements to select, hover to remove' },
+  { id:'crop',       icon:'✂️',  title:'Crop — drag handles or pick a platform preset' },
+  { id:'brush',      icon:'🖌',  title:'Brush — freehand painting, eraser, adjustable size and opacity' },
+  { id:'shapes',     icon:'🔷',  title:'Shapes — place rectangles, circles, stars, hearts and more' },
+  { id:'arrows',     icon:'➡️',  title:'Arrows & Lines — draw arrows and lines with style options' },
+  { id:'highlights', icon:'🔦',  title:'Highlights / Blur — highlight, blur, or redact regions' },
+  { id:'text',       icon:'T',   title:'Text — click canvas to place a title card' },
+  { id:'adjust',     icon:'🎨',  title:'Adjustments — brightness, contrast, saturation, temperature, sharpness' },
+  { id:'ai',         icon:'✨',  title:'AI Tools — background removal, upscale, and more' },
+  { id:'resize',     icon:'📐',  title:'Resize & Rotate — change dimensions, DPI, flip, rotate' },
+];
+
+const SHAPES: { kind: ShapeElement['kind']; label: string; icon: string }[] = [
+  { kind:'rect',      label:'Rectangle',  icon:'▬' },
+  { kind:'circle',    label:'Circle',     icon:'⭕' },
+  { kind:'triangle',  label:'Triangle',   icon:'△' },
+  { kind:'star',      label:'Star',       icon:'⭐' },
+  { kind:'speech',    label:'Speech',     icon:'💬' },
+  { kind:'heart',     label:'Heart',      icon:'❤️' },
+  { kind:'hexagon',   label:'Hexagon',    icon:'⬡' },
+  { kind:'checkmark', label:'Checkmark',  icon:'✓' },
 ];
 
 // ── CSS filter builder ────────────────────────────────────────────────────────
@@ -164,6 +197,53 @@ export const PictureEditorWorkspace: React.FC = () => {
   const [textBold, setTextBold]         = useState(false);
   const [textItalic, setTextItalic]     = useState(false);
   const [textAlign, setTextAlign]       = useState<'left'|'center'|'right'>('center');
+  // IMG-4-D: Shapes
+  const [shapeElements, setShapeElements] = useState<ShapeElement[]>([]);
+  const [newShapeKind, setNewShapeKind]   = useState<ShapeElement['kind']>('rect');
+  const [shapeFill, setShapeFill]         = useState('#3b82f6');
+  const [shapeStroke, setShapeStroke]     = useState('#1e40af');
+  const [shapeStrokeW, setShapeStrokeW]   = useState(2);
+  const [shapeOpacity, setShapeOpacity]   = useState(0.85);
+  const [placingShape, setPlacingShape]   = useState(false);
+  const [shapeStart, setShapeStart]       = useState<{x:number;y:number}|null>(null);
+
+  // IMG-4-E: Arrows & Lines
+  const [arrowElements, setArrowElements] = useState<ArrowElement[]>([]);
+  const [arrowColor, setArrowColor]       = useState('#ef4444');
+  const [arrowWidth, setArrowWidth]       = useState(3);
+  const [arrowStyle, setArrowStyle]       = useState<'solid'|'dashed'>('solid');
+  const [arrowStart, setArrowStartFlag]   = useState(false);
+  const [arrowEnd, setArrowEndFlag]       = useState(true);
+  const [drawingArrow, setDrawingArrow]   = useState<{x1:number;y1:number}|null>(null);
+
+  // IMG-4-F: Highlights / Blur
+  const [highlightElements, setHighlightElements] = useState<HighlightElement[]>([]);
+  const [hlMode, setHlMode]               = useState<'highlight'|'blur'|'redact'>('highlight');
+  const [hlColor, setHlColor]             = useState('#ffff00');
+  const [hlOpacity, setHlOpacity]         = useState(0.4);
+  const [hlBlur, setHlBlur]               = useState(8);
+  const [drawingHl, setDrawingHl]         = useState<{x:number;y:number}|null>(null);
+
+  // IMG-4-C: Brush
+  const brushCanvasRef                    = useRef<HTMLCanvasElement>(null);
+  const [brushSize, setBrushSize]         = useState(20);
+  const [brushOpacity, setBrushOpacity]   = useState(1.0);
+  const [brushColor, setBrushColor]       = useState('#ff0000');
+  const [brushEraser, setBrushEraser]     = useState(false);
+  const [brushSoft, setBrushSoft]         = useState(false);
+  const [brushDrawing, setBrushDrawing]   = useState(false);
+  const [brushUndoStack, setBrushUndoStack] = useState<ImageData[]>([]);
+
+  // IMG-4-I: AI Tools
+  const [gpuInfo, setGpuInfo]             = useState<{gpu_name:string;vram_gb:number;has_cuda:boolean}|null>(null);
+  const [aiRunning, setAiRunning]         = useState(false);
+  const [modelStatus, setModelStatus]     = useState<Record<string,{downloaded:boolean}>>({});
+  const [downloadProgress, setDownloadProgress] = useState<Record<string,number>>({});
+
+  // IMG-2-7: Screen capture state
+  const [capturing, setCapturing]         = useState(false);
+  const [captureScreenUrl, setCaptureScreenUrl] = useState<string|null>(null);
+
   const imgRef                          = useRef<HTMLImageElement>(null);
   const canvasRef                       = useRef<HTMLDivElement>(null);
   const exportCanvasRef                 = useRef<HTMLCanvasElement>(null);
@@ -183,11 +263,19 @@ export const PictureEditorWorkspace: React.FC = () => {
     setImageUrl(url);
     if (filePath) setImageFile(filePath);
     setTextElements([]);
+    setShapeElements([]);
+    setArrowElements([]);
+    setHighlightElements([]);
     setSelectedElId(null);
     setAdj(DEFAULT_ADJ);
     setRotation(0);
     setFlipH(false); setFlipV(false);
     setStatusMsg('');
+    // Clear brush canvas
+    if (brushCanvasRef.current) {
+      const ctx = brushCanvasRef.current.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, brushCanvasRef.current.width, brushCanvasRef.current.height);
+    }
   }, []);
 
   const handleImport = async () => {
@@ -200,6 +288,15 @@ export const PictureEditorWorkspace: React.FC = () => {
     const { convertFileSrc } = await import('@tauri-apps/api/core');
     loadImage(convertFileSrc(path), path);
   };
+
+  // IMG-2-6: Check for frame passed from Video Editor
+  useEffect(() => {
+    const frame = sessionStorage.getItem('img_editor_from_video');
+    if (frame) {
+      sessionStorage.removeItem('img_editor_from_video');
+      loadImage(frame);
+    }
+  }, [loadImage]);
 
   // Paste from clipboard
   useEffect(() => {
@@ -263,6 +360,314 @@ export const PictureEditorWorkspace: React.FC = () => {
     if (selectedElId === id) setSelectedElId(null);
   };
 
+  // ── Screen capture (IMG-2-4) ──────────────────────────────────────────────
+
+  const handleScreenCapture = async () => {
+    setCapturing(true);
+    try {
+      const path = await invoke<string>('capture_screen_to_temp');
+      const { convertFileSrc } = await import('@tauri-apps/api/core');
+      setCaptureScreenUrl(convertFileSrc(path));
+      setStatusMsg('Screen captured — drag to select region, then click Apply');
+    } catch (e: any) { setStatusMsg(`Capture failed: ${e}`); }
+    finally { setCapturing(false); }
+  };
+
+  const applyCaptureRegion = () => {
+    if (!captureScreenUrl) return;
+    loadImage(captureScreenUrl);
+    setCaptureScreenUrl(null);
+    setStatusMsg('');
+  };
+
+  // ── Blank canvas (IMG-2-7) ────────────────────────────────────────────────
+
+  const handleNewCanvas = () => {
+    const w = parseInt(window.prompt('Width in pixels:', '1920') ?? '0');
+    const h = parseInt(window.prompt('Height in pixels:', '1080') ?? '0');
+    if (!w || !h) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    loadImage(canvas.toDataURL('image/png'));
+    setImageW(w); setImageH(h); setResizeW(w); setResizeH(h);
+  };
+
+  // ── Auto-center crop (IMG-4-B-5) ──────────────────────────────────────────
+
+  const handleAutoCenter = () => {
+    if (!imgRef.current || !imageW || !imageH) return;
+    // Simple heuristic: detect "center of mass" via pixel brightness sample
+    const tmp = document.createElement('canvas');
+    tmp.width = 64; tmp.height = 64;
+    const ctx = tmp.getContext('2d')!;
+    ctx.drawImage(imgRef.current, 0, 0, 64, 64);
+    const data = ctx.getImageData(0, 0, 64, 64).data;
+    let sumX = 0, sumY = 0, total = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const brightness = (data[i] + data[i+1] + data[i+2]) / 3;
+      const weight = brightness;
+      const px = (i / 4) % 64, py = Math.floor((i / 4) / 64);
+      sumX += px * weight; sumY += py * weight; total += weight;
+    }
+    if (total === 0) return;
+    const cx = sumX / total / 64; // 0-1
+    const cy = sumY / total / 64;
+    const cropW = crop.w, cropH = crop.h;
+    const newX = Math.max(0, Math.min(imageW - cropW, cx * imageW - cropW / 2));
+    const newY = Math.max(0, Math.min(imageH - cropH, cy * imageH - cropH / 2));
+    setCrop(prev => ({ ...prev, x: Math.round(newX), y: Math.round(newY) }));
+  };
+
+  // ── Brush tool handlers (IMG-4-C) ─────────────────────────────────────────
+
+  const getBrushCanvas = () => brushCanvasRef.current;
+
+  const syncBrushCanvas = () => {
+    const bc = getBrushCanvas();
+    const img = imgRef.current;
+    if (!bc || !img) return;
+    if (bc.width !== img.offsetWidth || bc.height !== img.offsetHeight) {
+      bc.width  = img.offsetWidth;
+      bc.height = img.offsetHeight;
+    }
+  };
+
+  const brushDraw = (e: React.MouseEvent<HTMLCanvasElement>, type: 'move'|'down') => {
+    const bc = getBrushCanvas();
+    if (!bc) return;
+    if (type === 'down') {
+      setBrushDrawing(true);
+      // Save undo snapshot
+      const ctx = bc.getContext('2d')!;
+      setBrushUndoStack(prev => [...prev.slice(-9), ctx.getImageData(0, 0, bc.width, bc.height)]);
+    }
+    if (!brushDrawing && type === 'move') return;
+    const rect = bc.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const ctx = bc.getContext('2d')!;
+    ctx.save();
+    if (brushEraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      if (brushSoft) {
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, brushSize/2);
+        grad.addColorStop(0, brushColor + Math.round(brushOpacity * 255).toString(16).padStart(2,'0'));
+        grad.addColorStop(1, brushColor + '00');
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = brushColor + Math.round(brushOpacity * 255).toString(16).padStart(2,'0');
+      }
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, brushSize / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const brushUndo = () => {
+    const bc = getBrushCanvas();
+    if (!bc || brushUndoStack.length === 0) return;
+    const ctx = bc.getContext('2d')!;
+    const last = brushUndoStack[brushUndoStack.length - 1];
+    ctx.putImageData(last, 0, 0);
+    setBrushUndoStack(prev => prev.slice(0, -1));
+  };
+
+  // IMG-4-C-5: Keyboard shortcuts
+  useEffect(() => {
+    const kd = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && activeTool === 'brush') {
+        e.preventDefault(); brushUndo();
+      }
+    };
+    window.addEventListener('keydown', kd);
+    return () => window.removeEventListener('keydown', kd);
+  }, [activeTool, brushUndoStack]);
+
+  // ── Shape tool handlers (IMG-4-D) ─────────────────────────────────────────
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canvasRef.current || !imageUrl) return;
+    const imgEl = imgRef.current;
+    if (!imgEl) return;
+    const imgRect = imgEl.getBoundingClientRect();
+    const xPct = (e.clientX - imgRect.left) / imgRect.width;
+    const yPct = (e.clientY - imgRect.top)  / imgRect.height;
+    if (xPct < 0 || xPct > 1 || yPct < 0 || yPct > 1) return;
+
+    if (activeTool === 'shapes') {
+      setShapeStart({ x: xPct, y: yPct });
+      setPlacingShape(true);
+    } else if (activeTool === 'arrows') {
+      setDrawingArrow({ x1: xPct, y1: yPct });
+    } else if (activeTool === 'highlights') {
+      setDrawingHl({ x: xPct, y: yPct });
+    }
+  };
+
+  const handleCanvasMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!imgRef.current) return;
+    const imgRect = imgRef.current.getBoundingClientRect();
+    const xPct = (e.clientX - imgRect.left) / imgRect.width;
+    const yPct = (e.clientY - imgRect.top)  / imgRect.height;
+
+    if (activeTool === 'shapes' && shapeStart && placingShape) {
+      const w = Math.abs(xPct - shapeStart.x);
+      const h = Math.abs(yPct - shapeStart.y);
+      if (w > 0.01 && h > 0.01) {
+        const el: ShapeElement = {
+          id: `sh_${Date.now()}`, kind: newShapeKind,
+          x: Math.min(xPct, shapeStart.x), y: Math.min(yPct, shapeStart.y),
+          w, h, fill: shapeFill, stroke: shapeStroke,
+          strokeWidth: shapeStrokeW, opacity: shapeOpacity,
+        };
+        setShapeElements(prev => [...prev, el]);
+      }
+      setShapeStart(null); setPlacingShape(false);
+    }
+
+    if (activeTool === 'arrows' && drawingArrow) {
+      const dx = xPct - drawingArrow.x1, dy = yPct - drawingArrow.y1;
+      if (Math.sqrt(dx*dx+dy*dy) > 0.02) {
+        const el: ArrowElement = {
+          id: `ar_${Date.now()}`,
+          x1: drawingArrow.x1, y1: drawingArrow.y1, x2: xPct, y2: yPct,
+          color: arrowColor, width: arrowWidth,
+          style: arrowStyle, arrowStart, arrowEnd,
+        };
+        setArrowElements(prev => [...prev, el]);
+      }
+      setDrawingArrow(null);
+    }
+
+    if (activeTool === 'highlights' && drawingHl) {
+      const w = Math.abs(xPct - drawingHl.x);
+      const h = Math.abs(yPct - drawingHl.y);
+      if (w > 0.01 && h > 0.01) {
+        const el: HighlightElement = {
+          id: `hl_${Date.now()}`,
+          x: Math.min(xPct, drawingHl.x), y: Math.min(yPct, drawingHl.y),
+          w, h, mode: hlMode, color: hlColor, opacity: hlOpacity, blurAmount: hlBlur,
+        };
+        setHighlightElements(prev => [...prev, el]);
+      }
+      setDrawingHl(null);
+    }
+  };
+
+  // ── AI Tools (IMG-4-I) ────────────────────────────────────────────────────
+
+  const loadGpuInfo = async () => {
+    try {
+      await invoke('start_image_server');
+      const info = await invoke<typeof gpuInfo>('get_image_gpu_info');
+      setGpuInfo(info);
+      const models = await invoke<typeof modelStatus>('list_image_models');
+      setModelStatus(models as typeof modelStatus);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (activeTool === 'ai' && !gpuInfo) loadGpuInfo();
+  }, [activeTool]);
+
+  const handleRemoveBg = async () => {
+    if (!imageUrl || aiRunning) return;
+    setAiRunning(true); setStatusMsg('Removing background…');
+    try {
+      // Export current canvas as temp file, run remove_background
+      const blob = await (await fetch(imageUrl)).blob();
+      const arr  = await blob.arrayBuffer();
+      const tmp  = `${Date.now()}_input.png`;
+      const tmpPath = (await invoke<string>('get_app_data_dir') ?? '') + '/' + tmp;
+      await writeFile(tmpPath, new Uint8Array(arr));
+      const outPath = await invoke<string>('remove_background', { imagePath: tmpPath });
+      const { convertFileSrc } = await import('@tauri-apps/api/core');
+      loadImage(convertFileSrc(outPath), outPath);
+      setStatusMsg('Background removed ✓');
+    } catch (e: any) { setStatusMsg(`Remove BG failed: ${e}`); }
+    finally { setAiRunning(false); }
+  };
+
+  const handleUpscale = async (scale: number) => {
+    if (!imageUrl || aiRunning) return;
+    setAiRunning(true); setStatusMsg(`Upscaling ${scale}×…`);
+    try {
+      const blob = await (await fetch(imageUrl)).blob();
+      const arr  = await blob.arrayBuffer();
+      const tmp  = `${Date.now()}_input.png`;
+      const tmpPath = (await invoke<string>('get_app_data_dir') ?? '') + '/' + tmp;
+      await writeFile(tmpPath, new Uint8Array(arr));
+      const outPath = await invoke<string>('upscale_image', { imagePath: tmpPath, scale });
+      const { convertFileSrc } = await import('@tauri-apps/api/core');
+      loadImage(convertFileSrc(outPath), outPath);
+      setStatusMsg(`Upscaled ${scale}× ✓`);
+    } catch (e: any) { setStatusMsg(`Upscale failed: ${e}`); }
+    finally { setAiRunning(false); }
+  };
+
+  const handleDownloadModel = async (modelName: string) => {
+    setDownloadProgress(prev => ({ ...prev, [modelName]: 0 }));
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<{percent:number;complete?:boolean}>('image:download_progress', e => {
+      setDownloadProgress(prev => ({ ...prev, [modelName]: e.payload.percent }));
+    });
+    try {
+      await invoke('download_image_model', { modelName });
+      const models = await invoke<typeof modelStatus>('list_image_models');
+      setModelStatus(models as typeof modelStatus);
+    } finally { unlisten(); }
+  };
+
+  // ── Open in Video Editor (IMG-6-5) ────────────────────────────────────────
+
+  const handleOpenInVideoEditor = async () => {
+    if (!imageUrl) return;
+    // Export canvas as PNG to temp, then navigate to Video Editor
+    const blob = await (await fetch(imageUrl)).blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'image_for_video.png'; a.click();
+    URL.revokeObjectURL(url);
+    window.dispatchEvent(new CustomEvent('coe:navigate', { detail: 'editor' }));
+    setStatusMsg('Image exported — use Import in Video Editor to add it');
+    setTimeout(() => setStatusMsg(''), 3000);
+  };
+
+  // ── Remove background shortcut (IMG-6-3) ─────────────────────────────────
+
+  const handleRemoveBgAndExport = async () => {
+    await handleRemoveBg();
+    // After removal, trigger export as PNG
+    if (imageUrl) await handleExport('png');
+  };
+
+  // ── Apply resize confirmation (IMG-4-J-6) ────────────────────────────────
+
+  const handleApplyResize = () => {
+    if (!imageW || !imageH) return;
+    const isDownscaling = resizeW < imageW || resizeH < imageH;
+    if (isDownscaling) {
+      const ok = window.confirm(`You're downscaling from ${imageW}×${imageH} to ${resizeW}×${resizeH}. This cannot be undone. Continue?`);
+      if (!ok) return;
+    }
+    setImageW(resizeW); setImageH(resizeH);
+    setStatusMsg(`Dimensions set to ${resizeW}×${resizeH}px — applied on export`);
+    setTimeout(() => setStatusMsg(''), 2000);
+  };
+
+  // ── Element remove helpers ────────────────────────────────────────────────
+
+  const removeShape = (id: string) => setShapeElements(prev => prev.filter(e => e.id !== id));
+  const removeArrow = (id: string) => setArrowElements(prev => prev.filter(e => e.id !== id));
+  const removeHighlight = (id: string) => setHighlightElements(prev => prev.filter(e => e.id !== id));
+
   // ── Export ─────────────────────────────────────────────────────────────────
 
   const handleExport = async (fmt: 'png' | 'jpeg' | 'webp') => {
@@ -306,6 +711,72 @@ export const PictureEditorWorkspace: React.FC = () => {
       ctx.filter = buildFilter(adj);
       ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, cvs.width, cvs.height);
       ctx.restore();
+
+      // Burn in brush strokes from canvas overlay
+      if (brushCanvasRef.current && brushCanvasRef.current.width > 0) {
+        ctx.drawImage(brushCanvasRef.current, 0, 0, cvs.width, cvs.height);
+      }
+
+      // Burn in shape elements (IMG-4-D)
+      for (const sh of shapeElements) {
+        ctx.save();
+        ctx.globalAlpha = sh.opacity;
+        ctx.fillStyle   = sh.fill;
+        ctx.strokeStyle = sh.stroke;
+        ctx.lineWidth   = sh.strokeWidth;
+        const sx = sh.x * cvs.width, sy = sh.y * cvs.height;
+        const sw = sh.w * cvs.width, shh = sh.h * cvs.height;
+        ctx.beginPath();
+        if (sh.kind === 'rect')     { ctx.rect(sx, sy, sw, shh); }
+        else if (sh.kind === 'circle') { ctx.ellipse(sx+sw/2, sy+shh/2, sw/2, shh/2, 0, 0, Math.PI*2); }
+        else if (sh.kind === 'triangle') { ctx.moveTo(sx+sw/2,sy); ctx.lineTo(sx+sw,sy+shh); ctx.lineTo(sx,sy+shh); ctx.closePath(); }
+        else { ctx.rect(sx, sy, sw, shh); }
+        ctx.fill(); if (sh.strokeWidth > 0) ctx.stroke();
+        ctx.restore();
+      }
+
+      // Burn in arrow elements (IMG-4-E)
+      for (const ar of arrowElements) {
+        ctx.save();
+        ctx.strokeStyle = ar.color;
+        ctx.lineWidth   = ar.width;
+        ctx.setLineDash(ar.style === 'dashed' ? [12, 6] : []);
+        const ax1 = ar.x1*cvs.width, ay1 = ar.y1*cvs.height;
+        const ax2 = ar.x2*cvs.width, ay2 = ar.y2*cvs.height;
+        ctx.beginPath(); ctx.moveTo(ax1, ay1); ctx.lineTo(ax2, ay2); ctx.stroke();
+        if (ar.arrowEnd) {
+          const angle = Math.atan2(ay2-ay1, ax2-ax1);
+          const hw = ar.width * 3;
+          ctx.fillStyle = ar.color;
+          ctx.beginPath();
+          ctx.moveTo(ax2, ay2);
+          ctx.lineTo(ax2 - hw*Math.cos(angle-0.4), ay2 - hw*Math.sin(angle-0.4));
+          ctx.lineTo(ax2 - hw*Math.cos(angle+0.4), ay2 - hw*Math.sin(angle+0.4));
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Burn in highlight/blur regions (IMG-4-F)
+      for (const hl of highlightElements) {
+        ctx.save();
+        const hx = hl.x*cvs.width, hy = hl.y*cvs.height;
+        const hw = hl.w*cvs.width, hh2 = hl.h*cvs.height;
+        if (hl.mode === 'highlight') {
+          ctx.globalAlpha = hl.opacity;
+          ctx.fillStyle   = hl.color;
+          ctx.fillRect(hx, hy, hw, hh2);
+        } else if (hl.mode === 'redact') {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(hx, hy, hw, hh2);
+        } else if (hl.mode === 'blur') {
+          // Approximated blur via repeated small-scale draw
+          ctx.filter = `blur(${hl.blurAmount}px)`;
+          ctx.drawImage(cvs, hx, hy, hw, hh2, hx, hy, hw, hh2);
+          ctx.filter = 'none';
+        }
+        ctx.restore();
+      }
 
       // Burn in text overlays
       for (const el of textElements) {
@@ -381,13 +852,25 @@ export const PictureEditorWorkspace: React.FC = () => {
       <div style={{ padding:'7px 14px', borderBottom:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:10, flexShrink:0 }}>
         <h2 style={{ margin:0, fontSize:16 }}>Picture Editor</h2>
         {statusMsg && <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>{statusMsg}</span>}
-        <div style={{ marginLeft:'auto', display:'flex', gap:6 }}>
+        <div style={{ marginLeft:'auto', display:'flex', gap:6, flexWrap:'wrap' }}>
           <button onClick={handleImport}
             style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}
             title="Import an image from disk">
             📂 Import
           </button>
-          <button onClick={() => { setImageUrl(null); setTextElements([]); setAdj(DEFAULT_ADJ); }}
+          {/* IMG-2-4: Screen region capture */}
+          <button onClick={handleScreenCapture} disabled={capturing}
+            style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer', opacity:capturing?0.5:1 }}
+            title="Capture a region of the screen — click then drag to select area">
+            📸 Capture
+          </button>
+          {/* IMG-2-7: New blank canvas */}
+          <button onClick={handleNewCanvas}
+            style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}
+            title="New blank canvas — pick dimensions">
+            ＋ New
+          </button>
+          <button onClick={() => { setImageUrl(null); setTextElements([]); setShapeElements([]); setArrowElements([]); setHighlightElements([]); setAdj(DEFAULT_ADJ); }}
             disabled={!imageUrl}
             style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer', opacity:imageUrl?1:0.4 }}>
             🗑 Clear
@@ -396,6 +879,18 @@ export const PictureEditorWorkspace: React.FC = () => {
             style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer', opacity:imageUrl?1:0.4 }}
             title="Copy current image to clipboard">
             📋 Copy
+          </button>
+          {/* IMG-6-3: Remove background + save */}
+          <button onClick={handleRemoveBgAndExport} disabled={!imageUrl || aiRunning}
+            style={{ fontSize:11, background:'#7c3aed', border:'none', color:'#fff', padding:'4px 10px', borderRadius:4, cursor:'pointer', opacity:imageUrl&&!aiRunning?1:0.5 }}
+            title="Remove background and save as PNG — one click">
+            ✂ Remove BG
+          </button>
+          {/* IMG-6-5: Open in Video Editor */}
+          <button onClick={handleOpenInVideoEditor} disabled={!imageUrl}
+            style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer', opacity:imageUrl?1:0.4 }}
+            title="Export and open in Video Editor">
+            🎬 → Video
           </button>
           {(['png','jpeg','webp'] as const).map(fmt => (
             <button key={fmt} onClick={() => handleExport(fmt)} disabled={!imageUrl || exporting}
@@ -422,7 +917,9 @@ export const PictureEditorWorkspace: React.FC = () => {
         {/* ── Canvas area ── */}
         <div ref={canvasRef}
           onClick={handleCanvasClick}
-          style={{ flex:1, overflow:'auto', background:'#1a1a2e', display:'flex', alignItems:'center', justifyContent:'center', cursor:activeTool==='text'?'crosshair':'default', position:'relative', minWidth:0 }}>
+          onMouseDown={handleCanvasMouseDown}
+          onMouseUp={handleCanvasMouseUp}
+          style={{ flex:1, overflow:'auto', background:'#1a1a2e', display:'flex', alignItems:'center', justifyContent:'center', cursor:(['text','shapes','arrows','highlights','brush'] as ActiveTool[]).includes(activeTool)?'crosshair':'default', position:'relative', minWidth:0 }}>
 
           {!imageUrl ? (
             <div style={{ textAlign:'center', color:'rgba(255,255,255,0.3)', userSelect:'none' }}
@@ -435,8 +932,79 @@ export const PictureEditorWorkspace: React.FC = () => {
             <div style={{ position:'relative', display:'inline-block', boxShadow:'0 4px 24px rgba(0,0,0,.6)' }}>
               <img ref={imgRef} src={imageUrl} alt=""
                 style={{ display:'block', maxWidth:'100%', maxHeight:'calc(100vh - 200px)', filter:buildFilter(adj), transform:imgTransform, transformOrigin:'center center' }}
-                onLoad={e => { const i=e.currentTarget; setImageW(i.naturalWidth); setImageH(i.naturalHeight); setResizeW(i.naturalWidth); setResizeH(i.naturalHeight); }}
+                onLoad={e => { const i=e.currentTarget; setImageW(i.naturalWidth); setImageH(i.naturalHeight); setResizeW(i.naturalWidth); setResizeH(i.naturalHeight); syncBrushCanvas(); }}
               />
+
+              {/* IMG-4-C: Brush canvas overlay */}
+              <canvas ref={brushCanvasRef}
+                style={{ position:'absolute', inset:0, width:'100%', height:'100%', pointerEvents: activeTool==='brush' ? 'auto' : 'none', cursor:'crosshair', touchAction:'none' }}
+                onMouseDown={e => { syncBrushCanvas(); brushDraw(e, 'down'); }}
+                onMouseMove={e => brushDraw(e, 'move')}
+                onMouseUp={() => setBrushDrawing(false)}
+                onMouseLeave={() => setBrushDrawing(false)}
+              />
+
+              {/* IMG-4-F: Highlight/blur overlays */}
+              {highlightElements.map(hl => (
+                <div key={hl.id}
+                  onMouseEnter={() => setHoveredElId(hl.id)}
+                  onMouseLeave={() => setHoveredElId(null)}
+                  style={{ position:'absolute', left:`${hl.x*100}%`, top:`${hl.y*100}%`, width:`${hl.w*100}%`, height:`${hl.h*100}%`, pointerEvents:'auto',
+                    background: hl.mode==='highlight' ? hl.color : hl.mode==='redact' ? '#000' : 'transparent',
+                    opacity: hl.mode==='highlight'||hl.mode==='redact' ? hl.opacity : 1,
+                    backdropFilter: hl.mode==='blur' ? `blur(${hl.blurAmount}px)` : undefined,
+                    border: hoveredElId===hl.id ? '2px dashed #f59e0b' : 'none',
+                    cursor:'pointer',
+                  }}>
+                  {hoveredElId===hl.id && <button onClick={()=>removeHighlight(hl.id)} style={{ position:'absolute',top:-10,right:-10,width:20,height:20,borderRadius:'50%',background:'#ef4444',border:'2px solid #fff',color:'#fff',fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center' }}>×</button>}
+                </div>
+              ))}
+
+              {/* IMG-4-D: Shape overlays (SVG) */}
+              <svg style={{ position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none' }}>
+                {shapeElements.map(sh => {
+                  const sx=`${sh.x*100}%`,sy=`${sh.y*100}%`,sw=`${sh.w*100}%`,shh=`${sh.h*100}%`;
+                  const isHovered = hoveredElId===sh.id;
+                  return (
+                    <g key={sh.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
+                      onMouseEnter={()=>setHoveredElId(sh.id)} onMouseLeave={()=>setHoveredElId(null)}>
+                      {sh.kind==='rect' && <rect x={sx} y={sy} width={sw} height={shh} fill={sh.fill} stroke={isHovered?'#f59e0b':sh.stroke} strokeWidth={sh.strokeWidth} opacity={sh.opacity} rx="3%" />}
+                      {sh.kind==='circle' && <ellipse cx={`${(sh.x+sh.w/2)*100}%`} cy={`${(sh.y+sh.h/2)*100}%`} rx={`${sh.w/2*100}%`} ry={`${sh.h/2*100}%`} fill={sh.fill} stroke={isHovered?'#f59e0b':sh.stroke} strokeWidth={sh.strokeWidth} opacity={sh.opacity} />}
+                      {sh.kind==='heart' && <text x={sx} y={`${(sh.y+sh.h)*100}%`} fontSize={sh.h*100+'%'} fill={sh.fill} opacity={sh.opacity}>❤</text>}
+                      {(sh.kind==='rect'||sh.kind==='circle')&&isHovered && (
+                        <foreignObject x={`${(sh.x+sh.w)*100-3}%`} y={`${sh.y*100-3}%`} width="22" height="22">
+                          <button onClick={()=>removeShape(sh.id)} style={{ width:20,height:20,borderRadius:'50%',background:'#ef4444',border:'2px solid #fff',color:'#fff',fontSize:12,cursor:'pointer' }}>×</button>
+                        </foreignObject>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* IMG-4-E: Arrow overlays */}
+                <defs>
+                  <marker id="arrowhead-img" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+                    <polygon points="0 0, 8 3, 0 6" fill="currentColor" />
+                  </marker>
+                </defs>
+                {arrowElements.map(ar => (
+                  <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
+                    onMouseEnter={()=>setHoveredElId(ar.id)} onMouseLeave={()=>setHoveredElId(null)}>
+                    <line
+                      x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`}
+                      x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
+                      stroke={hoveredElId===ar.id?'#f59e0b':ar.color} strokeWidth={ar.width}
+                      strokeDasharray={ar.style==='dashed'?'12 6':undefined}
+                      markerEnd={ar.arrowEnd?'url(#arrowhead-img)':undefined}
+                      markerStart={ar.arrowStart?'url(#arrowhead-img)':undefined}
+                    />
+                    {hoveredElId===ar.id && (
+                      <foreignObject x={`${ar.x2*100+1}%`} y={`${ar.y2*100-3}%`} width="22" height="22">
+                        <button onClick={()=>removeArrow(ar.id)} style={{ width:20,height:20,borderRadius:'50%',background:'#ef4444',border:'2px solid #fff',color:'#fff',fontSize:12,cursor:'pointer' }}>×</button>
+                      </foreignObject>
+                    )}
+                  </g>
+                ))}
+              </svg>
 
               {/* Crop overlay */}
               {activeTool === 'crop' && crop.preset !== 'Custom' && (
@@ -463,8 +1031,26 @@ export const PictureEditorWorkspace: React.FC = () => {
                     {el.text}
                   </span>
                   {hoveredElId === el.id && (
-                    <button onClick={e=>{e.stopPropagation();removeElement(el.id);}}
-                      style={{ position:'absolute', top:-10, right:-10, width:20, height:20, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:12, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', lineHeight:1 }}>×</button>
+                    <>
+                      <button onClick={e=>{e.stopPropagation();removeElement(el.id);}}
+                        style={{ position:'absolute', top:-10, right:-10, width:20, height:20, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:12, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', lineHeight:1 }}>×</button>
+                      {/* IMG-4-A-3: Resize handle (bottom-right) — adjusts font size */}
+                      <div
+                        onMouseDown={e => {
+                          e.stopPropagation();
+                          const startY = e.clientY, startSize = el.fontSize;
+                          const onMove = (ev: MouseEvent) => {
+                            const dy = ev.clientY - startY;
+                            const newSize = Math.max(8, Math.min(200, startSize + dy * 0.5));
+                            setTextElements(prev => prev.map(t => t.id===el.id ? {...t,fontSize:Math.round(newSize)} : t));
+                          };
+                          const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+                          window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
+                        }}
+                        style={{ position:'absolute', bottom:-8, right:-8, width:14, height:14, background:'#f59e0b', border:'2px solid #fff', borderRadius:3, cursor:'se-resize', zIndex:10 }}
+                        title="Drag to resize text"
+                      />
+                    </>
                   )}
                 </div>
               ))}
@@ -535,10 +1121,30 @@ export const PictureEditorWorkspace: React.FC = () => {
                     H (px)<input type="number" value={crop.h} onChange={e=>setCrop(p=>({...p,h:+e.target.value}))} style={{ ...inpStyle, width:'100%' }} />
                   </label>
                 </div>
-                <button onClick={() => setCrop({ x:0, y:0, w:imageW, h:imageH, lockRatio:false, preset:'Custom' })}
-                  style={{ padding:'5px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:11 }}>
-                  Reset to Full Frame
-                </button>
+                <div style={{ display:'flex', gap:6 }}>
+                  <button onClick={() => setCrop({ x:0, y:0, w:imageW, h:imageH, lockRatio:false, preset:'Custom' })}
+                    style={{ flex:1, padding:'5px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:11 }}>
+                    Reset
+                  </button>
+                  {/* IMG-4-B-5: Auto-center subject */}
+                  <button onClick={handleAutoCenter} disabled={!imageUrl}
+                    title="Auto-center — shifts crop box toward the most active area of the image"
+                    style={{ flex:1, padding:'5px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:11, opacity:imageUrl?1:0.4 }}>
+                    Auto-center
+                  </button>
+                  {/* IMG-4-B-4: Apply Crop */}
+                  <button onClick={() => {
+                      if (!imageW) return;
+                      setImageW(crop.w); setImageH(crop.h);
+                      setResizeW(crop.w); setResizeH(crop.h);
+                      setStatusMsg(`Crop applied: ${crop.w}×${crop.h}px`);
+                      setTimeout(()=>setStatusMsg(''), 2000);
+                    }}
+                    disabled={!imageUrl || crop.preset === 'Custom'}
+                    style={{ flex:1, padding:'5px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer', fontSize:11, opacity:imageUrl&&crop.preset!=='Custom'?1:0.4 }}>
+                    Apply
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -691,18 +1297,217 @@ export const PictureEditorWorkspace: React.FC = () => {
                   ↕ Vertical
                 </button>
               </div>
+              {/* IMG-4-J-6: Apply resize with confirmation */}
+              <button onClick={handleApplyResize} disabled={!imageUrl}
+                style={{ width:'100%', marginTop:8, padding:'6px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, cursor:'pointer', fontSize:11, opacity:imageUrl?1:0.4 }}>
+                ✓ Apply Resize
+              </button>
               {(rotation !== 0 || flipH || flipV || resizeW !== imageW || resizeH !== imageH) && (
                 <button onClick={()=>{setRotation(0);setFlipH(false);setFlipV(false);setResizeW(imageW);setResizeH(imageH);}}
-                  style={{ width:'100%', marginTop:8, padding:'5px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:10 }}>
+                  style={{ width:'100%', marginTop:4, padding:'5px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:10 }}>
                   Reset
                 </button>
               )}
             </div>
           )}
 
-          {/* AI placeholder (P3) */}
-          {activeTool !== 'select' && activeTool !== 'crop' && activeTool !== 'text' && activeTool !== 'adjust' && activeTool !== 'resize' && (
-            <div style={{ fontSize:11, color:'var(--color-text-secondary)', textAlign:'center', padding:20 }}>Coming in P2/P3</div>
+          {/* IMG-4-C: BRUSH */}
+          {activeTool === 'brush' && (
+            <div>
+              <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Brush</div>
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Size <span>{brushSize}px</span></label>
+              <input type="range" min={1} max={100} value={brushSize} onChange={e=>setBrushSize(+e.target.value)} style={{ width:'100%', marginBottom:8 }} />
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Opacity <span>{Math.round(brushOpacity*100)}%</span></label>
+              <input type="range" min={0.1} max={1} step={0.05} value={brushOpacity} onChange={e=>setBrushOpacity(+e.target.value)} style={{ width:'100%', marginBottom:8 }} />
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'block', marginBottom:3 }}>Color</label>
+              <input type="color" value={brushColor} onChange={e=>setBrushColor(e.target.value)} style={{ width:'100%', height:28, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', marginBottom:8 }} />
+              <div style={{ display:'flex', gap:6, marginBottom:8 }}>
+                <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:4, cursor:'pointer' }}>
+                  <input type="checkbox" checked={brushEraser} onChange={e=>setBrushEraser(e.target.checked)} />Eraser
+                </label>
+                <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:4, cursor:'pointer' }}>
+                  <input type="checkbox" checked={brushSoft} onChange={e=>setBrushSoft(e.target.checked)} />Soft edge
+                </label>
+              </div>
+              <button onClick={brushUndo} disabled={brushUndoStack.length===0}
+                style={{ width:'100%', padding:'5px', fontSize:10, background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', opacity:brushUndoStack.length>0?1:0.4 }}>
+                ↩ Undo (Ctrl+Z)
+              </button>
+              <button onClick={() => { const bc=getBrushCanvas(); if(bc){const ctx=bc.getContext('2d')!;ctx.clearRect(0,0,bc.width,bc.height);} }}
+                style={{ width:'100%', marginTop:4, padding:'5px', fontSize:10, background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:3, cursor:'pointer' }}>
+                Clear Brush Layer
+              </button>
+            </div>
+          )}
+
+          {/* IMG-4-D: SHAPES */}
+          {activeTool === 'shapes' && (
+            <div>
+              <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Shapes</div>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:4, marginBottom:10 }}>
+                {SHAPES.map(s => (
+                  <button key={s.kind} onClick={()=>setNewShapeKind(s.kind)}
+                    title={s.label}
+                    style={{ padding:'6px 2px', fontSize:16, background:newShapeKind===s.kind?'var(--color-accent)':'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:4, cursor:'pointer' }}>
+                    {s.icon}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display:'flex', gap:6, marginBottom:6 }}>
+                <div style={{ flex:1, fontSize:10, color:'var(--color-text-secondary)' }}>Fill
+                  <input type="color" value={shapeFill} onChange={e=>setShapeFill(e.target.value)} style={{ width:'100%', height:22, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', display:'block', marginTop:2 }} /></div>
+                <div style={{ flex:1, fontSize:10, color:'var(--color-text-secondary)' }}>Border
+                  <input type="color" value={shapeStroke} onChange={e=>setShapeStroke(e.target.value)} style={{ width:'100%', height:22, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', display:'block', marginTop:2 }} /></div>
+              </div>
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Border width <span>{shapeStrokeW}px</span></label>
+              <input type="range" min={0} max={10} value={shapeStrokeW} onChange={e=>setShapeStrokeW(+e.target.value)} style={{ width:'100%', marginBottom:6 }} />
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Opacity <span>{Math.round(shapeOpacity*100)}%</span></label>
+              <input type="range" min={0.1} max={1} step={0.05} value={shapeOpacity} onChange={e=>setShapeOpacity(+e.target.value)} style={{ width:'100%', marginBottom:6 }} />
+              <div style={{ fontSize:10, color:'var(--color-accent)', marginTop:4 }}>
+                Click and drag on the canvas to place a shape.
+              </div>
+              {shapeElements.length > 0 && (
+                <button onClick={()=>setShapeElements([])} style={{ width:'100%', marginTop:6, padding:'5px', fontSize:10, background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:3, cursor:'pointer' }}>
+                  Clear all shapes
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* IMG-4-E: ARROWS & LINES */}
+          {activeTool === 'arrows' && (
+            <div>
+              <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Arrows & Lines</div>
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'block', marginBottom:3 }}>Color</label>
+              <input type="color" value={arrowColor} onChange={e=>setArrowColor(e.target.value)} style={{ width:'100%', height:28, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', marginBottom:8 }} />
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Width <span>{arrowWidth}px</span></label>
+              <input type="range" min={1} max={12} value={arrowWidth} onChange={e=>setArrowWidth(+e.target.value)} style={{ width:'100%', marginBottom:8 }} />
+              <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'block', marginBottom:3 }}>Style</label>
+              <select value={arrowStyle} onChange={e=>setArrowStyle(e.target.value as typeof arrowStyle)}
+                style={{ width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11, marginBottom:8 }}>
+                <option value="solid">Solid</option>
+                <option value="dashed">Dashed</option>
+              </select>
+              <div style={{ display:'flex', gap:10, marginBottom:8 }}>
+                <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:4, cursor:'pointer' }}>
+                  <input type="checkbox" checked={arrowStart} onChange={e=>setArrowStartFlag(e.target.checked)} />Arrow at start
+                </label>
+                <label style={{ fontSize:10, display:'flex', alignItems:'center', gap:4, cursor:'pointer' }}>
+                  <input type="checkbox" checked={arrowEnd} onChange={e=>setArrowEndFlag(e.target.checked)} />Arrow at end
+                </label>
+              </div>
+              <div style={{ fontSize:10, color:'var(--color-accent)' }}>Click and drag to draw an arrow or line.</div>
+              {arrowElements.length > 0 && (
+                <button onClick={()=>setArrowElements([])} style={{ width:'100%', marginTop:6, padding:'5px', fontSize:10, background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:3, cursor:'pointer' }}>
+                  Clear all arrows
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* IMG-4-F: HIGHLIGHTS / BLUR */}
+          {activeTool === 'highlights' && (
+            <div>
+              <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>Highlights / Blur</div>
+              <div style={{ display:'flex', gap:4, marginBottom:10 }}>
+                {(['highlight','blur','redact'] as const).map(m => (
+                  <button key={m} onClick={()=>setHlMode(m)}
+                    style={{ flex:1, padding:'5px 2px', fontSize:10, background:hlMode===m?'var(--color-accent)':'var(--color-bg-elevated)', color:hlMode===m?'#fff':'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', textTransform:'capitalize' }}>
+                    {m==='highlight'?'Highlight':m==='blur'?'Blur':'Redact'}
+                  </button>
+                ))}
+              </div>
+              {hlMode === 'highlight' && (
+                <>
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'block', marginBottom:3 }}>Color</label>
+                  <input type="color" value={hlColor} onChange={e=>setHlColor(e.target.value)} style={{ width:'100%', height:28, border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer', marginBottom:8 }} />
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Opacity <span>{Math.round(hlOpacity*100)}%</span></label>
+                  <input type="range" min={0.1} max={1} step={0.05} value={hlOpacity} onChange={e=>setHlOpacity(+e.target.value)} style={{ width:'100%' }} />
+                </>
+              )}
+              {hlMode === 'blur' && (
+                <>
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', justifyContent:'space-between', marginBottom:2 }}>Blur amount <span>{hlBlur}px</span></label>
+                  <input type="range" min={2} max={40} value={hlBlur} onChange={e=>setHlBlur(+e.target.value)} style={{ width:'100%' }} />
+                </>
+              )}
+              {hlMode === 'redact' && <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginTop:4 }}>Solid black redaction — drag to cover sensitive areas.</div>}
+              <div style={{ fontSize:10, color:'var(--color-accent)', marginTop:8 }}>Click and drag on the canvas to add a region.</div>
+              {highlightElements.length > 0 && (
+                <button onClick={()=>setHighlightElements([])} style={{ width:'100%', marginTop:6, padding:'5px', fontSize:10, background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:3, cursor:'pointer' }}>
+                  Clear all regions
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* IMG-4-I: AI TOOLS */}
+          {activeTool === 'ai' && (
+            <div>
+              <div style={{ fontSize:12, fontWeight:600, marginBottom:8 }}>AI Tools</div>
+              {/* IMG-4-I-1: GPU info */}
+              {gpuInfo ? (
+                <div style={{ fontSize:10, color: gpuInfo.has_cuda ? '#16a34a' : 'var(--color-text-secondary)', marginBottom:10, padding:'5px 8px', background:'var(--color-bg-elevated)', borderRadius:4, border:'1px solid var(--color-border)' }}>
+                  {gpuInfo.has_cuda ? `🟢 ${gpuInfo.gpu_name} — ${gpuInfo.vram_gb.toFixed(1)} GB VRAM` : '⚪ No CUDA GPU — CPU mode'}
+                </div>
+              ) : (
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:10 }}>Detecting GPU…</div>
+              )}
+
+              {/* IMG-4-I-2: Remove Background — bundled, everyone */}
+              <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
+                <div style={{ fontSize:11, fontWeight:600, marginBottom:4 }}>✂ Remove Background</div>
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:6 }}>U2Net · CPU · ~1-3s · Works for everyone</div>
+                <button onClick={handleRemoveBg} disabled={!imageUrl||aiRunning}
+                  style={{ width:'100%', padding:'6px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:4, cursor:'pointer', fontSize:11, opacity:!imageUrl||aiRunning?0.5:1 }}>
+                  {aiRunning ? 'Processing…' : 'Remove Background'}
+                </button>
+              </div>
+
+              {/* IMG-4-I-3: Upscale 2x — bundled, CPU */}
+              <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
+                <div style={{ fontSize:11, fontWeight:600, marginBottom:4 }}>⬆ Upscale 2×</div>
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}>
+                  {imageW > 0 ? `${imageW}×${imageH} → ${imageW*2}×${imageH*2}` : 'LANCZOS fallback · CPU · ~5-10s'}
+                </div>
+                <button onClick={() => handleUpscale(2)} disabled={!imageUrl||aiRunning}
+                  style={{ width:'100%', padding:'6px', background:'#16a34a', border:'none', color:'#fff', borderRadius:4, cursor:'pointer', fontSize:11, opacity:!imageUrl||aiRunning?0.5:1 }}>
+                  Upscale 2×
+                </button>
+              </div>
+
+              {/* IMG-4-I-4: Upscale 4x — gated */}
+              <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)', opacity: gpuInfo?.has_cuda && (gpuInfo?.vram_gb ?? 0) >= 4 ? 1 : 0.6 }}>
+                <div style={{ fontSize:11, fontWeight:600, marginBottom:4 }}>⬆⬆ Upscale 4×</div>
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}
+                  title="Requires 4 GB VRAM — your GPU has insufficient VRAM for this model">
+                  Real-ESRGAN · {gpuInfo?.has_cuda && (gpuInfo?.vram_gb ?? 0) >= 4 ? '✅ Available' : `🔒 Requires 4 GB VRAM (you have ${gpuInfo?.vram_gb.toFixed(1) ?? 0} GB)`}
+                </div>
+                {modelStatus['realesrgan_x4']?.downloaded
+                  ? <button onClick={() => handleUpscale(4)} disabled={!imageUrl||aiRunning||!(gpuInfo?.has_cuda&&(gpuInfo?.vram_gb??0)>=4)}
+                      style={{ width:'100%', padding:'6px', background:'#16a34a', border:'none', color:'#fff', borderRadius:4, cursor:'pointer', fontSize:11 }}>Upscale 4×</button>
+                  : <button onClick={() => handleDownloadModel('realesrgan_x4')}
+                      style={{ width:'100%', padding:'6px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:4, cursor:'pointer', fontSize:10 }}
+                      title="Download ~64 MB model for 4× upscaling">
+                      ⬇ Download (~64 MB){downloadProgress['realesrgan_x4'] > 0 ? ` ${downloadProgress['realesrgan_x4']}%` : ''}
+                    </button>
+                }
+              </div>
+
+              {/* IMG-4-I-5/6: Inpainting / Text-to-Image — gated */}
+              {[
+                { label:'🎨 AI Inpainting', desc:'Remove objects', vram:8, model:'inpainting' },
+                { label:'🖼 Text-to-Image', desc:'Generate from prompt', vram:8, model:'texttoimage' },
+              ].map(item => (
+                <div key={item.model} style={{ marginBottom:8, padding:'7px 8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)', opacity:0.6 }}>
+                  <div style={{ fontSize:11, fontWeight:600 }}>{item.label}</div>
+                  <div style={{ fontSize:10, color:'var(--color-text-secondary)' }}
+                    title={`Requires ${item.vram} GB VRAM — not available on your GPU`}>
+                    🔒 Requires {item.vram} GB VRAM (you have {gpuInfo?.vram_gb.toFixed(1) ?? 0} GB)
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
 
           {/* Image info footer */}
@@ -715,6 +1520,25 @@ export const PictureEditorWorkspace: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* IMG-2-4: Screen capture overlay — shows full screenshot, user drags to select region */}
+      {captureScreenUrl && (
+        <div style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,0.85)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:12 }}>
+          <div style={{ fontSize:13, color:'#fff', marginBottom:4 }}>Screen captured — use crop controls to select region, then click Apply</div>
+          <img src={captureScreenUrl} alt="Screen capture"
+            style={{ maxWidth:'80vw', maxHeight:'70vh', border:'2px solid var(--color-accent)', borderRadius:4 }} />
+          <div style={{ display:'flex', gap:10 }}>
+            <button onClick={applyCaptureRegion}
+              style={{ background:'var(--color-accent)', border:'none', color:'#fff', padding:'8px 20px', borderRadius:6, cursor:'pointer', fontSize:13 }}>
+              ✓ Open in Editor
+            </button>
+            <button onClick={() => setCaptureScreenUrl(null)}
+              style={{ background:'transparent', border:'1px solid #fff', color:'#fff', padding:'8px 20px', borderRadius:6, cursor:'pointer', fontSize:13 }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Hidden export canvas */}
       <canvas ref={exportCanvasRef} style={{ display:'none' }} />

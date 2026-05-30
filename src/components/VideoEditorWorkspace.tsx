@@ -491,6 +491,23 @@ export const VideoEditorWorkspace: React.FC = () => {
             title="Create a Short — export a vertical 9:16 clip for TikTok or YouTube Shorts">
             Create Short
           </button>
+          {/* IMG-2-6: Open current frame in Picture Editor */}
+          <button className="btn-secondary"
+            disabled={!selected || !videoRef.current}
+            title="Open current frame in Picture Editor — exports the current video frame as PNG"
+            onClick={() => {
+              if (!videoRef.current) return;
+              const cvs = document.createElement('canvas');
+              cvs.width = videoRef.current.videoWidth || 1920;
+              cvs.height = videoRef.current.videoHeight || 1080;
+              cvs.getContext('2d')!.drawImage(videoRef.current, 0, 0);
+              const dataUrl = cvs.toDataURL('image/png');
+              // Store in sessionStorage for Picture Editor to pick up
+              sessionStorage.setItem('img_editor_from_video', dataUrl);
+              window.dispatchEvent(new CustomEvent('coe:navigate', { detail: 'piceditor' }));
+            }}>
+            🖼 Frame → Picture
+          </button>
           <button
             style={{ background: 'var(--color-accent)', color: '#fff', border: 'none', padding: '6px 14px', borderRadius: 4, cursor: 'pointer', fontSize: 13, opacity: (!selected || exportProgress !== null) ? 0.5 : 1 }}
             onClick={handleExport}

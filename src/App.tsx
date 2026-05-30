@@ -587,6 +587,25 @@ function AppInner() {
           )}
           <StreamingToolbar />
           <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
+          {/* IMG-2-5: Global camera icon — captures More AI window */}
+          <button
+            onClick={async () => {
+              try {
+                const { invoke } = await import('@tauri-apps/api/core');
+                const path = await invoke<string>('capture_app_window');
+                const { save } = await import('@tauri-apps/plugin-dialog');
+                const savePath = await save({ title:'Save Screenshot', defaultPath:'screenshot.png', filters:[{name:'PNG',extensions:['png']}] }) as string|null;
+                if (savePath) {
+                  const { copyFile } = await import('@tauri-apps/plugin-fs');
+                  await copyFile(path, savePath);
+                }
+              } catch (e) { console.error('Capture failed:', e); }
+            }}
+            title="Camera — capture the More AI window and save as PNG"
+            style={{ fontSize:'0.78rem', background:'transparent', border:'1px solid var(--border-subtle)', color:'var(--text-primary)', padding:'4px 8px', borderRadius:6, cursor:'pointer' }}
+          >
+            📷
+          </button>
           <button
             className="btn-about"
             onClick={() => setGoalScreenOpen(true)}
