@@ -1145,48 +1145,74 @@ export const PictureEditorWorkspace: React.FC = () => {
                 }} />
               )}
 
-              {/* IMG-4-E: Arrows — SVG-based (lines work better as SVG) */}
+              {/* IMG-4-E: Arrows — inline arrowheads (no marker element — avoids color inheritance bugs) */}
               <svg style={{ position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none' }}>
-                <defs>
-                  <marker id="arrowhead-img" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
-                    <polygon points="0 0, 10 4, 0 8" fill="currentColor" />
-                  </marker>
-                </defs>
-
-                {/* Arrows */}
-                {arrowElements.map(ar => (
-                  <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
-                    onMouseEnter={()=>showHover(ar.id)} onMouseLeave={hideHover}>
-                    {/* Wide transparent stroke for easy hover hit detection — must use rgba not "transparent" */}
-                    <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
-                      stroke="rgba(0,0,0,0)" strokeWidth={Math.max(ar.width + 16, 20)} />
-                    <line
-                      x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`}
-                      x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
-                      stroke={hoveredElId===ar.id?'#f59e0b':ar.color} strokeWidth={ar.width}
-                      strokeDasharray={ar.style==='dashed'?'12 6':undefined}
-                      markerEnd={ar.arrowEnd?'url(#arrowhead-img)':undefined}
-                      markerStart={ar.arrowStart?'url(#arrowhead-img)':undefined}
-                    />
-                    {/* Hover highlight circle at midpoint */}
-                    {hoveredElId===ar.id && (
-                      <circle
-                        cx={`${(ar.x1+ar.x2)/2*100}%`} cy={`${(ar.y1+ar.y2)/2*100}%`}
-                        r="10" fill="#f59e0b" opacity={0.3}
+                {arrowElements.map(ar => {
+                  const hov = hoveredElId===ar.id;
+                  const color = hov ? '#f59e0b' : ar.color;
+                  // Compute arrowhead polygon in % coordinates
+                  const dx = ar.x2 - ar.x1, dy = ar.y2 - ar.y1;
+                  const len = Math.sqrt(dx*dx + dy*dy) || 0.001;
+                  const ux = dx/len, uy = dy/len; // unit vector along arrow
+                  const nx = -uy, ny = ux;          // normal (perpendicular)
+                  // Arrowhead size scales with line width, expressed in % of image
+                  const ahl = Math.max(ar.width * 0.025, 0.03); // arrowhead length
+                  const ahw = Math.max(ar.width * 0.015, 0.018); // arrowhead half-width
+                  const mkHead = (tx: number, ty: number, invert = false) => {
+                    const dir = invert ? -1 : 1;
+                    const bx = tx - ux*ahl*dir, by = ty - uy*ahl*dir;
+                    return `${tx*100}%,${ty*100}% ${(bx+nx*ahw)*100}%,${(by+ny*ahw)*100}% ${(bx-nx*ahw)*100}%,${(by-ny*ahw)*100}%`;
+                  };
+                  return (
+                    <g key={ar.id} style={{ pointerEvents:'auto', cursor:'pointer' }}
+                      onMouseEnter={()=>showHover(ar.id)} onMouseLeave={hideHover}>
+                      {/* Wide invisible hit area */}
+                      <line x1={`${ar.x1*100}%`} y1={`${ar.y1*100}%`} x2={`${ar.x2*100}%`} y2={`${ar.y2*100}%`}
+                        stroke="rgba(0,0,0,0)" strokeWidth={Math.max(ar.width + 16, 20)} />
+                      {/* Line body — shortened at tips where arrowheads are */}
+                      <line
+                        x1={ar.arrowStart ? `${(ar.x1+ux*ahl)*100}%` : `${ar.x1*100}%`}
+                        y1={ar.arrowStart ? `${(ar.y1+uy*ahl)*100}%` : `${ar.y1*100}%`}
+                        x2={ar.arrowEnd   ? `${(ar.x2-ux*ahl)*100}%` : `${ar.x2*100}%`}
+                        y2={ar.arrowEnd   ? `${(ar.y2-uy*ahl)*100}%` : `${ar.y2*100}%`}
+                        stroke={color} strokeWidth={ar.width}
+                        strokeDasharray={ar.style==='dashed'?'10 5':undefined}
+                        strokeLinecap="round"
                       />
-                    )}
-                  </g>
-                ))}
+                      {/* Arrowhead at END — inline polygon, always correct color */}
+                      {ar.arrowEnd && (
+                        <polygon points={mkHead(ar.x2, ar.y2)} fill={color} />
+                      )}
+                      {/* Arrowhead at START */}
+                      {ar.arrowStart && (
+                        <polygon points={mkHead(ar.x1, ar.y1, true)} fill={color} />
+                      )}
+                      {/* Hover highlight at midpoint */}
+                      {hov && (
+                        <circle cx={`${(ar.x1+ar.x2)/2*100}%`} cy={`${(ar.y1+ar.y2)/2*100}%`}
+                          r="10" fill="#f59e0b" opacity={0.25} />
+                      )}
+                    </g>
+                  );
+                })}
 
                 {/* Arrow drag preview */}
-                {drawingArrow && dragCurrent && (
-                  <line
-                    x1={`${drawingArrow.x1*100}%`} y1={`${drawingArrow.y1*100}%`}
-                    x2={`${dragCurrent.x*100}%`} y2={`${dragCurrent.y*100}%`}
-                    stroke="#f59e0b" strokeWidth={arrowWidth} strokeDasharray="6 3"
-                    markerEnd="url(#arrowhead-img)"
-                  />
-                )}
+                {drawingArrow && dragCurrent && (() => {
+                  const dx = dragCurrent.x - drawingArrow.x1, dy = dragCurrent.y - drawingArrow.y1;
+                  const len = Math.sqrt(dx*dx+dy*dy)||0.001;
+                  const ux=dx/len, uy=dy/len, nx=-uy, ny=ux;
+                  const ahl=0.03, ahw=0.018;
+                  const bx = dragCurrent.x - ux*ahl, by = dragCurrent.y - uy*ahl;
+                  const pts = `${dragCurrent.x*100}%,${dragCurrent.y*100}% ${(bx+nx*ahw)*100}%,${(by+ny*ahw)*100}% ${(bx-nx*ahw)*100}%,${(by-ny*ahw)*100}%`;
+                  return (
+                    <>
+                      <line x1={`${drawingArrow.x1*100}%`} y1={`${drawingArrow.y1*100}%`}
+                        x2={`${(dragCurrent.x-ux*ahl)*100}%`} y2={`${(dragCurrent.y-uy*ahl)*100}%`}
+                        stroke="#f59e0b" strokeWidth={arrowWidth} strokeDasharray="6 3" strokeLinecap="round" />
+                      <polygon points={pts} fill="#f59e0b" />
+                    </>
+                  );
+                })()}
               </svg>
 
               {/* Shape delete buttons are now inside each shape div — see shape map above */}
