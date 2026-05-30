@@ -950,7 +950,7 @@
   padding: 2px 5px;
   border-radius: 3px;
   flex-shrink: 0;
-  opacity: 0;
+  opacity: 0.5;
   line-height: 1;
   transition: opacity 0.1s, color 0.1s;
 }

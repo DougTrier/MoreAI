@@ -2047,7 +2047,22 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   };
 
   const handleConductorFileOpen = async (file: ConductorFile) => {
-    await handleFileSelect({ name: file.name, path: file.path, is_dir: false, size: null });
+    // Conductor files may live outside the workspace — use dedicated command that skips boundary check
+    setActiveFile({ name: file.name, path: file.path, is_dir: false, size: null });
+    setIsLoadingFile(true);
+    setFileError(null);
+    setFileContent('');
+    setIsDirty(false);
+    editedContentRef.current = '';
+    try {
+      const content = await invoke<string>('read_conductor_file', { targetPath: file.path });
+      setFileContent(content);
+      editedContentRef.current = content;
+    } catch (e: any) {
+      setFileError(String(e));
+    } finally {
+      setIsLoadingFile(false);
+    }
   };
 
   const handleConductorFileRemove = (path: string) => {
@@ -3078,6 +3093,29 @@ Rules:
   const handlePlanEdit = () => {
     setPlanAwaitingApproval(false);
     setPromptText('Modify the plan as follows: ');
+  };
+
+  /** Send the current plan to Conductor — saves as ORCHESTRATOR_INTAKE.md outside workspace */
+  const handleSendPlanToConductor = async () => {
+    const planText = [...agentMessages].reverse().find(m => m.role === 'assistant')?.text ?? '';
+    if (!planText) return;
+    // Store conductor files in %APPDATA%/more-ai-by-trier-os/conductor/ (outside workspace)
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const fileName = `ORCHESTRATOR_INTAKE_${ts}.md`;
+    try {
+      // Get app data dir via Tauri path API
+      const { appDataDir } = await import('@tauri-apps/api/path');
+      const dir = await appDataDir();
+      const filePath = `${dir}conductor/${fileName}`.replace(/\\/g, '/');
+      const content = `# Orchestrator Intake\n**Created:** ${new Date().toLocaleString()}\n\n---\n\n${planText}`;
+      await invoke('write_conductor_file', { targetPath: filePath, content });
+      setConductorFiles(prev => prev.some(f => f.path === filePath) ? prev : [...prev, { name: fileName, path: filePath }]);
+      setPlanAwaitingApproval(false);
+      // Switch to Conductor mode if not already there
+      if (ideMode !== 'conductor') setIdeMode('conductor');
+    } catch (e: any) {
+      alert('Failed to save plan to Conductor: ' + String(e));
+    }
   };
 
   /** Stop the running agent loop — saves a snapshot so the next send continues. */
@@ -4949,6 +4987,14 @@ Rules:
             </button>
             <button className="ide-plan-edit-btn" onClick={handlePlanEdit}>
               ✏ Edit Plan
+            </button>
+            <button
+              className="ide-plan-conductor-btn"
+              onClick={handleSendPlanToConductor}
+              title="Save this plan as a Conductor intake file so the Conductor can distribute tasks to sub-agents"
+              style={{ background: 'var(--color-accent)', color: '#fff', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}
+            >
+              🎼 → Conductor
             </button>
             <button className="ide-plan-dismiss-btn" onClick={() => setPlanAwaitingApproval(false)}>
               ✕

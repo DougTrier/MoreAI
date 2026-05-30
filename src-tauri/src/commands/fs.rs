@@ -173,10 +173,36 @@ pub async fn read_file_content(workspace_path: String, target_path: String) -> R
     }
 
     let bytes = fs::read(&safe_target).map_err(|e| format!("Failed to read file: {}", e))?;
-    
+
     let content = String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
 
     Ok(content)
+}
+
+/// Read a conductor file that lives outside the active workspace.
+/// Conductor files are private to the user and conductor model; sub-agents never see them.
+/// This command intentionally bypasses the workspace boundary check.
+#[tauri::command]
+pub async fn read_conductor_file(target_path: String) -> Result<String, String> {
+    let path = std::path::Path::new(&target_path);
+    let metadata = fs::metadata(path).map_err(|e| format!("Cannot read conductor file: {}", e))?;
+    if metadata.len() > MAX_FILE_SIZE {
+        return Err(format!("Conductor file too large ({} bytes). Maximum 5MB.", metadata.len()));
+    }
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read conductor file: {}", e))?;
+    let content = String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
+    Ok(content)
+}
+
+/// Write a conductor file to any path (outside workspace is allowed — conductor files are private).
+#[tauri::command]
+pub async fn write_conductor_file(target_path: String, content: String) -> Result<(), String> {
+    let path = std::path::Path::new(&target_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create conductor file dir: {}", e))?;
+    }
+    fs::write(path, content).map_err(|e| format!("Cannot write conductor file: {}", e))?;
+    Ok(())
 }
 
 #[tauri::command]
