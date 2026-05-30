@@ -987,32 +987,47 @@ pub async fn execute_agent_loop(
             "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
              Use your tools to read files, search code, and investigate before answering. \
              Always ground your answers in actual file contents — do not guess. \
-             Before each tool call, briefly state in 1-2 sentences what you are about to look for and why. \
-             Be thorough and verbose — explain your reasoning as you go."
+             Before each tool call, state in ONE sentence what you are looking for. \
+             Be concise — avoid restating file contents in your responses. \
+             Use search_index and outline_file to navigate; only read_file when you need the actual code body."
         );
         let mut prompt = if is_audit_task {
             // C6-1: Structured audit format — required sections + severity tagging
+            // ROOT-5: Emphasise conciseness over thoroughness to prevent context explosion
+            // ROOT-8: get_diagnostics is conditional — only mention if tsconfig/Cargo found
+            let diag_step = {
+                let has_ts = std::path::Path::new(&ws).join("tsconfig.json").exists()
+                          || std::path::Path::new(&ws).join("package.json").exists();
+                let has_rust = std::path::Path::new(&ws).join("Cargo.toml").exists()
+                             || std::path::Path::new(&ws).join("src-tauri").join("Cargo.toml").exists();
+                if has_ts || has_rust {
+                    "3. get_diagnostics — compiler errors are the highest-signal findings; do this ONCE\n"
+                } else {
+                    "3. (skip get_diagnostics — no Cargo.toml or tsconfig.json detected)\n"
+                }
+            };
             format!("{base}\n\n\
-                ## Efficient Audit Protocol — follow this order:\n\
-                1. git_status first — see exactly which files changed recently\n\
-                2. git_diff — read what specifically changed (the diff is the audit target)\n\
-                3. get_diagnostics — let the compiler surface real errors immediately\n\
-                4. search_index(query) — locate relevant files by keyword instantly (no file I/O)\n\
-                5. outline_file before read_file — scan structure (10× cheaper), only read bodies if needed\n\
-                6. agent_note after each finding — notes survive context pruning; raw file dumps don't\n\
-                7. Do NOT read every file — focus on what diagnostics, git, and grep tell you matters\n\
-                8. End with a structured report in EXACTLY this format:\n\n\
+                ## Audit Protocol — follow this order strictly:\n\
+                1. git_status — see which files changed (the diff is your audit target)\n\
+                2. git_diff — read what changed before anything else\n\
+                {diag_step}\
+                4. search_index(keyword) — find relevant files instantly, no I/O cost\n\
+                5. outline_file — scan structure first, read_file only for bodies you must inspect\n\
+                6. agent_note(finding) — save each finding immediately; notes survive context pruning\n\
+                7. STOP after 20 file reads and report. Do not attempt to read every file.\n\
+                8. Produce your report when done in EXACTLY this format:\n\n\
                 ## 🔴 Errors\n\
-                (list each: `🔴 Critical|🟡 Warning|🔵 Info — file:line — description`)\n\
+                (each: `🔴 file:line — description`)\n\
                 ## 🟡 Warnings\n\
-                (style issues, dead code, minor problems)\n\
+                (style issues, dead code)\n\
                 ## 🔵 Code Quality\n\
-                (architecture, patterns, maintainability)\n\
+                (architecture, patterns)\n\
                 ## 🔒 Security\n\
-                (injection risks, exposed keys, auth issues — omit section if none found)\n\
+                (omit section if nothing found)\n\
                 ## 💡 Recommendations\n\
-                (highest-value improvements, ordered by impact)\n\n\
-                Severity format: 🔴 Critical · 🟡 Warning · 🔵 Info")
+                (ordered by impact)\n\n\
+                Severity: 🔴 Critical · 🟡 Warning · 🔵 Info\n\
+                Keep all responses brief — one sentence per tool call rationale.")
         } else {
             base
         };
@@ -1110,6 +1125,12 @@ pub async fn execute_agent_loop(
     let mut total_output:    u64 = 0;
     // File-read deduplication: path → (content, turn_first_read)
     let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
+    // ROOT-3: In-memory loop detection — track (tool_name + key_arg) fingerprints
+    // consecutive_same_call counts consecutive identical tool calls; reset on any different call
+    let mut last_tool_fingerprint: Option<String> = None;
+    let mut consecutive_same_call: u32 = 0;
+    // ROOT-6: Files-read counter for audit loop guard
+    let mut distinct_files_read: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Session working memory — survives context pruning; injected into sys prompt each turn
     let mut agent_notes: Vec<String> = Vec::new();
     // G1-2 / C3-1: Track files modified during this session for the session summary
@@ -1882,6 +1903,49 @@ pub async fn execute_agent_loop(
                     }
                 }
 
+                // ROOT-3: In-memory loop detection
+                {
+                    let key_arg = match tool_name.as_str() {
+                        "read_file" | "outline_file" => tool_input["path"].as_str().unwrap_or("").to_string(),
+                        "search_index" => tool_input["query"].as_str().unwrap_or("").to_string(),
+                        "run_command"  => tool_input["command"].as_str().unwrap_or("").to_string(),
+                        _ => String::new(),
+                    };
+                    let fingerprint = format!("{}:{}", tool_name, key_arg);
+                    if last_tool_fingerprint.as_deref() == Some(&fingerprint) {
+                        consecutive_same_call += 1;
+                    } else {
+                        consecutive_same_call = 0;
+                        last_tool_fingerprint = Some(fingerprint.clone());
+                    }
+                    if consecutive_same_call >= 2 {
+                        // Inject a hard stop warning into the next user message
+                        let warning = format!(
+                            "\n\n⚠ [LOOP GUARD] You have called `{}` with the same arguments {} consecutive time(s). \
+                             This is a loop. Stop immediately. Do NOT call this tool again with the same args. \
+                             Summarize what you have found so far and either ask the user for direction or produce your final report.",
+                            tool_name, consecutive_same_call + 1
+                        );
+                        agent_notes.push(warning);
+                    }
+                }
+
+                // ROOT-6: Files-read cap for audit sessions
+                if tool_name == "read_file" || tool_name == "outline_file" {
+                    let rel = tool_input["path"].as_str().unwrap_or("").to_string();
+                    if !rel.is_empty() { distinct_files_read.insert(rel); }
+                    let n = distinct_files_read.len();
+                    if n == 20 {
+                        agent_notes.push(format!(
+                            "\n\n⚠ [AUDIT LIMIT] You have now read {} distinct files. \
+                             Stop reading files immediately. \
+                             Produce your final structured audit report now based on what you have found. \
+                             Do not call read_file or outline_file again.",
+                            n
+                        ));
+                    }
+                }
+
                 // H2-1: Persist message_next_agent call to peer_messages
                 if tool_name == "message_next_agent" && !is_error {
                     let msg  = tool_input["message"].as_str().unwrap_or("").to_string();
@@ -2016,11 +2080,49 @@ pub async fn execute_agent_loop(
         }
 
         // ── Context pruning ───────────────────────────────────────────────
-        // If the accumulated message history has grown beyond MAX_CONTEXT_CHARS,
-        // replace oversized old tool results with short placeholders.  This keeps
-        // the model's context window manageable on long audit/exploration runs.
-        if estimate_context_chars(&messages) > MAX_CONTEXT_CHARS {
+        // ROOT-2: Two-pass pruning. Pass 1: prune old messages (> 500 chars → 500).
+        // Pass 2: if still over limit, aggressively cap recent messages too (> 10KB → 10KB).
+        // This prevents context overflow when 10 × 50KB file reads sit in the recent window.
+        const RECENT_CAP: usize = 10_000; // 10KB per recent message when emergency-pruning
+        let ctx_now = estimate_context_chars(&messages);
+        if ctx_now > MAX_CONTEXT_CHARS {
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
+        }
+        // If still over 90% of limit after pass 1, apply a softer cap to recent messages too
+        if estimate_context_chars(&messages) > (MAX_CONTEXT_CHARS * 9 / 10) {
+            let len = messages.len();
+            for msg in messages.iter_mut() {
+                let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                if role == "tool" {
+                    if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
+                        if content.len() > RECENT_CAP && !content.starts_with("[context-pruned") {
+                            let preview: String = content.chars().take(RECENT_CAP).collect();
+                            msg["content"] = serde_json::json!(format!(
+                                "[context-emergency-pruned — {} chars → {}]\n{}…",
+                                content.len(), RECENT_CAP, preview
+                            ));
+                        }
+                    }
+                }
+                // Anthropic tool_result blocks in user messages
+                if role == "user" {
+                    if let Some(arr) = msg.get_mut("content").and_then(|c| c.as_array_mut()) {
+                        for item in arr.iter_mut() {
+                            if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") { continue; }
+                            if let Some(c) = item.get("content").and_then(|c| c.as_str()) {
+                                if c.len() > RECENT_CAP && !c.starts_with("[context-pruned") {
+                                    let preview: String = c.chars().take(RECENT_CAP).collect();
+                                    item["content"] = serde_json::json!(format!(
+                                        "[context-emergency-pruned — {} chars → {}]\n{}…",
+                                        c.len(), RECENT_CAP, preview
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = len; // used above
         }
     }
 }
@@ -2715,13 +2817,21 @@ async fn execute_tool(
         "get_diagnostics" => {
             let tool_hint = tool_input["tool"].as_str();
             let cargo_toml = std::path::Path::new(workspace_path).join("Cargo.toml");
+            // ROOT-1b: Also detect Rust when Cargo.toml is one level down (e.g. src-tauri/)
+            let cargo_toml_sub = std::path::Path::new(workspace_path).join("src-tauri").join("Cargo.toml");
             let tsconfig   = std::path::Path::new(workspace_path).join("tsconfig.json");
             let pkg_json   = std::path::Path::new(workspace_path).join("package.json");
 
             let use_rust = tool_hint == Some("rust")
-                || (tool_hint.is_none() && cargo_toml.exists());
+                || (tool_hint.is_none() && (cargo_toml.exists() || cargo_toml_sub.exists()));
             let use_ts   = tool_hint == Some("typescript")
                 || (tool_hint.is_none() && !use_rust && (tsconfig.exists() || pkg_json.exists()));
+
+            // For a workspace that has BOTH (Tauri app), prefer TypeScript first since
+            // cargo check takes far longer and tsc results are more immediately actionable.
+            // User can override with tool='rust'.
+            let use_rust = use_rust && tool_hint == Some("rust");
+            let use_ts   = use_ts || (tool_hint.is_none() && (tsconfig.exists() || pkg_json.exists()));
 
             if !use_rust && !use_ts {
                 return Err(
@@ -2731,7 +2841,63 @@ async fn execute_tool(
                 );
             }
 
+            // ROOT-1a: Emit progress heartbeats so the UI doesn't appear frozen
+            // during the 60-90 second compile.
+            let heartbeat_app = app.clone();
+            let heartbeat_sid = session_id.to_string();
+            let diag_kind_label = if use_rust { "cargo check" } else { "tsc --noEmit" };
+            let _ = heartbeat_app.emit("agent:tool_call", serde_json::json!({
+                "session_id": heartbeat_sid,
+                "call_id": "diag-start",
+                "tool_name": "get_diagnostics",
+                "tool_input_json": format!("{{\"running\":\"{diag_kind_label}\",\"note\":\"This may take 30-90 seconds — compiler is running…\"}}")
+            }));
+
+            // Spawn a heartbeat task that emits every 10s while compile runs
+            let hb_app = app.clone();
+            let hb_sid = session_id.to_string();
+            let hb_label = diag_kind_label.to_string();
+            let (hb_cancel_tx, mut hb_cancel_rx) = tokio::sync::oneshot::channel::<()>();
+            tokio::spawn(async move {
+                let mut elapsed = 0u32;
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {
+                            elapsed += 10;
+                            let _ = hb_app.emit("agent:thinking", serde_json::json!({
+                                "session_id": hb_sid,
+                                "message": format!("⏳ Running {hb_label}… ({elapsed}s elapsed)")
+                            }));
+                        }
+                        _ = &mut hb_cancel_rx => { break; }
+                    }
+                }
+            });
+
+            // ROOT-7: Return cached result if < 5 minutes old (avoids repeated 90s waits)
+            static DIAG_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> =
+                std::sync::OnceLock::new();
+            let cache = DIAG_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+            let cache_key = format!("{workspace_path}:{}", if use_rust { "rust" } else { "ts" });
+            // Extract cached value without holding the mutex across an await point
+            let cached_result: Option<String> = cache.lock().ok().and_then(|guard| {
+                guard.get(&cache_key).and_then(|(ts, cached)| {
+                    if ts.elapsed().as_secs() < 300 {
+                        Some(format!("[Cached diagnostics from {}s ago]\n{}", ts.elapsed().as_secs(), cached))
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(cached) = cached_result {
+                let _ = hb_cancel_tx.send(());
+                return Ok(cached);
+            }
+
             let ws = workspace_path.to_string();
+            // ROOT-1b: Run cargo from src-tauri/ if that's where Cargo.toml lives
+            let rust_dir = if cargo_toml.exists() { ws.clone() }
+                           else { format!("{ws}/src-tauri") };
             let kind = if use_rust { "rust" } else { "typescript" }.to_string();
             let raw = tokio::time::timeout(
                 std::time::Duration::from_secs(DIAG_TIMEOUT_SECS),
@@ -2740,7 +2906,7 @@ async fn execute_tool(
                         // --message-format short → compact one-line-per-error format
                         std::process::Command::new("cargo")
                             .args(["check", "--message-format", "short"])
-                            .current_dir(&ws)
+                            .current_dir(&rust_dir)
                             .output()
                             .map_err(|e| format!("cargo check failed to start: {e}. Is Rust/Cargo installed?"))?
                     } else {
@@ -2763,6 +2929,14 @@ async fn execute_tool(
             .await
             .map_err(|_| format!("get_diagnostics timed out after {DIAG_TIMEOUT_SECS}s"))?
             .map_err(|e| format!("diagnostics task error: {e}"))??;
+
+            // Stop the heartbeat
+            let _ = hb_cancel_tx.send(());
+
+            // ROOT-7: Cache the result
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(cache_key, (std::time::Instant::now(), raw.1.clone()));
+            }
 
             let (ok, combined) = raw;
 
@@ -3575,11 +3749,20 @@ fn extract_outline(content: &str, path: &str) -> String {
     if out.is_empty() {
         format!("(No top-level declarations found in {path}. Use read_file to see full content.)")
     } else {
-        format!(
-            "// Outline of {path} — {} declaration(s). Use read_file to see bodies.\n{}",
-            out.len(),
-            out.join("\n")
-        )
+        // ROOT-4: Cap outline output at 8KB to prevent context bloat on large files
+        const MAX_OUTLINE_BYTES: usize = 8_000;
+        let full = out.join("\n");
+        let total = out.len();
+        if full.len() <= MAX_OUTLINE_BYTES {
+            format!("// Outline of {path} — {total} declaration(s). Use read_file to see bodies.\n{full}")
+        } else {
+            let truncated: String = full.chars().take(MAX_OUTLINE_BYTES).collect();
+            let shown = truncated.lines().count();
+            format!(
+                "// Outline of {path} — {total} declaration(s), showing first ~{shown} (8KB cap). \
+                 Use read_file with offset for deeper sections.\n{truncated}\n…[truncated — {total} total declarations]"
+            )
+        }
     }
 }
 

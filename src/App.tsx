@@ -586,8 +586,7 @@ function AppInner() {
             </button>
           )}
           <StreamingToolbar />
-          <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
-          {/* IMG-2-5: Global camera icon — captures More AI window */}
+          {/* IMG-2-5: Global camera icon — between Record and Tell it what you want */}
           <button
             onClick={async () => {
               try {
@@ -602,10 +601,11 @@ function AppInner() {
               } catch (e) { console.error('Capture failed:', e); }
             }}
             title="Camera — capture the More AI window and save as PNG"
-            style={{ fontSize:'0.78rem', background:'transparent', border:'1px solid var(--border-subtle)', color:'var(--text-primary)', padding:'4px 8px', borderRadius:6, cursor:'pointer' }}
+            style={{ fontSize:'28px', background:'transparent', border:'1px solid var(--border-subtle)', color:'var(--text-primary)', padding:'2px 6px', borderRadius:6, cursor:'pointer', lineHeight:1, display:'inline-flex', alignItems:'center', justifyContent:'center', position:'relative', top:'-5px' }}
           >
             📷
           </button>
+          <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
           <button
             className="btn-about"
             onClick={() => setGoalScreenOpen(true)}
