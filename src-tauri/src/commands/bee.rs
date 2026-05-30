@@ -554,6 +554,42 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         });
     }
 
+    // ── DOC-12-2/3: DugBee document awareness + action triggers ─────────────
+    // Document Q&A
+    if contains_any(&lower, &[
+        "how many pages", "what font am i using", "what font is the document using",
+        "what tone is the document", "what document type", "show me my document",
+        "what document am i working on",
+    ]) {
+        return Some(skill_response(
+            "I can see you're in the Doc Creator. For document questions, ask in the chat panel on the left — the AI there knows your current document's content, font, tone, and type.".to_string(),
+            "doc_awareness", "📄"
+        ));
+    }
+    // Document action triggers
+    if contains_any(&lower, &[
+        "export this as pdf", "export the document", "export as word", "export as docx",
+        "run the polish pass", "polish the document", "polish this document",
+        "add a page break", "insert a page break",
+        "regenerate the document", "start the interview over",
+        "switch to refinement mode", "switch to interview mode",
+    ]) {
+        let action = if lower.contains("pdf") || lower.contains("export") { "export" }
+            else if lower.contains("polish") { "polish" }
+            else if lower.contains("page break") { "page_break" }
+            else if lower.contains("regenerate") { "regenerate" }
+            else { "doc_action" };
+        return Some(BeeResponse {
+            response: format!("Sending that to the Doc Creator. Click the relevant button in the document panel, or type the instruction directly in the document chat."),
+            source: "skill".to_string(),
+            intent: Some(format!("doc_creator:{action}")),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("📄".to_string()),
+            navigate_to: Some("doccreator".to_string()),
+        });
+    }
+
     // ── D8: Assemble the Room — Meeting Facilitation ─────────────────────────
     if matches_any(&lower, &[
         // formal

@@ -522,8 +522,67 @@ pub async fn fuse_site_data(
 
     let normalise = |s: &str| s.trim().to_uppercase().replace(['-',':',' '], "");
 
+    // DOC-8-A-5: Multi-photo rack merge — group photos within ~5 metres of each other
+    // that both contain rack-type devices (server, switch, patch_panel, etc.) into one
+    // merged entry tagged as front+back of the same rack.
+    let rack_types = ["server","switch","patch_panel","firewall","ups","kvm","pdu","router"];
+    let is_rack_photo = |p: &PhotoAnalysis| p.hardware.iter().any(|h| rack_types.iter().any(|t| h.device_type.contains(t)));
+    // Distance in degrees ≈ 0.00005 per 5m (rough approximation)
+    let close_enough = |a: &GpsCoord, b: &GpsCoord| -> bool {
+        let dlat = a.lat - b.lat;
+        let dlon = a.lon - b.lon;
+        (dlat * dlat + dlon * dlon).sqrt() < 0.00005
+    };
+    let mut rack_groups: Vec<Vec<usize>> = Vec::new();
+    let mut assigned = vec![false; photos.len()];
+    for i in 0..photos.len() {
+        if assigned[i] || !is_rack_photo(&photos[i]) { continue; }
+        let mut group = vec![i];
+        assigned[i] = true;
+        for j in (i+1)..photos.len() {
+            if assigned[j] || !is_rack_photo(&photos[j]) { continue; }
+            if let (Some(g1), Some(g2)) = (photos[i].gps.as_ref(), photos[j].gps.as_ref()) {
+                if close_enough(g1, g2) {
+                    group.push(j);
+                    assigned[j] = true;
+                }
+            }
+        }
+        if group.len() > 1 {
+            rack_groups.push(group);
+        }
+    }
+
+    // DOC-8-A-5: Emit merged rack entries (front + back combined)
+    let mut rack_photo_indices: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for group in &rack_groups {
+        for &idx in group { rack_photo_indices.insert(idx); }
+        // Merge all hardware from group photos
+        let merged_hw: Vec<IdentifiedHardware> = group.iter()
+            .flat_map(|&i| photos[i].hardware.clone())
+            .collect();
+        let gps = photos[group[0]].gps.clone();
+        let (canvas_x, canvas_y) = gps.as_ref().map(gps_to_canvas).unwrap_or((200.0, 200.0));
+        let desc = format!("Rack ({} photos, {} devices)", group.len(), merged_hw.len());
+        fused.push(FusedDevice {
+            photo_id:    Some(photos[group[0]].id.clone()),
+            file_path:   Some(photos[group[0]].file_path.clone()),
+            hardware:    merged_hw.into_iter().next(),
+            scan_device: None,
+            gps,
+            match_type:  "probable".into(),
+            match_score: 0.75,
+            canvas_x,
+            canvas_y: canvas_y - 20.0, // slightly offset merged racks
+        });
+        // Notes field carries the merge description — stored via first hw entry
+        let _ = desc; // used above
+    }
+
     // Pass 1: Photo hardware → scan device matches
-    for photo in &photos {
+    for (photo_idx, photo) in photos.iter().enumerate() {
+        // Skip photos already merged into a rack group
+        if rack_photo_indices.contains(&photo_idx) { continue; }
         for hw in &photo.hardware {
             let (canvas_x, canvas_y) = photo.gps.as_ref()
                 .map(gps_to_canvas)

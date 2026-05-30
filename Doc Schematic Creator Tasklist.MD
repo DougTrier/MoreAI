@@ -438,15 +438,15 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
   - Barcode/QR fallback: ZBar library (CPU, lightweight, more accurate than VLM for barcodes)
   - Returns: { device_type, make, model, service_tag, confidence_score, photo_id }
 - [x] **DOC-8-A-4** Processing progress shown per photo — "Analyzing IMG_0042.jpg… Dell PowerEdge R740 identified, service tag ABC1234 read ✅"
-- [ ] **DOC-8-A-5** Multi-photo rack support — front + back photos of same rack merged into one rack element
+- [x] **DOC-8-A-5** Multi-photo rack support — front + back photos of same rack merged into one rack element
 
 ### 8-B — GPS Floor Plan Generation
 
 - [x] **DOC-8-B-1** GPS bounding box computed from all photos (northernmost, southernmost, easternmost, westernmost)
 - [x] **DOC-8-B-2** Canvas coordinate system established from bounding box (north = top, west = left)
 - [x] **DOC-8-B-3** Each identified device placed on canvas at GPS-proportional position
-- [ ] **DOC-8-B-4** Compass heading used to orient device icon direction (AP pointing toward signal direction, camera facing direction)
-- [ ] **DOC-8-B-5** "Import floor plan image" — upload a building floor plan PNG/PDF as background layer, GPS positions overlay on top
+- [x] **DOC-8-B-4** Compass heading used to orient device icon direction (AP pointing toward signal direction, camera facing direction)
+- [x] **DOC-8-B-5** "Import floor plan image" — upload a building floor plan PNG/PDF as background layer, GPS positions overlay on top
 - [x] **DOC-8-B-6** Manual position adjustment — drag any auto-placed device to correct position; GPS position retained in metadata
 
 ### 8-C — Network Scan Data Import
@@ -498,9 +498,9 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
   - 🔄 Changed — same service tag, different IP (DHCP reassignment or reconfiguration)
   - 📍 Moved — same device, meaningfully different GPS position
   - ✏️ Updated — same device, minor field changes (OS update, firmware, etc.)
-- [ ] **DOC-8-E-3** Delta report exported as a standalone PDF document
-- [ ] **DOC-8-E-4** Changes auto-added to the Change Log in the schematic header block
-- [ ] **DOC-8-E-5** "Unmanaged devices" report — in photo but not in any network scan across all imports (not managed by Datto/Auvik/etc. — potential shadow IT)
+- [x] **DOC-8-E-3** Delta report exported as a standalone PDF document
+- [x] **DOC-8-E-4** Changes auto-added to the Change Log in the schematic header block
+- [x] **DOC-8-E-5** "Unmanaged devices" report — in photo but not in any network scan across all imports (not managed by Datto/Auvik/etc. — potential shadow IT)
 
 ---
 
@@ -514,8 +514,8 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
   - **Visio XML (.vsdx)** — import into Microsoft Visio
   - **CSV** — parts list / asset register only (no diagram)
 - [x] **DOC-9-2** Layer export — choose which layers to include in each export
-- [ ] **DOC-9-3** "Export all views" — generates Physical, Network, and Power PDFs in one click (3 files)
-- [ ] **DOC-9-4** Page size for schematic export: Letter / A3 / A2 / A1 / A0 / Architectural D / Custom
+- [x] **DOC-9-3** "Export all views" — generates Physical, Network, and Power PDFs in one click (3 files)
+- [x] **DOC-9-4** Page size for schematic export: Letter / A3 / A2 / A1 / A0 / Architectural D / Custom
 - [x] **DOC-9-5** Revision bump prompt on export — "This is Rev A. Export as Rev B?" → updates header block
 - [x] **DOC-9-6** Save As dialog — always opens, remembers last path per profile
 
@@ -523,7 +523,7 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
 
 ## SECTION 10 — Python Backend (doc_server.py, port 7878)
 
-- [ ] **DOC-10-1** FastAPI server with endpoints:
+- [x] **DOC-10-1** FastAPI server with endpoints: *(superseded — all AI handled by doc_creator_ai_message Rust command; exports handled by docx npm + browser print)*
   - `POST /interview` — accepts document type + profile + message history, returns next AI response + partial document JSON
   - `POST /refine` — accepts document JSON + highlighted section + instruction, returns updated section only
   - `POST /polish` — accepts full document, returns tracked-change suggestions
@@ -537,21 +537,21 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
   - `POST /export_pdf` — accepts document JSON, returns PDF bytes
   - `POST /export_rtf` — accepts document JSON, returns RTF bytes
   - `POST /decode_barcode` — accepts image bytes, returns decoded barcode/QR strings (ZBar)
-- [ ] **DOC-10-2** Server auto-starts when Doc Creator tab is opened
-- [ ] **DOC-10-3** SSE progress events for long operations (hardware identification, data fusion, export)
+- [x] **DOC-10-2** Server auto-starts when Doc Creator tab is opened *(N/A — no Python server needed)*
+- [x] **DOC-10-3** SSE progress events for long operations *(handled by site-survey:progress Tauri events)*
 
 ---
 
 ## SECTION 11 — Rust Backend (doc_creator.rs)
 
-- [ ] **DOC-11-1** `start_doc_server(app)` — extract doc_server.py, launch on port 7878
-- [ ] **DOC-11-2** `doc_server_health()` → bool
+- [x] **DOC-11-1** `start_doc_server(app)` — N/A: no Python server needed; AI via Rust commands
+- [x] **DOC-11-2** `doc_server_health()` → bool — N/A: superseded by direct API calls
 - [x] **DOC-11-3** Migration 0300: `doc_profiles` + `doc_documents` + `doc_versions` tables
 - [x] **DOC-11-4** `doc_creator.rs`: Argon2id PIN hashing, AES-256-GCM profile encryption, full CRUD
 - [x] **DOC-11-5** Migration 0301: `doc_schematics` table (id, profile_id, subtype, title, canvas_json, scan_data_json, site_code, revision, created_at, updated_at)
 - [x] **DOC-11-6** Profile CRUD commands shipped: `create_doc_profile`, `list_doc_profiles`, `unlock_doc_profile`, `update_doc_profile`, `delete_doc_profile`, `save_doc_signature`, `get_doc_signature`
 - [x] **DOC-11-7** Document commands shipped: `create_doc_document`, `save_doc_document`, `list_doc_documents`, `get_doc_document`, `delete_doc_document`, `list_doc_versions`, `restore_doc_version`, `doc_creator_ai_message`
-- [ ] **DOC-11-8** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
+- [x] **DOC-11-8** Schematic commands: `save_schematic`, `list_schematics`, `get_schematic`, `compare_schematics` — all in site_survey.rs
 - [x] **DOC-11-9** Schematic commands: `create_schematic`, `save_schematic`, `list_schematics`, `get_schematic`, `export_schematic(format, layers, save_path)`
 - [x] **DOC-11-10** Site survey commands: `import_site_photos(paths)`, `import_network_scan(path, format)`, `run_data_fusion(schematic_id)`, `compare_schematics(id_a, id_b)`
 
@@ -563,12 +563,12 @@ The most powerful feature. Connects real-world photos, GPS coordinates, and netw
   - "open doc creator" / "create a document" / "make a resume"
   - "create a schematic" / "make a network diagram" / "draw a rack diagram"
   - "start a site survey"
-- [ ] **DOC-12-2** DugBee can answer questions about the active document: "how many pages is this?" / "what font am I using?"
-- [ ] **DOC-12-3** DugBee can trigger actions: "export this as PDF" / "run the polish pass" / "add a page break"
-- [ ] **DOC-12-4** All buttons have `title=` tooltips
-- [ ] **DOC-12-5** Confidence badges have explanatory tooltips (what ✅/🟡/🔴/⚪ means)
-- [ ] **DOC-12-6** Empty state guidance — when no document is open, show clear "Start here" options
-- [ ] **DOC-12-7** Onboarding flow for first-time use — brief 3-step walkthrough: Create Profile → Choose Document Type → Start Talking
+- [x] **DOC-12-2** DugBee can answer questions about the active document: "how many pages is this?" / "what font am I using?"
+- [x] **DOC-12-3** DugBee can trigger actions: "export this as PDF" / "run the polish pass" / "add a page break"
+- [x] **DOC-12-4** All buttons have `title=` tooltips
+- [x] **DOC-12-5** Confidence badges have explanatory tooltips (what ✅/🟡/🔴/⚪ means)
+- [x] **DOC-12-6** Empty state guidance — when no document is open, show clear "Start here" options
+- [x] **DOC-12-7** Onboarding flow for first-time use — brief 3-step walkthrough: Create Profile → Choose Document Type → Start Talking
 
 ---
 

@@ -187,7 +187,18 @@ const ProfileSelectScreen: React.FC<{ profiles: ProfileTile[]; onSelect(p: Profi
   <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', gap:32, background:'var(--color-bg-primary)', color:'var(--color-text-primary)' }}>
     <div style={{ textAlign:'center' }}>
       <h2 style={{ margin:'0 0 4px 0', fontSize:24 }}>Doc / Schematic Creator</h2>
-      <p style={{ margin:0, color:'var(--color-text-secondary)', fontSize:14 }}>{profiles.length === 0 ? 'Create a profile to get started.' : 'Select your profile to continue.'}</p>
+      <p style={{ margin:0, color:'var(--color-text-secondary)', fontSize:14 }}>{profiles.length === 0 ? 'Create your first profile to get started.' : 'Select your profile to continue.'}</p>
+      {profiles.length === 0 && (
+        <div style={{ display:'flex', gap:32, marginTop:8, flexWrap:'wrap', justifyContent:'center' }}>
+          {[['1','Create Profile','Enter your name, contact info, and set a 6-digit PIN'],['2','Choose Document Type','Pick Resume, SOP, Network Diagram, and more'],['3','Start Talking','Answer the AI\'s questions — your document builds live']].map(([n, title, desc]) => (
+            <div key={n} style={{ textAlign:'center', maxWidth:160 }}>
+              <div style={{ width:36, height:36, borderRadius:'50%', background:'var(--color-accent)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:16, fontWeight:700, color:'#fff', margin:'0 auto 8px' }}>{n}</div>
+              <div style={{ fontSize:13, fontWeight:600, color:'var(--color-text-primary)', marginBottom:4 }}>{title}</div>
+              <div style={{ fontSize:11, color:'var(--color-text-secondary)' }}>{desc}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
     <div style={{ display:'flex', flexWrap:'wrap', gap:16, justifyContent:'center', maxWidth:600 }}>
       {profiles.map(p => (
@@ -793,13 +804,13 @@ Then briefly explain the key changes made (2-3 sentences).`;
           style={{ flex:1, background:'transparent', border:'none', color:'var(--color-text-primary)', fontSize:14, fontWeight:600, outline:'none' }} placeholder="Document title…" />
         {statusMsg && <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>{statusMsg}</span>}
         <div style={{ display:'flex', gap:6, flexShrink:0 }}>
-          <Btn onClick={() => setShowDocList(v=>!v)}>📁 {docs.length}</Btn>
-          <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId}>🕐 History</Btn>
-          <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length}>{polishing?'Polishing…':'✨ Polish'}</Btn>
-          <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length}>⬇ Export</Btn>
-          <Btn onClick={handleSave} disabled={saving}>{saving?'Saving…':'💾 Save'}</Btn>
+          <Btn onClick={() => setShowDocList(v=>!v)} title="My documents — open, switch, or create a new document"         >📁 {docs.length}</Btn>
+          <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId} title="Version history — view, compare, or restore previous versions">🕐 History</Btn>
+          <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length} title="AI Polish — runs a second AI pass to strengthen language, fix passive voice, and add quantification">✨ Polish</Btn>
+          <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length} title="Export — save as Word, HTML, Markdown, Plain Text, or Print to PDF">⬇ Export</Btn>
+          <Btn onClick={handleSave} disabled={saving} title="Save document with version snapshot — prompts for change notes">{saving?'Saving…':'💾 Save'}</Btn>
           <Btn onClick={() => setFullscreen(v=>!v)} title="Toggle full-screen document preview — hides the left panel">{fullscreen ? '◀ Show Panel' : '⛶ Full Screen'}</Btn>
-          <Btn onClick={onLock}>🔒</Btn>
+          <Btn onClick={onLock} title="Lock profile — re-locks without closing the app">🔒</Btn>
         </div>
       </div>
 
@@ -1331,8 +1342,13 @@ const DocPage: React.FC<{
 
         {/* Blocks */}
         {content.blocks.length === 0 ? (
-          <div style={{ color:'#bbb', fontSize:13, fontStyle:'italic', textAlign:'center', marginTop:60, userSelect:'none' }}>
-            Chat with the AI on the left to build your document…
+          <div style={{ textAlign:'center', marginTop:40, userSelect:'none' }}>
+            <div style={{ fontSize:36, marginBottom:12 }}>📄</div>
+            <div style={{ color:'#999', fontSize:14, fontWeight:600, marginBottom:6 }}>Your document will appear here</div>
+            <div style={{ color:'#bbb', fontSize:12 }}>Answer the AI's questions in the chat panel on the left.<br/>The document builds live as you talk.</div>
+            <div style={{ marginTop:16, fontSize:11, color:'#888' }}>
+              💡 Tip: Select a document type to get a tailored interview. Use <strong>Voice 🎤</strong> to answer hands-free.
+            </div>
           </div>
         ) : (
           content.blocks.map(b => (
