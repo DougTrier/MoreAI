@@ -521,6 +521,12 @@ pub fn run() {
                         // Phase 2: long-lived background loops (invariant scanner + runtime watchdog).
                         crate::startup::spawn_invariant_scanner(pool.clone());
                         crate::startup::spawn_runtime_watchdog(pool.clone(), app_handle.clone());
+
+                        // Pipeline execution bridge — picks up approved runs and dispatches steps.
+                        crate::startup::spawn_pipeline_executor(pool.clone(), app_handle.clone());
+
+                        // DugBee alarm ticker — fires bee:alarm_fired events on schedule.
+                        crate::startup::spawn_alarm_ticker(app_handle.clone());
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
@@ -676,12 +682,18 @@ pub fn run() {
             commands::p2p::recording::stop_recording,
             commands::p2p::recording::get_recording_status,
             commands::p2p::recording::list_recordings,
+            commands::p2p::recording::ensure_ffmpeg_available,
+            commands::p2p::recording::import_video_file,
+            commands::p2p::recording::remove_recording,
             commands::p2p::recording::transcribe_recording,
             commands::p2p::recording::analyze_recording,
             commands::p2p::recording::generate_instrumental_track,
             commands::p2p::recording::apply_video_edits,
             commands::p2p::recording::export_highlight_clip,
             commands::p2p::recording::export_audio_only,
+            commands::video_editor::list_video_plugins,
+            commands::video_editor::assign_video_plugin,
+            commands::video_editor::remove_video_plugin,
             commands::p2p::recording::youtube_oauth_start,
             commands::p2p::recording::upload_to_youtube,
             commands::catalogue::list_catalogue_models,

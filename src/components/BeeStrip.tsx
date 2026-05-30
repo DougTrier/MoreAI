@@ -23,6 +23,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from '../i18n';
 import theBeeImg from '../assets/TheBeeBot.png';
 import VoiceControlCenter from './VoiceControlCenter';
@@ -1125,6 +1126,29 @@ export default function BeeStrip() {
       window.removeEventListener('coe:chat_response',  onChatResp);
     };
   }, []); // all refs — stable, no deps needed
+
+  // ── 13-B-4: DugBee alarm fired ───────────────────────────────────────────────
+  // Listens for bee:alarm_fired from the Rust alarm ticker, plays a chime,
+  // and speaks the greeting via DugBee TTS.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<{ message: string }>('bee:alarm_fired', (e) => {
+      setBeeState('alert');
+      // Play a short chime using the Web Audio API
+      try {
+        const ctx = new AudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.type = 'sine'; osc.frequency.setValueAtTime(880, ctx.currentTime);
+        gain.gain.setValueAtTime(0.4, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
+        osc.start(); osc.stop(ctx.currentTime + 1.2);
+      } catch { /* AudioContext unavailable */ }
+      speakRef.current(e.payload.message);
+    }).then(fn => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, []); // speakRef is a ref — stable
 
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = useCallback(async (text: string) => {

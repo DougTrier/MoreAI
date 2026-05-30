@@ -14,10 +14,13 @@
     "opener:default",
     "opener:allow-reveal-item-in-dir",
     "dialog:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
     "dialog:allow-confirm",
     "dialog:allow-ask",
     "dialog:allow-message",
     "fs:allow-read-file",
+    "fs:allow-read-dir",
     "fs:allow-write-file",
     "fs:allow-write-text-file",
     "fs:allow-mkdir",
@@ -35,7 +38,13 @@
         { "path": "$DESKTOP/**" },
         { "path": "$HOME/Downloads/**" },
         { "path": "$HOME/Documents/**" },
-        { "path": "$HOME/Desktop/**" }
+        { "path": "$HOME/Desktop/**" },
+        { "path": "$HOME/Videos/**" },
+        { "path": "$HOME/Pictures/**" },
+        { "path": "$VIDEO/**" },
+        { "path": "C:/**" },
+        { "path": "D:/**" },
+        { "path": "E:/**" }
       ]
     }
   ]

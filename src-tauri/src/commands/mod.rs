@@ -53,6 +53,8 @@ pub mod validation_harness;
 pub mod knowledge;
 pub mod worker_registry;
 pub mod pipeline_engine;
+pub mod pipeline_executor;
+pub mod video_editor;
 pub mod brand_memory;
 pub mod channel_presets;
 pub mod writing_studio;

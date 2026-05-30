@@ -324,7 +324,7 @@ or how to reference the built-in Manual.
 - 🗣️ **11-A-9** **Multi-App Pipeline** (Build dropdown) ✅ Audited — INCOMPLETE, needs build work
   - Infrastructure complete: pipeline definition CRUD, preflight (authorization checks, SHA-256 hash chain, time estimates), run lifecycle (approve/cancel/list/get), lineage hash on completion
   - Critical gap: no execution bridge — after approve_pipeline_run is called the run sits as "approved" forever. No background task picks up approved runs and dispatches steps to workers (music/voice/video/etc.) or calls advance_pipeline_step to track progress. The Skill Executor (executor.rs) is a separate system and does not connect to Multi-App Pipeline.
-  - [ ] **11-A-9-FIX** Build the pipeline execution bridge: background task or command that picks up approved pipeline_runs, walks the DAG respecting depends_on order, dispatches each step to the correct internal worker or external app, and calls advance_pipeline_step to report progress/completion
+  - [x] **11-A-9-FIX** Build the pipeline execution bridge: background task or command that picks up approved pipeline_runs, walks the DAG respecting depends_on order, dispatches each step to the correct internal worker or external app, and calls advance_pipeline_step to report progress/completion
 
 - 🗣️ **11-A-10** **Round N counter** (Chat bottom bar) ✅ Closed — display-only span, fully functional
   - Shows "Round N" where N = number of conversation turns. Not interactive. Already covered by 5-B-6. No action needed.
@@ -386,25 +386,25 @@ Build real editing features on top using web-native APIs + FFmpeg (already avail
 
 ### 12-A — Core Editing Engine
 
-- [ ] **12-A-1** Wire FFmpeg as the render backend
+- [x] **12-A-1** Wire FFmpeg as the render backend
   - Check if `ExternalAppsWorkspace` already has FFmpeg registered; if not, add it as a pre-authorized app
   - All video processing goes through a `video_edit_session` Tauri command that shells to FFmpeg
   - Input: recorded .webm / .mp4 from the recordings folder
   - Output: render to `~/Videos/MoreAI/exports/`
 
-- [ ] **12-A-2** Trim / Cut tool
+- [x] **12-A-2** Trim / Cut tool
   - Drag handles on the Video track clip to set in/out points
   - Split-at-playhead: right-click clip → Split here
   - Delete segment between two split points (ripple delete)
 
-- [ ] **12-A-3** Crop / Resize
+- [x] **12-A-3** Crop / Resize
   - Aspect ratio picker: 16:9 (YouTube), 9:16 (Shorts/TikTok), 1:1 (Instagram), 4:5 (LinkedIn), Custom
   - Visual crop overlay on the preview: drag to reframe
   - "Auto-center" button: center the crop on the most active screen region (simple brightness heuristic)
 
 ### 12-B — Export Presets (Platform Quality Settings)
 
-- [ ] **12-B-1** Export preset panel — one click to set codec + bitrate + resolution for each platform:
+- [x] **12-B-1** Export preset panel — one click to set codec + bitrate + resolution for each platform:
   | Preset | Resolution | Bitrate | Codec |
   |---|---|---|---|
   | YouTube HD | 1920×1080 | 8 Mbps | H.264 |
@@ -415,74 +415,74 @@ Build real editing features on top using web-native APIs + FFmpeg (already avail
   | Twitter/X | 1280×720 | 5 Mbps | H.264 |
   | Custom | user inputs | user inputs | H.264 / H.265 |
 
-- [ ] **12-B-2** "Create a Short" one-click workflow
+- [x] **12-B-2** "Create a Short" one-click workflow
   - Opens clip with 9:16 crop overlay pre-selected
   - Auto-reframe: crops center of frame by default, user drags to adjust
   - Exports at TikTok/Shorts preset without extra steps
 
 ### 12-C — Transitions
 
-- [ ] **12-C-1** Built-in transition library (quality over quantity — 5 core transitions):
+- [x] **12-C-1** Built-in transition library (quality over quantity — 5 core transitions):
   - **Cut** (default — no effect, instant cut)
   - **Fade to Black / Fade from Black** (opacity ramp via FFmpeg overlay)
   - **Cross Dissolve** (blend between two clips)
   - **Slide Left / Slide Right** (one clip slides out as next slides in)
   - **Zoom In** (push zoom transition between clips)
 
-- [ ] **12-C-2** Transition insertion UI
+- [x] **12-C-2** Transition insertion UI
   - Click the gap between two clips on the timeline → transition picker appears
   - Set duration (0.3s, 0.5s, 1s, custom)
   - Preview the transition in the main viewer before committing
 
-- [ ] **12-C-3** Plugin-compatible transition import
+- [x] **12-C-3** Plugin-compatible transition import
   - Support: drop a `.lut` file (for color-grade transitions) or `.json` preset file into a `transitions/` folder
   - App auto-detects and adds it to the transition picker
   - Document the preset format in the Manual (simple JSON: `{ name, ffmpeg_filter }`)
 
 ### 12-D — Timeline Polish
 
-- [ ] **12-D-1** Playhead scrubbing — click anywhere on the timeline ruler to jump the preview
-- [ ] **12-D-2** Zoom timeline — scroll to zoom in/out on the timeline for precision editing
-- [ ] **12-D-3** Text track — add title cards (text + font + duration) to the Text track
+- [x] **12-D-1** Playhead scrubbing — click anywhere on the timeline ruler to jump the preview
+- [x] **12-D-2** Zoom timeline — scroll to zoom in/out on the timeline for precision editing
+- [x] **12-D-3** Text track — add title cards (text + font + duration) to the Text track
   - Timed text overlays: set in/out point, type text, choose position (top / center / bottom)
-- [ ] **12-D-4** Confirm Auto-Caption (Whisper) writes segments to the Text track as timed captions
+- [x] **12-D-4** Confirm Auto-Caption (Whisper) writes segments to the Text track as timed captions
   - If it only generates a transcript, wire it to insert timed text segments on the Text track
-- [ ] **12-D-5** Confirm AI Polish runs FFmpeg loudnorm + basic color correction
+- [x] **12-D-5** Confirm AI Polish runs FFmpeg loudnorm + basic color correction
   - If stub, implement: audio normalize (loudnorm) + slight contrast/saturation boost via FFmpeg
 
 ### 12-F — Plugin Slot System
 
 **Design:** A dedicated "Plugins" panel in the Video Editor with a fixed grid of empty slots. Users build plugins in the IDE using Agents, then drop the plugin file into a slot. Each slot shows plugin name, version, and one-line description once assigned.
 
-- [ ] **12-F-1** Define the plugin API contract
+- [x] **12-F-1** Define the plugin API contract
   - A plugin is a single `.json` manifest + optional `.js` or FFmpeg filter string
   - Contract: plugin receives `{ clip_path, in_point, out_point, timeline_json }` and returns `{ ffmpeg_args: string[], preview_label: string }`
   - Document the full contract spec in the Manual and in a `PLUGIN_CONTRACT.md` in the repo
 
-- [ ] **12-F-2** Plugin slot UI — empty grid in the Video Editor sidebar
+- [x] **12-F-2** Plugin slot UI — empty grid in the Video Editor sidebar
   - 6 empty slots by default (expandable)
   - Each slot: "+" button to assign a plugin file, name/version/description shown once assigned
   - Remove button on each assigned slot (unassigns, does not delete the file)
   - Slots persist to `~/.more_ai/video_plugins/` on disk
 
-- [ ] **12-F-3** Plugin info button (ℹ️) in the plugin panel header
+- [x] **12-F-3** Plugin info button (ℹ️) in the plugin panel header
   - Opens a side panel explaining: what a plugin is, the API contract (inputs/outputs), how to build one using the IDE + Agents
   - Includes a "Generate Plugin Scaffold" button that opens the IDE with a pre-filled Agent prompt that writes a working starter plugin template
 
-- [ ] **12-F-4** Plugin execution — when a clip is exported, each assigned plugin's FFmpeg args are injected into the render pipeline in slot order
+- [x] **12-F-4** Plugin execution — when a clip is exported, each assigned plugin's FFmpeg args are injected into the render pipeline in slot order
   - Validate plugin manifest before executing (check required fields, sanitize FFmpeg args)
   - If a plugin errors, skip it and show a warning — never block the export
 
-- [ ] **12-F-5** Plugin sharing — export/import a plugin slot as a `.zip` (manifest + any assets)
+- [x] **12-F-5** Plugin sharing — export/import a plugin slot as a `.zip` (manifest + any assets)
   - "Share Plugin" button on each filled slot
   - "Import Plugin" button opens file picker, validates manifest, places in next empty slot
 
 ### 12-E — Tooltips for Video Editor Buttons
 
-- [ ] **12-E-1** Auto-Caption (Whisper) → `title="Auto-Caption — transcribe speech to timed captions using local Whisper; captions appear on the Text track"`
-- [ ] **12-E-2** AI Polish → `title="AI Polish — normalize audio levels and apply subtle color correction to the entire video"`
-- [ ] **12-E-3** Export Video → `title="Export Video — render and save the final video using the selected platform preset"`
-- [ ] **12-E-4** Generate Music (Music track) → `title="Generate Music — open Music Studio to create a background score for this video"`
+- [x] **12-E-1** Auto-Caption (Whisper) → `title="Auto-Caption — transcribe speech to timed captions using local Whisper; captions appear on the Text track"`
+- [x] **12-E-2** AI Polish → `title="AI Polish — normalize audio levels and apply subtle color correction to the entire video"`
+- [x] **12-E-3** Export Video → `title="Export Video — render and save the final video using the selected platform preset"`
+- [x] **12-E-4** Generate Music (Music track) → `title="Generate Music — open Music Studio to create a background score for this video"`
 
 ---
 
@@ -520,20 +520,20 @@ Build real editing features on top using web-native APIs + FFmpeg (already avail
 - `wttr.in/{loc}?date={YYYY-MM-DD}&format=j1` — historical (yesterday)
 - `api.weather.gov/alerts/active?point={lat},{lon}` — NOAA emergency alerts (US only)
 
-- [ ] **13-A-1** Add `get_weather_forecast(location, days: u8)` to `dugbee_skills.rs`
+- [x] **13-A-1** Add `get_weather_forecast(location, days: u8)` to `dugbee_skills.rs`
   - wttr.in format=j1 → parse `weather[0..days]` array → speak: "Today: 72°F sunny. Tomorrow: 68°F with rain expected."
   - Intent triggers: "tomorrow's weather", "forecast for this week", "what's the weather tomorrow", "will it rain tomorrow", "5 day forecast"
 
-- [ ] **13-A-2** Add `get_weather_yesterday(location)` to `dugbee_skills.rs`
+- [x] **13-A-2** Add `get_weather_yesterday(location)` to `dugbee_skills.rs`
   - wttr.in `date=YYYY-MM-DD` (yesterday) → parse and humanize
   - Intent triggers: "what was the weather yesterday", "yesterday's weather", "was it cold yesterday", "what was the temp yesterday"
 
-- [ ] **13-A-3** Add `get_weather_alerts(lat, lon)` to `dugbee_skills.rs`
+- [x] **13-A-3** Add `get_weather_alerts(lat, lon)` to `dugbee_skills.rs`
   - NOAA `api.weather.gov/alerts/active?point={lat},{lon}` → JSON → parse `features[].properties.{headline, severity, event, description}`
   - Speak: "⚠️ Severe Thunderstorm Warning in effect until 9 PM. Damaging winds possible."
   - Intent triggers: "any weather alerts", "weather warnings", "tornado warning", "severe weather", "emergency weather", "is there a weather alert", "any storm warnings"
 
-- [ ] **13-A-4** Wire all three into `bee_get_response` intent dispatch in `bee.rs`
+- [x] **13-A-4** Wire all three into `bee_get_response` intent dispatch in `bee.rs`
 
 ### 13-B — AI Alarm Clock (D11-ALARM)
 
@@ -543,9 +543,9 @@ Build real editing features on top using web-native APIs + FFmpeg (already avail
 - Set by voice only: "DugBee, wake me at 7:30" / "set an alarm for 6 AM" / "remind me in 2 hours"
 - No UI panel needed
 
-- [ ] **13-B-1** Add `AlarmStore` in `dugbee_skills.rs` — `Vec<Alarm>` in a `OnceLock<Mutex<>>`, each alarm is `{ id, fire_at: DateTime<Local>, label: Option<String>, fired: bool }`
-- [ ] **13-B-2** Add `set_alarm(time_str: &str)` that parses natural time ("7:30 AM", "6 PM", "in 2 hours") into `DateTime<Local>` using chrono
-- [ ] **13-B-3** Add background ticker: `spawn_blocking` loop every 30s, checks `AlarmStore` for any `fire_at <= now && !fired`, fires matching alarms
-- [ ] **13-B-4** On fire: emit `bee:alarm_fired` Tauri event → frontend plays alarm sound + calls DugBee TTS with "Good morning, it's {time}" (or "Good afternoon / evening" based on hour)
-- [ ] **13-B-5** Add intent triggers in `bee.rs`: "wake me at", "set an alarm for", "alarm at", "remind me in", "alarm for", "alarm in" → parse time → call `set_alarm`
-- [ ] **13-B-6** Add cancel intent: "cancel alarm", "cancel my alarm", "stop alarm" → clear `AlarmStore`
+- [x] **13-B-1** Add `AlarmStore` in `dugbee_skills.rs` — `Vec<Alarm>` in a `OnceLock<Mutex<>>`, each alarm is `{ id, fire_at: DateTime<Local>, label: Option<String>, fired: bool }`
+- [x] **13-B-2** Add `set_alarm(time_str: &str)` that parses natural time ("7:30 AM", "6 PM", "in 2 hours") into `DateTime<Local>` using chrono
+- [x] **13-B-3** Add background ticker: `spawn_blocking` loop every 30s, checks `AlarmStore` for any `fire_at <= now && !fired`, fires matching alarms
+- [x] **13-B-4** On fire: emit `bee:alarm_fired` Tauri event → frontend plays alarm sound + calls DugBee TTS with "Good morning, it's {time}" (or "Good afternoon / evening" based on hour)
+- [x] **13-B-5** Add intent triggers in `bee.rs`: "wake me at", "set an alarm for", "alarm at", "remind me in", "alarm for", "alarm in" → parse time → call `set_alarm`
+- [x] **13-B-6** Add cancel intent: "cancel alarm", "cancel my alarm", "stop alarm" → clear `AlarmStore`

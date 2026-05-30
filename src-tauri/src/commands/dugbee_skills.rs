@@ -6,10 +6,14 @@
 //
 //   • Location — ip-api.com (free, no key) → city/region/country cached per session
 //   • Weather  — wttr.in (free, no API key) uses resolved city when no location given
+//   • Forecast — wttr.in format=j1, up to 3 days (13-A-1)
+//   • Yesterday— wttr.in historical via date param (13-A-2)
+//   • Alerts   — NOAA api.weather.gov/alerts (US only) (13-A-3)
 //   • News     — BBC RSS feeds (free, no API key) for top/tech/world/US/science/sports
 //   • Distance — Nominatim geocoding (OSM, free) + haversine; uses IP city as "from here"
 //   • Spelling — letter-by-letter spell-out (local)
 //   • Math     — simple arithmetic expression evaluator (local)
+//   • Alarms   — in-process alarm store with natural time parsing (13-B)
 //
 // All functions return a spoken-friendly result string.
 // Async functions may hit the network; local ones are sync.
@@ -540,3 +544,328 @@ trait PipeIf: Sized {
 }
 
 impl PipeIf for String {}
+
+// ---------------------------------------------------------------------------
+// 13-A-1 — Weather Forecast (wttr.in format=j1, up to 3 days)
+// ---------------------------------------------------------------------------
+
+fn describe_day(day: &serde_json::Value, label: &str) -> String {
+    let hi = day["maxtempF"].as_str().unwrap_or("?");
+    let lo = day["mintempF"].as_str().unwrap_or("?");
+    // Pick the midday (index 4 of 8 3-hourly slots) description; fall back to first
+    let desc = day["hourly"]
+        .as_array()
+        .and_then(|h| h.get(4).or_else(|| h.first()))
+        .and_then(|h| h["weatherDesc"].as_array())
+        .and_then(|d| d.first())
+        .and_then(|v| v["value"].as_str())
+        .unwrap_or("variable conditions");
+    format!("{label}: high {hi}°F, low {lo}°F, {desc}.")
+}
+
+/// 3-day forecast from wttr.in.  `days` clamped to 1–3.
+pub async fn get_weather_forecast(location: &str, days: u8) -> Result<String, String> {
+    let days = days.clamp(1, 3) as usize;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("curl/7.81.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let loc = if location.is_empty() {
+        match get_user_location().await {
+            Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
+            _ => "?".to_string(),
+        }
+    } else {
+        location.to_string()
+    };
+
+    let url = format!("https://wttr.in/{}?format=j1", urlencoding_simple(&loc));
+    let json: serde_json::Value = client
+        .get(&url)
+        .send().await.map_err(|e| format!("Forecast request failed: {e}"))?
+        .json().await.map_err(|e| format!("Forecast parse failed: {e}"))?;
+
+    let weather = json["weather"].as_array()
+        .ok_or("Unexpected forecast response format")?;
+
+    let day_labels = ["Today", "Tomorrow", "Day after tomorrow"];
+    let mut parts: Vec<String> = Vec::new();
+    for (i, day) in weather.iter().enumerate().take(days) {
+        parts.push(describe_day(day, day_labels[i]));
+    }
+
+    if parts.is_empty() {
+        return Err("No forecast data available.".into());
+    }
+
+    let nearest = json["nearest_area"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|a| a["areaName"].as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v["value"].as_str())
+        .unwrap_or(&loc);
+
+    Ok(format!("Forecast for {nearest}: {}", parts.join(" ")))
+}
+
+// ---------------------------------------------------------------------------
+// 13-A-2 — Yesterday's weather (wttr.in historical)
+// ---------------------------------------------------------------------------
+
+pub async fn get_weather_yesterday(location: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("curl/7.81.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let loc = if location.is_empty() {
+        match get_user_location().await {
+            Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
+            _ => "?".to_string(),
+        }
+    } else {
+        location.to_string()
+    };
+
+    let yesterday = (chrono::Local::now() - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let url = format!(
+        "https://wttr.in/{}?date={}&format=j1",
+        urlencoding_simple(&loc), yesterday
+    );
+
+    let json: serde_json::Value = client
+        .get(&url)
+        .send().await.map_err(|e| format!("Historical request failed: {e}"))?
+        .json().await.map_err(|e| format!("Historical parse failed: {e}"))?;
+
+    let weather = json["weather"].as_array()
+        .and_then(|a| a.first())
+        .ok_or("No historical data available")?;
+
+    let nearest = json["nearest_area"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|a| a["areaName"].as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v["value"].as_str())
+        .unwrap_or(&loc);
+
+    Ok(format!("Yesterday in {nearest}: {}", describe_day(weather, "yesterday")))
+}
+
+// ---------------------------------------------------------------------------
+// 13-A-3 — NOAA weather alerts (US only)
+// ---------------------------------------------------------------------------
+
+pub async fn get_weather_alerts(lat: f64, lon: f64) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("DugBee/1.0 (More AI by Trier OS; contact@trierdesign.com)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let url = format!("https://api.weather.gov/alerts/active?point={lat},{lon}");
+    let json: serde_json::Value = client
+        .get(&url)
+        .header("Accept", "application/geo+json")
+        .send().await.map_err(|e| format!("Alerts request failed: {e}"))?
+        .json().await.map_err(|e| format!("Alerts parse failed: {e}"))?;
+
+    let features = match json["features"].as_array() {
+        Some(f) if !f.is_empty() => f,
+        _ => return Ok("No active weather alerts for your area.".to_string()),
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+    for feat in features.iter().take(3) {
+        let props = &feat["properties"];
+        let event    = props["event"].as_str().unwrap_or("Weather Alert");
+        let headline = props["headline"].as_str().unwrap_or(event);
+        let severity = props["severity"].as_str().unwrap_or("");
+        let prefix = match severity {
+            "Extreme"  => "⚠️⚠️ EXTREME — ",
+            "Severe"   => "⚠️ Severe — ",
+            "Moderate" => "⚡ Moderate — ",
+            _          => "",
+        };
+        lines.push(format!("{prefix}{headline}"));
+    }
+
+    let count = features.len();
+    let header = if count == 1 {
+        "1 active weather alert:".to_string()
+    } else {
+        format!("{count} active weather alerts:")
+    };
+    Ok(format!("{header} {}", lines.join(" | ")))
+}
+
+// ---------------------------------------------------------------------------
+// 13-B — AI Alarm Clock
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct Alarm {
+    pub id:      String,
+    pub fire_at: chrono::DateTime<chrono::Local>,
+    pub label:   Option<String>,
+    pub fired:   bool,
+}
+
+static ALARM_STORE: OnceLock<Mutex<Vec<Alarm>>> = OnceLock::new();
+
+fn alarm_store() -> &'static Mutex<Vec<Alarm>> {
+    ALARM_STORE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Parse natural-language time strings into a `DateTime<Local>`.
+///
+/// Handles:
+/// - "7:30 AM" / "7:30am" / "07:30"
+/// - "7 AM" / "7am" / "7 PM"
+/// - "in 2 hours" / "in 30 minutes" / "in 45 mins" / "in 1 hour"
+fn parse_alarm_time(s: &str) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::{Duration, Local, NaiveTime, TimeZone};
+
+    let s = s.trim().to_lowercase();
+
+    // "in N hours / minutes"
+    if let Some(rest) = s.strip_prefix("in ") {
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() >= 2 {
+            if let Ok(n) = parts[0].parse::<i64>() {
+                let unit = parts[1];
+                if unit.starts_with("hour") {
+                    return Some(Local::now() + Duration::hours(n));
+                } else if unit.starts_with("min") {
+                    return Some(Local::now() + Duration::minutes(n));
+                } else if unit.starts_with("sec") {
+                    return Some(Local::now() + Duration::seconds(n));
+                }
+            }
+        }
+    }
+
+    // "7:30 AM" / "7:30am" / "07:30" / "7 AM" / "7am" / "7 PM" / "19:30"
+    let (time_str, is_pm_hint) = if s.ends_with("pm") || s.contains(" pm") {
+        let cleaned = s.replace(" pm", "").replace("pm", "").trim().to_string();
+        (cleaned, Some(true))
+    } else if s.ends_with("am") || s.contains(" am") {
+        let cleaned = s.replace(" am", "").replace("am", "").trim().to_string();
+        (cleaned, Some(false))
+    } else {
+        (s.clone(), None)
+    };
+
+    // Parse H:MM or just H
+    let (hour, min) = if time_str.contains(':') {
+        let mut p = time_str.splitn(2, ':');
+        let h: u32 = p.next()?.trim().parse().ok()?;
+        let m: u32 = p.next()?.trim().parse().ok()?;
+        (h, m)
+    } else {
+        let h: u32 = time_str.trim().parse().ok()?;
+        (h, 0)
+    };
+
+    // Apply AM/PM
+    let hour_24 = match is_pm_hint {
+        Some(true)  if hour < 12 => hour + 12,
+        Some(false) if hour == 12 => 0,
+        _ => hour,
+    };
+
+    if hour_24 > 23 || min > 59 { return None; }
+
+    let today = Local::now().date_naive();
+    let naive = NaiveTime::from_hms_opt(hour_24, min, 0)?;
+    let mut dt = Local.from_local_datetime(&today.and_time(naive)).single()?;
+
+    // If the time has already passed today, schedule for tomorrow
+    if dt <= Local::now() {
+        dt = dt + Duration::days(1);
+    }
+
+    Some(dt)
+}
+
+/// Set an alarm from a natural-language time string.
+/// Returns a spoken confirmation or an error message.
+pub fn set_alarm(time_str: &str) -> Result<String, String> {
+    let fire_at = parse_alarm_time(time_str)
+        .ok_or_else(|| format!("I couldn't understand the time \"{time_str}\". Try \"7:30 AM\", \"6 PM\", or \"in 2 hours\"."))?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let human_time = fire_at.format("%-I:%M %p").to_string();
+
+    alarm_store()
+        .lock()
+        .map_err(|_| "Alarm store lock error".to_string())?
+        .push(Alarm { id, fire_at, label: None, fired: false });
+
+    Ok(format!("Alarm set for {human_time}."))
+}
+
+/// Cancel all pending (unfired) alarms.
+pub fn cancel_alarms() -> String {
+    let mut store = match alarm_store().lock() {
+        Ok(g)  => g,
+        Err(_) => return "Could not access alarm store.".to_string(),
+    };
+    let pending = store.iter().filter(|a| !a.fired).count();
+    store.retain(|a| a.fired); // keep fired ones, drop pending
+    if pending == 0 {
+        "No active alarms to cancel.".to_string()
+    } else {
+        format!("Cancelled {pending} alarm{}.", if pending == 1 { "" } else { "s" })
+    }
+}
+
+/// Background ticker — call once at startup.  Checks every 30 s and emits
+/// `bee:alarm_fired` for any alarm whose `fire_at <= now`.
+pub fn start_alarm_ticker(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = crate::shutdown_token().cancelled() => break,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+            }
+
+            let to_fire: Vec<(String, chrono::DateTime<chrono::Local>)> = {
+                let mut store = match alarm_store().lock() {
+                    Ok(g)  => g,
+                    Err(_) => continue,
+                };
+                let now = chrono::Local::now();
+                store.iter_mut()
+                    .filter(|a| !a.fired && a.fire_at <= now)
+                    .map(|a| { a.fired = true; (a.id.clone(), a.fire_at) })
+                    .collect()
+            };
+
+            for (_, fire_at) in to_fire {
+                let human = fire_at.format("%-I:%M %p").to_string();
+                let hour = fire_at.hour();
+                let greeting = if hour < 12 {
+                    format!("Good morning! It's {human}.")
+                } else if hour < 17 {
+                    format!("Good afternoon! It's {human}.")
+                } else {
+                    format!("Good evening! It's {human}.")
+                };
+                use tauri::Emitter;
+                let _ = app.emit("bee:alarm_fired", serde_json::json!({ "message": greeting }));
+            }
+        }
+    });
+}
+
+// need chrono::Timelike for .hour()
+use chrono::Timelike as _;
