@@ -239,6 +239,22 @@ pub fn spawn_runtime_watchdog(pool: SqlitePool, app: AppHandle) {
     });
 }
 
+// ─── Pipeline executor ───────────────────────────────────────────────────────
+
+/// Spawn the DugBee alarm ticker — checks every 30 s and fires `bee:alarm_fired` events.
+pub fn spawn_alarm_ticker(app: AppHandle) {
+    crate::commands::dugbee_skills::start_alarm_ticker(app);
+}
+
+/// Spawn the background pipeline execution bridge.
+///
+/// Polls pipeline_runs for 'approved' status every 5 s and dispatches each
+/// step to the correct internal worker (music/video/voice/sfx/translation/Ollama)
+/// or external app CLI, walking the DAG in dependency order.
+pub fn spawn_pipeline_executor(pool: SqlitePool, app: AppHandle) {
+    crate::commands::pipeline_executor::spawn_pipeline_executor(pool, app);
+}
+
 // ─── Phase 3: Server init ─────────────────────────────────────────────────────
 
 /// Spawn CLI Bus, Operator Terminal, MCP Server, Mesh Router, and Browser CLI.

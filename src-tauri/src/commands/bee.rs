@@ -997,6 +997,125 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         }
     }
 
+    // ── 13-A-1: Weather Forecast ──────────────────────────────────────────────
+    // "tomorrow's weather", "5 day forecast", "forecast for this week", "will it rain"
+    let forecast_days: Option<u8> = if contains_any(&lower, &[
+        "5 day forecast", "5-day forecast", "week forecast", "forecast for the week",
+        "forecast this week", "weather for the week",
+    ]) {
+        Some(3)
+    } else if contains_any(&lower, &[
+        "forecast", "tomorrow's weather", "tomorrows weather",
+        "what's the weather tomorrow", "whats the weather tomorrow",
+        "weather tomorrow", "will it rain tomorrow", "will it snow tomorrow",
+        "will it rain", "is it going to rain", "is it going to snow",
+        "weather this week", "next few days",
+    ]) {
+        Some(2)
+    } else {
+        None
+    };
+
+    if let Some(days) = forecast_days {
+        let loc = extract_after(&lower, &[
+            "forecast for ", "forecast in ", "weather forecast for ", "weather in ",
+        ]).unwrap_or_default();
+        let query = if loc.is_empty() {
+            match dugbee_skills::get_user_location().await {
+                Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
+                _ => String::new(),
+            }
+        } else { loc.to_string() };
+        match dugbee_skills::get_weather_forecast(&query, days).await {
+            Ok(msg)  => return Some(skill_response(msg, "forecast", "📅")),
+            Err(err) => return Some(skill_response(
+                format!("Couldn't get forecast — {err}"), "forecast", "📅"
+            )),
+        }
+    }
+
+    // ── 13-A-2: Yesterday's weather ───────────────────────────────────────────
+    if contains_any(&lower, &[
+        "yesterday's weather", "yesterdays weather", "what was the weather yesterday",
+        "weather yesterday", "was it cold yesterday", "was it hot yesterday",
+        "what was the temp yesterday", "what was the temperature yesterday",
+    ]) {
+        let loc = extract_after(&lower, &["weather in ", "weather for ", "weather near "])
+            .unwrap_or_default();
+        let query = if loc.is_empty() {
+            match dugbee_skills::get_user_location().await {
+                Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
+                _ => String::new(),
+            }
+        } else { loc.to_string() };
+        match dugbee_skills::get_weather_yesterday(&query).await {
+            Ok(msg)  => return Some(skill_response(msg, "weather", "🌤️")),
+            Err(err) => return Some(skill_response(
+                format!("Couldn't get historical weather — {err}"), "weather", "🌤️"
+            )),
+        }
+    }
+
+    // ── 13-A-3: NOAA weather alerts ───────────────────────────────────────────
+    if contains_any(&lower, &[
+        "weather alert", "weather alerts", "weather warning", "weather warnings",
+        "any weather alerts", "any storm warnings", "tornado warning",
+        "severe weather", "emergency weather", "is there a weather alert",
+        "storm warning", "flood warning", "hurricane warning", "blizzard warning",
+    ]) {
+        let loc = dugbee_skills::get_user_location().await;
+        match loc {
+            Some(ul) if ul.lat != 0.0 || ul.lon != 0.0 => {
+                match dugbee_skills::get_weather_alerts(ul.lat, ul.lon).await {
+                    Ok(msg)  => return Some(skill_response(msg, "alerts", "⚠️")),
+                    Err(err) => return Some(skill_response(
+                        format!("Couldn't check weather alerts — {err}"), "alerts", "⚠️"
+                    )),
+                }
+            }
+            _ => return Some(skill_response(
+                "I need your location to check weather alerts. Make sure location access is enabled.".into(),
+                "alerts", "⚠️"
+            )),
+        }
+    }
+
+    // ── 13-B-5/6: Alarm clock intents ────────────────────────────────────────
+    // Set: "wake me at 7:30", "set an alarm for 6 AM", "remind me in 2 hours"
+    let alarm_time_str: Option<String> = if let Some(t) = extract_after(&lower, &[
+        "wake me at ", "wake me up at ", "alarm at ", "alarm for ",
+        "set an alarm for ", "set alarm for ", "set alarm at ",
+        "remind me at ", "alarm in ",
+    ]) {
+        Some(t.to_string())
+    } else if let Some(t) = extract_after(&lower, &["remind me in "]) {
+        Some(format!("in {t}"))
+    } else if let Some(t) = extract_after(&lower, &["in "]) {
+        // "set an alarm in 2 hours" — only if "alarm" also in the phrase
+        if lower.contains("alarm") {
+            Some(format!("in {t}"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(time_str) = alarm_time_str {
+        let response = dugbee_skills::set_alarm(&time_str)
+            .unwrap_or_else(|e| e);
+        return Some(skill_response(response, "alarm", "⏰"));
+    }
+
+    // Cancel: "cancel alarm", "cancel my alarm", "stop alarm"
+    if contains_any(&lower, &[
+        "cancel alarm", "cancel my alarm", "cancel all alarms",
+        "stop alarm", "stop the alarm", "delete alarm", "remove alarm",
+        "turn off alarm", "dismiss alarm",
+    ]) {
+        return Some(skill_response(dugbee_skills::cancel_alarms(), "alarm", "⏰"));
+    }
+
     // ── Distance ─────────────────────────────────────────────────────────────
     // "how far is London from New York" / "distance from Austin to Dallas"
     let dist_pair = extract_distance_pair(&lower);
@@ -1177,6 +1296,11 @@ fn shell_skill_intent(skill_id: &str, category: &str) -> BeeResponse {
 
 /// Returns true if `input` contains any of the given needles.
 fn matches_any(input: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| input.contains(n))
+}
+
+/// Returns true if `input` contains any of the given substrings.
+fn contains_any(input: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| input.contains(n))
 }
 

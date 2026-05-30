@@ -446,6 +446,106 @@ pub async fn get_recording_status() -> Result<serde_json::Value, String> {
     }))
 }
 
+/// Import an external video file into the editor by registering it in p2p_recordings.
+/// Duration is probed via FFmpeg if available; falls back to 0.
+#[tauri::command]
+pub async fn import_video_file(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<RecordingInfo, String> {
+    use std::path::Path;
+
+    let path = Path::new(&file_path);
+    if !path.exists() {
+        return Err(format!("File not found: {file_path}"));
+    }
+
+    let meta = std::fs::metadata(path).map_err(|e| format!("Cannot read file: {e}"))?;
+    let size_bytes = meta.len() as i64;
+
+    // Probe duration with FFmpeg if available
+    let duration_s = probe_video_duration(&file_path).await.unwrap_or(0);
+
+    let recording_id = uuid::Uuid::new_v4().to_string();
+    let created_at   = chrono::Local::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO p2p_recordings (recording_id, file_path, session_id, duration_s, size_bytes, created_at, edited)
+         VALUES (?, ?, NULL, ?, ?, ?, 0)"
+    )
+    .bind(&recording_id)
+    .bind(&file_path)
+    .bind(duration_s)
+    .bind(size_bytes)
+    .bind(&created_at)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    Ok(RecordingInfo {
+        recording_id,
+        file_path,
+        session_id:   None,
+        duration_s,
+        size_bytes,
+        created_at,
+        edited:       false,
+        transcript:   None,
+        ai_analysis:  None,
+    })
+}
+
+/// Probe video duration in seconds using FFmpeg.
+async fn probe_video_duration(file_path: &str) -> Option<i64> {
+    let ffmpeg = find_ffmpeg()?;
+    // Use ffprobe if available; fall back to ffmpeg -i
+    let probe_exe = ffmpeg.parent()?.join(
+        if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }
+    );
+
+    let args = if probe_exe.exists() {
+        vec![
+            "-v".to_string(), "quiet".to_string(),
+            "-show_entries".to_string(), "format=duration".to_string(),
+            "-of".to_string(), "csv=p=0".to_string(),
+            file_path.to_string(),
+        ]
+    } else {
+        // Fallback: ffmpeg -i file 2>&1 and parse "Duration: HH:MM:SS"
+        return probe_duration_via_ffmpeg_stderr(&find_ffmpeg()?, file_path).await;
+    };
+
+    let out = tokio::process::Command::new(&probe_exe)
+        .args(&args)
+        .output()
+        .await
+        .ok()?;
+
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    s.parse::<f64>().ok().map(|f| f as i64)
+}
+
+async fn probe_duration_via_ffmpeg_stderr(ffmpeg: &std::path::Path, file_path: &str) -> Option<i64> {
+    let out = tokio::process::Command::new(ffmpeg)
+        .args(["-i", file_path])
+        .output()
+        .await
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if line.contains("Duration:") {
+            // "  Duration: HH:MM:SS.FF, start: ..."
+            if let Some(idx) = line.find("Duration:") {
+                let ts = line[idx + 9..].trim().split(',').next()?.trim();
+                if let Some(secs) = parse_ffmpeg_time_secs(ts) {
+                    return Some(secs as i64);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub async fn list_recordings(
     state: State<'_, AppState>,
@@ -472,7 +572,365 @@ pub async fn list_recordings(
     }).collect())
 }
 
-// ── Stubs pending real implementation ────────────────────────────────────────
+/// Remove a recording from the list without touching the file on disk.
+#[tauri::command]
+pub async fn remove_recording(
+    state: State<'_, AppState>,
+    recording_id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM p2p_recordings WHERE recording_id = ?")
+        .bind(&recording_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
+    Ok(())
+}
+
+// ── FFmpeg render backend (12-A-1) ───────────────────────────────────────────
+
+/// Managed download location — `~/.more_ai/ffmpeg/ffmpeg.exe`
+fn managed_ffmpeg_dir() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|h| h.join(".more_ai").join("ffmpeg"))
+}
+
+fn managed_ffmpeg_exe() -> Option<std::path::PathBuf> {
+    managed_ffmpeg_dir().map(|d| d.join("ffmpeg.exe"))
+}
+
+fn find_ffmpeg() -> Option<std::path::PathBuf> {
+    // 1. Managed download location (installed by ensure_ffmpeg_ready)
+    if let Some(p) = managed_ffmpeg_exe() {
+        if p.exists() { return Some(p); }
+    }
+    // 2. System PATH
+    if std::process::Command::new("ffmpeg").arg("-version").output()
+        .map(|o| o.status.success()).unwrap_or(false)
+    {
+        return Some(std::path::PathBuf::from("ffmpeg"));
+    }
+    // 3. Common Windows install locations
+    for candidate in &[
+        "C:\\ffmpeg\\bin\\ffmpeg.exe",
+        "C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe",
+        "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
+        "C:\\tools\\ffmpeg\\bin\\ffmpeg.exe",
+    ] {
+        if std::path::Path::new(candidate).exists() {
+            return Some(std::path::PathBuf::from(candidate));
+        }
+    }
+    None
+}
+
+// ── FFmpeg auto-download (BtbN static GPL build, ~40 MB) ─────────────────────
+
+const FFMPEG_ZIP_URL: &str =
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+
+fn emit_ffmpeg(app: &AppHandle, msg: impl Into<String>) {
+    let _ = app.emit("editor:ffmpeg_status", serde_json::json!({ "msg": msg.into() }));
+}
+
+async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
+    let dir = managed_ffmpeg_dir()
+        .ok_or("Cannot resolve home directory")?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Cannot create ffmpeg dir: {e}"))?;
+
+    let zip_path = dir.join("ffmpeg_download.zip");
+
+    // ── Download ───────────────────────────────────────────────────────────────
+    emit_ffmpeg(app, "Downloading FFmpeg (one-time, ~40 MB)…");
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .user_agent("Mozilla/5.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    // GitHub redirects to CDN — follow redirects
+    let resp = client.get(FFMPEG_ZIP_URL).send().await
+        .map_err(|e| format!("FFmpeg download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("FFmpeg download HTTP {}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut stream = resp.bytes_stream();
+    let mut file = tokio::fs::File::create(&zip_path).await
+        .map_err(|e| format!("Cannot create zip file: {e}"))?;
+
+    let mut done = 0u64;
+    let mut last_pct = 0u32;
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    while let Some(chunk) = stream.next().await {
+        let data = chunk.map_err(|e| format!("Download stream error: {e}"))?;
+        file.write_all(&data).await.map_err(|e| format!("Write error: {e}"))?;
+        done += data.len() as u64;
+        if total > 0 {
+            let pct = (done * 100 / total) as u32;
+            if pct >= last_pct + 5 {
+                last_pct = pct;
+                emit_ffmpeg(app, format!("Downloading FFmpeg… {pct}%"));
+            }
+        }
+    }
+    file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
+    drop(file);
+
+    // ── Extract ffmpeg.exe + ffprobe.exe from zip ──────────────────────────────
+    emit_ffmpeg(app, "Extracting FFmpeg…");
+
+    let zip_path_c = zip_path.clone();
+    let dir_c = dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let f = std::fs::File::open(&zip_path_c)
+            .map_err(|e| format!("Cannot open zip: {e}"))?;
+        let mut archive = zip::ZipArchive::new(f)
+            .map_err(|e| format!("Zip open failed: {e}"))?;
+
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)
+                .map_err(|e| format!("Zip entry error: {e}"))?;
+            let raw_name = entry.name().to_string();
+            // Match any path ending in /bin/ffmpeg.exe or /bin/ffprobe.exe
+            let is_ffmpeg  = raw_name.ends_with("/bin/ffmpeg.exe")  || raw_name == "ffmpeg.exe";
+            let is_ffprobe = raw_name.ends_with("/bin/ffprobe.exe") || raw_name == "ffprobe.exe";
+            if !is_ffmpeg && !is_ffprobe { continue; }
+
+            let filename = std::path::Path::new(&raw_name)
+                .file_name()
+                .ok_or("Bad zip entry name")?;
+            let dest = dir_c.join(filename);
+            let mut out = std::fs::File::create(&dest)
+                .map_err(|e| format!("Cannot create {}: {e}", dest.display()))?;
+            std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("Extract error: {e}"))?;
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("Spawn error: {e}"))??;
+
+    // Cleanup zip
+    let _ = std::fs::remove_file(&zip_path);
+
+    emit_ffmpeg(app, "FFmpeg ready ✓");
+    Ok(())
+}
+
+/// Ensure FFmpeg is available, downloading it if needed.
+/// Returns the path to the ffmpeg executable.
+#[tauri::command]
+pub async fn ensure_ffmpeg_available(app: AppHandle) -> Result<String, String> {
+    if let Some(p) = find_ffmpeg() {
+        return Ok(p.to_string_lossy().to_string());
+    }
+    download_ffmpeg(&app).await?;
+    find_ffmpeg()
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "FFmpeg download succeeded but executable not found".to_string())
+}
+
+fn preset_params(preset: &str, edits: &serde_json::Value) -> (i64, i64, i64) {
+    match preset {
+        "youtube_hd"     => (1920, 1080, 8000),
+        "youtube_4k"     => (3840, 2160, 35000),
+        "tiktok"         => (1080, 1920, 6000),
+        "instagram_reel" => (1080, 1920, 6000),
+        "linkedin"       => (1920, 1080, 5000),
+        "twitter_x"      => (1280,  720, 5000),
+        "custom" => {
+            let w = edits["width"].as_i64().unwrap_or(1920);
+            let h = edits["height"].as_i64().unwrap_or(1080);
+            let b = edits["bitrate_kbps"].as_i64().unwrap_or(5000);
+            (w, h, b)
+        }
+        _ => (1920, 1080, 8000),
+    }
+}
+
+fn parse_ffmpeg_time_secs(time_str: &str) -> Option<f64> {
+    // Parses "HH:MM:SS.FF" from FFmpeg progress line
+    let parts: Vec<&str> = time_str.split(':').collect();
+    if parts.len() != 3 { return None; }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let s: f64 = parts[2].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+async fn run_ffmpeg_with_progress(
+    app: &AppHandle,
+    ffmpeg: std::path::PathBuf,
+    args: Vec<String>,
+    total_s: i64,
+) -> Result<(), String> {
+    use tokio::io::AsyncBufReadExt;
+
+    let mut child = tokio::process::Command::new(&ffmpeg)
+        .args(&args)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to launch FFmpeg: {e}"))?;
+
+    let stderr = child.stderr.take().expect("piped stderr");
+    let mut lines = tokio::io::BufReader::new(stderr).lines();
+    let app_c = app.clone();
+    let total_f = total_s as f64;
+
+    let reader = tokio::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(idx) = line.find("time=") {
+                let rest = &line[idx + 5..];
+                let ts = rest.split_whitespace().next().unwrap_or("");
+                if let Some(elapsed) = parse_ffmpeg_time_secs(ts) {
+                    let pct = if total_f > 0.0 { (elapsed / total_f * 100.0).min(99.0) } else { 0.0 };
+                    let _ = app_c.emit("editor:progress", serde_json::json!({ "percent": pct }));
+                }
+            }
+        }
+    });
+
+    let status = child.wait().await.map_err(|e| format!("FFmpeg wait error: {e}"))?;
+    let _ = reader.await;
+
+    if !status.success() {
+        return Err(format!("FFmpeg exited with code {:?}", status.code()));
+    }
+    let _ = app.emit("editor:progress", serde_json::json!({ "percent": 100.0 }));
+    Ok(())
+}
+
+fn build_ffmpeg_args(
+    input_path: &str,
+    edits: &serde_json::Value,
+    duration_s: i64,
+    output_path: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = Vec::new();
+
+    // Trim start — input-seek for speed (re-encoded anyway)
+    let trim_start = edits["trim_start_s"].as_f64().unwrap_or(0.0);
+    if trim_start > 0.0 {
+        args.extend(["-ss".into(), format!("{trim_start:.3}")]);
+    }
+
+    args.extend(["-i".into(), input_path.to_string()]);
+
+    // Trim end expressed as duration
+    if let Some(trim_end) = edits["trim_end_s"].as_f64() {
+        let dur = trim_end - trim_start;
+        if dur > 0.0 {
+            args.extend(["-t".into(), format!("{dur:.3}")]);
+        }
+    }
+
+    // ── Video filter chain ─────────────────────────────────────────────────────
+    let mut vf: Vec<String> = Vec::new();
+
+    // Crop
+    if let Some(c) = edits["crop"].as_object() {
+        if let (Some(w), Some(h), Some(x), Some(y)) = (
+            c.get("w").and_then(|v| v.as_i64()),
+            c.get("h").and_then(|v| v.as_i64()),
+            c.get("x").and_then(|v| v.as_i64()),
+            c.get("y").and_then(|v| v.as_i64()),
+        ) {
+            vf.push(format!("crop={w}:{h}:{x}:{y}"));
+        }
+    }
+
+    // Scale from export preset
+    let preset = edits["export_preset"].as_str().unwrap_or("youtube_hd");
+    let (target_w, target_h, bitrate_kbps) = preset_params(preset, edits);
+    // scale with pad to keep aspect and letterbox/pillarbox as needed
+    vf.push(format!(
+        "scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2"
+    ));
+
+    // Color correction (AI Polish 12-D-5)
+    if edits["apply_color_correction"].as_bool().unwrap_or(false) {
+        vf.push("eq=contrast=1.05:saturation=1.1:brightness=0.01".into());
+    }
+
+    // Fade in / out (transitions from 12-C)
+    let fade_in = edits["fade_in_s"].as_f64().unwrap_or(0.0);
+    if fade_in > 0.0 {
+        vf.push(format!("fade=t=in:st=0:d={fade_in:.2}"));
+    }
+    let fade_out = edits["fade_out_s"].as_f64().unwrap_or(0.0);
+    if fade_out > 0.0 {
+        let effective = edits["trim_end_s"].as_f64()
+            .map(|e| e - trim_start)
+            .unwrap_or(duration_s as f64);
+        let st = (effective - fade_out).max(0.0);
+        vf.push(format!("fade=t=out:st={st:.2}:d={fade_out:.2}"));
+    }
+
+    // Text overlays (12-D-3)
+    for ov in edits["text_overlays"].as_array().unwrap_or(&vec![]) {
+        let text = ov["text"].as_str().unwrap_or("").replace('\'', "\\'").replace(':', "\\:");
+        if text.is_empty() { continue; }
+        let start = ov["start_s"].as_f64().unwrap_or(0.0);
+        let end   = ov["end_s"].as_f64().unwrap_or(3.0);
+        let pos   = ov["position"].as_str().unwrap_or("bottom");
+        let y_expr = match pos {
+            "top"    => "80",
+            "center" => "(h-text_h)/2",
+            _        => "h-80",
+        };
+        vf.push(format!(
+            "drawtext=text='{text}':fontsize=40:fontcolor=white:x=(w-text_w)/2:y={y_expr}:enable='between(t\\,{start:.2}\\,{end:.2})':box=1:boxcolor=black@0.5:boxborderw=8"
+        ));
+    }
+
+    // Plugin video filters (12-F-4)
+    for flt in edits["plugin_vf_filters"].as_array().unwrap_or(&vec![]) {
+        if let Some(s) = flt.as_str() {
+            if !s.is_empty() { vf.push(s.to_string()); }
+        }
+    }
+
+    if !vf.is_empty() {
+        args.extend(["-vf".into(), vf.join(",")]);
+    }
+
+    // ── Audio filter chain ─────────────────────────────────────────────────────
+    let mut af: Vec<String> = Vec::new();
+    if edits["apply_loudnorm"].as_bool().unwrap_or(false) {
+        af.push("loudnorm".into());
+    }
+    if !af.is_empty() {
+        args.extend(["-af".into(), af.join(",")]);
+    }
+
+    // ── Output encoding ────────────────────────────────────────────────────────
+    args.extend([
+        "-c:v".into(), "libx264".into(),
+        "-b:v".into(), format!("{bitrate_kbps}k"),
+        "-c:a".into(), "aac".into(),
+        "-movflags".into(), "+faststart".into(),
+        "-y".into(),
+        output_path.to_string_lossy().to_string(),
+    ]);
+
+    Ok(args)
+}
+
+fn exports_dir() -> std::path::PathBuf {
+    let base = dirs::video_dir()
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(
+                std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Public".into())
+            ).join("Videos")
+        });
+    base.join("MoreAI").join("exports")
+}
+
+// ── Tauri commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn transcribe_recording(
@@ -482,12 +940,52 @@ pub async fn transcribe_recording(
     Err("Transcription not yet implemented — requires Whisper integration".to_string())
 }
 
+/// AI Polish (12-D-5): FFmpeg loudnorm + subtle color correction.
 #[tauri::command]
 pub async fn analyze_recording(
-    _state: State<'_, AppState>,
-    _recording_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    recording_id: String,
 ) -> Result<(), String> {
-    Err("AI analysis not yet implemented".to_string())
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?"
+    )
+    .bind(&recording_id)
+    .fetch_one(&*state.pool)
+    .await
+    .map_err(|e| format!("Recording not found: {e}"))?;
+
+    let input_path: String = row.get("file_path");
+    let duration_s: i64   = row.get("duration_s");
+
+    let ffmpeg = find_ffmpeg()
+        .ok_or("FFmpeg not found. Install it (scoop install ffmpeg / winget install ffmpeg) and restart the app.")?;
+
+    let input = std::path::PathBuf::from(&input_path);
+    let stem  = input.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let polished = input.with_file_name(format!("{stem}_polished.mp4"));
+
+    let args = vec![
+        "-i".into(), input_path,
+        "-vf".into(), "eq=contrast=1.05:saturation=1.1:brightness=0.01".into(),
+        "-af".into(), "loudnorm".into(),
+        "-c:v".into(), "libx264".into(),
+        "-c:a".into(), "aac".into(),
+        "-y".into(),
+        polished.to_string_lossy().to_string(),
+    ];
+
+    run_ffmpeg_with_progress(&app, ffmpeg, args, duration_s).await?;
+
+    let _ = sqlx::query(
+        "UPDATE p2p_recordings SET ai_analysis = 'polished', edited = 1 WHERE recording_id = ?"
+    )
+    .bind(&recording_id)
+    .execute(&*state.pool)
+    .await;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -496,26 +994,86 @@ pub async fn generate_instrumental_track(
     _tempo: i32,
     _duration_s: Option<i32>,
 ) -> Result<String, String> {
-    Err("Instrumental generation not yet implemented — requires ACE Step integration".to_string())
+    Err("Instrumental generation requires ACE Step — click Generate Music in the Music tab first, then attach the file here.".to_string())
 }
 
+/// Full export with edits applied (12-A-1, 12-B-1, 12-C, 12-D).
 #[tauri::command]
 pub async fn apply_video_edits(
-    _app: AppHandle,
-    _recording_id: String,
-    _edits: serde_json::Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    recording_id: String,
+    edits: serde_json::Value,
+    save_path: String,
 ) -> Result<String, String> {
-    Err("Video editing not yet implemented — requires ffmpeg pipeline".to_string())
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?"
+    )
+    .bind(&recording_id)
+    .fetch_one(&*state.pool)
+    .await
+    .map_err(|e| format!("Recording not found: {e}"))?;
+
+    let input_path: String = row.get("file_path");
+    let duration_s: i64   = row.get("duration_s");
+
+    let ffmpeg = find_ffmpeg()
+        .ok_or("FFmpeg not found. Open the Video Editor and wait for FFmpeg to download.")?;
+
+    // Ensure parent directory exists
+    let output_path = std::path::PathBuf::from(&save_path);
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create output dir: {e}"))?;
+    }
+
+    let args = build_ffmpeg_args(&input_path, &edits, duration_s, &output_path)?;
+
+    run_ffmpeg_with_progress(&app, ffmpeg, args, duration_s).await?;
+
+    let _ = sqlx::query(
+        "UPDATE p2p_recordings SET edited = 1 WHERE recording_id = ?"
+    )
+    .bind(&recording_id)
+    .execute(&*state.pool)
+    .await;
+
+    Ok(output_path.to_string_lossy().to_string())
 }
 
+/// "Create a Short" one-click (12-B-2): 9:16 crop + TikTok preset.
 #[tauri::command]
 pub async fn export_highlight_clip(
-    _recording_id: String,
-    _start_ms: i32,
-    _end_ms: i32,
-    _vertical_crop: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    recording_id: String,
+    start_ms: i32,
+    end_ms: i32,
+    vertical_crop: bool,
+    save_path: String,
 ) -> Result<String, String> {
-    Err("Clip export not yet implemented — requires ffmpeg pipeline".to_string())
+    let mut edits = serde_json::json!({
+        "export_preset": if vertical_crop { "tiktok" } else { "youtube_hd" },
+        "apply_loudnorm": true,
+        "apply_color_correction": false,
+        "text_overlays": [],
+        "plugin_vf_filters": [],
+    });
+
+    if start_ms > 0 || end_ms > 0 {
+        edits["trim_start_s"] = serde_json::json!(start_ms as f64 / 1000.0);
+        if end_ms > start_ms {
+            edits["trim_end_s"] = serde_json::json!(end_ms as f64 / 1000.0);
+        }
+    }
+
+    if vertical_crop {
+        let crop_w = 608_i64;
+        let crop_x = (1920 - crop_w) / 2;
+        edits["crop"] = serde_json::json!({ "w": crop_w, "h": 1080, "x": crop_x, "y": 0 });
+    }
+
+    apply_video_edits(app, state, recording_id, edits, save_path).await
 }
 
 #[tauri::command]
