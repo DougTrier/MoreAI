@@ -1,390 +1,334 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * DocCreatorWorkspace.tsx — Doc / Schematic Creator
- * ==================================================
- * Multi-profile PIN-protected workspace for AI-driven document creation.
- * Profile selection → PIN auth → workspace with AI interview + live preview.
+ * DocCreatorWorkspace.tsx — Doc / Schematic Creator (P2)
+ * =======================================================
+ * P2 adds: interview mode progress, refinement mode with text-selection bubble,
+ * style controls panel, formatting toolbar, header/footer/watermark, table/chart
+ * block support, version history, and export (HTML / Markdown / Plain Text / Print).
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
+import {
+  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from 'recharts';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface ProfileTile {
-  id: string;
-  display_name: string;
-  initials: string;
-  avatar_color: string;
-  avatar_path?: string;
-  is_locked: boolean;
-  created_at: string;
+  id: string; display_name: string; initials: string;
+  avatar_color: string; avatar_path?: string;
+  is_locked: boolean; created_at: string;
 }
 
 interface DocSummary {
-  id: string;
-  profile_id: string;
-  doc_type: string;
-  title: string;
-  version: number;
-  updated_at: string;
+  id: string; profile_id: string; doc_type: string;
+  title: string; version: number; updated_at: string;
 }
 
-interface DocContent {
-  blocks: DocBlock[];
-  style: DocStyle;
-}
+type BlockType = 'heading' | 'paragraph' | 'bullet_list' | 'numbered_list'
+               | 'divider' | 'spacer' | 'table' | 'chart' | 'image' | 'signature';
 
 interface DocBlock {
   id: string;
-  type: 'heading' | 'paragraph' | 'bullet_list' | 'numbered_list' | 'divider' | 'spacer';
+  type: BlockType;
   text?: string;
   items?: string[];
   level?: 1 | 2 | 3;
+  // table
+  table_headers?: string[];
+  table_rows?: string[][];
+  table_style?: 'plain' | 'striped' | 'bordered' | 'minimal';
+  // chart
+  chart_type?: 'bar' | 'line' | 'pie';
+  chart_data?: { name: string; value: number }[];
+  chart_title?: string;
+  // image
+  image_src?: string;
+  image_caption?: string;
+  image_align?: 'left' | 'center' | 'right' | 'full';
+  // signature
+  signature_b64?: string;
+  signature_name?: string;
+  signature_date?: string;
+}
+
+interface PageSetup {
+  header_text?: string;
+  header_show?: 'all' | 'all_except_first' | 'first_only' | 'none';
+  footer_text?: string;
+  page_numbers?: 'none' | '1' | 'Page 1' | '1 of N' | 'Page 1 of N';
+  page_number_pos?: 'bottom_center' | 'bottom_right' | 'bottom_left' | 'top_right';
+  watermark_text?: string;
+  watermark_opacity?: number;
+  watermark_diagonal?: boolean;
 }
 
 interface DocStyle {
-  font_family: string;
-  font_size: number;
+  font_family: string; font_size: number;
+  heading_font: string; heading_size: number;
   line_spacing: number;
-  margin_top: number;
-  margin_bottom: number;
-  margin_left: number;
-  margin_right: number;
+  margin_top: number; margin_bottom: number;
+  margin_left: number; margin_right: number;
   page_size: string;
   accent_color: string;
+  tone: string;
 }
 
+interface DocContent { blocks: DocBlock[]; style: DocStyle; page_setup: PageSetup; }
+
 const DEFAULT_STYLE: DocStyle = {
-  font_family: 'Georgia',
-  font_size: 11,
+  font_family: 'Georgia', font_size: 11,
+  heading_font: 'Georgia', heading_size: 16,
   line_spacing: 1.5,
-  margin_top: 72, margin_bottom: 72,
-  margin_left: 72, margin_right: 72,
-  page_size: 'letter',
-  accent_color: '#1e40af',
+  margin_top: 72, margin_bottom: 72, margin_left: 72, margin_right: 72,
+  page_size: 'letter', accent_color: '#1e40af', tone: 'Professional',
+};
+
+const DEFAULT_CONTENT: DocContent = { blocks: [], style: DEFAULT_STYLE, page_setup: {} };
+
+const PAGE_SIZES: Record<string, { w: number; h: number; label: string }> = {
+  letter:     { w: 816,  h: 1056, label: 'Letter (8.5×11)' },
+  a4:         { w: 794,  h: 1123, label: 'A4' },
+  legal:      { w: 816,  h: 1344, label: 'Legal (8.5×14)' },
+  ledger:     { w: 1056, h: 816,  label: 'Ledger (11×17)' },
+  half_letter:{ w: 528,  h: 816,  label: 'Half Letter (5.5×8.5)' },
+  postcard:   { w: 384,  h: 576,  label: 'Postcard (4×6)' },
 };
 
 const DOC_TYPES = [
-  { group: 'Professional', types: ['Resume / CV', 'Cover Letter', 'Reference Letter', 'Recommendation Letter', 'Professional Bio'] },
-  { group: 'Business', types: ['Business Proposal', 'Project Brief', 'Business Plan', 'Meeting Notes', 'Press Release', 'Invoice', 'NDA', 'Statement of Work', 'RFP Response'] },
-  { group: 'Personal', types: ['Personal Letter', 'Postcard', 'Flyer', 'Certificate', 'Guide / How-To', 'Report'] },
-  { group: 'Technical / IT', types: ['SOP', 'Technical Report', 'Network Documentation', 'Schematic'] },
-  { group: 'Schematics', types: ['Server Rack Diagram', 'Network Topology', 'Floor Plan / Site Map', 'Electrical Panel', 'Cable Run Diagram', 'Process Flow / Plant Floor', 'Org Chart'] },
+  { group: 'Professional', types: ['Resume / CV','Cover Letter','Reference Letter','Recommendation Letter','Professional Bio'] },
+  { group: 'Business',     types: ['Business Proposal','Project Brief','Business Plan','Meeting Notes','Press Release','Invoice','NDA','Statement of Work','RFP Response'] },
+  { group: 'Personal',     types: ['Personal Letter','Postcard','Flyer','Certificate','Guide / How-To','Report'] },
+  { group: 'Technical / IT', types: ['SOP','Technical Report','Network Documentation','Schematic'] },
+  { group: 'Schematics',   types: ['Server Rack Diagram','Network Topology','Floor Plan / Site Map','Electrical Panel','Cable Run Diagram','Process Flow / Plant Floor','Org Chart'] },
 ];
 
+const TONES = ['Professional','Friendly','Formal','Persuasive','Technical','Conversational'];
+const BODY_FONTS = ['Georgia','Arial','Times New Roman','Garamond','Calibri','Helvetica','Roboto'];
+const HEADING_FONTS = [...BODY_FONTS,'Impact','Oswald'];
+const ACCENT_COLORS = ['#1e40af','#7c3aed','#b91c1c','#065f46','#92400e','#1e3a5f','#374151'];
+
 const INTERVIEW_OPENERS: Record<string, string> = {
-  'Resume / CV': "Let's build your resume. Tell me about your most recent position — what was your title and what did you accomplish there?",
-  'Cover Letter': "I'll write your cover letter. What position are you applying for, and what company?",
+  'Resume / CV':       "Let's build your resume. Tell me about your most recent position — what was your title and what did you accomplish there?",
+  'Cover Letter':      "I'll write your cover letter. What position are you applying for, and what company?",
   'Business Proposal': "What problem does this proposal solve, and who is the client?",
-  'SOP': "What process are we documenting? Walk me through it step by step.",
-  'Meeting Notes': "What was the meeting about, and who attended?",
-  'Invoice': "Who is this invoice for, and what services or products are you billing?",
-  'NDA': "Who are the two parties in this NDA, and what information needs to be protected?",
-  'Project Brief': "What is the project, and what problem does it solve?",
-  'default': "What would you like to create? Tell me about this document and I'll help you build it.",
+  'SOP':               "What process are we documenting? Walk me through it step by step.",
+  'Meeting Notes':     "What was the meeting about, and who attended?",
+  'Invoice':           "Who is this invoice for, and what services or products are you billing?",
+  'NDA':               "Who are the two parties in this NDA, and what information needs to be protected?",
+  'Project Brief':     "What is the project, and what problem does it solve?",
+  'default':           "What would you like to create? Tell me about this document and I'll help you build it.",
 };
 
 const AVATAR_COLORS = ['#3b82f6','#8b5cf6','#ec4899','#f59e0b','#10b981','#ef4444','#6366f1','#14b8a6'];
 
-// ── Main component ─────────────────────────────────────────────────────────────
+// ── Screen router ─────────────────────────────────────────────────────────────
 
 type Screen = 'profiles' | 'create-profile' | 'pin-entry' | 'workspace';
 
 export const DocCreatorWorkspace: React.FC = () => {
-  const [screen, setScreen] = useState<Screen>('profiles');
-  const [profiles, setProfiles] = useState<ProfileTile[]>([]);
-  const [selectedProfile, setSelectedProfile] = useState<ProfileTile | null>(null);
-  const [unlockedData, setUnlockedData] = useState<Record<string, string> | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [screen, setScreen]       = useState<Screen>('profiles');
+  const [profiles, setProfiles]   = useState<ProfileTile[]>([]);
+  const [selected, setSelected]   = useState<ProfileTile | null>(null);
+  const [unlocked, setUnlocked]   = useState<Record<string, string> | null>(null);
+  const [error, setError]         = useState('');
+  const [loading, setLoading]     = useState(false);
 
   useEffect(() => { loadProfiles(); }, []);
 
   const loadProfiles = async () => {
-    try { setProfiles(await invoke<ProfileTile[]>('list_doc_profiles')); }
-    catch {}
+    try { setProfiles(await invoke<ProfileTile[]>('list_doc_profiles')); } catch {}
   };
 
-  if (screen === 'profiles') {
-    return <ProfileSelectScreen
-      profiles={profiles}
-      onSelect={p => { setSelectedProfile(p); setScreen('pin-entry'); setError(''); }}
-      onCreate={() => { setSelectedProfile(null); setScreen('create-profile'); setError(''); }}
-    />;
-  }
+  if (screen === 'profiles')
+    return <ProfileSelectScreen profiles={profiles}
+      onSelect={p => { setSelected(p); setScreen('pin-entry'); setError(''); }}
+      onCreate={() => { setSelected(null); setScreen('create-profile'); setError(''); }} />;
 
-  if (screen === 'create-profile') {
-    return <CreateProfileScreen
-      onCreated={() => { loadProfiles(); setScreen('profiles'); }}
-      onBack={() => setScreen('profiles')}
-    />;
-  }
+  if (screen === 'create-profile')
+    return <CreateProfileScreen onCreated={() => { loadProfiles(); setScreen('profiles'); }}
+      onBack={() => setScreen('profiles')} />;
 
-  if (screen === 'pin-entry' && selectedProfile) {
-    return <PinEntryScreen
-      profile={selectedProfile}
-      error={error}
-      loading={loading}
-      onSubmit={async (pin) => {
+  if (screen === 'pin-entry' && selected)
+    return <PinEntryScreen profile={selected} error={error} loading={loading}
+      onSubmit={async pin => {
         setLoading(true); setError('');
-        try {
-          const data = await invoke<Record<string, string>>('unlock_doc_profile', {
-            profileId: selectedProfile.id, pin,
-          });
-          setUnlockedData(data);
-          setScreen('workspace');
-        } catch (e: any) {
-          setError(String(e));
-        } finally { setLoading(false); }
+        try { setUnlocked(await invoke('unlock_doc_profile', { profileId: selected.id, pin })); setScreen('workspace'); }
+        catch (e: any) { setError(String(e)); }
+        finally { setLoading(false); }
       }}
-      onBack={() => { setScreen('profiles'); setError(''); }}
-    />;
-  }
+      onBack={() => { setScreen('profiles'); setError(''); }} />;
 
-  if (screen === 'workspace' && selectedProfile && unlockedData) {
-    return <WorkspaceScreen
-      profile={selectedProfile}
-      profileData={unlockedData}
-      onLock={() => { setUnlockedData(null); setScreen('profiles'); }}
-    />;
-  }
+  if (screen === 'workspace' && selected && unlocked)
+    return <WorkspaceScreen profile={selected} profileData={unlocked}
+      onLock={() => { setUnlocked(null); setScreen('profiles'); }} />;
 
   return null;
 };
 
-// ── Profile Select Screen ─────────────────────────────────────────────────────
+// ── Profile Select ─────────────────────────────────────────────────────────────
 
-const ProfileSelectScreen: React.FC<{
-  profiles: ProfileTile[];
-  onSelect: (p: ProfileTile) => void;
-  onCreate: () => void;
-}> = ({ profiles, onSelect, onCreate }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 32, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}>
-    <div style={{ textAlign: 'center' }}>
-      <h2 style={{ margin: '0 0 4px 0', fontSize: 24 }}>Doc / Schematic Creator</h2>
-      <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 14 }}>
-        {profiles.length === 0 ? 'Create a profile to get started.' : 'Select your profile to continue.'}
-      </p>
+const ProfileSelectScreen: React.FC<{ profiles: ProfileTile[]; onSelect(p: ProfileTile): void; onCreate(): void }> = ({ profiles, onSelect, onCreate }) => (
+  <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', gap:32, background:'var(--color-bg-primary)', color:'var(--color-text-primary)' }}>
+    <div style={{ textAlign:'center' }}>
+      <h2 style={{ margin:'0 0 4px 0', fontSize:24 }}>Doc / Schematic Creator</h2>
+      <p style={{ margin:0, color:'var(--color-text-secondary)', fontSize:14 }}>{profiles.length === 0 ? 'Create a profile to get started.' : 'Select your profile to continue.'}</p>
     </div>
-
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'center', maxWidth: 600 }}>
+    <div style={{ display:'flex', flexWrap:'wrap', gap:16, justifyContent:'center', maxWidth:600 }}>
       {profiles.map(p => (
-        <button
-          key={p.id}
-          onClick={() => onSelect(p)}
-          style={{ width: 130, padding: '20px 12px', background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', borderRadius: 12, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, color: 'var(--color-text-primary)', transition: 'border-color .15s' }}
+        <button key={p.id} onClick={() => onSelect(p)}
+          style={{ width:130, padding:'20px 12px', background:'var(--color-bg-surface)', border:'2px solid var(--color-border)', borderRadius:12, cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:10, color:'var(--color-text-primary)' }}
           onMouseEnter={e => (e.currentTarget.style.borderColor = p.avatar_color)}
-          onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-        >
-          <div style={{ width: 56, height: 56, borderRadius: '50%', background: p.avatar_color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 700, color: '#fff' }}>
-            {p.initials}
-          </div>
-          <div style={{ fontSize: 13, fontWeight: 600, textAlign: 'center', lineHeight: 1.3 }}>{p.display_name}</div>
-          {p.is_locked && <div style={{ fontSize: 10, color: '#f59e0b' }}>🔒 Temporarily locked</div>}
+          onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}>
+          <div style={{ width:56, height:56, borderRadius:'50%', background:p.avatar_color, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, fontWeight:700, color:'#fff' }}>{p.initials}</div>
+          <div style={{ fontSize:13, fontWeight:600, textAlign:'center' }}>{p.display_name}</div>
+          {p.is_locked && <div style={{ fontSize:10, color:'#f59e0b' }}>🔒 Locked</div>}
         </button>
       ))}
-
-      <button
-        onClick={onCreate}
-        style={{ width: 130, padding: '20px 12px', background: 'transparent', border: '2px dashed var(--color-border)', borderRadius: 12, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, color: 'var(--color-text-secondary)' }}
-      >
-        <div style={{ width: 56, height: 56, borderRadius: '50%', border: '2px dashed var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28 }}>+</div>
-        <div style={{ fontSize: 13 }}>Add Profile</div>
+      <button onClick={onCreate}
+        style={{ width:130, padding:'20px 12px', background:'transparent', border:'2px dashed var(--color-border)', borderRadius:12, cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:10, color:'var(--color-text-secondary)' }}>
+        <div style={{ width:56, height:56, borderRadius:'50%', border:'2px dashed var(--color-border)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:28 }}>+</div>
+        <div style={{ fontSize:13 }}>Add Profile</div>
       </button>
     </div>
   </div>
 );
 
-// ── Create Profile Screen ─────────────────────────────────────────────────────
+// ── Create Profile ─────────────────────────────────────────────────────────────
 
-const CreateProfileScreen: React.FC<{ onCreated: () => void; onBack: () => void }> = ({ onCreated, onBack }) => {
-  const [step, setStep] = useState(1);
-  const [fields, setFields] = useState<Record<string, string>>({
-    first_name: '', last_name: '', title: '', company: '', phone: '', email: '',
-    address: '', city: '', state: '', zip: '', country: 'United States',
-    department: '', website: '', linkedin: '', bio: '',
+const CreateProfileScreen: React.FC<{ onCreated(): void; onBack(): void }> = ({ onCreated, onBack }) => {
+  const [step, setStep]   = useState(1);
+  const [fields, setFields] = useState<Record<string,string>>({
+    first_name:'', last_name:'', title:'', company:'', phone:'', email:'',
+    address:'', city:'', state:'', zip:'', country:'United States',
+    department:'', website:'', linkedin:'', bio:'',
   });
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
-  const [pin, setPin] = useState('');
+  const [pin, setPin]         = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [error, setError]     = useState('');
+  const [saving, setSaving]   = useState(false);
 
   const f = (k: string) => fields[k] ?? '';
-  const set = (k: string, v: string) => setFields(prev => ({ ...prev, [k]: v }));
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)',
-    border: '1px solid var(--color-border)', borderRadius: 4, padding: '7px 10px', fontSize: 13,
-    boxSizing: 'border-box',
-  };
-
-  const labelStyle: React.CSSProperties = { fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 3, display: 'block' };
+  const set = (k: string, v: string) => setFields(p => ({ ...p, [k]: v }));
+  const inp: React.CSSProperties = { width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:4, padding:'7px 10px', fontSize:13, boxSizing:'border-box' };
+  const lbl: React.CSSProperties = { fontSize:12, color:'var(--color-text-secondary)', marginBottom:3, display:'block' };
 
   const handleFinish = async () => {
-    if (pin.length !== 6 || !/^\d{6}$/.test(pin)) { setError('PIN must be exactly 6 digits.'); return; }
+    if (pin.length !== 6 || !/^\d{6}$/.test(pin)) { setError('PIN must be 6 digits.'); return; }
     if (pin !== pinConfirm) { setError('PINs do not match.'); return; }
-    if (!f('first_name') && !f('last_name')) { setError('Enter at least a first or last name.'); return; }
-
+    if (!f('first_name') && !f('last_name')) { setError('Enter a first or last name.'); return; }
     setSaving(true); setError('');
-    try {
-      await invoke('create_doc_profile', {
-        profileData: fields,
-        pin,
-        avatarColor,
-        avatarPath: null,
-      });
-      onCreated();
-    } catch (e: any) { setError(String(e)); }
+    try { await invoke('create_doc_profile', { profileData: fields, pin, avatarColor, avatarPath: null }); onCreated(); }
+    catch (e: any) { setError(String(e)); }
     finally { setSaving(false); }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)', padding: 24 }}>
-      <div style={{ width: '100%', maxWidth: 480, background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 28 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-          <button onClick={onBack} style={{ background: 'transparent', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 20, lineHeight: 1 }}>←</button>
-          <h3 style={{ margin: 0, fontSize: 18 }}>Create Profile — Step {step} of 3</h3>
+    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', background:'var(--color-bg-primary)', color:'var(--color-text-primary)', padding:24 }}>
+      <div style={{ width:'100%', maxWidth:480, background:'var(--color-bg-surface)', border:'1px solid var(--color-border)', borderRadius:12, padding:28 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:20 }}>
+          <button onClick={onBack} style={{ background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:20 }}>←</button>
+          <h3 style={{ margin:0, fontSize:18 }}>Create Profile — Step {step} of 3</h3>
         </div>
-
-        {/* Step indicator */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
-          {[1,2,3].map(s => (
-            <div key={s} style={{ flex: 1, height: 4, borderRadius: 2, background: s <= step ? 'var(--color-accent)' : 'var(--color-border)' }} />
-          ))}
+        <div style={{ display:'flex', gap:8, marginBottom:20 }}>
+          {[1,2,3].map(s => <div key={s} style={{ flex:1, height:4, borderRadius:2, background:s<=step?'var(--color-accent)':'var(--color-border)' }} />)}
         </div>
-
-        {error && <div style={{ background: 'rgba(239,68,68,.15)', border: '1px solid #ef4444', borderRadius: 6, padding: '8px 12px', fontSize: 12, color: '#ef4444', marginBottom: 16 }}>{error}</div>}
+        {error && <div style={{ background:'rgba(239,68,68,.15)', border:'1px solid #ef4444', borderRadius:6, padding:'8px 12px', fontSize:12, color:'#ef4444', marginBottom:14 }}>{error}</div>}
 
         {step === 1 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', gap: 12 }}>
-              <div style={{ flex: 1 }}><label style={labelStyle}>First Name *</label><input style={inputStyle} value={f('first_name')} onChange={e => set('first_name', e.target.value)} /></div>
-              <div style={{ flex: 1 }}><label style={labelStyle}>Last Name *</label><input style={inputStyle} value={f('last_name')} onChange={e => set('last_name', e.target.value)} /></div>
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            <div style={{ display:'flex', gap:10 }}>
+              <div style={{ flex:1 }}><label style={lbl}>First Name *</label><input style={inp} value={f('first_name')} onChange={e => set('first_name', e.target.value)} /></div>
+              <div style={{ flex:1 }}><label style={lbl}>Last Name *</label><input style={inp} value={f('last_name')} onChange={e => set('last_name', e.target.value)} /></div>
             </div>
-            <div><label style={labelStyle}>Title / Role</label><input style={inputStyle} placeholder="e.g. Senior Network Engineer" value={f('title')} onChange={e => set('title', e.target.value)} /></div>
-            <div><label style={labelStyle}>Company</label><input style={inputStyle} value={f('company')} onChange={e => set('company', e.target.value)} /></div>
-            <div style={{ display: 'flex', gap: 12 }}>
-              <div style={{ flex: 1 }}><label style={labelStyle}>Phone</label><input style={inputStyle} value={f('phone')} onChange={e => set('phone', e.target.value)} /></div>
-              <div style={{ flex: 1 }}><label style={labelStyle}>Email</label><input style={inputStyle} type="email" value={f('email')} onChange={e => set('email', e.target.value)} /></div>
+            <div><label style={lbl}>Title / Role</label><input style={inp} placeholder="e.g. Senior Network Engineer" value={f('title')} onChange={e => set('title', e.target.value)} /></div>
+            <div><label style={lbl}>Company</label><input style={inp} value={f('company')} onChange={e => set('company', e.target.value)} /></div>
+            <div style={{ display:'flex', gap:10 }}>
+              <div style={{ flex:1 }}><label style={lbl}>Phone</label><input style={inp} value={f('phone')} onChange={e => set('phone', e.target.value)} /></div>
+              <div style={{ flex:1 }}><label style={lbl}>Email</label><input style={inp} type="email" value={f('email')} onChange={e => set('email', e.target.value)} /></div>
             </div>
-            <div><label style={labelStyle}>Address</label><input style={inputStyle} value={f('address')} onChange={e => set('address', e.target.value)} /></div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <div style={{ flex: 2 }}><label style={labelStyle}>City</label><input style={inputStyle} value={f('city')} onChange={e => set('city', e.target.value)} /></div>
-              <div style={{ flex: 1 }}><label style={labelStyle}>State</label><input style={inputStyle} value={f('state')} onChange={e => set('state', e.target.value)} /></div>
-              <div style={{ flex: 1 }}><label style={labelStyle}>Zip</label><input style={inputStyle} value={f('zip')} onChange={e => set('zip', e.target.value)} /></div>
+            <div><label style={lbl}>Address</label><input style={inp} value={f('address')} onChange={e => set('address', e.target.value)} /></div>
+            <div style={{ display:'flex', gap:8 }}>
+              <div style={{ flex:2 }}><label style={lbl}>City</label><input style={inp} value={f('city')} onChange={e => set('city', e.target.value)} /></div>
+              <div style={{ flex:1 }}><label style={lbl}>State</label><input style={inp} value={f('state')} onChange={e => set('state', e.target.value)} /></div>
+              <div style={{ flex:1 }}><label style={lbl}>Zip</label><input style={inp} value={f('zip')} onChange={e => set('zip', e.target.value)} /></div>
             </div>
-            <div><label style={labelStyle}>Country</label><input style={inputStyle} value={f('country')} onChange={e => set('country', e.target.value)} /></div>
+            <div><label style={lbl}>Country</label><input style={inp} value={f('country')} onChange={e => set('country', e.target.value)} /></div>
           </div>
         )}
 
         {step === 2 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div><label style={labelStyle}>Department</label><input style={inputStyle} value={f('department')} onChange={e => set('department', e.target.value)} /></div>
-            <div><label style={labelStyle}>Website</label><input style={inputStyle} placeholder="https://" value={f('website')} onChange={e => set('website', e.target.value)} /></div>
-            <div><label style={labelStyle}>LinkedIn URL</label><input style={inputStyle} placeholder="https://linkedin.com/in/..." value={f('linkedin')} onChange={e => set('linkedin', e.target.value)} /></div>
-            <div><label style={labelStyle}>Professional Bio (short paragraph)</label>
-              <textarea style={{ ...inputStyle, height: 90, resize: 'vertical' }} placeholder="A brief introduction used in bios and cover letters…" value={f('bio')} onChange={e => set('bio', e.target.value)} />
-            </div>
-            <div>
-              <label style={labelStyle}>Avatar Color</label>
-              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                {AVATAR_COLORS.map(c => (
-                  <button key={c} onClick={() => setAvatarColor(c)}
-                    style={{ width: 32, height: 32, borderRadius: '50%', background: c, border: c === avatarColor ? '3px solid #fff' : '3px solid transparent', cursor: 'pointer', outline: c === avatarColor ? `2px solid ${c}` : 'none' }}
-                  />
-                ))}
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            <div><label style={lbl}>Department</label><input style={inp} value={f('department')} onChange={e => set('department', e.target.value)} /></div>
+            <div><label style={lbl}>Website</label><input style={inp} placeholder="https://" value={f('website')} onChange={e => set('website', e.target.value)} /></div>
+            <div><label style={lbl}>LinkedIn URL</label><input style={inp} placeholder="https://linkedin.com/in/..." value={f('linkedin')} onChange={e => set('linkedin', e.target.value)} /></div>
+            <div><label style={lbl}>Professional Bio</label>
+              <textarea style={{ ...inp, height:80, resize:'vertical' }} placeholder="Brief intro used in bios and cover letters…" value={f('bio')} onChange={e => set('bio', e.target.value)} /></div>
+            <div><label style={lbl}>Avatar Color</label>
+              <div style={{ display:'flex', gap:8, marginTop:4 }}>
+                {AVATAR_COLORS.map(c => <button key={c} onClick={() => setAvatarColor(c)} style={{ width:32, height:32, borderRadius:'50%', background:c, border:c===avatarColor?'3px solid #fff':'3px solid transparent', cursor:'pointer', outline:c===avatarColor?`2px solid ${c}`:'none' }} />)}
               </div>
-              <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 48, height: 48, borderRadius: '50%', background: avatarColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700, color: '#fff' }}>
-                  {(f('first_name')[0] ?? '?').toUpperCase()}{(f('last_name')[0] ?? '').toUpperCase()}
+              <div style={{ marginTop:10, display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:44, height:44, borderRadius:'50%', background:avatarColor, display:'flex', alignItems:'center', justifyContent:'center', fontSize:16, fontWeight:700, color:'#fff' }}>
+                  {(f('first_name')[0]??'?').toUpperCase()}{(f('last_name')[0]??'').toUpperCase()}
                 </div>
-                <span style={{ fontSize: 13 }}>{f('first_name')} {f('last_name')}</span>
+                <span style={{ fontSize:13 }}>{f('first_name')} {f('last_name')}</span>
               </div>
             </div>
           </div>
         )}
 
         {step === 3 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-secondary)' }}>
-              Set a 6-digit PIN to protect your profile. This PIN is required to access your documents.
-            </p>
-            <div>
-              <label style={labelStyle}>PIN (6 digits)</label>
-              <PinInput value={pin} onChange={setPin} />
-            </div>
-            <div>
-              <label style={labelStyle}>Confirm PIN</label>
-              <PinInput value={pinConfirm} onChange={setPinConfirm} />
-            </div>
+          <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+            <p style={{ margin:0, fontSize:13, color:'var(--color-text-secondary)' }}>Set a 6-digit PIN to protect your profile.</p>
+            <div><label style={lbl}>PIN (6 digits)</label><PinInput value={pin} onChange={setPin} /></div>
+            <div><label style={lbl}>Confirm PIN</label><PinInput value={pinConfirm} onChange={setPinConfirm} /></div>
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 10, marginTop: 24 }}>
-          {step > 1 && (
-            <button onClick={() => setStep(s => s - 1)}
-              style={{ flex: 1, padding: '10px', background: 'transparent', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
-              Back
-            </button>
-          )}
-          {step < 3 ? (
-            <button onClick={() => setStep(s => s + 1)}
-              style={{ flex: 1, padding: '10px', background: 'var(--color-accent)', border: 'none', color: '#fff', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
-              Next →
-            </button>
-          ) : (
-            <button onClick={handleFinish} disabled={saving}
-              style={{ flex: 1, padding: '10px', background: 'var(--color-accent)', border: 'none', color: '#fff', borderRadius: 6, cursor: 'pointer', fontSize: 13, opacity: saving ? 0.6 : 1 }}>
-              {saving ? 'Creating…' : 'Create Profile'}
-            </button>
-          )}
+        <div style={{ display:'flex', gap:10, marginTop:20 }}>
+          {step > 1 && <button onClick={() => setStep(s => s-1)} style={{ flex:1, padding:'10px', background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:6, cursor:'pointer', fontSize:13 }}>Back</button>}
+          {step < 3
+            ? <button onClick={() => setStep(s => s+1)} style={{ flex:1, padding:'10px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:6, cursor:'pointer', fontSize:13 }}>Next →</button>
+            : <button onClick={handleFinish} disabled={saving} style={{ flex:1, padding:'10px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:6, cursor:'pointer', fontSize:13, opacity:saving?0.6:1 }}>{saving?'Creating…':'Create Profile'}</button>}
         </div>
       </div>
     </div>
   );
 };
 
-// ── PIN Input Component ────────────────────────────────────────────────────────
+// ── PIN Input ─────────────────────────────────────────────────────────────────
 
-const PinInput: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
-  const refs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
-
+const PinInput: React.FC<{ value: string; onChange(v: string): void }> = ({ value, onChange }) => {
+  const refs = Array.from({ length: 6 }, () => useRef<HTMLInputElement>(null));
   const handleKey = (i: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Backspace') {
-      const arr = value.split('');
-      if (arr[i]) { arr[i] = ''; onChange(arr.join('')); }
-      else if (i > 0) { arr[i-1] = ''; onChange(arr.join('')); refs[i-1].current?.focus(); }
+      const a = value.split('');
+      if (a[i]) { a[i]=''; onChange(a.join('')); }
+      else if (i>0) { a[i-1]=''; onChange(a.join('')); refs[i-1].current?.focus(); }
     }
   };
-
   const handleChange = (i: number, v: string) => {
-    const digit = v.replace(/\D/g,'').slice(-1);
-    const arr = value.padEnd(6, ' ').split('');
-    arr[i] = digit;
-    const joined = arr.join('').trimEnd();
-    onChange(joined);
-    if (digit && i < 5) refs[i+1].current?.focus();
+    const d = v.replace(/\D/g,'').slice(-1);
+    const a = value.padEnd(6,' ').split('');
+    a[i] = d;
+    onChange(a.join('').trimEnd());
+    if (d && i<5) refs[i+1].current?.focus();
   };
-
   return (
-    <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 8 }}>
+    <div style={{ display:'flex', gap:10, justifyContent:'center', marginTop:8 }}>
       {[0,1,2,3,4,5].map(i => (
-        <input
-          key={i}
-          ref={refs[i]}
-          type="password"
-          maxLength={1}
-          value={value[i] ?? ''}
-          onChange={e => handleChange(i, e.target.value)}
-          onKeyDown={e => handleKey(i, e)}
-          style={{ width: 48, height: 56, textAlign: 'center', fontSize: 24, background: 'var(--color-bg-input)', border: '2px solid var(--color-border)', borderRadius: 8, color: 'var(--color-text-primary)', outline: 'none' }}
-          onFocus={e => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
-          onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-        />
+        <input key={i} ref={refs[i]} type="password" maxLength={1} value={value[i]??''}
+          onChange={e => handleChange(i, e.target.value)} onKeyDown={e => handleKey(i, e)}
+          style={{ width:48, height:56, textAlign:'center', fontSize:24, background:'var(--color-bg-input)', border:'2px solid var(--color-border)', borderRadius:8, color:'var(--color-text-primary)', outline:'none' }}
+          onFocus={e=>(e.currentTarget.style.borderColor='var(--color-accent)')}
+          onBlur={e=>(e.currentTarget.style.borderColor='var(--color-border)')} />
       ))}
     </div>
   );
@@ -392,441 +336,803 @@ const PinInput: React.FC<{ value: string; onChange: (v: string) => void }> = ({ 
 
 // ── PIN Entry Screen ──────────────────────────────────────────────────────────
 
-const PinEntryScreen: React.FC<{
-  profile: ProfileTile;
-  error: string;
-  loading: boolean;
-  onSubmit: (pin: string) => void;
-  onBack: () => void;
-}> = ({ profile, error, loading, onSubmit, onBack }) => {
+const PinEntryScreen: React.FC<{ profile: ProfileTile; error: string; loading: boolean; onSubmit(pin: string): void; onBack(): void }> = ({ profile, error, loading, onSubmit, onBack }) => {
   const [pin, setPin] = useState('');
-
-  useEffect(() => {
-    if (pin.length === 6) onSubmit(pin);
-  }, [pin]);
-
+  useEffect(() => { if (pin.length===6) onSubmit(pin); }, [pin]);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 28, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}>
-      <div style={{ width: 72, height: 72, borderRadius: '50%', background: profile.avatar_color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, fontWeight: 700, color: '#fff' }}>
-        {profile.initials}
+    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', gap:24, background:'var(--color-bg-primary)', color:'var(--color-text-primary)' }}>
+      <div style={{ width:72, height:72, borderRadius:'50%', background:profile.avatar_color, display:'flex', alignItems:'center', justifyContent:'center', fontSize:26, fontWeight:700, color:'#fff' }}>{profile.initials}</div>
+      <div style={{ textAlign:'center' }}>
+        <h3 style={{ margin:'0 0 4px 0', fontSize:20 }}>{profile.display_name}</h3>
+        <p style={{ margin:0, fontSize:13, color:'var(--color-text-secondary)' }}>Enter your 6-digit PIN</p>
       </div>
-      <div style={{ textAlign: 'center' }}>
-        <h3 style={{ margin: '0 0 4px 0', fontSize: 20 }}>{profile.display_name}</h3>
-        <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-secondary)' }}>Enter your 6-digit PIN</p>
-      </div>
-
       <PinInput value={pin} onChange={setPin} />
-
-      {error && <div style={{ fontSize: 12, color: '#ef4444', textAlign: 'center', maxWidth: 280 }}>{error}</div>}
-      {loading && <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>Verifying…</div>}
-
-      <button onClick={onBack} style={{ background: 'transparent', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 13, textDecoration: 'underline' }}>
-        ← Back to profiles
-      </button>
+      {error && <div style={{ fontSize:12, color:'#ef4444', textAlign:'center', maxWidth:280 }}>{error}</div>}
+      {loading && <div style={{ fontSize:12, color:'var(--color-text-secondary)' }}>Verifying…</div>}
+      <button onClick={onBack} style={{ background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:13, textDecoration:'underline' }}>← Back to profiles</button>
     </div>
   );
 };
 
-// ── Workspace Screen ──────────────────────────────────────────────────────────
+// ── Workspace ─────────────────────────────────────────────────────────────────
 
 const WorkspaceScreen: React.FC<{
   profile: ProfileTile;
   profileData: Record<string, string>;
-  onLock: () => void;
+  onLock(): void;
 }> = ({ profile, profileData, onLock }) => {
-  const [docType, setDocType] = useState('Resume / CV');
-  const [docTitle, setDocTitle] = useState('Untitled');
+
+  const [docType, setDocType]       = useState('Resume / CV');
+  const [docTitle, setDocTitle]     = useState('Untitled');
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
-  const [docs, setDocs] = useState<DocSummary[]>([]);
-  const [content, setContent] = useState<DocContent>({ blocks: [], style: DEFAULT_STYLE });
-  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
-  const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
-  const [sources, setSources] = useState<string[]>([]);
+  const [docs, setDocs]             = useState<DocSummary[]>([]);
+  const [content, setContent]       = useState<DocContent>(DEFAULT_CONTENT);
+  const [messages, setMessages]     = useState<{ role:'user'|'assistant'; text: string }[]>([]);
+  const [input, setInput]           = useState('');
+  const [sending, setSending]       = useState(false);
+  const [mode, setMode]             = useState<'interview'|'refinement'>('interview');
+  const [highlightedText, setHighlightedText] = useState('');
+  const [bubblePos, setBubblePos]   = useState<{ x: number; y: number } | null>(null);
+  const [sources, setSources]       = useState<string[]>([]);
+  const [urlInput, setUrlInput]     = useState('');
+  const [saving, setSaving]         = useState(false);
+  const [statusMsg, setStatusMsg]   = useState('');
   const [showDocList, setShowDocList] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [leftWidth, setLeftWidth] = useState(320);
-  const [dragging, setDragging] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [showVersions, setShowVersions] = useState(false);
+  const [versions, setVersions]     = useState<any[]>([]);
+  const [showStylePanel, setShowStylePanel] = useState(false);
+  const [showExportPanel, setShowExportPanel] = useState(false);
+  const [leftWidth, setLeftWidth]   = useState(310);
+  const [dragging, setDragging]     = useState(false);
+  const [polishing, setPolishing]   = useState(false);
+  const chatEndRef                  = useRef<HTMLDivElement>(null);
+  const docPreviewRef               = useRef<HTMLDivElement>(null);
 
   useEffect(() => { loadDocs(); }, []);
-
   useEffect(() => {
     if (messages.length === 0 && docType) {
       const opener = INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'];
-      setMessages([{ role: 'assistant', text: opener }]);
+      setMessages([{ role:'assistant', text: opener }]);
     }
   }, [docType]);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior:'smooth' }); }, [messages]);
 
   const loadDocs = async () => {
-    try { setDocs(await invoke<DocSummary[]>('list_doc_documents', { profileId: profile.id })); }
-    catch {}
+    try { setDocs(await invoke<DocSummary[]>('list_doc_documents', { profileId: profile.id })); } catch {}
   };
 
-  const handleNewDoc = async () => {
-    try {
-      const id = await invoke<string>('create_doc_document', {
-        profileId: profile.id, docType, title: docTitle || 'Untitled',
-      });
-      setActiveDocId(id);
-      setContent({ blocks: [], style: DEFAULT_STYLE });
-      setMessages([{ role: 'assistant', text: INTERVIEW_OPENERS[docType] ?? INTERVIEW_OPENERS['default'] }]);
-      await loadDocs();
-      setStatusMsg('New document created.');
-    } catch (e: any) { setStatusMsg(String(e)); }
+  // ── Text selection → refinement bubble (DOC-5-B) ─────────────────────────
+
+  const handleDocMouseUp = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) { setBubblePos(null); return; }
+    const text = sel.toString().trim();
+    const range = sel.getRangeAt(0);
+    const rect  = range.getBoundingClientRect();
+    const container = docPreviewRef.current;
+    if (!container) return;
+    const cr = container.getBoundingClientRect();
+    setHighlightedText(text);
+    // Block id tracking reserved for future per-block refinement
+    void range;
+    setBubblePos({ x: rect.left + rect.width/2 - cr.left, y: rect.top - cr.top - 36 });
+  }, []);
+
+  const handleBubbleClick = () => {
+    setBubblePos(null);
+    if (mode !== 'refinement') setMode('refinement');
+    const context = highlightedText.length > 120 ? highlightedText.slice(0, 120) + '…' : highlightedText;
+    setInput(`[Regarding: "${context}"] `);
+    const chatInput = document.querySelector('.doc-chat-input') as HTMLTextAreaElement;
+    chatInput?.focus();
   };
 
-  const handleSave = async () => {
-    if (!activeDocId) { await handleNewDoc(); return; }
-    setSaving(true);
-    try {
-      await invoke('save_doc_document', {
-        docId: activeDocId,
-        title: docTitle,
-        contentJson: JSON.stringify(content),
-        versionNotes: null,
-      });
-      setStatusMsg('Saved ✓');
-      setTimeout(() => setStatusMsg(''), 2000);
-      await loadDocs();
-    } catch (e: any) { setStatusMsg(String(e)); }
-    finally { setSaving(false); }
+  // ── Pane drag ──────────────────────────────────────────────────────────────
+
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault(); setDragging(true);
+    const startX = e.clientX, startW = leftWidth;
+    const onMove = (ev: MouseEvent) => setLeftWidth(Math.max(240, Math.min(500, startW + (ev.clientX - startX))));
+    const onUp   = () => { setDragging(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
   };
+
+  // ── AI send ────────────────────────────────────────────────────────────────
 
   const handleSend = async () => {
     const text = input.trim();
     if (!text || sending) return;
     setInput('');
-    const newMessages = [...messages, { role: 'user' as const, text }];
-    setMessages(newMessages);
+    const newMsgs = [...messages, { role:'user' as const, text }];
+    setMessages(newMsgs);
     setSending(true);
 
+    const profileCtx = `Name: ${profileData.first_name} ${profileData.last_name}\nTitle: ${profileData.title??''}\nCompany: ${profileData.company??''}\nEmail: ${profileData.email??''}\nPhone: ${profileData.phone??''}\nCity/State: ${profileData.city??''}, ${profileData.state??''}\nBio: ${profileData.bio??''}`;
+    const modeNote = mode === 'refinement'
+      ? `You are in REFINEMENT mode. The user has highlighted: "${highlightedText.slice(0,200)}". Update ONLY the section related to this highlighted text. Keep all other blocks unchanged.`
+      : `You are in INTERVIEW mode. Ask one focused question at a time. Build the document progressively.`;
+    const toneLine = `Tone: ${content.style.tone}. Document type: ${docType}.`;
+
+    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}\n\nProfile:\n${profileCtx}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
+
     try {
-      // Build a system prompt with profile context and current document state
-      const profileContext = `
-User profile:
-Name: ${profileData.first_name} ${profileData.last_name}
-Title: ${profileData.title ?? ''}
-Company: ${profileData.company ?? ''}
-Email: ${profileData.email ?? ''}
-Phone: ${profileData.phone ?? ''}
-Address: ${profileData.address ?? ''}, ${profileData.city ?? ''}, ${profileData.state ?? ''} ${profileData.zip ?? ''}
-Bio: ${profileData.bio ?? ''}
-`.trim();
-
-      const systemPrompt = `You are a professional document writing assistant helping create a ${docType}.
-
-${profileContext}
-
-Current document has ${content.blocks.length} sections.
-Source materials: ${sources.length > 0 ? sources.join(', ') : 'none'}
-
-Your job:
-1. Ask focused questions one at a time to gather information
-2. After each answer, update the document with a JSON block in your response
-3. Format document updates as: <DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>
-4. Each block has: { "id": "unique_id", "type": "heading|paragraph|bullet_list|numbered_list|divider", "text": "...", "items": [...], "level": 1|2|3 }
-5. Always return the FULL updated blocks array, not just the new parts
-6. Keep the conversation natural and professional
-
-Current blocks: ${JSON.stringify(content.blocks)}`;
-
-      const history = newMessages.map(m => ({
-        role: m.role,
-        content: m.text,
-      }));
-
-      // Use existing Claude API via the app's API key infrastructure
       const response = await invoke<string>('doc_creator_ai_message', {
         systemPrompt,
-        messages: history,
+        messages: newMsgs.map(m => ({ role: m.role, content: m.text })),
       });
 
-      // Parse DOC_UPDATE from response
-      const docUpdateMatch = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
-      let displayResponse = response.replace(/<DOC_UPDATE>[\s\S]*?<\/DOC_UPDATE>/g, '').trim();
+      const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
+      const display = response.replace(/<DOC_UPDATE>[\s\S]*?<\/DOC_UPDATE>/g, '').trim();
 
-      if (docUpdateMatch) {
+      if (match) {
         try {
-          const update = JSON.parse(docUpdateMatch[1]);
-          if (update.blocks) {
-            setContent(prev => ({ ...prev, blocks: update.blocks }));
+          const upd = JSON.parse(match[1]);
+          if (Array.isArray(upd.blocks)) {
+            setContent(prev => ({ ...prev, blocks: upd.blocks }));
           }
         } catch {}
       }
 
-      setMessages(prev => [...prev, { role: 'assistant', text: displayResponse }]);
+      setMessages(prev => [...prev, { role:'assistant', text: display }]);
+      // Auto-save after AI update
+      if (activeDocId && match) {
+        setTimeout(() => autoSave(activeDocId, docTitle, { ...content, blocks: JSON.parse(match![1]).blocks ?? content.blocks }), 500);
+      }
     } catch (e: any) {
-      setMessages(prev => [...prev, { role: 'assistant', text: `Sorry, I ran into an error: ${e}` }]);
+      setMessages(prev => [...prev, { role:'assistant', text: `Error: ${e}` }]);
     } finally {
       setSending(false);
+      setBubblePos(null);
     }
   };
 
-  // Pane drag resize
-  const startDrag = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setDragging(true);
-    const startX = e.clientX;
-    const startW = leftWidth;
-    const onMove = (ev: MouseEvent) => {
-      const newW = Math.max(240, Math.min(500, startW + (ev.clientX - startX)));
-      setLeftWidth(newW);
-    };
-    const onUp = () => { setDragging(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+  // ── Save / Load ───────────────────────────────────────────────────────────
+
+  const autoSave = async (docId: string, title: string, c: DocContent) => {
+    try { await invoke('save_doc_document', { docId, title, contentJson: JSON.stringify(c), versionNotes: null }); }
+    catch {}
   };
 
-  return (
-    <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)', userSelect: dragging ? 'none' : 'auto' }}>
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      if (!activeDocId) {
+        const id = await invoke<string>('create_doc_document', { profileId: profile.id, docType, title: docTitle || 'Untitled' });
+        setActiveDocId(id);
+        await invoke('save_doc_document', { docId: id, title: docTitle, contentJson: JSON.stringify(content), versionNotes: null });
+      } else {
+        await invoke('save_doc_document', { docId: activeDocId, title: docTitle, contentJson: JSON.stringify(content), versionNotes: null });
+      }
+      setStatusMsg('Saved ✓'); setTimeout(() => setStatusMsg(''), 2000);
+      await loadDocs();
+    } catch (e: any) { setStatusMsg(String(e)); }
+    finally { setSaving(false); }
+  };
 
-      {/* Header */}
-      <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
-        <div style={{ width: 32, height: 32, borderRadius: '50%', background: profile.avatar_color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
-          {profile.initials}
-        </div>
-        <input
-          value={docTitle}
-          onChange={e => setDocTitle(e.target.value)}
-          style={{ flex: 1, background: 'transparent', border: 'none', color: 'var(--color-text-primary)', fontSize: 15, fontWeight: 600, outline: 'none' }}
-          placeholder="Document title…"
-        />
-        {statusMsg && <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>{statusMsg}</span>}
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button onClick={() => setShowDocList(v => !v)}
-            style={{ fontSize: 11, background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
-            📁 My Docs ({docs.length})
-          </button>
-          <button onClick={handleSave} disabled={saving}
-            style={{ fontSize: 11, background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
-            {saving ? 'Saving…' : '💾 Save'}
-          </button>
-          <button onClick={onLock}
-            title="Lock profile"
-            style={{ fontSize: 11, background: 'transparent', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)', padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
-            🔒 Lock
-          </button>
+  const loadVersions = async () => {
+    if (!activeDocId) return;
+    try { setVersions(await invoke<any[]>('list_doc_versions', { docId: activeDocId })); } catch {}
+  };
+
+  const handleRestoreVersion = async (versionId: string) => {
+    if (!activeDocId) return;
+    try {
+      const c = await invoke<DocContent>('restore_doc_version', { docId: activeDocId, versionId });
+      setContent(c ?? DEFAULT_CONTENT);
+      setShowVersions(false);
+      setStatusMsg('Version restored.');
+      setTimeout(() => setStatusMsg(''), 2000);
+    } catch {}
+  };
+
+  // ── Export (DOC-6) ────────────────────────────────────────────────────────
+
+  const exportDoc = async (fmt: 'html' | 'markdown' | 'txt' | 'print') => {
+    const lastPath = localStorage.getItem(`doc_export_path_${profile.id}`) || '';
+    setShowExportPanel(false);
+
+    if (fmt === 'print') {
+      window.print();
+      return;
+    }
+
+    const ext = fmt === 'html' ? 'html' : fmt === 'markdown' ? 'md' : 'txt';
+    const savePath = await save({
+      title: 'Export Document',
+      defaultPath: lastPath ? `${lastPath}/${docTitle}.${ext}` : `${docTitle}.${ext}`,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    }) as string | null;
+    if (!savePath) return;
+
+    const dir = savePath.split(/[/\\]/).slice(0,-1).join('/');
+    localStorage.setItem(`doc_export_path_${profile.id}`, dir);
+
+    let fileContent = '';
+    if (fmt === 'html') {
+      fileContent = buildHtmlExport(content, docTitle, profileData, profile.avatar_color);
+    } else if (fmt === 'markdown') {
+      fileContent = buildMarkdownExport(content, docTitle);
+    } else {
+      fileContent = buildPlainTextExport(content, docTitle);
+    }
+
+    try {
+      await writeTextFile(savePath, fileContent);
+      setStatusMsg(`Exported to ${savePath.split(/[/\\]/).pop()}`);
+      setTimeout(() => setStatusMsg(''), 3000);
+    } catch (e: any) { setStatusMsg(String(e)); }
+  };
+
+  // ── AI Polish ─────────────────────────────────────────────────────────────
+
+  const handlePolish = async () => {
+    if (!content.blocks.length || polishing) return;
+    setPolishing(true);
+    const systemPrompt = `You are an expert editor reviewing a ${docType} document.
+Review the document and suggest improvements:
+1. Replace weak language ("responsible for" → "led", "helped with" → "delivered")
+2. Make passive voice active
+3. Add quantification where missing ("increased sales" → "increased sales by 23%")
+4. Ensure consistent formatting
+
+Return the improved document as:
+<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>
+Then briefly explain the key changes made (2-3 sentences).`;
+
+    try {
+      const response = await invoke<string>('doc_creator_ai_message', {
+        systemPrompt,
+        messages: [{ role: 'user', content: `Here is the document to polish:\n${JSON.stringify(content.blocks)}` }],
+      });
+      const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
+      const display = response.replace(/<DOC_UPDATE>[\s\S]*?<\/DOC_UPDATE>/g, '').trim();
+      if (match) {
+        try { const upd = JSON.parse(match[1]); if (upd.blocks) setContent(prev => ({ ...prev, blocks: upd.blocks })); } catch {}
+      }
+      setMessages(prev => [...prev, { role:'assistant', text: `✨ Polish complete: ${display}` }]);
+    } catch (e: any) { setStatusMsg(String(e)); }
+    finally { setPolishing(false); }
+  };
+
+  // ── Style update helpers ──────────────────────────────────────────────────
+
+  const updateStyle = (patch: Partial<DocStyle>) => setContent(prev => ({ ...prev, style: { ...prev.style, ...patch } }));
+  const updatePageSetup = (patch: Partial<PageSetup>) => setContent(prev => ({ ...prev, page_setup: { ...prev.page_setup, ...patch } }));
+
+  const ps = PAGE_SIZES[content.style.page_size] ?? PAGE_SIZES.letter;
+
+  // ── Render ────────────────────────────────────────────────────────────────
+
+  const sideInp: React.CSSProperties = { width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11, boxSizing:'border-box' };
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', height:'100%', background:'var(--color-bg-primary)', color:'var(--color-text-primary)', userSelect:dragging?'none':'auto' }}>
+
+      {/* ── Header ── */}
+      <div style={{ padding:'7px 14px', borderBottom:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:10, flexShrink:0 }}>
+        <div style={{ width:30, height:30, borderRadius:'50%', background:profile.avatar_color, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, color:'#fff', flexShrink:0 }}>{profile.initials}</div>
+        <input value={docTitle} onChange={e => setDocTitle(e.target.value)}
+          style={{ flex:1, background:'transparent', border:'none', color:'var(--color-text-primary)', fontSize:14, fontWeight:600, outline:'none' }} placeholder="Document title…" />
+        {statusMsg && <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>{statusMsg}</span>}
+        <div style={{ display:'flex', gap:6, flexShrink:0 }}>
+          <Btn onClick={() => setShowDocList(v=>!v)}>📁 {docs.length}</Btn>
+          <Btn onClick={() => { loadVersions(); setShowVersions(v=>!v); }} disabled={!activeDocId}>🕐 History</Btn>
+          <Btn onClick={handlePolish} disabled={polishing || !content.blocks.length}>{polishing?'Polishing…':'✨ Polish'}</Btn>
+          <Btn onClick={() => setShowExportPanel(v=>!v)} disabled={!content.blocks.length}>⬇ Export</Btn>
+          <Btn onClick={handleSave} disabled={saving}>{saving?'Saving…':'💾 Save'}</Btn>
+          <Btn onClick={onLock}>🔒</Btn>
         </div>
       </div>
 
+      {/* Export panel */}
+      {showExportPanel && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'8px 14px', display:'flex', gap:8, alignItems:'center', flexShrink:0 }}>
+          <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>Export as:</span>
+          {[['html','HTML'],['markdown','Markdown'],['txt','Plain Text'],['print','Print / PDF']].map(([fmt, label]) => (
+            <button key={fmt} onClick={() => exportDoc(fmt as any)}
+              style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
+              {label}
+            </button>
+          ))}
+          <button onClick={() => setShowExportPanel(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
+        </div>
+      )}
+
       {/* Doc list panel */}
       {showDocList && (
-        <div style={{ borderBottom: '1px solid var(--color-border)', background: 'var(--color-bg-surface)', padding: '8px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', maxHeight: 120, overflowY: 'auto', flexShrink: 0 }}>
-          <button onClick={handleNewDoc}
-            style={{ fontSize: 11, background: 'var(--color-accent)', border: 'none', color: '#fff', padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
-            + New Document
-          </button>
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'7px 14px', display:'flex', gap:8, flexWrap:'wrap', maxHeight:110, overflowY:'auto', flexShrink:0 }}>
+          <button onClick={async () => { const id = await invoke<string>('create_doc_document', { profileId:profile.id, docType, title:docTitle||'Untitled' }); setActiveDocId(id); setContent(DEFAULT_CONTENT); setMessages([{ role:'assistant', text: INTERVIEW_OPENERS[docType]??INTERVIEW_OPENERS['default'] }]); setMode('interview'); setShowDocList(false); await loadDocs(); }}
+            style={{ fontSize:11, background:'var(--color-accent)', border:'none', color:'#fff', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>+ New</button>
           {docs.map(d => (
-            <button key={d.id}
-              onClick={async () => {
-                try {
-                  const full = await invoke<any>('get_doc_document', { docId: d.id });
-                  setActiveDocId(d.id);
-                  setDocTitle(d.title);
-                  setDocType(d.doc_type);
-                  if (full.content?.blocks) setContent(full.content);
-                  setShowDocList(false);
-                } catch {}
-              }}
-              style={{ fontSize: 11, background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
-              {d.title} <span style={{ color: 'var(--color-text-secondary)' }}>({d.doc_type})</span>
+            <button key={d.id} onClick={async () => { try { const full = await invoke<any>('get_doc_document',{docId:d.id}); setActiveDocId(d.id); setDocTitle(d.title); setDocType(d.doc_type); if(full.content?.blocks) setContent(full.content); setShowDocList(false); } catch {} }}
+              style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
+              {d.title} <span style={{ color:'var(--color-text-secondary)' }}>v{d.version}</span>
             </button>
           ))}
         </div>
       )}
 
-      {/* Main two-pane area */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-
-        {/* Left pane */}
-        <div style={{ width: leftWidth, minWidth: 240, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--color-border)', overflow: 'hidden', flexShrink: 0 }}>
-
-          {/* Document type */}
-          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}>
-            <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4 }}>Document Type</div>
-            <select
-              value={docType}
-              onChange={e => { setDocType(e.target.value); setMessages([]); }}
-              style={{ width: '100%', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border)', borderRadius: 4, padding: '5px 8px', fontSize: 12 }}
-            >
-              {DOC_TYPES.map(g => (
-                <optgroup key={g.group} label={g.group}>
-                  {g.types.map(t => <option key={t} value={t}>{t}</option>)}
-                </optgroup>
+      {/* Version history panel */}
+      {showVersions && (
+        <div style={{ borderBottom:'1px solid var(--color-border)', background:'var(--color-bg-surface)', padding:'7px 14px', flexShrink:0 }}>
+          <div style={{ fontSize:11, fontWeight:600, marginBottom:6 }}>Version History</div>
+          {versions.length === 0 ? <span style={{ fontSize:11, color:'var(--color-text-secondary)' }}>No versions saved yet.</span> : (
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+              {versions.map(v => (
+                <button key={v.id} onClick={() => handleRestoreVersion(v.id)}
+                  style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 10px', borderRadius:4, cursor:'pointer' }}>
+                  v{v.version_num} — {v.created_at.slice(0,10)} {v.notes ? `(${v.notes})` : ''}
+                </button>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main content */}
+      <div style={{ display:'flex', flex:1, overflow:'hidden' }}>
+
+        {/* ── Left pane ── */}
+        <div style={{ width:leftWidth, minWidth:240, display:'flex', flexDirection:'column', borderRight:'1px solid var(--color-border)', overflow:'hidden', flexShrink:0 }}>
+
+          {/* Doc type + mode */}
+          <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
+            <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:3 }}>Document Type</div>
+            <select value={docType} onChange={e => { setDocType(e.target.value); setMessages([]); setMode('interview'); }}
+              style={{ width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11 }}>
+              {DOC_TYPES.map(g => <optgroup key={g.group} label={g.group}>{g.types.map(t => <option key={t} value={t}>{t}</option>)}</optgroup>)}
             </select>
+
+            {/* Interview / Refinement toggle */}
+            <div style={{ display:'flex', gap:6, marginTop:6 }}>
+              {(['interview','refinement'] as const).map(m => (
+                <button key={m} onClick={() => setMode(m)}
+                  style={{ flex:1, padding:'4px', fontSize:10, background:mode===m?'var(--color-accent)':'var(--color-bg-elevated)', color:mode===m?'#fff':'var(--color-text-secondary)', border:'1px solid var(--color-border)', borderRadius:3, cursor:'pointer' }}>
+                  {m === 'interview' ? '💬 Interview' : '✏️ Refine'}
+                </button>
+              ))}
+            </div>
+            {mode === 'interview' && (
+              <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginTop:4 }}>
+                AI asks questions, document builds live. Press "Refine" when done.
+              </div>
+            )}
+            {mode === 'refinement' && (
+              <div style={{ fontSize:10, color:'var(--color-accent)', marginTop:4 }}>
+                Highlight text in the preview → click "Edit this" to refine that section.
+              </div>
+            )}
+          </div>
+
+          {/* Style panel (collapsible) */}
+          <div style={{ flexShrink:0, borderBottom:'1px solid var(--color-border)' }}>
+            <button onClick={() => setShowStylePanel(v=>!v)}
+              style={{ width:'100%', padding:'6px 10px', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:10, textAlign:'left', display:'flex', justifyContent:'space-between' }}>
+              🎨 Style & Page Setup <span>{showStylePanel?'▲':'▼'}</span>
+            </button>
+            {showStylePanel && (
+              <div style={{ padding:'0 10px 10px', display:'flex', flexDirection:'column', gap:6 }}>
+                <StyleRow label="Tone">
+                  <select value={content.style.tone} onChange={e => updateStyle({ tone: e.target.value })} style={sideInp}>
+                    {TONES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </StyleRow>
+                <StyleRow label="Body Font">
+                  <select value={content.style.font_family} onChange={e => updateStyle({ font_family: e.target.value })} style={sideInp}>
+                    {BODY_FONTS.map(f => <option key={f} value={f}>{f}</option>)}
+                  </select>
+                </StyleRow>
+                <StyleRow label="Body Size">
+                  <input type="number" min={9} max={14} value={content.style.font_size} onChange={e => updateStyle({ font_size: +e.target.value })} style={{ ...sideInp, width:54 }} />
+                </StyleRow>
+                <StyleRow label="Heading Font">
+                  <select value={content.style.heading_font} onChange={e => updateStyle({ heading_font: e.target.value })} style={sideInp}>
+                    {HEADING_FONTS.map(f => <option key={f} value={f}>{f}</option>)}
+                  </select>
+                </StyleRow>
+                <StyleRow label="Line Spacing">
+                  <select value={content.style.line_spacing} onChange={e => updateStyle({ line_spacing: +e.target.value })} style={sideInp}>
+                    {[['1','Single'],['1.15','1.15'],['1.5','1.5'],['2','Double']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </StyleRow>
+                <StyleRow label="Page Size">
+                  <select value={content.style.page_size} onChange={e => updateStyle({ page_size: e.target.value })} style={sideInp}>
+                    {Object.entries(PAGE_SIZES).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}
+                  </select>
+                </StyleRow>
+                <StyleRow label="Margins">
+                  <select value={`${content.style.margin_left}`} onChange={e => { const v=+e.target.value; updateStyle({ margin_top:v, margin_bottom:v, margin_left:v, margin_right:v }); }} style={sideInp}>
+                    <option value="36">Narrow (0.375")</option>
+                    <option value="54">Narrow (0.5")</option>
+                    <option value="72">Normal (0.75")</option>
+                    <option value="96">Wide (1")</option>
+                    <option value="144">Extra Wide (1.5")</option>
+                  </select>
+                </StyleRow>
+                <StyleRow label="Accent Color">
+                  <div style={{ display:'flex', gap:4 }}>
+                    {ACCENT_COLORS.map(c => (
+                      <button key={c} onClick={() => updateStyle({ accent_color: c })}
+                        style={{ width:20, height:20, borderRadius:'50%', background:c, border:c===content.style.accent_color?'2px solid #fff':'2px solid transparent', cursor:'pointer' }} />
+                    ))}
+                  </div>
+                </StyleRow>
+                {/* Page setup */}
+                <div style={{ borderTop:'1px solid var(--color-border)', paddingTop:6, marginTop:2 }}>
+                  <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:4 }}>Page Setup</div>
+                  <StyleRow label="Watermark">
+                    <input value={content.page_setup.watermark_text??''} onChange={e => updatePageSetup({ watermark_text: e.target.value })} placeholder="DRAFT / CONFIDENTIAL" style={sideInp} />
+                  </StyleRow>
+                  <StyleRow label="Page #">
+                    <select value={content.page_setup.page_numbers??'none'} onChange={e => updatePageSetup({ page_numbers: e.target.value as any })} style={sideInp}>
+                      {[['none','None'],['1','1'],['Page 1','Page 1'],['1 of N','1 of N'],['Page 1 of N','Page 1 of N']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </StyleRow>
+                  <StyleRow label="Footer">
+                    <input value={content.page_setup.footer_text ?? `${profileData.email ?? ''} | ${profileData.phone ?? ''}`}
+                      onChange={e => updatePageSetup({ footer_text: e.target.value })} style={sideInp} />
+                  </StyleRow>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Source material zone */}
-          <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}>
-            <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4 }}>Source Material</div>
-            <div
-              onDrop={async e => {
-                e.preventDefault();
-                const items = Array.from(e.dataTransfer.files).map(f => f.name);
-                setSources(prev => [...prev, ...items]);
-              }}
+          <div style={{ padding:'6px 10px', borderBottom:'1px solid var(--color-border)', flexShrink:0 }}>
+            <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:3 }}>Source Material</div>
+            <div style={{ display:'flex', gap:4, marginBottom:4 }}>
+              <input value={urlInput} onChange={e => setUrlInput(e.target.value)} placeholder="Paste a URL or job posting link…"
+                style={{ ...sideInp, flex:1 }}
+                onKeyDown={e => { if (e.key==='Enter' && urlInput.trim()) { setSources(prev=>[...prev, urlInput.trim()]); setUrlInput(''); } }} />
+              <button onClick={() => { if (urlInput.trim()) { setSources(prev=>[...prev, urlInput.trim()]); setUrlInput(''); } }}
+                style={{ background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:3, padding:'0 8px', cursor:'pointer', fontSize:12 }}>+</button>
+            </div>
+            <div onDrop={e => { e.preventDefault(); Array.from(e.dataTransfer.files).forEach(f => setSources(prev=>[...prev, f.name])); }}
               onDragOver={e => e.preventDefault()}
-              style={{ border: '1px dashed var(--color-border)', borderRadius: 4, padding: '6px 8px', minHeight: 32, fontSize: 11, color: 'var(--color-text-secondary)', cursor: 'pointer' }}
-              onClick={async () => {
-                try {
-                  const path = await open({ multiple: false }) as string | null;
-                  if (path) setSources(prev => [...prev, path.split(/[/\\]/).pop() ?? path]);
-                } catch {}
-              }}
-            >
-              {sources.length === 0 ? 'Drop files or URLs here…' : sources.map((s, i) => (
-                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', borderRadius: 3, padding: '1px 5px', margin: '1px', fontSize: 10 }}>
-                  {s.length > 20 ? s.slice(0, 20) + '…' : s}
-                  <button onClick={ev => { ev.stopPropagation(); setSources(prev => prev.filter((_, j) => j !== i)); }}
-                    style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 0, fontSize: 12, lineHeight: 1 }}>×</button>
-                </span>
-              ))}
+              onClick={async () => { const p = await open({ multiple:false }) as string|null; if(p) setSources(prev=>[...prev, p.split(/[/\\]/).pop()??p]); }}
+              style={{ border:'1px dashed var(--color-border)', borderRadius:3, padding:'4px 6px', minHeight:26, fontSize:10, color:'var(--color-text-secondary)', cursor:'pointer' }}>
+              {sources.length === 0 ? 'Drop files here or click to browse…'
+                : sources.map((s, i) => (
+                  <span key={i} style={{ display:'inline-flex', alignItems:'center', gap:2, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', borderRadius:3, padding:'1px 5px', margin:'1px', fontSize:9 }}>
+                    {s.length>22?s.slice(0,22)+'…':s}
+                    <button onClick={ev => { ev.stopPropagation(); setSources(prev=>prev.filter((_,j)=>j!==i)); }}
+                      style={{ background:'none', border:'none', color:'#ef4444', cursor:'pointer', padding:0, fontSize:11, lineHeight:1 }}>×</button>
+                  </span>
+                ))}
             </div>
           </div>
 
-          {/* Chat window */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Chat */}
+          <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden' }}>
+            <div style={{ flex:1, overflowY:'auto', padding:'8px 10px', display:'flex', flexDirection:'column', gap:8 }}>
               {messages.map((m, i) => (
-                <div key={i} style={{
-                  alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '90%',
-                  background: m.role === 'user' ? 'var(--color-accent)' : 'var(--color-bg-elevated)',
-                  color: m.role === 'user' ? '#fff' : 'var(--color-text-primary)',
-                  padding: '8px 10px',
-                  borderRadius: m.role === 'user' ? '10px 10px 2px 10px' : '10px 10px 10px 2px',
-                  fontSize: 12,
-                  lineHeight: 1.5,
-                  whiteSpace: 'pre-wrap',
-                }}>
+                <div key={i} style={{ alignSelf:m.role==='user'?'flex-end':'flex-start', maxWidth:'92%',
+                  background:m.role==='user'?'var(--color-accent)':'var(--color-bg-elevated)',
+                  color:m.role==='user'?'#fff':'var(--color-text-primary)',
+                  padding:'7px 9px', borderRadius:m.role==='user'?'10px 10px 2px 10px':'10px 10px 10px 2px',
+                  fontSize:11, lineHeight:1.5, whiteSpace:'pre-wrap' }}>
                   {m.text}
                 </div>
               ))}
-              {sending && (
-                <div style={{ alignSelf: 'flex-start', background: 'var(--color-bg-elevated)', padding: '8px 12px', borderRadius: '10px 10px 10px 2px', fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                  Thinking…
-                </div>
-              )}
+              {sending && <div style={{ alignSelf:'flex-start', background:'var(--color-bg-elevated)', padding:'7px 10px', borderRadius:'10px 10px 10px 2px', fontSize:11, color:'var(--color-text-secondary)' }}>Thinking…</div>}
               <div ref={chatEndRef} />
             </div>
-
-            {/* Input */}
-            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--color-border)', display: 'flex', gap: 6, flexShrink: 0 }}>
-              <textarea
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-                placeholder="Type your answer or ask a question… (Enter to send)"
-                style={{ flex: 1, background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '7px 10px', fontSize: 12, resize: 'none', height: 60, lineHeight: 1.4 }}
-              />
-              <button
-                onClick={handleSend}
-                disabled={!input.trim() || sending}
-                style={{ padding: '0 14px', background: 'var(--color-accent)', border: 'none', color: '#fff', borderRadius: 6, cursor: 'pointer', fontSize: 16, opacity: (!input.trim() || sending) ? 0.5 : 1 }}
-              >
-                ↑
-              </button>
+            <div style={{ padding:'6px 10px', borderTop:'1px solid var(--color-border)', display:'flex', gap:5, flexShrink:0 }}>
+              <textarea className="doc-chat-input" value={input} onChange={e => setInput(e.target.value)}
+                onKeyDown={e => { if(e.key==='Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+                placeholder={mode==='interview'?'Answer the question… (Enter to send)':'Describe the change you want… (Enter to send)'}
+                style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:5, padding:'6px 8px', fontSize:11, resize:'none', height:52, lineHeight:1.4 }} />
+              <button onClick={handleSend} disabled={!input.trim()||sending}
+                style={{ padding:'0 12px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:5, cursor:'pointer', fontSize:15, opacity:(!input.trim()||sending)?0.5:1 }}>↑</button>
             </div>
           </div>
         </div>
 
         {/* Drag handle */}
-        <div
-          onMouseDown={startDrag}
-          style={{ width: 4, cursor: 'col-resize', background: 'transparent', flexShrink: 0, transition: 'background .1s' }}
-          onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-accent)')}
-          onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-        />
+        <div onMouseDown={startDrag}
+          style={{ width:4, cursor:'col-resize', background:'transparent', flexShrink:0 }}
+          onMouseEnter={e=>(e.currentTarget.style.background='var(--color-accent)')}
+          onMouseLeave={e=>(e.currentTarget.style.background='transparent')} />
 
-        {/* Right pane — live document preview */}
-        <div style={{ flex: 1, overflow: 'auto', background: '#2a2a2a', display: 'flex', justifyContent: 'center', padding: '24px 16px' }}>
-          <DocumentPreview content={content} title={docTitle} profileData={profileData} docType={docType} style={content.style} />
+        {/* ── Right pane — document preview ── */}
+        <div style={{ flex:1, overflow:'auto', background:'#2a2a2a', display:'flex', justifyContent:'center', padding:'20px 16px', position:'relative' }}
+          onMouseUp={handleDocMouseUp}>
+
+          {/* Refinement bubble */}
+          {bubblePos && mode==='refinement' && (
+            <button onClick={handleBubbleClick}
+              style={{ position:'absolute', left:bubblePos.x + parseInt(ps.w.toString())/2 - 60, top:bubblePos.y + 20, zIndex:999,
+                background:'var(--color-accent)', color:'#fff', border:'none', borderRadius:20, padding:'5px 12px', fontSize:11, cursor:'pointer', boxShadow:'0 2px 8px rgba(0,0,0,.4)', whiteSpace:'nowrap' }}>
+              ✏️ Edit this
+            </button>
+          )}
+
+          {/* Document */}
+          <div ref={docPreviewRef} style={{ position:'relative' }}>
+            <DocPage content={content} title={docTitle} profileData={profileData} pageW={ps.w} pageH={ps.h} />
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-// ── Document Preview ──────────────────────────────────────────────────────────
+// ── Style row helper ──────────────────────────────────────────────────────────
 
-const DocumentPreview: React.FC<{
-  content: DocContent;
-  title: string;
-  profileData: Record<string, string>;
-  docType: string;
-  style: DocStyle;
-}> = ({ content, profileData, docType, style }) => {
-  const pageW = 816; // 8.5in @ 96dpi
-  const pageH = 1056; // 11in @ 96dpi
+const StyleRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+    <span style={{ fontSize:10, color:'var(--color-text-secondary)', width:72, flexShrink:0 }}>{label}</span>
+    <div style={{ flex:1 }}>{children}</div>
+  </div>
+);
+
+// ── Simple button ─────────────────────────────────────────────────────────────
+
+const Btn: React.FC<{ onClick(): void; disabled?: boolean; children: React.ReactNode }> = ({ onClick, disabled, children }) => (
+  <button onClick={onClick} disabled={disabled}
+    style={{ fontSize:11, background:'var(--color-bg-elevated)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', padding:'4px 9px', borderRadius:4, cursor:disabled?'default':'pointer', opacity:disabled?0.5:1, whiteSpace:'nowrap' }}>
+    {children}
+  </button>
+);
+
+// ── Document Page ─────────────────────────────────────────────────────────────
+
+const DocPage: React.FC<{
+  content: DocContent; title: string;
+  profileData: Record<string,string>; pageW: number; pageH: number;
+}> = ({ content, profileData, pageW, pageH }) => {
+  const s   = content.style;
+  const ps  = content.page_setup;
+  const mt  = s.margin_top, mb = s.margin_bottom, ml = s.margin_left, mr = s.margin_right;
 
   return (
-    <div style={{
-      width: pageW,
-      minHeight: pageH,
-      background: '#fff',
-      color: '#000',
-      fontFamily: style.font_family,
-      fontSize: style.font_size,
-      lineHeight: style.line_spacing,
-      padding: `${style.margin_top}px ${style.margin_right}px ${style.margin_bottom}px ${style.margin_left}px`,
-      boxShadow: '0 4px 24px rgba(0,0,0,0.4)',
-      boxSizing: 'border-box',
-    }}>
-      {/* Document header */}
-      <div style={{ marginBottom: 24, paddingBottom: 16, borderBottom: `2px solid ${style.accent_color}` }}>
-        <h1 style={{ margin: '0 0 4px 0', fontSize: 24, fontWeight: 700, color: style.accent_color }}>
-          {profileData.first_name} {profileData.last_name}
-        </h1>
-        {profileData.title && <div style={{ fontSize: 14, color: '#555', marginBottom: 4 }}>{profileData.title}{profileData.company ? ` — ${profileData.company}` : ''}</div>}
-        <div style={{ fontSize: 11, color: '#777', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          {profileData.email && <span>{profileData.email}</span>}
-          {profileData.phone && <span>{profileData.phone}</span>}
-          {profileData.city && <span>{profileData.city}{profileData.state ? `, ${profileData.state}` : ''}</span>}
-          {profileData.linkedin && <span>{profileData.linkedin}</span>}
-        </div>
-      </div>
+    <div style={{ width:pageW, minHeight:pageH, background:'#fff', color:'#000', fontFamily:s.font_family,
+      fontSize:s.font_size, lineHeight:s.line_spacing,
+      padding:`${mt}px ${mr}px ${mb}px ${ml}px`,
+      boxShadow:'0 4px 24px rgba(0,0,0,.4)', boxSizing:'border-box', position:'relative' }}>
 
-      {/* Document body */}
-      {content.blocks.length === 0 ? (
-        <div style={{ color: '#aaa', fontSize: 13, fontStyle: 'italic', textAlign: 'center', marginTop: 60 }}>
-          Chat with the AI on the left to start building your {docType}…
+      {/* Watermark */}
+      {ps.watermark_text && (
+        <div style={{ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center', pointerEvents:'none', zIndex:0 }}>
+          <div style={{ fontSize:72, fontWeight:900, color:`rgba(0,0,0,${ps.watermark_opacity??0.07})`, transform:ps.watermark_diagonal!==false?'rotate(-45deg)':'none', whiteSpace:'nowrap', letterSpacing:8 }}>
+            {ps.watermark_text}
+          </div>
         </div>
-      ) : (
-        content.blocks.map(block => <BlockRenderer key={block.id} block={block} accentColor={style.accent_color} />)
       )}
+
+      <div style={{ position:'relative', zIndex:1 }}>
+        {/* Profile header */}
+        <div style={{ marginBottom:20, paddingBottom:14, borderBottom:`2.5px solid ${s.accent_color}` }}>
+          <h1 style={{ margin:'0 0 3px 0', fontSize:s.heading_size+6, fontWeight:700, color:s.accent_color, fontFamily:s.heading_font }}>
+            {profileData.first_name} {profileData.last_name}
+          </h1>
+          {profileData.title && <div style={{ fontSize:s.font_size+2, color:'#555', marginBottom:3 }}>
+            {profileData.title}{profileData.company?` — ${profileData.company}`:''}
+          </div>}
+          <div style={{ fontSize:s.font_size-1, color:'#777', display:'flex', gap:16, flexWrap:'wrap' }}>
+            {profileData.email && <span>{profileData.email}</span>}
+            {profileData.phone && <span>{profileData.phone}</span>}
+            {profileData.city && <span>{profileData.city}{profileData.state?`, ${profileData.state}`:''}</span>}
+          </div>
+        </div>
+
+        {/* Blocks */}
+        {content.blocks.length === 0 ? (
+          <div style={{ color:'#bbb', fontSize:13, fontStyle:'italic', textAlign:'center', marginTop:60, userSelect:'none' }}>
+            Chat with the AI on the left to build your document…
+          </div>
+        ) : (
+          content.blocks.map(b => <BlockRenderer key={b.id} block={b} style={s} />)
+        )}
+
+        {/* Footer */}
+        {ps.footer_text && (
+          <div style={{ marginTop:24, paddingTop:8, borderTop:'1px solid #eee', fontSize:s.font_size-2, color:'#999', textAlign:'center' }}>
+            {ps.footer_text}
+            {ps.page_numbers && ps.page_numbers !== 'none' && <span style={{ marginLeft:16 }}>{ps.page_numbers === '1' ? '1' : ps.page_numbers === 'Page 1' ? 'Page 1' : ps.page_numbers}</span>}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
 
-const BlockRenderer: React.FC<{ block: DocBlock; accentColor: string }> = ({ block, accentColor }) => {
+// ── Block renderer ────────────────────────────────────────────────────────────
+
+const CHART_COLORS = ['#3b82f6','#8b5cf6','#10b981','#f59e0b','#ef4444','#6366f1','#14b8a6','#ec4899'];
+
+const BlockRenderer: React.FC<{ block: DocBlock; style: DocStyle }> = ({ block, style: s }) => {
+  const blockProps = { 'data-block-id': block.id };
+
   switch (block.type) {
     case 'heading':
-      return React.createElement(
-        `h${block.level ?? 2}`,
-        { style: { color: block.level === 1 ? accentColor : '#333', margin: '16px 0 6px 0', fontSize: block.level === 1 ? 16 : block.level === 2 ? 14 : 13 } },
-        block.text
-      );
+      return React.createElement(`h${block.level??2}`, {
+        ...blockProps,
+        style: { color: block.level===1?s.accent_color:'#333', margin:`${block.level===1?16:12}px 0 5px 0`,
+          fontSize: block.level===1?s.heading_size:block.level===2?s.heading_size-2:s.font_size+1,
+          fontFamily: s.heading_font, fontWeight:700 }
+      }, block.text);
+
     case 'paragraph':
-      return <p style={{ margin: '0 0 10px 0', fontSize: 11, lineHeight: 1.6, color: '#222' }}>{block.text}</p>;
+      return <p {...blockProps} style={{ margin:'0 0 9px 0', fontSize:s.font_size, lineHeight:s.line_spacing, color:'#222' }}>{block.text}</p>;
+
     case 'bullet_list':
-      return <ul style={{ margin: '0 0 10px 0', paddingLeft: 20 }}>{(block.items ?? []).map((item, i) => <li key={i} style={{ fontSize: 11, lineHeight: 1.6, color: '#222', marginBottom: 2 }}>{item}</li>)}</ul>;
+      return <ul {...blockProps} style={{ margin:'0 0 9px 0', paddingLeft:20 }}>
+        {(block.items??[]).map((item, i) => <li key={i} style={{ fontSize:s.font_size, lineHeight:s.line_spacing, color:'#222', marginBottom:2 }}>{item}</li>)}
+      </ul>;
+
     case 'numbered_list':
-      return <ol style={{ margin: '0 0 10px 0', paddingLeft: 20 }}>{(block.items ?? []).map((item, i) => <li key={i} style={{ fontSize: 11, lineHeight: 1.6, color: '#222', marginBottom: 2 }}>{item}</li>)}</ol>;
+      return <ol {...blockProps} style={{ margin:'0 0 9px 0', paddingLeft:20 }}>
+        {(block.items??[]).map((item, i) => <li key={i} style={{ fontSize:s.font_size, lineHeight:s.line_spacing, color:'#222', marginBottom:2 }}>{item}</li>)}
+      </ol>;
+
+    case 'table': {
+      const ts = block.table_style ?? 'striped';
+      return (
+        <div {...blockProps} style={{ margin:'0 0 12px 0', overflowX:'auto' }}>
+          <table style={{ width:'100%', borderCollapse:'collapse', fontSize:s.font_size-1 }}>
+            {block.table_headers && block.table_headers.length > 0 && (
+              <thead>
+                <tr>{block.table_headers.map((h,i) => (
+                  <th key={i} style={{ padding:'6px 10px', textAlign:'left', background:s.accent_color, color:'#fff', fontWeight:600, borderBottom:`2px solid ${s.accent_color}`, fontSize:s.font_size-1 }}>{h}</th>
+                ))}</tr>
+              </thead>
+            )}
+            <tbody>
+              {(block.table_rows??[]).map((row, ri) => (
+                <tr key={ri} style={{ background: ts==='striped' && ri%2===1 ? '#f9f9f9' : '#fff' }}>
+                  {row.map((cell, ci) => (
+                    <td key={ci} style={{ padding:'5px 10px', borderBottom: ts==='bordered'?'1px solid #ddd':'1px solid #eee', color:'#333', fontSize:s.font_size-1 }}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    case 'chart': {
+      const data = block.chart_data ?? [];
+      return (
+        <div {...blockProps} style={{ margin:'0 0 16px 0' }}>
+          {block.chart_title && <div style={{ fontSize:s.font_size, fontWeight:600, color:'#444', marginBottom:6, textAlign:'center' }}>{block.chart_title}</div>}
+          <ResponsiveContainer width="100%" height={180}>
+            {block.chart_type === 'pie' ? (
+              <PieChart>
+                <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={70} label>
+                  {data.map((_, i) => <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />)}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            ) : block.chart_type === 'line' ? (
+              <LineChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="name" tick={{ fontSize:10 }} />
+                <YAxis tick={{ fontSize:10 }} />
+                <Tooltip />
+                <Line type="monotone" dataKey="value" stroke={s.accent_color} strokeWidth={2} />
+              </LineChart>
+            ) : (
+              <BarChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="name" tick={{ fontSize:10 }} />
+                <YAxis tick={{ fontSize:10 }} />
+                <Tooltip />
+                <Bar dataKey="value" fill={s.accent_color} />
+              </BarChart>
+            )}
+          </ResponsiveContainer>
+        </div>
+      );
+    }
+
+    case 'image':
+      return (
+        <div {...blockProps} style={{ margin:'0 0 12px 0', textAlign: block.image_align==='center'?'center':block.image_align==='right'?'right':'left' }}>
+          <img src={block.image_src} alt={block.image_caption??''} style={{ maxWidth:'100%', borderRadius:3 }} />
+          {block.image_caption && <div style={{ fontSize:s.font_size-2, color:'#888', fontStyle:'italic', marginTop:3 }}>{block.image_caption}</div>}
+        </div>
+      );
+
+    case 'signature':
+      return (
+        <div {...blockProps} style={{ margin:'16px 0 8px 0' }}>
+          {block.signature_b64 && <img src={`data:image/png;base64,${block.signature_b64}`} alt="Signature" style={{ maxWidth:240, maxHeight:80, display:'block' }} />}
+          <div style={{ width:240, borderTop:'1px solid #555', paddingTop:4, marginTop:4, fontSize:s.font_size-1, color:'#555' }}>
+            {block.signature_name && <div style={{ fontWeight:600 }}>{block.signature_name}</div>}
+            {block.signature_date && <div>{block.signature_date}</div>}
+          </div>
+        </div>
+      );
+
     case 'divider':
-      return <hr style={{ border: 'none', borderTop: `1px solid #ddd`, margin: '12px 0' }} />;
+      return <hr {...blockProps} style={{ border:'none', borderTop:'1px solid #ddd', margin:'12px 0' }} />;
+
     case 'spacer':
-      return <div style={{ height: 16 }} />;
+      return <div {...blockProps} style={{ height:14 }} />;
+
     default:
       return null;
   }
 };
+
+// ── Export helpers ────────────────────────────────────────────────────────────
+
+function buildHtmlExport(content: DocContent, title: string, profileData: Record<string,string>, accentColor: string): string {
+  const s = content.style;
+  const blocksHtml = content.blocks.map(b => {
+    switch (b.type) {
+      case 'heading': return `<h${b.level??2} style="color:${b.level===1?s.accent_color:'#333'}">${b.text??''}</h${b.level??2}>`;
+      case 'paragraph': return `<p>${b.text??''}</p>`;
+      case 'bullet_list': return `<ul>${(b.items??[]).map(i=>`<li>${i}</li>`).join('')}</ul>`;
+      case 'numbered_list': return `<ol>${(b.items??[]).map(i=>`<li>${i}</li>`).join('')}</ol>`;
+      case 'table': return `<table border="1" cellpadding="6"><thead><tr>${(b.table_headers??[]).map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${(b.table_rows??[]).map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      case 'divider': return '<hr/>';
+      default: return '';
+    }
+  }).join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>${title}</title>
+<style>
+  body { font-family:${s.font_family},serif; font-size:${s.font_size}pt; line-height:${s.line_spacing}; margin:72px; color:#000; }
+  h1 { color:${s.accent_color}; font-family:${s.heading_font}; font-size:${s.heading_size+6}pt; }
+  h2 { color:#333; font-family:${s.heading_font}; font-size:${s.heading_size}pt; }
+  h3 { color:#333; font-family:${s.heading_font}; font-size:${s.font_size+1}pt; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; }
+  th { background:${s.accent_color}; color:#fff; padding:6px 10px; }
+  td { padding:5px 10px; border:1px solid #ddd; }
+</style></head><body>
+<h1>${profileData.first_name} ${profileData.last_name}</h1>
+<p>${profileData.title??''}${profileData.company?` — ${profileData.company}`:''}</p>
+<p>${[profileData.email, profileData.phone, profileData.city].filter(Boolean).join(' | ')}</p>
+<hr style="border:2px solid ${accentColor}; margin:14px 0"/>
+${blocksHtml}
+</body></html>`;
+}
+
+function buildMarkdownExport(content: DocContent, title: string): string {
+  const lines: string[] = [`# ${title}\n`];
+  for (const b of content.blocks) {
+    switch (b.type) {
+      case 'heading': lines.push(`${'#'.repeat(b.level??2)} ${b.text??''}\n`); break;
+      case 'paragraph': lines.push(`${b.text??''}\n`); break;
+      case 'bullet_list': (b.items??[]).forEach(i => lines.push(`- ${i}`)); lines.push(''); break;
+      case 'numbered_list': (b.items??[]).forEach((i,idx) => lines.push(`${idx+1}. ${i}`)); lines.push(''); break;
+      case 'table':
+        if (b.table_headers?.length) {
+          lines.push(`| ${b.table_headers.join(' | ')} |`);
+          lines.push(`| ${b.table_headers.map(()=>'---').join(' | ')} |`);
+          (b.table_rows??[]).forEach(r => lines.push(`| ${r.join(' | ')} |`));
+          lines.push('');
+        }
+        break;
+      case 'divider': lines.push('---\n'); break;
+    }
+  }
+  return lines.join('\n');
+}
+
+function buildPlainTextExport(content: DocContent, title: string): string {
+  const lines: string[] = [title.toUpperCase(), '='.repeat(title.length), ''];
+  for (const b of content.blocks) {
+    switch (b.type) {
+      case 'heading': lines.push(`\n${b.text??''}\n${'-'.repeat((b.text??'').length)}`); break;
+      case 'paragraph': lines.push(b.text??''); break;
+      case 'bullet_list': (b.items??[]).forEach(i => lines.push(`  • ${i}`)); lines.push(''); break;
+      case 'numbered_list': (b.items??[]).forEach((i,idx) => lines.push(`  ${idx+1}. ${i}`)); lines.push(''); break;
+      case 'table':
+        if (b.table_headers?.length) {
+          lines.push(b.table_headers.join('\t'));
+          (b.table_rows??[]).forEach(r => lines.push(r.join('\t')));
+          lines.push('');
+        }
+        break;
+      case 'divider': lines.push('---'); break;
+    }
+  }
+  return lines.join('\n');
+}
 
 export default DocCreatorWorkspace;
