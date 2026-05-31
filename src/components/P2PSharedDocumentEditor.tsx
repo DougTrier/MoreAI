@@ -7,13 +7,13 @@ import { useTranslation } from '../i18n';
 import './P2PSharedDocumentEditor.css';
 
 interface P2PDocument {
-  doc_id: String;
-  session_id: String;
-  title: String;
-  content: String;
+  doc_id: string;
+  session_id: string;
+  title: string;
+  content: string;
   version: number;
-  created_at: String;
-  updated_at: String;
+  created_at: string;
+  updated_at: string;
 }
 
 interface EditorProps {

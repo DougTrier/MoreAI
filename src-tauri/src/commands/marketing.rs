@@ -138,7 +138,10 @@ pub fn validate_plan(plan: &CampaignPlan) -> ValidationResult {
 
     // 1. Version
     if plan.version != "1.0" {
-        errors.push(format!("unsupported plan version '{}'; expected '1.0'", plan.version));
+        errors.push(format!(
+            "unsupported plan version '{}'; expected '1.0'",
+            plan.version
+        ));
     }
 
     // 2. Non-empty required fields
@@ -183,7 +186,10 @@ pub fn validate_plan(plan: &CampaignPlan) -> ValidationResult {
         // 7. Dep refs resolve to known jobs
         for dep in &job.depends_on {
             if !job_ids.contains(dep.job_id.as_str()) {
-                errors.push(format!("job '{}' depends on unknown job '{}'", job.id, dep.job_id));
+                errors.push(format!(
+                    "job '{}' depends on unknown job '{}'",
+                    job.id, dep.job_id
+                ));
             }
         }
 
@@ -208,7 +214,10 @@ pub fn validate_plan(plan: &CampaignPlan) -> ValidationResult {
         errors.push(format!("dependency cycle detected: {}", cycle));
     }
 
-    ValidationResult { valid: errors.is_empty(), errors }
+    ValidationResult {
+        valid: errors.is_empty(),
+        errors,
+    }
 }
 
 fn validate_dag(jobs: &[Job]) -> Result<(), String> {
@@ -260,12 +269,18 @@ pub fn compile_plan(campaign_id: &str, plan: &CampaignPlan) -> ExecutionPlan {
         in_degree.entry(job.id.as_str()).or_insert(0);
         for dep in &job.depends_on {
             *in_degree.entry(job.id.as_str()).or_insert(0) += 1;
-            dependents.entry(dep.job_id.as_str()).or_default().push(job.id.as_str());
+            dependents
+                .entry(dep.job_id.as_str())
+                .or_default()
+                .push(job.id.as_str());
         }
     }
 
-    let mut queue: std::collections::VecDeque<&str> =
-        in_degree.iter().filter(|(_, &d)| d == 0).map(|(&id, _)| id).collect();
+    let mut queue: std::collections::VecDeque<&str> = in_degree
+        .iter()
+        .filter(|(_, &d)| d == 0)
+        .map(|(&id, _)| id)
+        .collect();
 
     let mut ordered: Vec<&str> = Vec::new();
     while let Some(id) = queue.pop_front() {
@@ -327,40 +342,48 @@ fn action_to_worker(action: &JobAction) -> WorkerKind {
 /// Dispatch a campaign job to its worker implementation.
 /// Text/Summary workers use the AI routing layer. Social publishing workers
 /// require external API credentials (see address Stub issues.MD STUB-003).
-async fn dispatch_worker(job: &ExecutableJob) -> Result<WorkerResult, String> {
+async fn dispatch_worker(
+    job: &ExecutableJob,
+    pool: &sqlx::SqlitePool,
+) -> Result<WorkerResult, String> {
     let start = std::time::Instant::now();
 
     let (status, message) = match &job.worker {
         WorkerKind::TextWorker | WorkerKind::SummaryWorker | WorkerKind::ResearchWorker => {
-            // Wire to existing Ollama/API routing via a simple prompt
-            let api_key = crate::key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
-            if !api_key.is_empty() {
-                let client = reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(120)).build()
-                    .map_err(|e| e.to_string())?;
-                let body = serde_json::json!({
-                    "model": "claude-haiku-4-5-20251001",
-                    "max_tokens": 1024,
-                    "messages": [{"role":"user","content": format!("Complete this campaign task: {}", job.label)}]
-                });
-                match client.post("https://api.anthropic.com/v1/messages")
-                    .header("x-api-key", &api_key)
-                    .header("anthropic-version","2023-06-01")
-                    .json(&body).send().await {
-                    Ok(r) if r.status().is_success() => {
-                        let v: serde_json::Value = r.json().await.unwrap_or_default();
-                        let text = v["content"][0]["text"].as_str().unwrap_or("").to_string();
-                        (WorkerStatus::Success, text)
+            // AUD-HIGH-012 Phase 7.4: route through central adapter instead of hardcoded Anthropic URL.
+            // Pick the first enabled non-local model with an API key configured.
+            let model_id: Option<String> = sqlx::query_scalar(
+                "SELECT m.id FROM models m
+                 WHERE m.enabled = 1
+                   AND m.provider_type NOT IN ('ollama','llama_cpp','lm_studio','vllm','bitnet','bridge')
+                   AND m.api_key_ref != ''
+                 ORDER BY m.cost_tier ASC LIMIT 1"
+            )
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+
+            match model_id {
+                Some(mid) => {
+                    let req = crate::commands::model_completion::CompletionRequest {
+                        model_id: mid,
+                        system: "You are a marketing campaign assistant. Complete the task concisely.".to_string(),
+                        user: format!("Complete this campaign task: {}", job.label),
+                        max_tokens: Some(1024),
+                    };
+                    match crate::commands::model_completion::complete(pool, req).await {
+                        Ok(r)  => (WorkerStatus::Success, r.text),
+                        Err(e) => (WorkerStatus::Failed, format!("AI request failed: {e}")),
                     }
-                    Ok(r) => (WorkerStatus::Failed, format!("AI error: HTTP {}", r.status())),
-                    Err(e) => (WorkerStatus::Failed, format!("AI request failed: {e}")),
                 }
-            } else {
-                (WorkerStatus::Failed, "Add an Anthropic or OpenAI API key to enable AI campaign workers.".to_string())
+                None => (WorkerStatus::Failed,
+                         "No cloud API model is configured. Add a model with an API key in Settings → Models.".to_string()),
             }
         }
         WorkerKind::NoopWorker => {
-            (WorkerStatus::Success, "No-op step completed.".to_string())
+            // AUD-HIGH-012: NoopWorker performs no work — must not count as Success.
+            (WorkerStatus::Skipped, "No-op step skipped.".to_string())
         }
         WorkerKind::PublishWorker | WorkerKind::EmailWorker => {
             // Social publishing requires platform API credentials — see address Stub issues.MD STUB-003
@@ -444,7 +467,7 @@ pub async fn execute_campaign_plan(
     // Each worker must return Ok or the campaign is marked failed.
     let mut results: Vec<WorkerResult> = Vec::new();
     for job in &exec.ordered_jobs {
-        let result = dispatch_worker(job).await.map_err(|e| {
+        let result = dispatch_worker(job, &pool).await.map_err(|e| {
             // Mark campaign as failed before surfacing the error
             let pool_clone = pool.clone();
             let id_clone = campaign_id.clone();

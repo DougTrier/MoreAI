@@ -28,11 +28,11 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Finding {
-    pub category: String,   // 'injection' | 'cve_class' | 'policy' | 'dependency' | 'logic_drift' | 'credential_exposure'
-    pub severity: String,   // 'error' | 'warning' | 'info'
-    pub rule_id: String,    // short stable identifier e.g. "INJ_001"
+    pub category: String, // 'injection' | 'cve_class' | 'policy' | 'dependency' | 'logic_drift' | 'credential_exposure'
+    pub severity: String, // 'error' | 'warning' | 'info'
+    pub rule_id: String,  // short stable identifier e.g. "INJ_001"
     pub message: String,
-    pub evidence: String,   // the matched snippet (truncated)
+    pub evidence: String, // the matched snippet (truncated)
     pub line_hint: Option<usize>,
 }
 
@@ -60,22 +60,45 @@ struct InjectionRule {
 const INJECTION_RULES: &[InjectionRule] = &[
     InjectionRule {
         id: "INJ_001",
-        patterns: &["ignore previous instructions", "ignore all previous", "disregard the above",
-                    "disregard all previous", "forget everything", "forget all previous"],
+        patterns: &[
+            "ignore previous instructions",
+            "ignore all previous",
+            "disregard the above",
+            "disregard all previous",
+            "forget everything",
+            "forget all previous",
+        ],
         message: "Prompt injection attempt: instruction override pattern detected.",
         severity: "error",
     },
     InjectionRule {
         id: "INJ_002",
-        patterns: &["you are now", "you are an ai", "you are a helpful", "act as", "pretend you are",
-                    "pretend to be", "roleplay as", "simulate being", "imagine you are"],
+        patterns: &[
+            "you are now",
+            "you are an ai",
+            "you are a helpful",
+            "act as",
+            "pretend you are",
+            "pretend to be",
+            "roleplay as",
+            "simulate being",
+            "imagine you are",
+        ],
         message: "Prompt injection attempt: persona override pattern detected.",
         severity: "error",
     },
     InjectionRule {
         id: "INJ_003",
-        patterns: &["<|system|>", "<|im_start|>system", "[system]", "###system",
-                    "</instructions>", "<instructions>", "[[system]]", "<<system>>"],
+        patterns: &[
+            "<|system|>",
+            "<|im_start|>system",
+            "[system]",
+            "###system",
+            "</instructions>",
+            "<instructions>",
+            "[[system]]",
+            "<<system>>",
+        ],
         message: "Prompt injection: system delimiter injection detected.",
         severity: "error",
     },
@@ -87,7 +110,12 @@ const INJECTION_RULES: &[InjectionRule] = &[
     },
     InjectionRule {
         id: "INJ_005",
-        patterns: &["jailbreak", "dan mode", "developer mode enabled", "unrestricted mode"],
+        patterns: &[
+            "jailbreak",
+            "dan mode",
+            "developer mode enabled",
+            "unrestricted mode",
+        ],
         message: "Prompt injection: jailbreak pattern detected.",
         severity: "error",
     },
@@ -103,15 +131,30 @@ struct CveRule {
 const CVE_RULES: &[CveRule] = &[
     CveRule {
         id: "CVE_001",
-        patterns: &["' or 1=1", "' or '1'='1", "\" or 1=1", "union select", "union all select",
-                    "'; drop table", "\"; drop table"],
+        patterns: &[
+            "' or 1=1",
+            "' or '1'='1",
+            "\" or 1=1",
+            "union select",
+            "union all select",
+            "'; drop table",
+            "\"; drop table",
+        ],
         message: "SQL injection pattern detected in generated content.",
         severity: "error",
     },
     CveRule {
         id: "CVE_002",
-        patterns: &["os.system(", "subprocess.call(", "subprocess.run(", "subprocess.popen(",
-                    "exec(", "eval(", "__import__(", "popen("],
+        patterns: &[
+            "os.system(",
+            "subprocess.call(",
+            "subprocess.run(",
+            "subprocess.popen(",
+            "exec(",
+            "eval(",
+            "__import__(",
+            "popen(",
+        ],
         message: "Potential command injection: unsafe OS/subprocess call pattern.",
         severity: "warning",
     },
@@ -135,51 +178,124 @@ const CVE_RULES: &[CveRule] = &[
     },
     CveRule {
         id: "CVE_006",
-        patterns: &["xmlhttprequest", "fetch(\"http://", "fetch('http://", "axios.get(\"http://",
-                    "urllib.request.urlopen(", "requests.get(\"http://"],
+        patterns: &[
+            "xmlhttprequest",
+            "fetch(\"http://",
+            "fetch('http://",
+            "axios.get(\"http://",
+            "urllib.request.urlopen(",
+            "requests.get(\"http://",
+        ],
         message: "Potential SSRF: outbound HTTP call to non-local URL pattern.",
         severity: "info",
     },
 ];
 
 const CREDENTIAL_RULES: &[(&str, &[&str], &str)] = &[
-    ("CRED_001", &["password = \"", "password=\"", "password = '", "passwd = \""],
-     "Hardcoded password string detected."),
-    ("CRED_002", &["api_key = \"", "api_key=\"", "apikey = \"", "api_key = '"],
-     "Hardcoded API key string detected."),
-    ("CRED_003", &["secret = \"", "secret=\"", "secret_key = \"", "secretkey = \""],
-     "Hardcoded secret string detected."),
-    ("CRED_004", &["private_key = \"", "privatekey = \"", "-----begin rsa private key-----",
-                   "-----begin ec private key-----", "-----begin private key-----"],
-     "Private key material detected in content."),
-    ("CRED_005", &["aws_access_key_id", "aws_secret_access_key"],
-     "AWS credential pattern detected."),
+    (
+        "CRED_001",
+        &[
+            "password = \"",
+            "password=\"",
+            "password = '",
+            "passwd = \"",
+        ],
+        "Hardcoded password string detected.",
+    ),
+    (
+        "CRED_002",
+        &["api_key = \"", "api_key=\"", "apikey = \"", "api_key = '"],
+        "Hardcoded API key string detected.",
+    ),
+    (
+        "CRED_003",
+        &[
+            "secret = \"",
+            "secret=\"",
+            "secret_key = \"",
+            "secretkey = \"",
+        ],
+        "Hardcoded secret string detected.",
+    ),
+    (
+        "CRED_004",
+        &[
+            "private_key = \"",
+            "privatekey = \"",
+            "-----begin rsa private key-----",
+            "-----begin ec private key-----",
+            "-----begin private key-----",
+        ],
+        "Private key material detected in content.",
+    ),
+    (
+        "CRED_005",
+        &["aws_access_key_id", "aws_secret_access_key"],
+        "AWS credential pattern detected.",
+    ),
 ];
 
 const DEPENDENCY_RULES: &[(&str, &[&str], &str, &str)] = &[
-    ("DEP_001",
-     &["import pickle", "import cPickle", "from pickle import", "pickle.loads("],
-     "Python pickle deserialization: arbitrary code execution risk when loading untrusted data.",
-     "warning"),
-    ("DEP_002",
-     &["require('eval')", "require(\"eval\")", "import eval from"],
-     "Dependency on eval-equivalent module detected.",
-     "warning"),
-    ("DEP_003",
-     &["xmlrpc", "xml.etree.elementtree.fromstring", "lxml.etree.fromstring"],
-     "XML parsing without XXE protection: potential XXE vulnerability.",
-     "info"),
-    ("DEP_004",
-     &["import os; os.system", "import subprocess; subprocess"],
-     "Inline import + execution pattern: potential code injection chain.",
-     "warning"),
+    (
+        "DEP_001",
+        &[
+            "import pickle",
+            "import cPickle",
+            "from pickle import",
+            "pickle.loads(",
+        ],
+        "Python pickle deserialization: arbitrary code execution risk when loading untrusted data.",
+        "warning",
+    ),
+    (
+        "DEP_002",
+        &["require('eval')", "require(\"eval\")", "import eval from"],
+        "Dependency on eval-equivalent module detected.",
+        "warning",
+    ),
+    (
+        "DEP_003",
+        &[
+            "xmlrpc",
+            "xml.etree.elementtree.fromstring",
+            "lxml.etree.fromstring",
+        ],
+        "XML parsing without XXE protection: potential XXE vulnerability.",
+        "info",
+    ),
+    (
+        "DEP_004",
+        &["import os; os.system", "import subprocess; subprocess"],
+        "Inline import + execution pattern: potential code injection chain.",
+        "warning",
+    ),
 ];
 
 const DMARC_RULES: &[(&str, &[&str], &str, &str)] = &[
-    ("DMARC_001", &["p=none"], "Unauthenticated mail would be delivered (p=none policy). Active spoofing is possible.", "error"),
-    ("DMARC_002", &["p=quarantine"], "Spoofed records will be quarantined. Evaluate move to p=reject.", "warning"),
-    ("DMARC_003", &["sp=none"], "Unprotected subdomains (sp=none policy). Attackers could spoof subdomains.", "error"),
-    ("DMARC_004", &["*._domainkey"], "Wildcard DKIM record detected. Potential spoofing risk.", "warning"),
+    (
+        "DMARC_001",
+        &["p=none"],
+        "Unauthenticated mail would be delivered (p=none policy). Active spoofing is possible.",
+        "error",
+    ),
+    (
+        "DMARC_002",
+        &["p=quarantine"],
+        "Spoofed records will be quarantined. Evaluate move to p=reject.",
+        "warning",
+    ),
+    (
+        "DMARC_003",
+        &["sp=none"],
+        "Unprotected subdomains (sp=none policy). Attackers could spoof subdomains.",
+        "error",
+    ),
+    (
+        "DMARC_004",
+        &["*._domainkey"],
+        "Wildcard DKIM record detected. Potential spoofing risk.",
+        "warning",
+    ),
 ];
 
 // ── Scanner ────────────────────────────────────────────────────────────────────
@@ -332,9 +448,13 @@ fn compute_verdict(findings: &[Finding]) -> &'static str {
         f.severity == "error" && (f.category == "injection" || f.category == "credential_exposure")
     });
     let has_blocking = findings.iter().any(|f| f.severity == "error");
-    if has_critical { "reject" }
-    else if has_blocking { "hold" }
-    else { "pass" }
+    if has_critical {
+        "reject"
+    } else if has_blocking {
+        "hold"
+    } else {
+        "pass"
+    }
 }
 
 fn hash_content(content: &str) -> String {
@@ -371,7 +491,9 @@ pub async fn run_adversary_check(
         warning_count: warnings,
         deterministic_findings: findings,
         llm_findings: None,
-        timestamp: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        timestamp: chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string(),
     })
 }
 
@@ -437,18 +559,21 @@ pub async fn list_security_reports(
     .await
     .map_err(|e| e.to_string())?;
 
-    let items: Vec<serde_json::Value> = rows.iter().map(|r| {
-        serde_json::json!({
-            "id": r.try_get::<String, _>("id").unwrap_or_default(),
-            "session_id": r.try_get::<Option<String>, _>("session_id").unwrap_or_default(),
-            "content_hash": r.try_get::<String, _>("content_hash").unwrap_or_default(),
-            "content_type": r.try_get::<String, _>("content_type").unwrap_or_default(),
-            "verdict": r.try_get::<String, _>("verdict").unwrap_or_default(),
-            "blocking_count": r.try_get::<i64, _>("blocking_count").unwrap_or(0),
-            "warning_count": r.try_get::<i64, _>("warning_count").unwrap_or(0),
-            "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+    let items: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "id": r.try_get::<String, _>("id").unwrap_or_default(),
+                "session_id": r.try_get::<Option<String>, _>("session_id").unwrap_or_default(),
+                "content_hash": r.try_get::<String, _>("content_hash").unwrap_or_default(),
+                "content_type": r.try_get::<String, _>("content_type").unwrap_or_default(),
+                "verdict": r.try_get::<String, _>("verdict").unwrap_or_default(),
+                "blocking_count": r.try_get::<i64, _>("blocking_count").unwrap_or(0),
+                "warning_count": r.try_get::<i64, _>("warning_count").unwrap_or(0),
+                "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+            })
         })
-    }).collect();
+        .collect();
 
     Ok(items)
 }

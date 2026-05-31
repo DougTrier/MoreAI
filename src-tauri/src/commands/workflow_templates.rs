@@ -1,11 +1,11 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use std::fs;
-use serde::{Deserialize, Serialize};
-use tauri::State;
-use chrono::Utc;
-use uuid::Uuid;
 use crate::AppState;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use tauri::State;
+use uuid::Uuid;
 
 const MOAI_SCHEMA_VERSION: &str = "1.0.0";
 
@@ -73,7 +73,8 @@ pub async fn export_template_to_file(
         .ok_or_else(|| "Template not found".to_string())?;
 
     let tags: Vec<String> = serde_json::from_str(&row.tags_json).unwrap_or_default();
-    let steps: serde_json::Value = serde_json::from_str(&row.steps_json).unwrap_or(serde_json::json!([]));
+    let steps: serde_json::Value =
+        serde_json::from_str(&row.steps_json).unwrap_or(serde_json::json!([]));
 
     let export = MoaiExport {
         schema_version: row.schema_version,
@@ -94,25 +95,32 @@ pub async fn import_template_from_file(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<WorkflowTemplate, String> {
-    let data = fs::read_to_string(&path).map_err(|e| format!("Failed to read .moai file: {}", e))?;
-    
+    let data =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read .moai file: {}", e))?;
+
     // Parse it as generic value first to safely check version
-    let value: serde_json::Value = serde_json::from_str(&data).map_err(|e| format!("Invalid .moai JSON format: {}", e))?;
-    
-    let version = value.get("schema_version").and_then(|v| v.as_str()).unwrap_or("unknown");
+    let value: serde_json::Value =
+        serde_json::from_str(&data).map_err(|e| format!("Invalid .moai JSON format: {}", e))?;
+
+    let version = value
+        .get("schema_version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
     if !version.starts_with("1.") {
         return Err(format!("Unsupported .moai schema version: {}", version));
     }
 
-    let export: MoaiExport = serde_json::from_value(value).map_err(|e| format!("Schema validation failed: {}", e))?;
+    let export: MoaiExport =
+        serde_json::from_value(value).map_err(|e| format!("Schema validation failed: {}", e))?;
 
     save_pipeline_as_template(
         export.name,
         export.description,
         export.tags,
         serde_json::to_string(&export.steps).unwrap_or_else(|_| "[]".to_string()),
-        state
-    ).await
+        state,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -124,15 +132,18 @@ pub async fn list_templates(state: State<'_, AppState>) -> Result<Vec<WorkflowTe
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|row| WorkflowTemplate {
-        id: row.id.unwrap_or_default(),
-        name: row.name,
-        description: row.description,
-        schema_version: row.schema_version,
-        tags_json: row.tags_json,
-        steps_json: row.steps_json,
-        created_at: row.created_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| WorkflowTemplate {
+            id: row.id.unwrap_or_default(),
+            name: row.name,
+            description: row.description,
+            schema_version: row.schema_version,
+            tags_json: row.tags_json,
+            steps_json: row.steps_json,
+            created_at: row.created_at,
+        })
+        .collect())
 }
 
 #[tauri::command]

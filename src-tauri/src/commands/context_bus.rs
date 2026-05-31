@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! context_bus.rs — Shared Semantic Operational Memory Bus
 //! ========================================================
@@ -13,8 +13,8 @@ use tauri::{AppHandle, Emitter, State};
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ContextBusMessage {
     pub id: String,
-    pub source_system: String,  // chat/swarm/pipeline/scheduler/kb/redteam/build/writing/create
-    pub message_type: String,   // discovery/conclusion/artifact/execution_summary/critique/validation/routing_lesson
+    pub source_system: String, // chat/swarm/pipeline/scheduler/kb/redteam/build/writing/create
+    pub message_type: String, // discovery/conclusion/artifact/execution_summary/critique/validation/routing_lesson
     pub content: serde_json::Value,
     pub relevance_tags: Vec<String>,
     pub session_id: Option<String>,
@@ -59,13 +59,16 @@ pub async fn publish_context_bus_message(
     .map_err(|e| e.to_string())?;
 
     // Emit Tauri event for live feed
-    let _ = app.emit("context_bus:message", serde_json::json!({
-        "id": id,
-        "source_system": source_system,
-        "message_type": message_type,
-        "tags": tags,
-        "session_id": session_id
-    }));
+    let _ = app.emit(
+        "context_bus:message",
+        serde_json::json!({
+            "id": id,
+            "source_system": source_system,
+            "message_type": message_type,
+            "tags": tags,
+            "session_id": session_id
+        }),
+    );
 
     Ok(id)
 }
@@ -94,7 +97,8 @@ pub async fn query_context_bus(
            WHERE created_at > ?
              AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
            ORDER BY created_at DESC LIMIT ?"#,
-        cutoff, n
+        cutoff,
+        n
     )
     .fetch_all(pool)
     .await
@@ -128,9 +132,7 @@ pub async fn query_context_bus(
 
 /// Expire old messages past their TTL.
 #[tauri::command]
-pub async fn expire_context_bus_messages(
-    state: State<'_, AppState>,
-) -> Result<u64, String> {
+pub async fn expire_context_bus_messages(state: State<'_, AppState>) -> Result<u64, String> {
     let pool = &*state.pool;
 
     let result = sqlx::query!(
@@ -170,7 +172,7 @@ pub(crate) async fn get_context_snippet(session_id: &str, pool: &sqlx::SqlitePoo
          WHERE (session_id = ? OR session_id IS NULL)
            AND created_at > ?
            AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-         ORDER BY created_at DESC LIMIT 5"
+         ORDER BY created_at DESC LIMIT 5",
     )
     .bind(session_id)
     .bind(&cutoff)
@@ -185,10 +187,17 @@ pub(crate) async fn get_context_snippet(session_id: &str, pool: &sqlx::SqlitePoo
                 let mtype: String = row.get(1);
                 let content: String = row.get(2);
                 // Truncate very long content so we don't bloat the prompt
-                let snippet = if content.len() > 200 { format!("{}…", &content[..200]) } else { content };
+                let snippet = if content.len() > 200 {
+                    format!("{}…", crate::text_utils::truncate_bytes(&content, 200))
+                } else {
+                    content
+                };
                 parts.push(format!("[{src}/{mtype}] {snippet}"));
             }
-            format!("\n\n[Context Bus — recent activity]\n{}\n", parts.join("\n"))
+            format!(
+                "\n\n[Context Bus — recent activity]\n{}\n",
+                parts.join("\n")
+            )
         }
         _ => String::new(),
     }

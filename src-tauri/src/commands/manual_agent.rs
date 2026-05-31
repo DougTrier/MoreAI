@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use super::engine::APP_CONTEXT_BLOCK;
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
-use tauri::{State, AppHandle, Emitter};
-use crate::AppState;
-use super::engine::APP_CONTEXT_BLOCK;
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TabContextSummary {
@@ -54,9 +54,18 @@ pub async fn chat_with_manual(
 
     // Pick whichever model Ollama has installed; fall back to llama3.2:latest if tags unreachable.
     let model = async {
-        let resp = client.get(&format!("{}/api/tags", super::ollama_server::OLLAMA_BASE)).send().await.ok()?;
+        let resp = client
+            .get(&format!("{}/api/tags", super::ollama_server::OLLAMA_BASE))
+            .send()
+            .await
+            .ok()?;
         let v = resp.json::<serde_json::Value>().await.ok()?;
-        v["models"].as_array()?.first()?.get("name")?.as_str().map(String::from)
+        v["models"]
+            .as_array()?
+            .first()?
+            .get("name")?
+            .as_str()
+            .map(String::from)
     }
     .await
     .unwrap_or_else(|| "llama3.2:latest".to_string());
@@ -69,11 +78,16 @@ pub async fn chat_with_manual(
     });
 
     let resp = client
-        .post(&format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+        .post(&format!(
+            "{}/api/generate",
+            super::ollama_server::OLLAMA_BASE
+        ))
         .json(&payload)
         .send()
         .await
-        .map_err(|e| format!("Ollama unavailable — start Ollama to use the manual assistant: {e}"))?;
+        .map_err(|e| {
+            format!("Ollama unavailable — start Ollama to use the manual assistant: {e}")
+        })?;
 
     if !resp.status().is_success() {
         return Err(format!("Ollama returned status {}", resp.status()));
@@ -89,7 +103,10 @@ pub async fn chat_with_manual(
         .unwrap_or("No response from model.")
         .to_string();
 
-    Ok(AgentResponse { text, actions: vec![] })
+    Ok(AgentResponse {
+        text,
+        actions: vec![],
+    })
 }
 
 /// Input section for seeding the manual FTS table from the frontend.
@@ -155,18 +172,15 @@ pub async fn search_manual(
         .iter()
         .map(|r| SearchManualResult {
             section_id: r.try_get("section_id").unwrap_or_default(),
-            title:      r.try_get("title").unwrap_or_default(),
-            snippet:    r.try_get("snip").unwrap_or_default(),
+            title: r.try_get("title").unwrap_or_default(),
+            snippet: r.try_get("snip").unwrap_or_default(),
         })
         .collect();
     Ok(results)
 }
 
 #[tauri::command]
-pub async fn emit_proactive_suggestion(
-    tab_id: String,
-    app: AppHandle,
-) -> Result<(), String> {
+pub async fn emit_proactive_suggestion(tab_id: String, app: AppHandle) -> Result<(), String> {
     let suggestion = match tab_id.as_str() {
         "chat" => "I see you're in the Chat tab. Did you know you can chat with multiple models simultaneously?",
         "contentpipeline" => "Welcome to Content Pipeline! Want me to scaffold a video-generation pipeline for you?",
@@ -174,10 +188,13 @@ pub async fn emit_proactive_suggestion(
         _ => "I'm the Manual Agent. I'm here if you have questions about this screen.",
     };
 
-    let _ = app.emit("manual:suggestion", serde_json::json!({
-        "tab": tab_id,
-        "suggestion": suggestion
-    }));
+    let _ = app.emit(
+        "manual:suggestion",
+        serde_json::json!({
+            "tab": tab_id,
+            "suggestion": suggestion
+        }),
+    );
 
     Ok(())
 }

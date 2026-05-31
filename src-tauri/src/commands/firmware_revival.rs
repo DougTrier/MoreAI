@@ -66,16 +66,24 @@ fn map_session(row: &sqlx::sqlite::SqliteRow) -> FirmwareRevivalSession {
         interface_type: row.get("interface_type"),
         connection_string: row.get("connection_string"),
         flash_dump_path: row.try_get("flash_dump_path").unwrap_or_default(),
-        firmware_fingerprint: row.try_get::<String, _>("firmware_fingerprint").ok()
+        firmware_fingerprint: row
+            .try_get::<String, _>("firmware_fingerprint")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
         cal_data_notes: row.get("cal_data_notes"),
-        analysis_report: row.try_get::<String, _>("analysis_report").ok()
+        analysis_report: row
+            .try_get::<String, _>("analysis_report")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
-        firmware_plan: row.try_get::<String, _>("firmware_plan").ok()
+        firmware_plan: row
+            .try_get::<String, _>("firmware_plan")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
         build_script: row.try_get("build_script").unwrap_or_default(),
         adversary_verdict: row.try_get("adversary_verdict").unwrap_or_default(),
-        adversary_report: row.try_get::<String, _>("adversary_report").ok()
+        adversary_report: row
+            .try_get::<String, _>("adversary_report")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
         simulation_verdict: row.try_get("simulation_verdict").unwrap_or_default(),
         human_approved: row.get::<i64, _>("human_approved") != 0,
@@ -87,9 +95,12 @@ fn map_session(row: &sqlx::sqlite::SqliteRow) -> FirmwareRevivalSession {
     }
 }
 
-async fn call_ollama(endpoint: &str, model: &str, prompt: &str, max_tokens: u32)
-    -> Result<String, String>
-{
+async fn call_ollama(
+    endpoint: &str,
+    model: &str,
+    prompt: &str,
+    max_tokens: u32,
+) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -100,25 +111,30 @@ async fn call_ollama(endpoint: &str, model: &str, prompt: &str, max_tokens: u32)
         .post(format!("{}/api/chat", endpoint.trim_end_matches('/')))
         .json(&body)
         .timeout(std::time::Duration::from_secs(300))
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("LLM request failed: {e}"))?;
     if !resp.status().is_success() {
         let s = resp.status();
         let t = resp.text().await.unwrap_or_default();
         return Err(format!("Ollama {s}: {t}"));
     }
-    let v: serde_json::Value = resp.json().await
-        .map_err(|e| format!("Parse error: {e}"))?;
-    Ok(v.get("message").and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str()).unwrap_or("").to_string())
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("Parse error: {e}"))?;
+    Ok(v.get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string())
 }
 
-async fn resolve_model(pool: &sqlx::SqlitePool, model_id: &str)
-    -> Result<(String, String), String>
-{
+async fn resolve_model(
+    pool: &sqlx::SqlitePool,
+    model_id: &str,
+) -> Result<(String, String), String> {
     let row = sqlx::query("SELECT endpoint_url, model_name FROM models WHERE id = ?")
         .bind(model_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Model '{model_id}' not found"))?;
     Ok((row.get("endpoint_url"), row.get("model_name")))
@@ -151,8 +167,10 @@ fn parse_llm_json(raw: &str) -> serde_json::Value {
 async fn load_schema_text(pool: &sqlx::SqlitePool, schema_id: &str) -> String {
     sqlx::query("SELECT raw_extracted_text FROM hardware_schemas WHERE id = ?")
         .bind(schema_id)
-        .fetch_optional(pool).await
-        .ok().flatten()
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
         .map(|r| r.get::<String, _>("raw_extracted_text"))
         .unwrap_or_default()
 }
@@ -184,19 +202,31 @@ pub async fn register_revival_session(
             (id, device_id, part_id, schema_id, adapter_id,
              session_name, chipset, architecture, flash_size_mb, ram_size_mb,
              bootloader_type, interface_type, connection_string, status, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'registered',?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'registered',?,?)",
     )
     .bind(&id)
-    .bind(&device_id).bind(&part_id).bind(&schema_id).bind(&adapter_id)
-    .bind(&session_name).bind(&chipset).bind(&architecture)
-    .bind(flash_size_mb).bind(ram_size_mb)
-    .bind(&bootloader_type).bind(&interface_type).bind(&connection_string)
-    .bind(&now).bind(&now)
-    .execute(pool).await
+    .bind(&device_id)
+    .bind(&part_id)
+    .bind(&schema_id)
+    .bind(&adapter_id)
+    .bind(&session_name)
+    .bind(&chipset)
+    .bind(&architecture)
+    .bind(flash_size_mb)
+    .bind(ram_size_mb)
+    .bind(&bootloader_type)
+    .bind(&interface_type)
+    .bind(&connection_string)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
     .map_err(|e| e.to_string())?;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&id).fetch_one(pool).await
+        .bind(&id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&row))
 }
@@ -207,7 +237,8 @@ pub async fn list_revival_sessions(
 ) -> Result<Vec<FirmwareRevivalSession>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query("SELECT * FROM firmware_sessions ORDER BY created_at DESC")
-        .fetch_all(pool).await
+        .fetch_all(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(rows.iter().map(map_session).collect())
 }
@@ -219,7 +250,9 @@ pub async fn get_revival_session(
 ) -> Result<FirmwareRevivalSession, String> {
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&id).fetch_optional(pool).await
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{id}' not found"))?;
     Ok(map_session(&row))
@@ -232,7 +265,9 @@ pub async fn delete_revival_session(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM firmware_sessions WHERE id = ?")
-        .bind(&id).execute(pool).await
+        .bind(&id)
+        .execute(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -248,7 +283,9 @@ pub async fn analyze_firmware(
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
@@ -256,8 +293,11 @@ pub async fn analyze_firmware(
     // Load schema text if linked
     let schema_text = if let Some(ref sid) = session.schema_id {
         let t = load_schema_text(pool, sid).await;
-        if t.is_empty() { "No schema text available.".to_string() }
-        else { t[..t.len().min(4000)].to_string() }
+        if t.is_empty() {
+            "No schema text available.".to_string()
+        } else {
+            t[..t.len().min(4000)].to_string()
+        }
     } else {
         "No hardware schema linked.".to_string()
     };
@@ -337,7 +377,9 @@ pub async fn analyze_firmware(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -353,7 +395,9 @@ pub async fn synthesize_firmware_plan(
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
@@ -362,7 +406,9 @@ pub async fn synthesize_firmware_plan(
         return Err("Run firmware analysis (42B) before synthesizing a plan".to_string());
     }
 
-    let analysis_str = session.analysis_report.as_ref()
+    let analysis_str = session
+        .analysis_report
+        .as_ref()
         .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
         .unwrap_or_default();
 
@@ -445,7 +491,9 @@ pub async fn synthesize_firmware_plan(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -479,8 +527,12 @@ fn build_flash_script(plan: &serde_json::Value, session: &FirmwareRevivalSession
 
     // Flash procedure for the session's interface type
     if let Some(flash_map) = plan.get("flash_procedure").and_then(|v| v.as_object()) {
-        script.push_str(&format!("## STEP 3: Flash via {} ({})\n", session.interface_type, session.connection_string));
-        let iface_steps = flash_map.get(&session.interface_type)
+        script.push_str(&format!(
+            "## STEP 3: Flash via {} ({})\n",
+            session.interface_type, session.connection_string
+        ));
+        let iface_steps = flash_map
+            .get(&session.interface_type)
             .or_else(|| flash_map.values().next());
         if let Some(steps) = iface_steps.and_then(|v| v.as_array()) {
             for (i, s) in steps.iter().enumerate() {
@@ -514,7 +566,9 @@ pub async fn run_firmware_adversary_review(
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
@@ -523,7 +577,9 @@ pub async fn run_firmware_adversary_review(
         return Err("Synthesize a firmware plan (42C) before running adversary review".to_string());
     }
 
-    let plan_str = session.firmware_plan.as_ref()
+    let plan_str = session
+        .firmware_plan
+        .as_ref()
         .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
         .unwrap_or_default();
 
@@ -548,14 +604,19 @@ pub async fn run_firmware_adversary_review(
            \"recommendations\": [\"<specific recommendation>\"]\n\
          }}\n\
          PASS = safe to proceed. WARN = human must review issues. FAIL = plan must be revised.",
-        session.session_name, session.chipset, session.architecture,
+        session.session_name,
+        session.chipset,
+        session.architecture,
         &plan_str[..plan_str.len().min(3500)],
     );
 
     let raw = call_ollama(&endpoint, &model_name, &prompt, 1024).await?;
     let report = parse_llm_json(&raw);
-    let verdict = report.get("verdict").and_then(|v| v.as_str())
-        .unwrap_or("WARN").to_string();
+    let verdict = report
+        .get("verdict")
+        .and_then(|v| v.as_str())
+        .unwrap_or("WARN")
+        .to_string();
     let report_json = serde_json::to_string(&report).unwrap_or_default();
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -567,7 +628,9 @@ pub async fn run_firmware_adversary_review(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -582,7 +645,9 @@ pub async fn approve_firmware_plan(
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
@@ -591,52 +656,67 @@ pub async fn approve_firmware_plan(
         return Err("Cannot approve: no firmware plan exists".to_string());
     }
     if session.adversary_verdict.as_deref() == Some("FAIL") {
-        return Err("Cannot approve: adversary review returned FAIL — plan must be revised".to_string());
+        return Err(
+            "Cannot approve: adversary review returned FAIL — plan must be revised".to_string(),
+        );
     }
 
     // SHA-256 of the firmware plan for audit chain
     use sha2::{Digest, Sha256};
-    let plan_bytes = session.firmware_plan.as_ref()
-        .map(|v| v.to_string()).unwrap_or_default();
+    let plan_bytes = session
+        .firmware_plan
+        .as_ref()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
     let plan_hash = hex::encode(Sha256::digest(plan_bytes.as_bytes()));
 
     // Fetch current chain head
     let head_row = sqlx::query(
-        "SELECT id, entry_hash FROM audit_entries ORDER BY sequence_number DESC LIMIT 1"
+        "SELECT id, entry_hash FROM audit_entries ORDER BY sequence_number DESC LIMIT 1",
     )
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| e.to_string())?;
 
-    let (prev_id, prev_hash): (String, String) = head_row.as_ref()
+    let (prev_id, prev_hash): (String, String) = head_row
+        .as_ref()
         .map(|r| (r.get("id"), r.get("entry_hash")))
         .unwrap_or_default();
 
     let audit_id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let seq: i64 = sqlx::query(
-        "SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM audit_entries"
-    )
-    .fetch_one(pool).await
-    .map(|r| r.get::<i64, _>(0))
-    .unwrap_or(1);
+    let seq: i64 = sqlx::query("SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM audit_entries")
+        .fetch_one(pool)
+        .await
+        .map(|r| r.get::<i64, _>(0))
+        .unwrap_or(1);
 
     let entry_hash = hex::encode(Sha256::digest(
-        format!("{prev_hash}{plan_hash}firmware_plan_approval{now}").as_bytes()
+        format!("{prev_hash}{plan_hash}firmware_plan_approval{now}").as_bytes(),
     ));
 
     sqlx::query(
         "INSERT INTO audit_entries
             (id, sequence_number, action_type, actor, subject_id, subject_type,
              payload_hash, entry_hash, prev_entry_id, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?)",
     )
-    .bind(&audit_id).bind(seq)
-    .bind("firmware_plan_approved").bind("human")
-    .bind(&session_id).bind("firmware_session")
-    .bind(&plan_hash).bind(&entry_hash)
-    .bind(if prev_id.is_empty() { None } else { Some(&prev_id) })
+    .bind(&audit_id)
+    .bind(seq)
+    .bind("firmware_plan_approved")
+    .bind("human")
+    .bind(&session_id)
+    .bind("firmware_session")
+    .bind(&plan_hash)
+    .bind(&entry_hash)
+    .bind(if prev_id.is_empty() {
+        None
+    } else {
+        Some(&prev_id)
+    })
     .bind(&now)
-    .execute(pool).await
+    .execute(pool)
+    .await
     .map_err(|e| format!("Audit insert: {e}"))?;
 
     sqlx::query(
@@ -647,7 +727,9 @@ pub async fn approve_firmware_plan(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -661,7 +743,9 @@ pub async fn generate_flash_script(
 ) -> Result<String, String> {
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
@@ -677,7 +761,8 @@ pub async fn generate_flash_script(
         }
     }
 
-    let script = session.firmware_plan
+    let script = session
+        .firmware_plan
         .as_ref()
         .map(|p| build_flash_script(p, &session))
         .unwrap_or_else(|| "# No firmware plan available".to_string());
@@ -685,8 +770,11 @@ pub async fn generate_flash_script(
     // Cache it
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query("UPDATE firmware_sessions SET build_script=?, updated_at=? WHERE id=?")
-        .bind(&script).bind(&now).bind(&session_id)
-        .execute(pool).await;
+        .bind(&script)
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await;
 
     Ok(script)
 }
@@ -700,42 +788,87 @@ pub async fn generate_flash_script(
 
 /// Magic byte signatures for common embedded partition types.
 struct PartitionSignature {
-    name:   &'static str,
-    ptype:  &'static str,
-    magic:  &'static [u8],
+    name: &'static str,
+    ptype: &'static str,
+    magic: &'static [u8],
 }
 
 const PARTITION_SIGS: &[PartitionSignature] = &[
-    PartitionSignature { name: "U-Boot Bootloader", ptype: "bootloader",
-        magic: b"\x27\x05\x19\x56" },                        // uImage magic
-    PartitionSignature { name: "U-Boot Legacy Image", ptype: "bootloader",
-        magic: b"U-Boot" },
-    PartitionSignature { name: "SquashFS Filesystem", ptype: "rootfs",
-        magic: b"sqsh" },                                      // SquashFS v4 LE
-    PartitionSignature { name: "SquashFS Filesystem (BE)", ptype: "rootfs",
-        magic: b"hsqs" },                                      // SquashFS v4 BE
-    PartitionSignature { name: "JFFS2 Filesystem", ptype: "rootfs",
-        magic: &[0x85, 0x19, 0x03, 0x20] },                   // JFFS2 BE
-    PartitionSignature { name: "JFFS2 Filesystem (LE)", ptype: "rootfs",
-        magic: &[0x19, 0x85, 0x20, 0x03] },                   // JFFS2 LE
-    PartitionSignature { name: "Cramfs Filesystem", ptype: "rootfs",
-        magic: &[0x45, 0x3d, 0xcd, 0x28] },
-    PartitionSignature { name: "ELF Binary", ptype: "kernel",
-        magic: b"\x7fELF" },
-    PartitionSignature { name: "gzip Compressed Data", ptype: "compressed_kernel",
-        magic: &[0x1f, 0x8b] },
-    PartitionSignature { name: "LZMA Compressed Data", ptype: "compressed_kernel",
-        magic: &[0x5d, 0x00, 0x00] },
-    PartitionSignature { name: "XZ Compressed Data", ptype: "compressed_kernel",
-        magic: &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00] },
-    PartitionSignature { name: "Device Tree Blob", ptype: "dtb",
-        magic: &[0xd0, 0x0d, 0xfe, 0xed] },
-    PartitionSignature { name: "OpenWrt sysupgrade", ptype: "firmware",
-        magic: b"OWRT" },
-    PartitionSignature { name: "TRX Firmware Header", ptype: "firmware",
-        magic: b"HDR0" },
-    PartitionSignature { name: "Broadcom CFE Bootloader", ptype: "bootloader",
-        magic: b"CFE1" },
+    PartitionSignature {
+        name: "U-Boot Bootloader",
+        ptype: "bootloader",
+        magic: b"\x27\x05\x19\x56",
+    }, // uImage magic
+    PartitionSignature {
+        name: "U-Boot Legacy Image",
+        ptype: "bootloader",
+        magic: b"U-Boot",
+    },
+    PartitionSignature {
+        name: "SquashFS Filesystem",
+        ptype: "rootfs",
+        magic: b"sqsh",
+    }, // SquashFS v4 LE
+    PartitionSignature {
+        name: "SquashFS Filesystem (BE)",
+        ptype: "rootfs",
+        magic: b"hsqs",
+    }, // SquashFS v4 BE
+    PartitionSignature {
+        name: "JFFS2 Filesystem",
+        ptype: "rootfs",
+        magic: &[0x85, 0x19, 0x03, 0x20],
+    }, // JFFS2 BE
+    PartitionSignature {
+        name: "JFFS2 Filesystem (LE)",
+        ptype: "rootfs",
+        magic: &[0x19, 0x85, 0x20, 0x03],
+    }, // JFFS2 LE
+    PartitionSignature {
+        name: "Cramfs Filesystem",
+        ptype: "rootfs",
+        magic: &[0x45, 0x3d, 0xcd, 0x28],
+    },
+    PartitionSignature {
+        name: "ELF Binary",
+        ptype: "kernel",
+        magic: b"\x7fELF",
+    },
+    PartitionSignature {
+        name: "gzip Compressed Data",
+        ptype: "compressed_kernel",
+        magic: &[0x1f, 0x8b],
+    },
+    PartitionSignature {
+        name: "LZMA Compressed Data",
+        ptype: "compressed_kernel",
+        magic: &[0x5d, 0x00, 0x00],
+    },
+    PartitionSignature {
+        name: "XZ Compressed Data",
+        ptype: "compressed_kernel",
+        magic: &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00],
+    },
+    PartitionSignature {
+        name: "Device Tree Blob",
+        ptype: "dtb",
+        magic: &[0xd0, 0x0d, 0xfe, 0xed],
+    },
+    PartitionSignature {
+        name: "OpenWrt sysupgrade",
+        ptype: "firmware",
+        magic: b"OWRT",
+    },
+    PartitionSignature {
+        name: "TRX Firmware Header",
+        ptype: "firmware",
+        magic: b"HDR0",
+    },
+    PartitionSignature {
+        name: "Broadcom CFE Bootloader",
+        ptype: "bootloader",
+        magic: b"CFE1",
+    },
 ];
 
 /// Scan a binary dump and return a list of detected partition offsets.
@@ -745,24 +878,27 @@ fn scan_partitions(data: &[u8]) -> Vec<serde_json::Value> {
 
     for sig in PARTITION_SIGS {
         let magic_len = sig.magic.len();
-        if magic_len == 0 || magic_len > len { continue; }
+        if magic_len == 0 || magic_len > len {
+            continue;
+        }
 
         let mut offset = 0usize;
         while offset + magic_len <= len {
             if &data[offset..offset + magic_len] == sig.magic {
                 // Try to estimate region size: scan for next known magic or EOF
-                let next_hit = PARTITION_SIGS.iter()
+                let next_hit = PARTITION_SIGS
+                    .iter()
                     .filter(|s| s.magic.len() <= len)
                     .flat_map(|s| {
                         let m = s.magic;
                         let ml = m.len();
                         ((offset + 4)..(len.min(offset + 0x100_0000)))
-                            .filter(move |&i| i + ml <= len && &data[i..i+ml] == m)
+                            .filter(move |&i| i + ml <= len && &data[i..i + ml] == m)
                             .take(1)
                     })
                     .min();
                 let end_hint = next_hit.unwrap_or(len);
-                let size     = end_hint - offset;
+                let size = end_hint - offset;
 
                 hits.push(serde_json::json!({
                     "offset":     format!("0x{:08x}", offset),
@@ -799,34 +935,37 @@ fn scan_partitions(data: &[u8]) -> Vec<serde_json::Value> {
 
 #[tauri::command]
 pub async fn parse_flash_dump(
-    state:      tauri::State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
     session_id: String,
 ) -> Result<FirmwareRevivalSession, String> {
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
 
-    let dump_path = session.flash_dump_path.as_ref()
-        .ok_or_else(|| "No flash_dump_path set on this session — attach a dump file first".to_string())?;
+    let dump_path = session.flash_dump_path.as_ref().ok_or_else(|| {
+        "No flash_dump_path set on this session — attach a dump file first".to_string()
+    })?;
 
     if !std::path::Path::new(dump_path).exists() {
         return Err(format!("Flash dump file not found at: {dump_path}"));
     }
 
-    let dump_bytes = std::fs::read(dump_path)
-        .map_err(|e| format!("Cannot read flash dump: {e}"))?;
+    let dump_bytes =
+        std::fs::read(dump_path).map_err(|e| format!("Cannot read flash dump: {e}"))?;
 
     let dump_size_kb = dump_bytes.len() / 1024;
-    let partitions   = scan_partitions(&dump_bytes);
+    let partitions = scan_partitions(&dump_bytes);
 
     // Check for all-0xFF (blank/erased flash regions) in first 512 bytes
     let first_512 = &dump_bytes[..dump_bytes.len().min(512)];
-    let blank_ratio = first_512.iter().filter(|&&b| b == 0xFF).count() as f64
-        / first_512.len() as f64;
+    let blank_ratio =
+        first_512.iter().filter(|&&b| b == 0xFF).count() as f64 / first_512.len() as f64;
 
     // Compute a SHA-256 fingerprint of the dump for audit
     use sha2::{Digest, Sha256};
@@ -876,7 +1015,9 @@ pub async fn parse_flash_dump(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -885,9 +1026,9 @@ pub async fn parse_flash_dump(
 /// The file is not read until `parse_flash_dump` is called.
 #[tauri::command]
 pub async fn set_flash_dump_path(
-    state:      tauri::State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
     session_id: String,
-    dump_path:  String,
+    dump_path: String,
 ) -> Result<FirmwareRevivalSession, String> {
     let pool = &*state.pool;
 
@@ -896,16 +1037,22 @@ pub async fn set_flash_dump_path(
     }
 
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "UPDATE firmware_sessions SET flash_dump_path=?, updated_at=? WHERE id=?"
-    )
-    .bind(if dump_path.is_empty() { None } else { Some(&dump_path) })
-    .bind(&now).bind(&session_id)
-    .execute(pool).await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE firmware_sessions SET flash_dump_path=?, updated_at=? WHERE id=?")
+        .bind(if dump_path.is_empty() {
+            None
+        } else {
+            Some(&dump_path)
+        })
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }
@@ -918,13 +1065,13 @@ pub async fn set_flash_dump_path(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FirmwareBuildStatus {
-    pub session_id:   String,
-    pub phase:        String,   // checking_env | building | success | error | wsl_required
-    pub percent:      u32,
-    pub message:      String,
-    pub error:        Option<String>,
-    pub output_log:   Option<String>,
-    pub binary_path:  Option<String>,
+    pub session_id: String,
+    pub phase: String, // checking_env | building | success | error | wsl_required
+    pub percent: u32,
+    pub message: String,
+    pub error: Option<String>,
+    pub output_log: Option<String>,
+    pub binary_path: Option<String>,
 }
 
 static BUILD_STATUS: std::sync::OnceLock<std::sync::Mutex<FirmwareBuildStatus>> =
@@ -933,26 +1080,33 @@ static BUILD_STATUS: std::sync::OnceLock<std::sync::Mutex<FirmwareBuildStatus>> 
 fn get_build_status_lock() -> &'static std::sync::Mutex<FirmwareBuildStatus> {
     BUILD_STATUS.get_or_init(|| {
         std::sync::Mutex::new(FirmwareBuildStatus {
-            session_id:  String::new(),
-            phase:       "idle".to_string(),
-            percent:     0,
-            message:     "No build in progress".to_string(),
-            error:       None,
-            output_log:  None,
+            session_id: String::new(),
+            phase: "idle".to_string(),
+            percent: 0,
+            message: "No build in progress".to_string(),
+            error: None,
+            output_log: None,
             binary_path: None,
         })
     })
 }
 
-fn set_build_status(session_id: &str, phase: &str, percent: u32, message: &str,
-                    error: Option<&str>, log: Option<&str>, binary: Option<&str>) {
+fn set_build_status(
+    session_id: &str,
+    phase: &str,
+    percent: u32,
+    message: &str,
+    error: Option<&str>,
+    log: Option<&str>,
+    binary: Option<&str>,
+) {
     if let Ok(mut guard) = get_build_status_lock().lock() {
-        guard.session_id  = session_id.to_string();
-        guard.phase       = phase.to_string();
-        guard.percent     = percent;
-        guard.message     = message.to_string();
-        guard.error       = error.map(|s| s.to_string());
-        guard.output_log  = log.map(|s| s.to_string());
+        guard.session_id = session_id.to_string();
+        guard.phase = phase.to_string();
+        guard.percent = percent;
+        guard.message = message.to_string();
+        guard.error = error.map(|s| s.to_string());
+        guard.output_log = log.map(|s| s.to_string());
         guard.binary_path = binary.map(|s| s.to_string());
     }
 }
@@ -973,38 +1127,54 @@ fn detect_wsl2() -> Option<String> {
 
 #[tauri::command]
 pub async fn execute_firmware_build(
-    state:      tauri::State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
     session_id: String,
 ) -> Result<FirmwareBuildStatus, String> {
     let pool = &*state.pool;
 
     let row = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_optional(pool).await
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Session '{session_id}' not found"))?;
     let session = map_session(&row);
 
     if !session.human_approved {
-        return Err("Firmware build requires human approval (approve_firmware_plan) first".to_string());
+        return Err(
+            "Firmware build requires human approval (approve_firmware_plan) first".to_string(),
+        );
     }
 
-    let plan = session.firmware_plan.as_ref()
+    let plan = session
+        .firmware_plan
+        .as_ref()
         .ok_or_else(|| "No firmware plan — run synthesize_firmware_plan first".to_string())?;
 
     // Extract build commands from plan
-    let build_cmds: Vec<String> = plan.get("build_commands")
+    let build_cmds: Vec<String> = plan
+        .get("build_commands")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
 
     if build_cmds.is_empty() {
         return Err("Firmware plan has no build_commands — re-synthesize the plan".to_string());
     }
 
-    set_build_status(&session_id, "checking_env", 5,
-                     "Checking build environment (WSL2)…", None, None, None);
+    set_build_status(
+        &session_id,
+        "checking_env",
+        5,
+        "Checking build environment (WSL2)…",
+        None,
+        None,
+        None,
+    );
 
     // ── Detect WSL2 ────────────────────────────────────────────────────────────
     let wsl_distro = detect_wsl2();
@@ -1013,32 +1183,48 @@ pub async fn execute_firmware_build(
         let msg = "WSL2 is required to cross-compile OpenWrt firmware on Windows. \
                    Install WSL2 from: wsl --install (run as Administrator), \
                    then install Ubuntu: wsl --install -d Ubuntu";
-        set_build_status(&session_id, "wsl_required", 0, msg,
-                         Some("WSL2 not detected"), None, None);
+        set_build_status(
+            &session_id,
+            "wsl_required",
+            0,
+            msg,
+            Some("WSL2 not detected"),
+            None,
+            None,
+        );
 
         let now = chrono::Utc::now().to_rfc3339();
         let _ = sqlx::query(
-            "UPDATE firmware_sessions SET status='build_requires_wsl', updated_at=? WHERE id=?"
+            "UPDATE firmware_sessions SET status='build_requires_wsl', updated_at=? WHERE id=?",
         )
-        .bind(&now).bind(&session_id)
-        .execute(pool).await;
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await;
 
-        return Ok(get_build_status_lock().lock()
+        return Ok(get_build_status_lock()
+            .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|e| e.into_inner().clone()));
     }
 
     let distro = wsl_distro.unwrap();
-    set_build_status(&session_id, "building", 10,
-                     &format!("WSL2 distro: {distro} — installing build tools…"),
-                     None, None, None);
+    set_build_status(
+        &session_id,
+        "building",
+        10,
+        &format!("WSL2 distro: {distro} — installing build tools…"),
+        None,
+        None,
+        None,
+    );
 
     let now = chrono::Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "UPDATE firmware_sessions SET status='building', updated_at=? WHERE id=?"
-    )
-    .bind(&now).bind(&session_id)
-    .execute(pool).await;
+    let _ = sqlx::query("UPDATE firmware_sessions SET status='building', updated_at=? WHERE id=?")
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await;
 
     // ── Install OpenWrt build prerequisites in WSL2 ────────────────────────────
     let prereq_script = r#"
@@ -1060,17 +1246,30 @@ pub async fn execute_firmware_build(
 
     if !prereq_log.contains("BUILD_PREREQS_OK") {
         let err = String::from_utf8_lossy(&prereq_out.stderr).to_string();
-        set_build_status(&session_id, "error", 0,
-                         "Failed to install build prerequisites in WSL2.",
-                         Some(&err), Some(&prereq_log), None);
-        return Ok(get_build_status_lock().lock()
+        set_build_status(
+            &session_id,
+            "error",
+            0,
+            "Failed to install build prerequisites in WSL2.",
+            Some(&err),
+            Some(&prereq_log),
+            None,
+        );
+        return Ok(get_build_status_lock()
+            .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|e| e.into_inner().clone()));
     }
 
-    set_build_status(&session_id, "building", 20,
-                     "Build prerequisites installed — cloning OpenWrt…",
-                     None, Some(&prereq_log), None);
+    set_build_status(
+        &session_id,
+        "building",
+        20,
+        "Build prerequisites installed — cloning OpenWrt…",
+        None,
+        Some(&prereq_log),
+        None,
+    );
 
     // ── Run build commands in WSL2 (sequentially) ─────────────────────────────
     let mut full_log = prereq_log;
@@ -1078,9 +1277,15 @@ pub async fn execute_firmware_build(
 
     for (i, cmd) in build_cmds.iter().enumerate() {
         let pct = 20 + ((i as u32 * 70) / total.max(1) as u32);
-        set_build_status(&session_id, "building", pct,
-                         &format!("Step {}/{}: {cmd}", i + 1, total),
-                         None, Some(&full_log), None);
+        set_build_status(
+            &session_id,
+            "building",
+            pct,
+            &format!("Step {}/{}: {cmd}", i + 1, total),
+            None,
+            Some(&full_log),
+            None,
+        );
 
         let step_out = std::process::Command::new("wsl")
             .args(["-d", &distro, "--", "bash", "-c", cmd])
@@ -1092,19 +1297,27 @@ pub async fn execute_firmware_build(
         full_log.push_str(&format!("\n\n$ {cmd}\n{step_log}"));
 
         if !step_out.status.success() {
-            set_build_status(&session_id, "error", pct,
-                             &format!("Build step failed: {cmd}"),
-                             Some(&step_log[..step_log.len().min(500)]),
-                             Some(&full_log), None);
+            set_build_status(
+                &session_id,
+                "error",
+                pct,
+                &format!("Build step failed: {cmd}"),
+                Some(&step_log[..step_log.len().min(500)]),
+                Some(&full_log),
+                None,
+            );
 
             let now2 = chrono::Utc::now().to_rfc3339();
             let _ = sqlx::query(
-                "UPDATE firmware_sessions SET status='build_failed', updated_at=? WHERE id=?"
+                "UPDATE firmware_sessions SET status='build_failed', updated_at=? WHERE id=?",
             )
-            .bind(&now2).bind(&session_id)
-            .execute(pool).await;
+            .bind(&now2)
+            .bind(&session_id)
+            .execute(pool)
+            .await;
 
-            return Ok(get_build_status_lock().lock()
+            return Ok(get_build_status_lock()
+                .lock()
                 .map(|g| g.clone())
                 .unwrap_or_else(|e| e.into_inner().clone()));
         }
@@ -1113,27 +1326,40 @@ pub async fn execute_firmware_build(
     // ── Look for build output ──────────────────────────────────────────────────
     // OpenWrt places images in openwrt/bin/targets/...
     let find_out = std::process::Command::new("wsl")
-        .args(["-d", &distro, "--", "bash", "-c",
-               "find ~/openwrt/bin -name '*.bin' -o -name '*.img' 2>/dev/null | head -5"])
+        .args([
+            "-d",
+            &distro,
+            "--",
+            "bash",
+            "-c",
+            "find ~/openwrt/bin -name '*.bin' -o -name '*.img' 2>/dev/null | head -5",
+        ])
         .output();
 
-    let binary_path = find_out.ok()
+    let binary_path = find_out
+        .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    set_build_status(&session_id, "success", 100,
-                     "Firmware build completed successfully.",
-                     None, Some(&full_log),
-                     binary_path.as_deref());
+    set_build_status(
+        &session_id,
+        "success",
+        100,
+        "Firmware build completed successfully.",
+        None,
+        Some(&full_log),
+        binary_path.as_deref(),
+    );
 
     let now2 = chrono::Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "UPDATE firmware_sessions SET status='built', updated_at=? WHERE id=?"
-    )
-    .bind(&now2).bind(&session_id)
-    .execute(pool).await;
+    let _ = sqlx::query("UPDATE firmware_sessions SET status='built', updated_at=? WHERE id=?")
+        .bind(&now2)
+        .bind(&session_id)
+        .execute(pool)
+        .await;
 
-    Ok(get_build_status_lock().lock()
+    Ok(get_build_status_lock()
+        .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|e| e.into_inner().clone()))
 }
@@ -1141,7 +1367,8 @@ pub async fn execute_firmware_build(
 /// Poll the current firmware build status without starting a new build.
 #[tauri::command]
 pub fn get_firmware_build_status() -> FirmwareBuildStatus {
-    get_build_status_lock().lock()
+    get_build_status_lock()
+        .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|e| e.into_inner().clone())
 }
@@ -1157,15 +1384,23 @@ pub async fn update_revival_status(
     let pool = &*state.pool;
     let allowed = ["building", "flashed", "verified", "failed"];
     if !allowed.contains(&status.as_str()) {
-        return Err(format!("Invalid status '{status}' — allowed: {}", allowed.join(", ")));
+        return Err(format!(
+            "Invalid status '{status}' — allowed: {}",
+            allowed.join(", ")
+        ));
     }
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query("UPDATE firmware_sessions SET status=?, updated_at=? WHERE id=?")
-        .bind(&status).bind(&now).bind(&session_id)
-        .execute(pool).await
+        .bind(&status)
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
         .map_err(|e| e.to_string())?;
     let updated = sqlx::query("SELECT * FROM firmware_sessions WHERE id = ?")
-        .bind(&session_id).fetch_one(pool).await
+        .bind(&session_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_session(&updated))
 }

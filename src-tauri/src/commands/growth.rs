@@ -27,7 +27,7 @@ async fn llm_call(
     let pool = &*state.pool;
 
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1"
+        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1",
     )
     .bind(model_id)
     .fetch_optional(pool)
@@ -40,7 +40,9 @@ async fn llm_call(
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
 
     let api_key = if !api_key_ref.is_empty() {
-        key_store::retrieve_key(&api_key_ref).await.unwrap_or_default()
+        key_store::retrieve_key(&api_key_ref)
+            .await
+            .unwrap_or_default()
     } else {
         String::new()
     };
@@ -78,7 +80,10 @@ async fn llm_call(
             ]
         });
         let resp = client
-            .post(format!("{}/chat/completions", endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/chat/completions",
+                endpoint.trim_end_matches('/')
+            ))
             .header("Authorization", format!("Bearer {}", api_key))
             .header("content-type", "application/json")
             .json(&body)
@@ -95,8 +100,18 @@ async fn llm_call(
 
 fn strip_fences(s: &str) -> String {
     let s = s.trim();
-    let s = if s.starts_with("```json") { &s[7..] } else if s.starts_with("```") { &s[3..] } else { s };
-    let s = if s.ends_with("```") { &s[..s.len()-3] } else { s };
+    let s = if s.starts_with("```json") {
+        &s[7..]
+    } else if s.starts_with("```") {
+        &s[3..]
+    } else {
+        s
+    };
+    let s = if s.ends_with("```") {
+        &s[..s.len() - 3]
+    } else {
+        s
+    };
     s.trim().to_string()
 }
 
@@ -123,7 +138,7 @@ pub struct GrowthRun {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GrowthStep {
     pub step: String,
-    pub status: String,      // pending | running | completed | failed
+    pub status: String, // pending | running | completed | failed
     pub output: Option<String>,
     pub error: Option<String>,
     pub duration_ms: Option<u64>,
@@ -144,8 +159,8 @@ pub struct KeywordResearchResult {
 #[derive(Serialize, Deserialize)]
 pub struct KeywordEntry {
     pub keyword: String,
-    pub relevance: String,   // high | medium | low
-    pub intent: String,      // informational | commercial | navigational | transactional
+    pub relevance: String, // high | medium | low
+    pub intent: String,    // informational | commercial | navigational | transactional
 }
 
 #[tauri::command]
@@ -172,8 +187,8 @@ Generate SEO keyword research. Return JSON with this exact structure:
 
     let raw = llm_call(&system, &user, &model_id, &state).await?;
     let json_str = strip_fences(&raw);
-    let mut result: KeywordResearchResult =
-        serde_json::from_str(&json_str).map_err(|e| format!("Parse error: {e}\nRaw: {json_str}"))?;
+    let mut result: KeywordResearchResult = serde_json::from_str(&json_str)
+        .map_err(|e| format!("Parse error: {e}\nRaw: {json_str}"))?;
     result.data_label = "Estimated — AI-generated, no live search API".to_string();
     Ok(result)
 }
@@ -215,7 +230,7 @@ Generate SEO optimization. Return JSON:
   "keyword_density_notes": "brief note on keyword placement",
   "h1_suggestion": "Best H1 heading for this content"
 }}"#,
-        &content[..content.len().min(3000)],
+        crate::text_utils::truncate_bytes(&content, 3000),
         kw_list
     );
 
@@ -240,7 +255,7 @@ pub struct RepurposeResult {
 #[tauri::command]
 pub async fn repurpose_content(
     content: String,
-    formats: Vec<String>,  // ["article","linkedin","twitter","email","youtube_description"]
+    formats: Vec<String>, // ["article","linkedin","twitter","email","youtube_description"]
     model_id: String,
     state: State<'_, crate::AppState>,
 ) -> Result<RepurposeResult, String> {
@@ -264,7 +279,7 @@ Repurpose into these formats. Return JSON with only the requested keys:
 {{
   {}
 }}"#,
-        &content[..content.len().min(4000)],
+        crate::text_utils::truncate_bytes(&content, 4000),
         formats_spec
     );
 
@@ -279,20 +294,20 @@ Repurpose into these formats. Return JSON with only the requested keys:
 
 #[derive(Serialize, Deserialize)]
 pub struct QualityScore {
-    pub overall: f32,                        // 0.0–1.0
+    pub overall: f32, // 0.0–1.0
     pub seo: f32,
     pub readability: f32,
     pub brand_alignment: f32,
     pub ai_search_structure: f32,
     pub improvements: Vec<ImprovementNote>,
-    pub passed_gate: bool,                   // overall >= threshold
+    pub passed_gate: bool, // overall >= threshold
     pub threshold_used: f32,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct ImprovementNote {
     pub dimension: String,
-    pub priority: String,  // high | medium | low
+    pub priority: String, // high | medium | low
     pub note: String,
 }
 
@@ -331,15 +346,15 @@ Scoring criteria:
 - readability: sentence length variance, active voice, clear structure, appropriate grade level
 - brand_alignment: professional tone, consistent voice, audience-appropriate language
 - ai_search_structure: key points early, question-phrased subheadings, scannable format"#,
-        &content[..content.len().min(3000)],
+        crate::text_utils::truncate_bytes(&content, 3000),
         kw_list,
         threshold
     );
 
     let raw = llm_call(&system, &user, &model_id, &state).await?;
     let json_str = strip_fences(&raw);
-    let mut result: serde_json::Value =
-        serde_json::from_str(&json_str).map_err(|e| format!("Parse error: {e}\nRaw: {json_str}"))?;
+    let mut result: serde_json::Value = serde_json::from_str(&json_str)
+        .map_err(|e| format!("Parse error: {e}\nRaw: {json_str}"))?;
 
     let overall = result["overall"].as_f64().unwrap_or(0.0) as f32;
     result["passed_gate"] = serde_json::json!(overall >= threshold);
@@ -359,7 +374,7 @@ pub struct VariantResult {
 
 #[derive(Serialize, Deserialize)]
 pub struct ContentVariant {
-    pub label: String,   // FORMAL | CASUAL | CURIOUS | URGENT
+    pub label: String, // FORMAL | CASUAL | CURIOUS | URGENT
     pub text: String,
     pub score: Option<f32>,
 }
@@ -367,7 +382,7 @@ pub struct ContentVariant {
 #[tauri::command]
 pub async fn generate_variants(
     content: String,
-    element: String,   // "headline" | "hook" | "cta" | "intro"
+    element: String, // "headline" | "hook" | "cta" | "intro"
     count: u32,
     model_id: String,
     state: State<'_, crate::AppState>,
@@ -405,7 +420,7 @@ Return JSON:
 pub struct ExportPackageInput {
     pub campaign_slug: String,
     pub pipeline: String,
-    pub outputs: HashMap<String, String>,  // filename → content
+    pub outputs: HashMap<String, String>, // filename → content
     pub model_id: Option<String>,
     pub run_id: String,
 }
@@ -428,7 +443,8 @@ pub async fn export_growth_package(
     let home = dirs::document_dir()
         .or_else(dirs::home_dir)
         .ok_or("Cannot resolve home directory")?;
-    let slug = input.campaign_slug
+    let slug = input
+        .campaign_slug
         .to_lowercase()
         .replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
@@ -441,11 +457,20 @@ pub async fn export_growth_package(
 
     for (filename, content) in &input.outputs {
         // Determine sub-folder from extension/name convention
-        let sub = if filename.ends_with(".mp4") { "video" }
-            else if filename.ends_with(".png") || filename.ends_with(".jpg") { "thumbnail" }
-            else if filename.contains("seo") || filename.contains("keyword") || filename.contains("meta") { "seo" }
-            else if filename.ends_with(".srt") { "transcript" }
-            else { "copy" };
+        let sub = if filename.ends_with(".mp4") {
+            "video"
+        } else if filename.ends_with(".png") || filename.ends_with(".jpg") {
+            "thumbnail"
+        } else if filename.contains("seo")
+            || filename.contains("keyword")
+            || filename.contains("meta")
+        {
+            "seo"
+        } else if filename.ends_with(".srt") {
+            "transcript"
+        } else {
+            "copy"
+        };
 
         let sub_dir = export_dir.join(sub);
         std::fs::create_dir_all(&sub_dir).map_err(|e| e.to_string())?;
@@ -472,8 +497,11 @@ pub async fn export_growth_package(
     });
 
     let manifest_path = export_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap())
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
 
     let export_path = export_dir.to_string_lossy().to_string();
     let file_count = input.outputs.len() + 1;
@@ -490,7 +518,11 @@ pub async fn export_growth_package(
     .await
     .ok();
 
-    Ok(ExportPackageResult { export_path, manifest, file_count })
+    Ok(ExportPackageResult {
+        export_path,
+        manifest,
+        file_count,
+    })
 }
 
 // ─────────────────────────────────────────────
@@ -530,7 +562,11 @@ pub async fn update_growth_run(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let now = chrono::Utc::now().to_rfc3339();
-    let completed_at = if status == "completed" || status == "failed" { Some(now.clone()) } else { None };
+    let completed_at = if status == "completed" || status == "failed" {
+        Some(now.clone())
+    } else {
+        None
+    };
     sqlx::query(
         "UPDATE growth_runs SET steps_json=?1, outputs_json=?2, status=?3, error=?4, completed_at=?5 WHERE id=?6"
     )
@@ -556,20 +592,23 @@ pub async fn list_growth_runs(state: State<'_, crate::AppState>) -> Result<Vec<G
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| GrowthRun {
-        id:            r.try_get("id").unwrap_or_default(),
-        pipeline:      r.try_get("pipeline").unwrap_or_default(),
-        status:        r.try_get("status").unwrap_or_default(),
-        inputs_json:   r.try_get("inputs_json").unwrap_or_default(),
-        steps_json:    r.try_get("steps_json").unwrap_or_default(),
-        outputs_json:  r.try_get("outputs_json").unwrap_or_default(),
-        manifest_json: r.try_get("manifest_json").ok(),
-        export_path:   r.try_get("export_path").ok(),
-        model_id:      r.try_get("model_id").ok(),
-        error:         r.try_get("error").ok(),
-        created_at:    r.try_get("created_at").unwrap_or_default(),
-        completed_at:  r.try_get("completed_at").ok(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| GrowthRun {
+            id: r.try_get("id").unwrap_or_default(),
+            pipeline: r.try_get("pipeline").unwrap_or_default(),
+            status: r.try_get("status").unwrap_or_default(),
+            inputs_json: r.try_get("inputs_json").unwrap_or_default(),
+            steps_json: r.try_get("steps_json").unwrap_or_default(),
+            outputs_json: r.try_get("outputs_json").unwrap_or_default(),
+            manifest_json: r.try_get("manifest_json").ok(),
+            export_path: r.try_get("export_path").ok(),
+            model_id: r.try_get("model_id").ok(),
+            error: r.try_get("error").ok(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            completed_at: r.try_get("completed_at").ok(),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -581,16 +620,14 @@ pub async fn add_growth_feedback(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let id = Uuid::new_v4().to_string();
-    sqlx::query(
-        "INSERT INTO growth_feedback (id, run_id, signal, notes) VALUES (?1, ?2, ?3, ?4)"
-    )
-    .bind(&id)
-    .bind(&run_id)
-    .bind(&signal)
-    .bind(&notes)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT INTO growth_feedback (id, run_id, signal, notes) VALUES (?1, ?2, ?3, ?4)")
+        .bind(&id)
+        .bind(&run_id)
+        .bind(&signal)
+        .bind(&notes)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

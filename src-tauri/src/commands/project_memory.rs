@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use chrono::Utc;
 use uuid::Uuid;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Project {
@@ -36,24 +36,30 @@ pub async fn list_projects(state: State<'_, AppState>) -> Result<Vec<Project>, S
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| Project {
-        id: r.id,
-        name: r.name,
-        brand_voice: r.brand_voice,
-        style_preferences: r.style_preferences,
-        file_locations_json: r.file_locations_json,
-        preferred_models_json: r.preferred_models_json,
-        budget_usd: r.budget_usd,
-        publishing_channels_json: r.publishing_channels_json,
-        client_constraints_json: r.client_constraints_json,
-        reusable_prompts_json: r.reusable_prompts_json,
-        created_at: r.created_at,
-        updated_at: r.updated_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| Project {
+            id: r.id,
+            name: r.name,
+            brand_voice: r.brand_voice,
+            style_preferences: r.style_preferences,
+            file_locations_json: r.file_locations_json,
+            preferred_models_json: r.preferred_models_json,
+            budget_usd: r.budget_usd,
+            publishing_channels_json: r.publishing_channels_json,
+            client_constraints_json: r.client_constraints_json,
+            reusable_prompts_json: r.reusable_prompts_json,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
-pub async fn get_project(id: String, state: State<'_, AppState>) -> Result<Option<Project>, String> {
+pub async fn get_project(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<Project>, String> {
     let row = sqlx::query!("SELECT id, name, brand_voice, style_preferences, file_locations_json, preferred_models_json, budget_usd, publishing_channels_json, client_constraints_json, reusable_prompts_json, created_at, updated_at FROM projects WHERE id = ?", id)
         .fetch_optional(&*state.pool)
         .await
@@ -76,7 +82,10 @@ pub async fn get_project(id: String, state: State<'_, AppState>) -> Result<Optio
 }
 
 #[tauri::command]
-pub async fn create_project(input: CreateProjectInput, state: State<'_, AppState>) -> Result<Project, String> {
+pub async fn create_project(
+    input: CreateProjectInput,
+    state: State<'_, AppState>,
+) -> Result<Project, String> {
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
 
@@ -88,7 +97,9 @@ pub async fn create_project(input: CreateProjectInput, state: State<'_, AppState
     .await
     .map_err(|e| e.to_string())?;
 
-    get_project(id, state).await?.ok_or_else(|| "Failed to retrieve newly created project".to_string())
+    get_project(id, state)
+        .await?
+        .ok_or_else(|| "Failed to retrieve newly created project".to_string())
 }
 
 #[tauri::command]
@@ -101,7 +112,7 @@ pub async fn update_project(project: Project, state: State<'_, AppState>) -> Res
     .execute(&*state.pool)
     .await
     .map_err(|e| e.to_string())?;
-    
+
     Ok(())
 }
 

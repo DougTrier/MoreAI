@@ -35,7 +35,9 @@ pub enum PolicyDecision {
 }
 
 impl PolicyDecision {
-    pub fn is_blocked(&self) -> bool { matches!(self, PolicyDecision::Blocked { .. }) }
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, PolicyDecision::Blocked { .. })
+    }
 
     pub fn to_blocked_reason_json(&self) -> Option<serde_json::Value> {
         match self {
@@ -77,8 +79,9 @@ pub fn pre_flight(
     let policy = load_policy();
 
     // 1. Action / worker allowlist check
-    if policy.blocked_workers.contains(&step.worker) ||
-       policy.blocked_workers.contains(&step.action) {
+    if policy.blocked_workers.contains(&step.worker)
+        || policy.blocked_workers.contains(&step.action)
+    {
         return PolicyDecision::Blocked {
             rule: "blocked_worker".into(),
             explanation: format!(
@@ -158,9 +161,9 @@ pub fn validate_environment_boundary(
     // If a write path is attempted, it must be within allowed_write_paths
     if let Some(path) = attempted_write_path {
         if !allowed_write_paths.is_empty() {
-            let within_allowed = allowed_write_paths.iter().any(|allowed| {
-                path.starts_with(allowed.as_str())
-            });
+            let within_allowed = allowed_write_paths
+                .iter()
+                .any(|allowed| path.starts_with(allowed.as_str()));
             if !within_allowed {
                 return PolicyDecision::Blocked {
                     rule: "path_boundary_violation".into(),
@@ -187,9 +190,13 @@ fn governance_dir() -> Option<PathBuf> {
 
 /// Load policy from disk. Returns a permissive default on any failure.
 fn load_policy() -> BoundaryPolicy {
-    let Some(dir) = governance_dir() else { return BoundaryPolicy::default() };
+    let Some(dir) = governance_dir() else {
+        return BoundaryPolicy::default();
+    };
     let path = dir.join("boundaries.json");
-    let Ok(content) = std::fs::read_to_string(&path) else { return BoundaryPolicy::default() };
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return BoundaryPolicy::default();
+    };
 
     // Only parse the executor-relevant fields; unknown fields are ignored
     #[derive(Deserialize, Default)]

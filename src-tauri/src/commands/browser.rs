@@ -13,8 +13,8 @@ use tauri::{AppHandle, Emitter, Listener, Manager, State};
 use tokio::sync::Mutex as TokioMutex;
 use tokio::time::sleep;
 
-use crate::AppState;
 use crate::key_store;
+use crate::AppState;
 
 const SERVER_SCRIPT: &str = include_str!("../../../browser_server.py");
 const SERVER_PORT: u16 = 7870; // browser agent port (FastAPI/uvicorn)
@@ -75,7 +75,8 @@ pub async fn stop_browser_server() -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_download_dir(app: tauri::AppHandle) -> String {
-    app.path().download_dir()
+    app.path()
+        .download_dir()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default()
 }
@@ -85,10 +86,18 @@ fn server_url(path: &str) -> String {
 }
 
 async fn server_alive() -> bool {
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(2)).build() else { return false; };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
     if let Ok(resp) = client.get(server_url("/health")).send().await {
         #[derive(serde::Deserialize)]
-        struct Health { status: String, playwright_ready: bool }
+        struct Health {
+            status: String,
+            playwright_ready: bool,
+        }
         if let Ok(h) = resp.json::<Health>().await {
             return h.status == "ok" && h.playwright_ready;
         }
@@ -99,24 +108,36 @@ async fn server_alive() -> bool {
 // ── Risk Classification ────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq)]
-pub enum RiskTier { Low, Medium, High }
+pub enum RiskTier {
+    Low,
+    Medium,
+    High,
+}
 
 pub fn classify_action_risk(action_type: &str, params: &serde_json::Value) -> (RiskTier, String) {
     match action_type {
-        "observe_page" | "extract_text" | "screenshot" | "scroll" => (RiskTier::Low, "Read-only or visual action".to_string()),
+        "observe_page" | "extract_text" | "screenshot" | "scroll" => {
+            (RiskTier::Low, "Read-only or visual action".to_string())
+        }
         "press_key" => {
             if let Some(key) = params.get("key").and_then(|v| v.as_str()) {
                 if key.to_lowercase() == "enter" {
-                    (RiskTier::High, "Enter key can submit forms or trigger destructive actions".to_string())
+                    (
+                        RiskTier::High,
+                        "Enter key can submit forms or trigger destructive actions".to_string(),
+                    )
                 } else {
                     (RiskTier::Low, format!("Pressing benign key {}", key))
                 }
             } else {
                 (RiskTier::Low, "Pressing key".to_string())
             }
-        },
+        }
         "type_text" => (RiskTier::Medium, "Typing text into field".to_string()),
-        "download_file" => (RiskTier::Medium, "Downloading file from browser".to_string()),
+        "download_file" => (
+            RiskTier::Medium,
+            "Downloading file from browser".to_string(),
+        ),
         "open_url" => (RiskTier::Medium, "Navigating to new URL".to_string()),
         "save_session_profile" => (RiskTier::Medium, "Saving session cookies".to_string()),
         "click" => {
@@ -124,19 +145,32 @@ pub fn classify_action_risk(action_type: &str, params: &serde_json::Value) -> (R
             if let Some(t) = params.get("target_text").and_then(|v| v.as_str()) {
                 text = t.to_lowercase();
             }
-            let high_risk_words = ["submit", "buy", "purchase", "delete", "remove", "send", "post", "upload", "confirm", "yes", "proceed", "continue", "pay", "checkout", "login", "sign in", "register", "agree"];
+            let high_risk_words = [
+                "submit", "buy", "purchase", "delete", "remove", "send", "post", "upload",
+                "confirm", "yes", "proceed", "continue", "pay", "checkout", "login", "sign in",
+                "register", "agree",
+            ];
             for word in high_risk_words {
                 if text.contains(word) {
-                    return (RiskTier::High, format!("Clicking element containing high-risk word: '{}'", word));
+                    return (
+                        RiskTier::High,
+                        format!("Clicking element containing high-risk word: '{}'", word),
+                    );
                 }
             }
             if text.is_empty() {
-                (RiskTier::Medium, "Clicking element (unknown text)".to_string())
+                (
+                    RiskTier::Medium,
+                    "Clicking element (unknown text)".to_string(),
+                )
             } else {
                 (RiskTier::Medium, format!("Clicking element: '{}'", text))
             }
-        },
-        _ => (RiskTier::High, format!("Unknown action type: {}", action_type))
+        }
+        _ => (
+            RiskTier::High,
+            format!("Unknown action type: {}", action_type),
+        ),
     }
 }
 
@@ -144,7 +178,7 @@ async fn wait_for_approval(app: &tauri::AppHandle, approval_id: &str) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let tx = std::sync::Arc::new(tokio::sync::Mutex::new(Some(tx)));
     let tx_clone = tx.clone();
-    
+
     let event_name = format!("browser:approval_decision:{}", approval_id);
     let handler_id = app.listen_any(event_name.clone(), move |event| {
         let payload = event.payload();
@@ -159,7 +193,7 @@ async fn wait_for_approval(app: &tauri::AppHandle, approval_id: &str) -> bool {
             }
         }
     });
-    
+
     let res = tokio::time::timeout(std::time::Duration::from_secs(30), rx).await;
     app.unlisten(handler_id);
     match res {
@@ -178,12 +212,12 @@ async fn check_approval(
 ) -> Result<String, String> {
     let approval_id = uuid::Uuid::new_v4().to_string();
     let params_str = payload.to_string();
-    
+
     sqlx::query!(
         "INSERT INTO browser_approval_log (id, browser_session_id, action_type, action_params, risk_tier, risk_reason, decision) VALUES (?, ?, ?, ?, ?, ?, 'pending')",
         approval_id, session_id, action_type, params_str, "HIGH", reason
     ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+
     let event_payload = serde_json::json!({
         "action_type": action_type,
         "action_params": payload,
@@ -191,16 +225,24 @@ async fn check_approval(
         "risk_reason": reason,
         "approval_id": approval_id
     });
-    app.emit(&format!("browser:approval_required:{}", session_id), &event_payload).unwrap();
-    
+    app.emit(
+        &format!("browser:approval_required:{}", session_id),
+        &event_payload,
+    )
+    .unwrap();
+
     let approved = wait_for_approval(app, &approval_id).await;
-    
+
     let decision_str = if approved { "approved" } else { "denied" };
     sqlx::query!(
         "UPDATE browser_approval_log SET decision = ?, decided_at = datetime('now') WHERE id = ?",
-        decision_str, approval_id
-    ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+        decision_str,
+        approval_id
+    )
+    .execute(&*pool.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
     if !approved {
         return Err("UserDenied".to_string());
     }
@@ -216,7 +258,15 @@ pub async fn browser_open_url(
     url: String,
     pool: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    execute_action(&app, &session_id, "open_url", serde_json::json!({"session_id": session_id, "url": url}), None, &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "open_url",
+        serde_json::json!({"session_id": session_id, "url": url}),
+        None,
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -225,7 +275,15 @@ pub async fn browser_observe_page(
     session_id: String,
     pool: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    execute_action(&app, &session_id, "observe_page", serde_json::json!({"session_id": session_id}), None, &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "observe_page",
+        serde_json::json!({"session_id": session_id}),
+        None,
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -234,7 +292,15 @@ pub async fn browser_extract_text(
     session_id: String,
     pool: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    execute_action(&app, &session_id, "extract_text", serde_json::json!({"session_id": session_id}), None, &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "extract_text",
+        serde_json::json!({"session_id": session_id}),
+        None,
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -244,20 +310,32 @@ pub async fn browser_screenshot(
     label: String,
     pool: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    execute_action(&app, &session_id, "screenshot", serde_json::json!({"session_id": session_id, "label": label}), None, &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "screenshot",
+        serde_json::json!({"session_id": session_id, "label": label}),
+        None,
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn browser_close(app: tauri::AppHandle, session_id: String, pool: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub async fn browser_close(
+    app: tauri::AppHandle,
+    session_id: String,
+    pool: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let req = serde_json::json!({ "session_id": session_id });
     let res = execute_action(&app, &session_id, "close_browser", req, None, &pool).await;
-    
+
     // Mark session complete
     let _ = sqlx::query!(
         "UPDATE browser_sessions SET status = 'stopped', completed_at = datetime('now') WHERE id = ?",
         session_id
     ).execute(&*pool.pool).await;
-    
+
     res
 }
 
@@ -267,25 +345,29 @@ async fn execute_action(
     action: &str,
     payload: serde_json::Value,
     log_payload_opt: Option<serde_json::Value>,
-    pool: &State<'_, AppState>
+    pool: &State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
     let start_time = std::time::Instant::now();
-    
-    let resp = client.post(server_url(&format!("/{}", action)))
+
+    let resp = client
+        .post(server_url(&format!("/{}", action)))
         .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Server connection failed: {e}"))?;
-        
+
     let result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let duration_ms = start_time.elapsed().as_millis() as i64;
-    
+
     let success = result["success"].as_bool().unwrap_or(false);
     let error_msg = result["error"].as_str();
     let url = result["url"].as_str();
     let title = result["title"].as_str();
-    
+
     // Save screenshot to disk if present
     let mut screenshot_path = None;
     if let Some(b64) = result["screenshot_b64"].as_str() {
@@ -294,37 +376,38 @@ async fn execute_action(
         let _ = std::fs::create_dir_all(&ss_dir);
         let ts = chrono::Utc::now().timestamp_millis();
         let path = ss_dir.join(format!("{ts}.png"));
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
         if let Ok(bytes) = STANDARD.decode(b64) {
             let _ = std::fs::write(&path, bytes);
             screenshot_path = Some(path.to_string_lossy().to_string());
         }
     }
-    
+
     // Get next step number
     let step_record = sqlx::query!(
         "SELECT IFNULL(MAX(step_number), 0) + 1 as next_step FROM browser_action_log WHERE browser_session_id = ?",
         session_id
     ).fetch_one(&*pool.pool).await.unwrap();
-    
+
     let next_step = step_record.next_step;
     let id = uuid::Uuid::new_v4().to_string();
     let params_str = log_payload_opt.unwrap_or(payload).to_string();
     let result_text = result["text"].as_str();
-    
+
     let success_i32 = success as i32;
     sqlx::query!(
         "INSERT INTO browser_action_log (id, browser_session_id, step_number, action_type, action_params, result_text, screenshot_path, page_url, page_title, success, error_message, duration_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id, session_id, next_step, action, params_str, result_text, screenshot_path, url, title, success_i32, error_msg, duration_ms
     ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+
     sqlx::query!(
         "UPDATE browser_sessions SET total_steps = total_steps + 1, final_url = COALESCE(?, final_url) WHERE id = ?",
         url, session_id
     ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
-    // Write to audit chain
+
+    // Write to audit chain — AUD-CRIT-008: resolve real governance hash before appending.
+    let governance_hash = crate::commands::audit_chain::resolve_governance_hash(&*pool.pool).await;
     let audit_input = crate::commands::audit_chain::AppendEntryInput {
         session_id: session_id.to_string(),
         entry_type: format!("browser_action_{}", action),
@@ -332,12 +415,15 @@ async fn execute_action(
         payload_ref: id.clone(),
         payload_preview: Some(format!("Browser {} -> success: {}", action, success)),
         actor: "browser_agent".to_string(),
-        governance_hash: String::new(), // TODO: supply verified governance pack hash (AUDIT-CRIT-009)
+        governance_hash,
     };
-    let _ = crate::commands::audit_chain::append_internal(&*pool.pool, audit_input).await;
-    
-    app.emit(&format!("browser:step:{}", session_id), &result).unwrap();
-    
+    if let Err(e) = crate::commands::audit_chain::append_internal(&*pool.pool, audit_input).await {
+        eprintln!("[browser] audit append failed: {e}");
+    }
+
+    app.emit(&format!("browser:step:{}", session_id), &result)
+        .unwrap();
+
     Ok(result)
 }
 
@@ -358,19 +444,27 @@ pub async fn browser_click(
     if let Some(t) = &target_text {
         payload["target_text"] = serde_json::json!(t);
     }
-    
+
     let (risk, reason) = classify_action_risk("click", &payload);
-    
+
     if risk == RiskTier::High {
         let _ = check_approval(&app, &session_id, "click", &payload, &reason, &pool).await?;
     }
-    
+
     // remove target_text to match python contract
     let exec_payload = serde_json::json!({
         "session_id": session_id,
         "element_index": element_index
     });
-    execute_action(&app, &session_id, "click", exec_payload, Some(payload), &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "click",
+        exec_payload,
+        Some(payload),
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -390,37 +484,92 @@ pub async fn browser_type_text(
     if risk == RiskTier::High {
         let _ = check_approval(&app, &session_id, "type_text", &payload, &reason, &pool).await?;
     }
-    
+
     let log_payload = serde_json::json!({
         "session_id": session_id,
         "element_index": element_index,
         "text": "***REDACTED***"
     });
-    execute_action(&app, &session_id, "type_text", payload, Some(log_payload), &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "type_text",
+        payload,
+        Some(log_payload),
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn browser_press_key(app: tauri::AppHandle, session_id: String, key: String, pool: State<'_, AppState>) -> Result<serde_json::Value, String> {
+pub async fn browser_press_key(
+    app: tauri::AppHandle,
+    session_id: String,
+    key: String,
+    pool: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
     let payload = serde_json::json!({ "session_id": session_id, "key": key });
     let (risk, reason) = classify_action_risk("press_key", &payload);
     if risk == RiskTier::High {
         let _ = check_approval(&app, &session_id, "press_key", &payload, &reason, &pool).await?;
     }
-    execute_action(&app, &session_id, "press_key", payload.clone(), Some(payload), &pool).await
+    execute_action(
+        &app,
+        &session_id,
+        "press_key",
+        payload.clone(),
+        Some(payload),
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn browser_scroll(app: tauri::AppHandle, session_id: String, direction: String, amount: i32, pool: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let payload = serde_json::json!({ "session_id": session_id, "direction": direction, "amount": amount });
-    execute_action(&app, &session_id, "scroll", payload.clone(), Some(payload), &pool).await
+pub async fn browser_scroll(
+    app: tauri::AppHandle,
+    session_id: String,
+    direction: String,
+    amount: i32,
+    pool: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let payload =
+        serde_json::json!({ "session_id": session_id, "direction": direction, "amount": amount });
+    execute_action(
+        &app,
+        &session_id,
+        "scroll",
+        payload.clone(),
+        Some(payload),
+        &pool,
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn browser_download_file(app: tauri::AppHandle, session_id: String, element_index: i32, pool: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let app_data_dir = app.path().app_data_dir().unwrap().to_string_lossy().to_string();
+pub async fn browser_download_file(
+    app: tauri::AppHandle,
+    session_id: String,
+    element_index: i32,
+    pool: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
     let payload = serde_json::json!({ "session_id": session_id, "element_index": element_index, "app_data_dir": app_data_dir });
-    let log_payload = serde_json::json!({ "session_id": session_id, "element_index": element_index });
-    execute_action(&app, &session_id, "download_file", payload, Some(log_payload), &pool).await
+    let log_payload =
+        serde_json::json!({ "session_id": session_id, "element_index": element_index });
+    execute_action(
+        &app,
+        &session_id,
+        "download_file",
+        payload,
+        Some(log_payload),
+        &pool,
+    )
+    .await
 }
 
 // ── Session Management ────────────────────────────────────────────────────────
@@ -431,32 +580,45 @@ pub async fn browser_start_task(
     session_id: String,
     task_prompt: String,
     model_id: String,
-    pool: State<'_, AppState>
+    pool: State<'_, AppState>,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
-    
+
     sqlx::query!(
         "INSERT INTO browser_sessions (id, session_id, model_id, task_prompt, status) VALUES (?, ?, ?, ?, 'running')",
         id, session_id, model_id, task_prompt
     ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+
     use tauri::Emitter;
-    app.emit(&format!("browser:started:{}", session_id), serde_json::json!({"browser_session_id": id})).unwrap();
+    app.emit(
+        &format!("browser:started:{}", session_id),
+        serde_json::json!({"browser_session_id": id}),
+    )
+    .unwrap();
     Ok(id)
 }
 
 #[tauri::command]
-pub async fn browser_get_proof_report(browser_session_id: String, pool: State<'_, AppState>) -> Result<BrowserProofReport, String> {
+pub async fn browser_get_proof_report(
+    browser_session_id: String,
+    pool: State<'_, AppState>,
+) -> Result<BrowserProofReport, String> {
     let session = sqlx::query!(
         "SELECT task_prompt, model_id, total_steps, final_url FROM browser_sessions WHERE id = ?",
         browser_session_id
-    ).fetch_one(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+    )
+    .fetch_one(&*pool.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
     let records = sqlx::query!(
         "SELECT * FROM browser_action_log WHERE browser_session_id = ? ORDER BY step_number ASC",
         browser_session_id
-    ).fetch_all(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+    )
+    .fetch_all(&*pool.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
     let mut steps = Vec::new();
     let mut screenshots = Vec::new();
     let mut extracted_texts = Vec::new();
@@ -485,16 +647,24 @@ pub async fn browser_get_proof_report(browser_session_id: String, pool: State<'_
             "params": r.action_params,
         }));
 
-        if let Some(dur) = r.duration_ms { duration_ms += dur as i64; }
-        if r.success == 0 { success = false; }
+        if let Some(dur) = r.duration_ms {
+            duration_ms += dur as i64;
+        }
+        if r.success == 0 {
+            success = false;
+        }
 
         // Only explicit screenshot actions go into the screenshots list (not observe_page)
         if action_type == "screenshot" {
-            if let Some(path) = r.screenshot_path { screenshots.push(path); }
+            if let Some(path) = r.screenshot_path {
+                screenshots.push(path);
+            }
         }
         // All extract_text results feed the findings section
         if action_type == "extract_text" {
-            if !result_text.is_empty() { extracted_texts.push(result_text); }
+            if !result_text.is_empty() {
+                extracted_texts.push(result_text);
+            }
         }
     }
 
@@ -513,21 +683,28 @@ pub async fn browser_get_proof_report(browser_session_id: String, pool: State<'_
 }
 
 #[tauri::command]
-pub async fn get_browser_sessions(pool: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+pub async fn get_browser_sessions(
+    pool: State<'_, AppState>,
+) -> Result<Vec<serde_json::Value>, String> {
     let records = sqlx::query!(
         "SELECT id, session_id, model_id, task_prompt, status, total_steps, created_at, completed_at FROM browser_sessions ORDER BY created_at DESC LIMIT 20"
     ).fetch_all(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
-    Ok(records.into_iter().map(|r| serde_json::json!({
-        "id": r.id,
-        "session_id": r.session_id,
-        "model_id": r.model_id,
-        "task_prompt": r.task_prompt,
-        "status": r.status,
-        "total_steps": r.total_steps,
-        "created_at": r.created_at,
-        "completed_at": r.completed_at
-    })).collect())
+
+    Ok(records
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "session_id": r.session_id,
+                "model_id": r.model_id,
+                "task_prompt": r.task_prompt,
+                "status": r.status,
+                "total_steps": r.total_steps,
+                "created_at": r.created_at,
+                "completed_at": r.completed_at
+            })
+        })
+        .collect())
 }
 
 #[derive(serde::Serialize)]
@@ -547,29 +724,38 @@ pub async fn browser_save_session_profile(
 ) -> Result<String, String> {
     let profile_id = uuid::Uuid::new_v4().to_string();
     let payload = serde_json::json!({ "profile_id": profile_id, "session_id": browser_session_id });
-    
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();
-    let resp = client.post(server_url("/save_session_profile"))
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let resp = client
+        .post(server_url("/save_session_profile"))
         .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Server connection failed: {e}"))?;
-        
+
     let result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if !result["success"].as_bool().unwrap_or(false) {
-        return Err(result["error"].as_str().unwrap_or("Failed to save profile").to_string());
+        return Err(result["error"]
+            .as_str()
+            .unwrap_or("Failed to save profile")
+            .to_string());
     }
-    
+
     let cookies_blob = result["cookies_blob"].as_str().unwrap();
-    
+
     let ref_id = format!("browser_profile_{}", profile_id);
-    key_store::store_key(&ref_id, cookies_blob).await.map_err(|e| format!("Failed to store cookies: {e}"))?;
-    
+    key_store::store_key(&ref_id, cookies_blob)
+        .await
+        .map_err(|e| format!("Failed to store cookies: {e}"))?;
+
     sqlx::query!(
         "INSERT INTO browser_session_profiles (id, name, created_at) VALUES (?, ?, datetime('now'))",
         profile_id, profile_name
     ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+
     Ok(profile_id)
 }
 
@@ -581,68 +767,97 @@ pub async fn browser_load_session_profile(
     pool: State<'_, AppState>,
 ) -> Result<(), String> {
     let ref_id = format!("browser_profile_{}", profile_id);
-    let cookies_blob = key_store::retrieve_key(&ref_id).await.map_err(|e| format!("Failed to load cookies: {e}"))?;
+    let cookies_blob = key_store::retrieve_key(&ref_id)
+        .await
+        .map_err(|e| format!("Failed to load cookies: {e}"))?;
     if cookies_blob.is_empty() {
         return Err("Profile cookies not found".to_string());
     }
-    
+
     let payload = serde_json::json!({ "profile_id": profile_id, "session_id": browser_session_id, "cookies_blob": cookies_blob });
-    
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();
-    let resp = client.post(server_url("/load_session_profile"))
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let resp = client
+        .post(server_url("/load_session_profile"))
         .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Server connection failed: {e}"))?;
-        
+
     let result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if !result["success"].as_bool().unwrap_or(false) {
-        return Err(result["error"].as_str().unwrap_or("Failed to load profile").to_string());
+        return Err(result["error"]
+            .as_str()
+            .unwrap_or("Failed to load profile")
+            .to_string());
     }
-    
+
     sqlx::query!(
         "UPDATE browser_session_profiles SET last_used_at = datetime('now') WHERE id = ?",
         profile_id
-    ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
+    )
+    .execute(&*pool.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
     Ok(())
 }
 
 #[tauri::command]
-pub async fn get_browser_session_profiles(pool: State<'_, AppState>) -> Result<Vec<BrowserProfile>, String> {
+pub async fn get_browser_session_profiles(
+    pool: State<'_, AppState>,
+) -> Result<Vec<BrowserProfile>, String> {
     let records = sqlx::query!(
         "SELECT id, name, start_url, created_at FROM browser_session_profiles ORDER BY created_at DESC"
     ).fetch_all(&*pool.pool).await.map_err(|e| e.to_string())?;
-    
-    Ok(records.into_iter().map(|r| BrowserProfile {
-        id: r.id.unwrap_or_default(),
-        name: r.name,
-        start_url: r.start_url,
-        created_at: r.created_at,
-    }).collect())
+
+    Ok(records
+        .into_iter()
+        .map(|r| BrowserProfile {
+            id: r.id.unwrap_or_default(),
+            name: r.name,
+            start_url: r.start_url,
+            created_at: r.created_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
 pub async fn browser_export_trace(
     app: tauri::AppHandle,
     session_id: String,
-    _pool: State<'_, AppState>
+    _pool: State<'_, AppState>,
 ) -> Result<String, String> {
-    let app_data_dir = app.path().app_data_dir().unwrap().to_string_lossy().to_string();
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
     let payload = serde_json::json!({ "session_id": session_id, "app_data_dir": app_data_dir });
-    
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();
-    let resp = client.post(server_url("/export_trace"))
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let resp = client
+        .post(server_url("/export_trace"))
         .json(&payload)
         .send()
         .await
         .map_err(|e| format!("Server connection failed: {e}"))?;
-        
+
     let result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if !result["success"].as_bool().unwrap_or(false) {
-        return Err(result["error"].as_str().unwrap_or("Failed to export trace").to_string());
+        return Err(result["error"]
+            .as_str()
+            .unwrap_or("Failed to export trace")
+            .to_string());
     }
-    
+
     Ok(result["trace_path"].as_str().unwrap_or("").to_string())
 }
 
@@ -666,7 +881,7 @@ pub async fn browser_run_agent(
     pool: State<'_, AppState>,
 ) -> Result<(), String> {
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?"
+        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?",
     )
     .bind(&model_id)
     .fetch_one(&*pool.pool)
@@ -674,13 +889,18 @@ pub async fn browser_run_agent(
     .map_err(|e| format!("Model not found: {e}"))?;
 
     use sqlx::Row;
-    let endpoint_url: String = row.try_get("endpoint_url").unwrap_or_else(|_| "http://localhost:11434".to_string());
+    let endpoint_url: String = row
+        .try_get("endpoint_url")
+        .unwrap_or_else(|_| "http://localhost:11434".to_string());
     let model_name: String = row.try_get("model_name").unwrap_or_default();
     let provider_type: String = row.try_get("provider_type").unwrap_or_default();
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
 
     let stop_flag = Arc::new(AtomicBool::new(false));
-    stop_flags().lock().await.insert(browser_session_id.clone(), stop_flag.clone());
+    stop_flags()
+        .lock()
+        .await
+        .insert(browser_session_id.clone(), stop_flag.clone());
 
     let pool_arc = Arc::new(pool.pool.clone());
     let session_id = browser_session_id.clone();
@@ -689,33 +909,53 @@ pub async fn browser_run_agent(
     tokio::spawn(async move {
         // ── Browser server setup (transparent to user) ────────────────────────
         if !server_alive().await {
-            emit_status(&app, &session_id, "setting_up", "Starting browser engine...");
+            emit_status(
+                &app,
+                &session_id,
+                "setting_up",
+                "Starting browser engine...",
+            );
 
             // Auto-install playwright into app data dir if needed, then restart server
             // so it finds the browsers at the correct path.
             if let Ok(py_exe) = get_python(&app).await {
-                let browsers_dir = app.path().app_data_dir()
-                    .ok().map(|d| d.join("playwright_browsers"));
+                let browsers_dir = app
+                    .path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join("playwright_browsers"));
                 if let Some(ref dir) = browsers_dir {
                     let _ = std::fs::create_dir_all(dir);
                 }
 
                 // Only install if chromium binary is missing at our expected path
-                let needs_install = browsers_dir.as_ref()
+                let needs_install = browsers_dir
+                    .as_ref()
                     .map(|d| !d.join("chromium").exists() && !d.exists())
                     .unwrap_or(true);
 
                 if needs_install {
-                    emit_status(&app, &session_id, "setting_up",
-                        "First-time browser setup — installing Chromium (this takes 1–2 min)...");
+                    emit_status(
+                        &app,
+                        &session_id,
+                        "setting_up",
+                        "First-time browser setup — installing Chromium (this takes 1–2 min)...",
+                    );
                     let mut cmd = tokio::process::Command::new(&py_exe);
                     cmd.args(["-m", "playwright", "install", "chromium"]);
-                    if let Some(dir) = &browsers_dir { cmd.env("PLAYWRIGHT_BROWSERS_PATH", dir); }
+                    if let Some(dir) = &browsers_dir {
+                        cmd.env("PLAYWRIGHT_BROWSERS_PATH", dir);
+                    }
                     let _ = cmd.status().await;
                 }
 
                 // Kill old server instance and restart with correct PLAYWRIGHT_BROWSERS_PATH
-                emit_status(&app, &session_id, "setting_up", "Starting browser server...");
+                emit_status(
+                    &app,
+                    &session_id,
+                    "setting_up",
+                    "Starting browser server...",
+                );
                 let _ = stop_browser_server().await;
                 sleep(Duration::from_millis(800)).await;
                 if let Ok(script) = extract_server_script(&app) {
@@ -728,13 +968,19 @@ pub async fn browser_run_agent(
             let mut ready = false;
             for _ in 0..20 {
                 sleep(Duration::from_secs(2)).await;
-                if server_alive().await { ready = true; break; }
+                if server_alive().await {
+                    ready = true;
+                    break;
+                }
             }
 
             if !ready {
-                emit_error(&app, &session_id,
+                emit_error(
+                    &app,
+                    &session_id,
                     "Browser engine could not start. Go to Settings → Services and click \
-                    'Restart Browser Agent', then try again.");
+                    'Restart Browser Agent', then try again.",
+                );
                 update_session_status(&pool_arc, &session_id, "failed").await;
                 stop_flags().lock().await.remove(&session_id);
                 return;
@@ -742,8 +988,19 @@ pub async fn browser_run_agent(
         }
 
         // ── Agent loop ────────────────────────────────────────────────────────
-        run_agent_loop(app, session_id, task_prompt, endpoint_url, model_name,
-            provider_type, api_key_ref, model_id, pool_arc, stop_flag).await;
+        run_agent_loop(
+            app,
+            session_id,
+            task_prompt,
+            endpoint_url,
+            model_name,
+            provider_type,
+            api_key_ref,
+            model_id,
+            pool_arc,
+            stop_flag,
+        )
+        .await;
     });
 
     Ok(())
@@ -753,7 +1010,9 @@ pub async fn browser_run_agent(
 #[tauri::command]
 pub async fn browser_stop_agent(browser_session_id: String) -> Result<(), String> {
     let mut flags = stop_flags().lock().await;
-    if let Some(f) = flags.get(&browser_session_id) { f.store(true, Ordering::Relaxed); }
+    if let Some(f) = flags.get(&browser_session_id) {
+        f.store(true, Ordering::Relaxed);
+    }
     flags.remove(&browser_session_id);
     Ok(())
 }
@@ -770,11 +1029,21 @@ async fn run_agent_loop(
     pool: Arc<sqlx::SqlitePool>,
     stop_flag: Arc<AtomicBool>,
 ) {
-    let api_key = if matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
+    let api_key = if matches!(
+        provider_type.as_str(),
+        "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
+    ) {
         None
     } else {
-        let key_lookup = if api_key_ref.is_empty() { &model_id } else { &api_key_ref };
-        crate::key_store::retrieve_key(key_lookup).await.ok().filter(|k| !k.is_empty())
+        let key_lookup = if api_key_ref.is_empty() {
+            &model_id
+        } else {
+            &api_key_ref
+        };
+        crate::key_store::retrieve_key(key_lookup)
+            .await
+            .ok()
+            .filter(|k| !k.is_empty())
     };
 
     let chat_url = build_chat_url(&endpoint_url, &provider_type);
@@ -812,9 +1081,17 @@ async fn run_agent_loop(
         serde_json::json!({"role": "user", "content": &task_prompt}),
     ];
 
-    emit_status(&app, &session_id, "thinking", "Agent planning first step...");
+    emit_status(
+        &app,
+        &session_id,
+        "thinking",
+        "Agent planning first step...",
+    );
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .unwrap();
     let tools = browser_tool_definitions();
     let max_steps = 20usize;
 
@@ -825,7 +1102,12 @@ async fn run_agent_loop(
             return;
         }
 
-        emit_status(&app, &session_id, "thinking", "Asking model for next action...");
+        emit_status(
+            &app,
+            &session_id,
+            "thinking",
+            "Asking model for next action...",
+        );
 
         let body = serde_json::json!({
             "model": model_name,
@@ -838,20 +1120,36 @@ async fn run_agent_loop(
         let mut req = client.post(&chat_url).json(&body);
         match provider_type.as_str() {
             "anthropic" => {
-                if let Some(k) = &api_key { req = req.header("x-api-key", k); }
+                if let Some(k) = &api_key {
+                    req = req.header("x-api-key", k);
+                }
                 req = req.header("anthropic-version", "2023-06-01");
             }
             _ => {
-                if let Some(k) = &api_key { req = req.bearer_auth(k); }
+                if let Some(k) = &api_key {
+                    req = req.bearer_auth(k);
+                }
             }
         }
 
         let resp_json: serde_json::Value = match req.send().await {
             Ok(r) => match r.json().await {
                 Ok(j) => j,
-                Err(e) => { emit_error(&app, &session_id, &format!("Model response parse error: {e}")); update_session_status(&pool, &session_id, "failed").await; return; }
+                Err(e) => {
+                    emit_error(
+                        &app,
+                        &session_id,
+                        &format!("Model response parse error: {e}"),
+                    );
+                    update_session_status(&pool, &session_id, "failed").await;
+                    return;
+                }
             },
-            Err(e) => { emit_error(&app, &session_id, &format!("Model call failed: {e}")); update_session_status(&pool, &session_id, "failed").await; return; }
+            Err(e) => {
+                emit_error(&app, &session_id, &format!("Model call failed: {e}"));
+                update_session_status(&pool, &session_id, "failed").await;
+                return;
+            }
         };
 
         // Surface API-level errors (e.g. Ollama returning {"error": "..."})
@@ -873,18 +1171,35 @@ async fn run_agent_loop(
                 }));
 
                 for tc in calls {
-                    if stop_flag.load(Ordering::Relaxed) { break; }
+                    if stop_flag.load(Ordering::Relaxed) {
+                        break;
+                    }
 
                     let call_id = tc["id"].as_str().unwrap_or("call_0").to_string();
                     let fn_name = tc["function"]["name"].as_str().unwrap_or("").to_string();
-                    let args: serde_json::Value = serde_json::from_str(
-                        tc["function"]["arguments"].as_str().unwrap_or("{}")
-                    ).unwrap_or_default();
+                    let args: serde_json::Value =
+                        serde_json::from_str(tc["function"]["arguments"].as_str().unwrap_or("{}"))
+                            .unwrap_or_default();
 
                     if fn_name == "finish_task" {
-                        let summary = args["summary"].as_str().unwrap_or("Task complete").to_string();
+                        let summary = args["summary"]
+                            .as_str()
+                            .unwrap_or("Task complete")
+                            .to_string();
                         let step_n = next_step(&pool, &session_id).await;
-                        log_action(&pool, &session_id, step_n, "finish_task", &serde_json::json!({}), &summary, None, None, true, None).await;
+                        log_action(
+                            &pool,
+                            &session_id,
+                            step_n,
+                            "finish_task",
+                            &serde_json::json!({}),
+                            &summary,
+                            None,
+                            None,
+                            true,
+                            None,
+                        )
+                        .await;
                         app.emit(&format!("browser:step:{}", session_id), serde_json::json!({
                             "action": "finish_task", "success": true, "text": &summary, "step": step_n, "duration_ms": 0
                         })).ok();
@@ -895,10 +1210,17 @@ async fn run_agent_loop(
                     }
 
                     let status_msg = match fn_name.as_str() {
-                        "open_url" => format!("Navigating to {}...", args["url"].as_str().unwrap_or("...")),
-                        "observe_page" => "Observing page elements and taking screenshot...".to_string(),
+                        "open_url" => {
+                            format!("Navigating to {}...", args["url"].as_str().unwrap_or("..."))
+                        }
+                        "observe_page" => {
+                            "Observing page elements and taking screenshot...".to_string()
+                        }
                         "extract_text" => "Extracting page text...".to_string(),
-                        "screenshot" => format!("Taking screenshot: {}...", args["label"].as_str().unwrap_or("")),
+                        "screenshot" => format!(
+                            "Taking screenshot: {}...",
+                            args["label"].as_str().unwrap_or("")
+                        ),
                         _ => format!("Executing {}...", fn_name),
                     };
                     emit_status(&app, &session_id, "acting", &status_msg);
@@ -911,7 +1233,8 @@ async fn run_agent_loop(
                     let dur = t0.elapsed().as_millis() as i64;
 
                     let success = result["success"].as_bool().unwrap_or(false);
-                    let result_text = result["text"].as_str()
+                    let result_text = result["text"]
+                        .as_str()
                         .or(result["error"].as_str())
                         .unwrap_or("")
                         .to_string();
@@ -919,13 +1242,26 @@ async fn run_agent_loop(
                     let title = result["title"].as_str().map(str::to_string);
 
                     let step_n = next_step(&pool, &session_id).await;
-                    log_action(&pool, &session_id, step_n, &fn_name, &args, &result_text, url.as_deref(), title.as_deref(), success, Some(dur)).await;
+                    log_action(
+                        &pool,
+                        &session_id,
+                        step_n,
+                        &fn_name,
+                        &args,
+                        &result_text,
+                        url.as_deref(),
+                        title.as_deref(),
+                        success,
+                        Some(dur),
+                    )
+                    .await;
 
                     let mut step_evt = result.clone();
                     step_evt["action"] = serde_json::Value::String(fn_name.clone());
                     step_evt["step"] = serde_json::Value::Number(step_n.into());
                     step_evt["duration_ms"] = serde_json::Value::Number(dur.into());
-                    app.emit(&format!("browser:step:{}", session_id), &step_evt).ok();
+                    app.emit(&format!("browser:step:{}", session_id), &step_evt)
+                        .ok();
 
                     messages.push(serde_json::json!({
                         "role": "tool",
@@ -937,7 +1273,7 @@ async fn run_agent_loop(
             _ => {
                 // Model returned plain text with no tool calls.
                 let steps_logged: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM browser_action_log WHERE browser_session_id = ?"
+                    "SELECT COUNT(*) FROM browser_action_log WHERE browser_session_id = ?",
                 )
                 .bind(&session_id)
                 .fetch_one(&*pool)
@@ -962,7 +1298,19 @@ async fn run_agent_loop(
                 // Some browsing happened — treat the plain text as the final summary.
                 let content = message["content"].as_str().unwrap_or("").to_string();
                 let step_n = next_step(&pool, &session_id).await;
-                log_action(&pool, &session_id, step_n, "finish_task", &serde_json::json!({}), &content, None, None, true, None).await;
+                log_action(
+                    &pool,
+                    &session_id,
+                    step_n,
+                    "finish_task",
+                    &serde_json::json!({}),
+                    &content,
+                    None,
+                    None,
+                    true,
+                    None,
+                )
+                .await;
                 app.emit(&format!("browser:step:{}", session_id), serde_json::json!({
                     "action": "finish_task", "success": true, "text": &content, "step": step_n, "duration_ms": 0
                 })).ok();
@@ -974,16 +1322,24 @@ async fn run_agent_loop(
         }
     }
 
-    emit_done(&app, &session_id, "Max steps reached. Partial results captured above.");
+    emit_done(
+        &app,
+        &session_id,
+        "Max steps reached. Partial results captured above.",
+    );
     update_session_status(&pool, &session_id, "complete").await;
     stop_flags().lock().await.remove(&session_id);
 }
 
 fn build_chat_url(endpoint_url: &str, _provider_type: &str) -> String {
     let base = endpoint_url.trim_end_matches('/');
-    if base.ends_with("/v1") { format!("{}/chat/completions", base) }
-    else if base.contains("/v1/") { base.to_string() }
-    else { format!("{}/v1/chat/completions", base) }
+    if base.ends_with("/v1") {
+        format!("{}/chat/completions", base)
+    } else if base.contains("/v1/") {
+        base.to_string()
+    } else {
+        format!("{}/v1/chat/completions", base)
+    }
 }
 
 fn browser_tool_definitions() -> serde_json::Value {
@@ -997,26 +1353,54 @@ fn browser_tool_definitions() -> serde_json::Value {
     ])
 }
 
-async fn call_browser_server(client: &reqwest::Client, action: &str, payload: &serde_json::Value) -> serde_json::Value {
-    match client.post(server_url(&format!("/{}", action))).json(payload).send().await {
-        Ok(r) => r.json().await.unwrap_or(serde_json::json!({"success":false,"error":"Invalid response from browser server"})),
-        Err(e) => serde_json::json!({"success":false,"error":format!("Browser server unreachable: {e}")}),
+async fn call_browser_server(
+    client: &reqwest::Client,
+    action: &str,
+    payload: &serde_json::Value,
+) -> serde_json::Value {
+    match client
+        .post(server_url(&format!("/{}", action)))
+        .json(payload)
+        .send()
+        .await
+    {
+        Ok(r) => r.json().await.unwrap_or(
+            serde_json::json!({"success":false,"error":"Invalid response from browser server"}),
+        ),
+        Err(e) => {
+            serde_json::json!({"success":false,"error":format!("Browser server unreachable: {e}")})
+        }
     }
 }
 
 async fn next_step(pool: &Arc<sqlx::SqlitePool>, session_id: &str) -> i64 {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM browser_action_log WHERE browser_session_id = ?")
-        .bind(session_id)
-        .fetch_one(&**pool)
-        .await
-        .unwrap_or(0);
+    let n: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM browser_action_log WHERE browser_session_id = ?")
+            .bind(session_id)
+            .fetch_one(&**pool)
+            .await
+            .unwrap_or(0);
     let step = n + 1;
     let _ = sqlx::query("UPDATE browser_sessions SET total_steps = ? WHERE id = ?")
-        .bind(step).bind(session_id).execute(&**pool).await;
+        .bind(step)
+        .bind(session_id)
+        .execute(&**pool)
+        .await;
     step
 }
 
-async fn log_action(pool: &Arc<sqlx::SqlitePool>, session_id: &str, step: i64, action: &str, params: &serde_json::Value, result_text: &str, url: Option<&str>, title: Option<&str>, success: bool, dur: Option<i64>) {
+async fn log_action(
+    pool: &Arc<sqlx::SqlitePool>,
+    session_id: &str,
+    step: i64,
+    action: &str,
+    params: &serde_json::Value,
+    result_text: &str,
+    url: Option<&str>,
+    title: Option<&str>,
+    success: bool,
+    dur: Option<i64>,
+) {
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let params_str = serde_json::to_string(params).unwrap_or_default();
@@ -1027,20 +1411,37 @@ async fn log_action(pool: &Arc<sqlx::SqlitePool>, session_id: &str, step: i64, a
 }
 
 async fn update_session_status(pool: &Arc<sqlx::SqlitePool>, session_id: &str, status: &str) {
-    let _ = sqlx::query("UPDATE browser_sessions SET status = ?, completed_at = datetime('now') WHERE id = ?")
-        .bind(status).bind(session_id).execute(&**pool).await;
+    let _ = sqlx::query(
+        "UPDATE browser_sessions SET status = ?, completed_at = datetime('now') WHERE id = ?",
+    )
+    .bind(status)
+    .bind(session_id)
+    .execute(&**pool)
+    .await;
 }
 
 fn emit_status(app: &tauri::AppHandle, session_id: &str, kind: &str, msg: &str) {
-    app.emit(&format!("browser:status:{}", session_id), serde_json::json!({"status": kind, "message": msg})).ok();
+    app.emit(
+        &format!("browser:status:{}", session_id),
+        serde_json::json!({"status": kind, "message": msg}),
+    )
+    .ok();
 }
 
 fn emit_done(app: &tauri::AppHandle, session_id: &str, result: &str) {
-    app.emit(&format!("browser:done:{}", session_id), serde_json::json!({"result": result})).ok();
+    app.emit(
+        &format!("browser:done:{}", session_id),
+        serde_json::json!({"result": result}),
+    )
+    .ok();
 }
 
 fn emit_error(app: &tauri::AppHandle, session_id: &str, err: &str) {
-    app.emit(&format!("browser:error:{}", session_id), serde_json::json!({"error": err})).ok();
+    app.emit(
+        &format!("browser:error:{}", session_id),
+        serde_json::json!({"error": err}),
+    )
+    .ok();
 }
 
 /// Install Playwright Chromium browser. Runs `python -m playwright install chromium`.
@@ -1062,7 +1463,10 @@ pub async fn browser_install_playwright(app: AppHandle) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err("playwright install failed. Ensure playwright is installed: pip install playwright".to_string())
+        Err(
+            "playwright install failed. Ensure playwright is installed: pip install playwright"
+                .to_string(),
+        )
     }
 }
 
@@ -1074,7 +1478,7 @@ pub async fn browser_scan_model(
     pool: State<'_, AppState>,
 ) -> Result<bool, String> {
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?"
+        "SELECT endpoint_url, model_name, provider_type, api_key_ref FROM models WHERE id = ?",
     )
     .bind(&model_id)
     .fetch_one(&*pool.pool)
@@ -1082,16 +1486,28 @@ pub async fn browser_scan_model(
     .map_err(|e| format!("Model not found: {e}"))?;
 
     use sqlx::Row;
-    let endpoint_url: String = row.try_get("endpoint_url").unwrap_or_else(|_| "http://localhost:11434".to_string());
+    let endpoint_url: String = row
+        .try_get("endpoint_url")
+        .unwrap_or_else(|_| "http://localhost:11434".to_string());
     let model_name: String = row.try_get("model_name").unwrap_or_default();
     let provider_type: String = row.try_get("provider_type").unwrap_or_default();
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
 
-    let api_key = if matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
+    let api_key = if matches!(
+        provider_type.as_str(),
+        "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
+    ) {
         None
     } else {
-        let key_lookup = if api_key_ref.is_empty() { &model_id } else { &api_key_ref };
-        crate::key_store::retrieve_key(key_lookup).await.ok().filter(|k| !k.is_empty())
+        let key_lookup = if api_key_ref.is_empty() {
+            &model_id
+        } else {
+            &api_key_ref
+        };
+        crate::key_store::retrieve_key(key_lookup)
+            .await
+            .ok()
+            .filter(|k| !k.is_empty())
     };
 
     let chat_url = build_chat_url(&endpoint_url, &provider_type);
@@ -1104,22 +1520,31 @@ pub async fn browser_scan_model(
         "max_tokens": 100
     });
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
     let mut req = client.post(&chat_url).json(&body);
     match provider_type.as_str() {
         "anthropic" => {
-            if let Some(k) = &api_key { req = req.header("x-api-key", k); }
+            if let Some(k) = &api_key {
+                req = req.header("x-api-key", k);
+            }
             req = req.header("anthropic-version", "2023-06-01");
         }
         _ => {
-            if let Some(k) = &api_key { req = req.bearer_auth(k); }
+            if let Some(k) = &api_key {
+                req = req.bearer_auth(k);
+            }
         }
     }
 
     match req.send().await {
         Ok(r) => {
             if let Ok(j) = r.json::<serde_json::Value>().await {
-                if j["error"].as_str().is_some() { return Ok(false); }
+                if j["error"].as_str().is_some() {
+                    return Ok(false);
+                }
                 let has_tools = j["choices"][0]["message"]["tool_calls"]
                     .as_array()
                     .map(|v| !v.is_empty())
@@ -1144,11 +1569,16 @@ fn extract_server_script(app: &AppHandle) -> Result<PathBuf, String> {
 
 async fn get_python(app: &AppHandle) -> Result<PathBuf, String> {
     for cmd in ["python", "python3"] {
-        if tokio::process::Command::new(cmd).arg("--version").status().await.map_or(false, |s| s.success()) {
+        if tokio::process::Command::new(cmd)
+            .arg("--version")
+            .status()
+            .await
+            .map_or(false, |s| s.success())
+        {
             return Ok(PathBuf::from(cmd));
         }
     }
-    
+
     #[cfg(target_os = "windows")]
     {
         let data = app.path().app_data_dir().unwrap();
@@ -1160,17 +1590,25 @@ async fn get_python(app: &AppHandle) -> Result<PathBuf, String> {
     Err("Python not found".into())
 }
 
-fn launch_server(script: &Path, py: &Path, playwright_browsers: Option<&Path>) -> Result<(), String> {
+fn launch_server(
+    script: &Path,
+    py: &Path,
+    playwright_browsers: Option<&Path>,
+) -> Result<(), String> {
     let mut cmd = std::process::Command::new(py);
     cmd.arg(script);
     if let Some(p) = playwright_browsers {
         cmd.env("PLAYWRIGHT_BROWSERS_PATH", p);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Cannot start browser server: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Cannot start browser server: {e}"))?;
     let pid = child.id();
     *SERVER_PID.lock().unwrap() = Some(pid);
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
-    std::thread::spawn(move || { let _ = child.wait(); });
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 
@@ -1186,7 +1624,11 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
     }
 
     // Look for the bundled zip in resources
-    let zip_path = app.path().resource_dir().ok()?.join("playwright_browsers.zip");
+    let zip_path = app
+        .path()
+        .resource_dir()
+        .ok()?
+        .join("playwright_browsers.zip");
     if !zip_path.exists() {
         return None;
     }
@@ -1199,32 +1641,55 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn kill_process(pid: u32) -> bool {
-    #[cfg(target_os = "windows")] {
-        std::process::Command::new("taskkill").args(["/F", "/PID", &pid.to_string()])
-            .status().map_or(false, |s| s.success())
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+            .map_or(false, |s| s.success())
     }
-    #[cfg(not(target_os = "windows"))] {
-        std::process::Command::new("kill").args(["-9", &pid.to_string()])
-            .status().map_or(false, |s| s.success())
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .map_or(false, |s| s.success())
     }
 }
 
 fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")] {
-        let out = std::process::Command::new("netstat").args(["-ano"]).output().ok()?;
+    #[cfg(target_os = "windows")]
+    {
+        let out = std::process::Command::new("netstat")
+            .args(["-ano"])
+            .output()
+            .ok()?;
         let text = String::from_utf8_lossy(&out.stdout);
         let needle = format!(":{port} ");
         for line in text.lines() {
             if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line.split_whitespace().last().and_then(|s| s.parse::<u32>().ok()) {
-                    if pid != 0 { return Some(pid); }
+                if let Some(pid) = line
+                    .split_whitespace()
+                    .last()
+                    .and_then(|s| s.parse::<u32>().ok())
+                {
+                    if pid != 0 {
+                        return Some(pid);
+                    }
                 }
             }
         }
         None
     }
-    #[cfg(not(target_os = "windows"))] {
-        let out = std::process::Command::new("lsof").args(["-ti", &format!(":{port}")]).output().ok()?;
-        String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().ok()
+    #[cfg(not(target_os = "windows"))]
+    {
+        let out = std::process::Command::new("lsof")
+            .args(["-ti", &format!(":{port}")])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<u32>()
+            .ok()
     }
 }

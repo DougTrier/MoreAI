@@ -29,20 +29,20 @@ use crate::AppState;
 
 #[derive(Clone)]
 struct CacheEntry {
-    result:     String,
+    result: String,
     size_bytes: usize,
-    hit_count:  u32,
+    hit_count: u32,
 }
 
 struct RunCache {
-    entries:    HashMap<String, CacheEntry>, // op_key → CacheEntry
+    entries: HashMap<String, CacheEntry>, // op_key → CacheEntry
     miss_count: u32,
 }
 
 struct CacheStore {
-    runs:       HashMap<String, RunCache>, // run_id → RunCache
-    total_hits:    u64,
-    total_misses:  u64,
+    runs: HashMap<String, RunCache>, // run_id → RunCache
+    total_hits: u64,
+    total_misses: u64,
     total_saved_bytes: u64,
 }
 
@@ -97,7 +97,10 @@ pub fn cache_get(run_id: &str, op_key: &str) -> Option<String> {
             // First call for this run — create the namespace and record miss
             st.runs.insert(
                 run_id.to_string(),
-                RunCache { entries: HashMap::new(), miss_count: 1 },
+                RunCache {
+                    entries: HashMap::new(),
+                    miss_count: 1,
+                },
             );
             None
         }
@@ -118,10 +121,13 @@ pub fn cache_get(run_id: &str, op_key: &str) -> Option<String> {
 pub fn cache_put(run_id: &str, op_key: &str, result: String) {
     let size = result.len();
     let mut st = store().lock().unwrap_or_else(|p| p.into_inner());
-    let run = st.runs.entry(run_id.to_string()).or_insert_with(|| RunCache {
-        entries: HashMap::new(),
-        miss_count: 0,
-    });
+    let run = st
+        .runs
+        .entry(run_id.to_string())
+        .or_insert_with(|| RunCache {
+            entries: HashMap::new(),
+            miss_count: 0,
+        });
     run.entries.insert(
         op_key.to_string(),
         CacheEntry {
@@ -161,8 +167,8 @@ pub fn cache_evict_run(run_id: &str) -> EvictedRunStats {
 }
 
 pub struct EvictedRunStats {
-    pub hit_count:   u32,
-    pub miss_count:  u32,
+    pub hit_count: u32,
+    pub miss_count: u32,
     pub ops_deduped: u32,
     pub bytes_saved: u64,
 }
@@ -173,24 +179,24 @@ pub struct EvictedRunStats {
 
 #[derive(Serialize)]
 pub struct SubQuerySummary {
-    pub total_runs:      i64,
-    pub runs_with_hits:  i64,
-    pub total_hits:      i64,
-    pub total_misses:    i64,
+    pub total_runs: i64,
+    pub runs_with_hits: i64,
+    pub total_hits: i64,
+    pub total_misses: i64,
     pub total_ops_deduped: i64,
     pub total_bytes_saved: i64,
-    pub hit_rate_pct:    f64,
-    pub window_days:     i64,
+    pub hit_rate_pct: f64,
+    pub window_days: i64,
 }
 
 #[derive(Serialize)]
 pub struct SubQueryRunStat {
-    pub run_id:      String,
-    pub hit_count:   i64,
-    pub miss_count:  i64,
+    pub run_id: String,
+    pub hit_count: i64,
+    pub miss_count: i64,
     pub ops_deduped: i64,
     pub bytes_saved: i64,
-    pub created_at:  String,
+    pub created_at: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -280,12 +286,12 @@ pub async fn get_sub_query_run_stats(
     let out = rows
         .iter()
         .map(|r| SubQueryRunStat {
-            run_id:      r.try_get("run_id").unwrap_or_default(),
-            hit_count:   r.try_get("hit_count").unwrap_or(0),
-            miss_count:  r.try_get("miss_count").unwrap_or(0),
+            run_id: r.try_get("run_id").unwrap_or_default(),
+            hit_count: r.try_get("hit_count").unwrap_or(0),
+            miss_count: r.try_get("miss_count").unwrap_or(0),
             ops_deduped: r.try_get("ops_deduped").unwrap_or(0),
             bytes_saved: r.try_get("bytes_saved").unwrap_or(0),
-            created_at:  r.try_get("created_at").unwrap_or_default(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
         })
         .collect();
 
@@ -293,9 +299,7 @@ pub async fn get_sub_query_run_stats(
 }
 
 #[tauri::command]
-pub async fn clear_sub_query_history(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn clear_sub_query_history(state: State<'_, AppState>) -> Result<(), String> {
     sqlx::query("DELETE FROM sub_query_cache_stats")
         .execute(&*state.pool)
         .await

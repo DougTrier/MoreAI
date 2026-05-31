@@ -7,10 +7,10 @@
 //! Every generated file MUST go through the Apply File approval gate in the IDE.
 //! Nothing is written to disk here; only a plan is returned for user review.
 
+use super::project_context::get_migration_state;
+use crate::AppState;
 use serde::Serialize;
 use tauri::State;
-use crate::AppState;
-use super::project_context::get_migration_state;
 
 #[derive(Serialize)]
 pub struct GeneratedFile {

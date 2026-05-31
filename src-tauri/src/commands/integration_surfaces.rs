@@ -86,12 +86,7 @@ pub async fn integration_list(
 
     Ok(rows
         .into_iter()
-        .filter(|r| {
-            category
-                .as_ref()
-                .map(|c| c == &r.category)
-                .unwrap_or(true)
-        })
+        .filter(|r| category.as_ref().map(|c| c == &r.category).unwrap_or(true))
         .map(|r| IntegrationEntry {
             id: r.id.unwrap_or_default(),
             app_name: r.app_name,
@@ -202,8 +197,8 @@ pub async fn integration_test_connection(
     let pool = &*state.pool;
 
     let row = sqlx::query!(
-        "SELECT transport, config_json FROM cli_integrations WHERE app_name = ?"
-        , app_name
+        "SELECT transport, config_json FROM cli_integrations WHERE app_name = ?",
+        app_name
     )
     .fetch_optional(pool)
     .await
@@ -214,7 +209,7 @@ pub async fn integration_test_connection(
 
     // Determine the URL to probe based on transport + known defaults.
     let probe_url = match app_name.as_str() {
-        "ollama"    => "http://127.0.0.1:11434/api/tags".to_string(),
+        "ollama" => "http://127.0.0.1:11434/api/tags".to_string(),
         "lm-studio" => "http://127.0.0.1:1234/v1/models".to_string(),
         _ => {
             // Try to read base_url from config_json.
@@ -270,14 +265,18 @@ pub async fn integration_test_connection(
 #[tauri::command]
 pub async fn local_model_bridge_status(
     state: State<'_, AppState>,
-    service: String,   // "ollama" | "lm-studio"
+    service: String, // "ollama" | "lm-studio"
 ) -> Result<LocalModelStatus, String> {
     let pool = &*state.pool;
 
     let (base_url, models_path) = match service.as_str() {
-        "ollama"    => ("http://127.0.0.1:11434", "/api/tags"),
-        "lm-studio" => ("http://127.0.0.1:1234",  "/v1/models"),
-        other => return Err(format!("Unknown service '{other}'. Use 'ollama' or 'lm-studio'")),
+        "ollama" => ("http://127.0.0.1:11434", "/api/tags"),
+        "lm-studio" => ("http://127.0.0.1:1234", "/v1/models"),
+        other => {
+            return Err(format!(
+                "Unknown service '{other}'. Use 'ollama' or 'lm-studio'"
+            ))
+        }
     };
 
     let start = std::time::Instant::now();
@@ -287,10 +286,7 @@ pub async fn local_model_bridge_status(
         .build()
         .map_err(|e| format!("HTTP error: {e}"))?;
 
-    let resp = client
-        .get(format!("{base_url}{models_path}"))
-        .send()
-        .await;
+    let resp = client.get(format!("{base_url}{models_path}")).send().await;
 
     let latency = start.elapsed().as_millis() as u64;
 
@@ -353,24 +349,22 @@ pub async fn local_model_bridge_status(
 #[tauri::command]
 pub async fn integration_inject_ide_rules(
     state: State<'_, AppState>,
-    tool: String,   // "cursor" | "continue-dev" | "aider" | "open-interpreter"
+    tool: String, // "cursor" | "continue-dev" | "aider" | "open-interpreter"
     workspace_path: String,
 ) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
 
     // Read the current CLI mode for context injection.
-    let mode_row = sqlx::query!(
-        "SELECT value FROM app_config WHERE key = 'cli_mode'"
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+    let mode_row = sqlx::query!("SELECT value FROM app_config WHERE key = 'cli_mode'")
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
     let cli_mode = mode_row.map(|r| r.value).unwrap_or_else(|| "listen".into());
 
     // Use live port registry so injected config stays correct even when ports
     // fall back (ghost sockets push MCP to 7878, CLI Operator to 7877, etc.)
     let mcp_port = crate::commands::port_registry::get_port("MCP Server").unwrap_or(7875);
-    let ws_port  = crate::commands::port_registry::get_port("CLI Operator").unwrap_or(7876);
+    let ws_port = crate::commands::port_registry::get_port("CLI Operator").unwrap_or(7876);
 
     let mut written_paths: Vec<String> = Vec::new();
 
@@ -574,7 +568,7 @@ auto_run: false
 #[tauri::command]
 pub async fn integration_webhook_receive(
     state: State<'_, AppState>,
-    source: String,        // "n8n" | "zapier" | "make" | "power-automate"
+    source: String, // "n8n" | "zapier" | "make" | "power-automate"
     payload_json: String,
     signature_header: Option<String>,
 ) -> Result<WebhookResult, String> {
@@ -599,13 +593,15 @@ pub async fn integration_webhook_receive(
 
         let expected = hmac_sha256(secret, &payload_json);
         if sig != expected {
-            return Err(format!("Webhook rejected: invalid HMAC signature from '{source}'"));
+            return Err(format!(
+                "Webhook rejected: invalid HMAC signature from '{source}'"
+            ));
         }
     }
 
     // Parse the payload.
-    let payload: serde_json::Value = serde_json::from_str(&payload_json)
-        .map_err(|e| format!("Invalid payload JSON: {e}"))?;
+    let payload: serde_json::Value =
+        serde_json::from_str(&payload_json).map_err(|e| format!("Invalid payload JSON: {e}"))?;
 
     let event_type = payload["event"]
         .as_str()

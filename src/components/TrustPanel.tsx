@@ -1,4 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — Phase 12.1
+// Fabricates cost, confidence, safety label, and hash (lines 18-24).
+// Not wired to any app route. Do not add a route until backed by real data.
 
 import { useState } from 'react';
 import type { ModelRecord } from '../types/models';

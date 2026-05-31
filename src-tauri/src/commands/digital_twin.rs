@@ -109,7 +109,10 @@ pub fn format_ide_context_block(asset: &AasAsset) -> String {
     let c = &asset.constraints;
     let mut lines: Vec<String> = vec![
         format!("=== DIGITAL TWIN CONTEXT ==="),
-        format!("Target Asset: {} ({})", asset.display_name, asset.asset_type),
+        format!(
+            "Target Asset: {} ({})",
+            asset.display_name, asset.asset_type
+        ),
         format!("AAS ID: {}", asset.aas_id),
     ];
 
@@ -129,11 +132,19 @@ pub fn format_ide_context_block(asset: &AasAsset) -> String {
         lines.push(format!("Safety Category: {} — any output affecting safety-rated I/O MUST include explicit interlock logic.", safety));
     }
     if !c.communication_protocols.is_empty() {
-        lines.push(format!("Supported Protocols: {}", c.communication_protocols.join(", ")));
-        lines.push(format!("CONSTRAINT: Only generate networking code using the listed supported protocols."));
+        lines.push(format!(
+            "Supported Protocols: {}",
+            c.communication_protocols.join(", ")
+        ));
+        lines.push(format!(
+            "CONSTRAINT: Only generate networking code using the listed supported protocols."
+        ));
     }
     if !c.capability_set.is_empty() {
-        lines.push(format!("Asset Capabilities: {}", c.capability_set.join(", ")));
+        lines.push(format!(
+            "Asset Capabilities: {}",
+            c.capability_set.join(", ")
+        ));
     }
     lines.push(format!("=== END DIGITAL TWIN CONTEXT ==="));
 
@@ -195,24 +206,32 @@ fn extract_hardware_constraints(shells: &[serde_json::Value]) -> HardwareConstra
     // Best-effort extraction from common AAS submodel patterns.
     // Looks for TechnicalData submodel with common idShort patterns.
     let mut c = HardwareConstraints {
-        cpu_arch: None, ram_kb: None, flash_kb: None, cycle_time_ms: None,
-        safety_category: None, communication_protocols: Vec::new(), capability_set: Vec::new(),
+        cpu_arch: None,
+        ram_kb: None,
+        flash_kb: None,
+        cycle_time_ms: None,
+        safety_category: None,
+        communication_protocols: Vec::new(),
+        capability_set: Vec::new(),
     };
 
     for shell in shells {
-        let submodels = shell.get("submodels")
+        let submodels = shell
+            .get("submodels")
             .and_then(|s| s.as_array())
             .cloned()
             .unwrap_or_default();
 
         for submodel in &submodels {
-            let submodel_elements = submodel.get("submodelElements")
+            let submodel_elements = submodel
+                .get("submodelElements")
                 .and_then(|e| e.as_array())
                 .cloned()
                 .unwrap_or_default();
 
             for elem in &submodel_elements {
-                let id_short = elem.get("idShort")
+                let id_short = elem
+                    .get("idShort")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_lowercase();
@@ -223,19 +242,26 @@ fn extract_hardware_constraints(shells: &[serde_json::Value]) -> HardwareConstra
                         c.cpu_arch = Some(value.to_string());
                     }
                     "ramsize" | "ram_kb" | "memorykb" | "workingmemory" => {
-                        if let Ok(n) = value.parse::<i64>() { c.ram_kb = Some(n); }
+                        if let Ok(n) = value.parse::<i64>() {
+                            c.ram_kb = Some(n);
+                        }
                     }
                     "flashsize" | "flash_kb" | "storagekb" | "programmemory" => {
-                        if let Ok(n) = value.parse::<i64>() { c.flash_kb = Some(n); }
+                        if let Ok(n) = value.parse::<i64>() {
+                            c.flash_kb = Some(n);
+                        }
                     }
                     "cycletime" | "cycle_time_ms" | "scancycletime" => {
-                        if let Ok(n) = value.parse::<i64>() { c.cycle_time_ms = Some(n); }
+                        if let Ok(n) = value.parse::<i64>() {
+                            c.cycle_time_ms = Some(n);
+                        }
                     }
                     "safetycategory" | "safety_category" | "silrating" | "plrating" => {
                         c.safety_category = Some(value.to_string());
                     }
                     "communicationinterfaces" | "protocols" | "communicationprotocols" => {
-                        c.communication_protocols = value.split(',')
+                        c.communication_protocols = value
+                            .split(',')
                             .map(|s| s.trim().to_string())
                             .filter(|s| !s.is_empty())
                             .collect();
@@ -267,9 +293,13 @@ pub async fn add_aas_connection(
 
     sqlx::query(
         "INSERT INTO aas_connections (id, name, url, auth_type, auth_value)
-         VALUES (?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(&id).bind(&name).bind(&url).bind(&auth_type).bind(&auth_value)
+    .bind(&id)
+    .bind(&name)
+    .bind(&url)
+    .bind(&auth_type)
+    .bind(&auth_value)
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -289,17 +319,20 @@ pub async fn list_aas_connections(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| {
-        let enabled: i64 = r.try_get("enabled").unwrap_or(1);
-        AasConnection {
-            id: r.try_get("id").unwrap_or_default(),
-            name: r.try_get("name").unwrap_or_default(),
-            url: r.try_get("url").unwrap_or_default(),
-            auth_type: r.try_get("auth_type").unwrap_or_default(),
-            enabled: enabled == 1,
-            created_at: r.try_get("created_at").unwrap_or_default(),
-        }
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let enabled: i64 = r.try_get("enabled").unwrap_or(1);
+            AasConnection {
+                id: r.try_get("id").unwrap_or_default(),
+                name: r.try_get("name").unwrap_or_default(),
+                url: r.try_get("url").unwrap_or_default(),
+                auth_type: r.try_get("auth_type").unwrap_or_default(),
+                enabled: enabled == 1,
+                created_at: r.try_get("created_at").unwrap_or_default(),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -309,9 +342,15 @@ pub async fn remove_aas_connection(
 ) -> Result<(), String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
     sqlx::query("DELETE FROM aas_connections WHERE id = ?")
-        .bind(&connection_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&connection_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM aas_assets WHERE connection_id = ?")
-        .bind(&connection_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&connection_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -361,11 +400,17 @@ pub async fn sync_aas_assets(
     let auth_value: String = row.try_get("auth_value").unwrap_or_default();
 
     let shells = fetch_aas_shells(&url, &auth_type, &auth_value).await?;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let mut result: Vec<AasAsset> = Vec::new();
 
     for shell in &shells {
-        let aas_id = shell.get("id").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+        let aas_id = shell
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string();
         let asset_id = shell
             .get("assetInformation")
             .and_then(|ai| ai.get("globalAssetId"))
@@ -390,20 +435,20 @@ pub async fn sync_aas_assets(
         let c = extract_hardware_constraints(std::slice::from_ref(shell));
         let protocols_json = serde_json::to_string(&c.communication_protocols).unwrap_or_default();
         let caps_json = serde_json::to_string(&c.capability_set).unwrap_or_default();
-        let submodels_json = shell.get("submodels")
+        let submodels_json = shell
+            .get("submodels")
             .map(|s| s.to_string())
             .unwrap_or_else(|| "[]".into());
 
         // Upsert by (connection_id, aas_id)
-        let existing: Option<String> = sqlx::query(
-            "SELECT id FROM aas_assets WHERE connection_id = ? AND aas_id = ?"
-        )
-        .bind(&connection_id)
-        .bind(&aas_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|r| r.try_get("id").unwrap_or_default());
+        let existing: Option<String> =
+            sqlx::query("SELECT id FROM aas_assets WHERE connection_id = ? AND aas_id = ?")
+                .bind(&connection_id)
+                .bind(&aas_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|r| r.try_get("id").unwrap_or_default());
 
         let asset_db_id = if let Some(existing_id) = existing {
             sqlx::query(
@@ -435,7 +480,10 @@ pub async fn sync_aas_assets(
         result.push(AasAsset {
             id: asset_db_id,
             connection_id: Some(connection_id.clone()),
-            aas_id, asset_id, display_name, asset_type,
+            aas_id,
+            asset_id,
+            display_name,
+            asset_type,
             constraints: c,
             active: false,
             last_synced: Some(now.clone()),
@@ -473,9 +521,7 @@ pub async fn create_manual_asset(
 }
 
 #[tauri::command]
-pub async fn list_aas_assets(
-    state: State<'_, AppState>,
-) -> Result<Vec<AasAsset>, String> {
+pub async fn list_aas_assets(state: State<'_, AppState>) -> Result<Vec<AasAsset>, String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, connection_id, aas_id, asset_id, display_name, asset_type,
@@ -497,19 +543,24 @@ pub async fn activate_digital_twin(
     let pool: &sqlx::SqlitePool = &*state.pool;
     // Deactivate all, then activate the selected one
     sqlx::query("UPDATE aas_assets SET active = 0")
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("UPDATE aas_assets SET active = 1 WHERE id = ?")
-        .bind(&asset_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&asset_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn deactivate_digital_twin(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn deactivate_digital_twin(state: State<'_, AppState>) -> Result<(), String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
     sqlx::query("UPDATE aas_assets SET active = 0")
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -527,7 +578,9 @@ pub async fn get_active_digital_twin(
     .await
     .map_err(|e| e.to_string())?;
 
-    let Some(r) = row else { return Ok(None); };
+    let Some(r) = row else {
+        return Ok(None);
+    };
     let asset = parse_asset(&r);
     let context_block = format_ide_context_block(&asset);
 
@@ -538,12 +591,12 @@ pub async fn get_active_digital_twin(
 }
 
 #[tauri::command]
-pub async fn delete_aas_asset(
-    state: State<'_, AppState>,
-    asset_id: String,
-) -> Result<(), String> {
+pub async fn delete_aas_asset(state: State<'_, AppState>, asset_id: String) -> Result<(), String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
     sqlx::query("DELETE FROM aas_assets WHERE id = ?")
-        .bind(&asset_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&asset_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }

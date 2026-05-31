@@ -70,22 +70,14 @@ impl ModelManager {
             self.evict_lru(app)?;
         }
 
-        // Mock load
-        let handle = Arc::new(ModelHandle {
-            model_id: model_id.to_string(),
-            loaded_vram_mb: required_vram_mb,
-        });
-
-        self.loaded_models.insert(model_id.to_string(), Arc::clone(&handle));
-        self.current_vram_mb += required_vram_mb;
-        self.lru.push_front(model_id.to_string());
-
-        let _ = app.emit("threed:model_loaded", ModelLoadEvent {
-            model_id: model_id.to_string(),
-            vram_used_mb: required_vram_mb,
-        });
-
-        Ok(handle)
+        // AUD-CRIT-007 / Phase 6.6: do not claim a model is loaded when only an opaque
+        // marker was created. Real model readiness requires a verified IPC/process handle.
+        // Return unavailable until real process tracking is implemented.
+        return Err(format!(
+            "unavailable: model '{}' cannot be loaded — real process readiness tracking \
+             is not yet implemented. See Phase 6.",
+            model_id
+        ));
     }
 }
 

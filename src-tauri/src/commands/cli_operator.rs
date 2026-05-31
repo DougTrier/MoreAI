@@ -27,17 +27,15 @@
 //!   { "type": "pong" }
 //!   { "type": "error",   "reason": "..." }
 
+use crate::commands::cli_bus::{ActionTier, CLIBusState, CLIMode, TrustDomain};
 use crate::key_store;
 use crate::AppState;
-use crate::commands::cli_bus::{
-    CLIBusState, CLIMode, ActionTier, TrustDomain,
-};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::Arc;
 use tauri::State;
 use tokio::sync::Mutex;
 use tokio_tungstenite::accept_async;
@@ -84,8 +82,8 @@ pub struct OperatorTerminalState {
 impl OperatorTerminalState {
     pub fn new() -> Self {
         OperatorTerminalState {
-            running:      Arc::new(AtomicBool::new(false)),
-            port:         Arc::new(AtomicU16::new(7876)),
+            running: Arc::new(AtomicBool::new(false)),
+            port: Arc::new(AtomicU16::new(7876)),
             client_count: Arc::new(Mutex::new(0)),
         }
     }
@@ -136,9 +134,9 @@ async fn handle_connection(
         };
 
         let text = match msg {
-            Message::Text(t)   => t.to_string(),
-            Message::Close(_)  => break,
-            Message::Ping(d)   => {
+            Message::Text(t) => t.to_string(),
+            Message::Close(_) => break,
+            Message::Ping(d) => {
                 let _ = ws_tx.send(Message::Pong(d)).await;
                 continue;
             }
@@ -148,10 +146,12 @@ async fn handle_connection(
         let parsed: Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
-                let _ = ws_tx.send(make_msg(serde_json::json!({
-                    "type": "error",
-                    "reason": format!("Invalid JSON: {e}")
-                }))).await;
+                let _ = ws_tx
+                    .send(make_msg(serde_json::json!({
+                        "type": "error",
+                        "reason": format!("Invalid JSON: {e}")
+                    })))
+                    .await;
                 continue;
             }
         };
@@ -176,70 +176,83 @@ async fn handle_connection(
                 if !provided.is_empty() && provided == expected.as_str() {
                     authenticated = true;
                     let mode = cli_bus.mode.read().await.to_string();
-                    let _ = ws_tx.send(make_msg(serde_json::json!({
-                        "type": "auth_ok",
-                        "mode": mode,
-                        "session_id": Uuid::new_v4().to_string()
-                    }))).await;
+                    let _ = ws_tx
+                        .send(make_msg(serde_json::json!({
+                            "type": "auth_ok",
+                            "mode": mode,
+                            "session_id": Uuid::new_v4().to_string()
+                        })))
+                        .await;
                 } else {
-                    let _ = ws_tx.send(make_msg(serde_json::json!({
-                        "type": "auth_err",
-                        "reason": "Invalid CLI auth token"
-                    }))).await;
+                    let _ = ws_tx
+                        .send(make_msg(serde_json::json!({
+                            "type": "auth_err",
+                            "reason": "Invalid CLI auth token"
+                        })))
+                        .await;
                 }
             }
 
             // ── Command dispatch ──────────────────────────────────────────────
             "command" => {
-                let target_agent = parsed.get("target_agent")
+                let target_agent = parsed
+                    .get("target_agent")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let intent = parsed.get("intent")
+                let intent = parsed
+                    .get("intent")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let command = parsed.get("command")
+                let command = parsed
+                    .get("command")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let flags: HashMap<String, String> = parsed.get("flags")
+                let flags: HashMap<String, String> = parsed
+                    .get("flags")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
-                let permissions: Vec<String> = parsed.get("permissions")
+                let permissions: Vec<String> = parsed
+                    .get("permissions")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
-                let trace_id = parsed.get("trace_id")
+                let trace_id = parsed
+                    .get("trace_id")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
 
                 if target_agent.is_empty() {
-                    let _ = ws_tx.send(make_msg(serde_json::json!({
-                        "type": "error",
-                        "reason": "target_agent is required"
-                    }))).await;
+                    let _ = ws_tx
+                        .send(make_msg(serde_json::json!({
+                            "type": "error",
+                            "reason": "target_agent is required"
+                        })))
+                        .await;
                     continue;
                 }
 
                 // Build CLICommand directly (Operator trust domain)
                 let now = chrono::Utc::now();
                 let cmd = crate::commands::cli_bus::CLICommand {
-                    command_id:         Uuid::new_v4().to_string(),
-                    trace_id:           trace_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    session_id:         Uuid::new_v4().to_string(),
-                    source_agent:       format!("operator@{addr}"),
-                    target_agent:       target_agent.clone(),
-                    trust_domain:       TrustDomain::Operator,
-                    intent:             intent.clone(),
-                    command:            command.clone(),
+                    command_id: Uuid::new_v4().to_string(),
+                    trace_id: trace_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    session_id: Uuid::new_v4().to_string(),
+                    source_agent: format!("operator@{addr}"),
+                    target_agent: target_agent.clone(),
+                    trust_domain: TrustDomain::Operator,
+                    intent: intent.clone(),
+                    command: command.clone(),
                     flags,
-                    payload:            None,
+                    payload: None,
                     permissions,
                     permission_ceiling: ActionTier::Transactional,
-                    governance_hash:    String::new(),
-                    provenance_sig:     None,
-                    timestamp:          now.to_rfc3339(),
-                    expires_at:         (now + chrono::Duration::seconds(60)).to_rfc3339(),
+                    governance_hash: crate::commands::audit_chain::resolve_governance_hash(&pool)
+                        .await,
+                    provenance_sig: None,
+                    timestamp: now.to_rfc3339(),
+                    expires_at: (now + chrono::Duration::seconds(60)).to_rfc3339(),
                 };
 
                 // Route through operator_dispatch (governance pipeline)
@@ -269,46 +282,52 @@ async fn handle_connection(
                 let mode = cli_bus.mode.read().await.to_string();
                 let transport = cli_bus.transport.read().await.clone();
                 let pending_count = cli_bus.pending_approvals.lock().await.len();
-                let _ = ws_tx.send(make_msg(serde_json::json!({
-                    "type": "status",
-                    "mode": mode,
-                    "transport": {
-                        "internal_bus":       transport.internal_bus,
-                        "operator_terminal":  transport.operator_terminal,
-                        "websocket_bridge":   transport.websocket_bridge,
-                        "mcp_server":         transport.mcp_server,
-                        "p2p_channel":        transport.p2p_channel,
-                    },
-                    "pending_approvals": pending_count,
-                    "connected_from": addr.to_string(),
-                }))).await;
+                let _ = ws_tx
+                    .send(make_msg(serde_json::json!({
+                        "type": "status",
+                        "mode": mode,
+                        "transport": {
+                            "internal_bus":       transport.internal_bus,
+                            "operator_terminal":  transport.operator_terminal,
+                            "websocket_bridge":   transport.websocket_bridge,
+                            "mcp_server":         transport.mcp_server,
+                            "p2p_channel":        transport.p2p_channel,
+                        },
+                        "pending_approvals": pending_count,
+                        "connected_from": addr.to_string(),
+                    })))
+                    .await;
             }
 
             // ── Roster ────────────────────────────────────────────────────────
-            "roster" => {
-                match get_roster_json(&pool).await {
-                    Ok(roster) => {
-                        let _ = ws_tx.send(make_msg(serde_json::json!({
+            "roster" => match get_roster_json(&pool).await {
+                Ok(roster) => {
+                    let _ = ws_tx
+                        .send(make_msg(serde_json::json!({
                             "type": "roster",
                             "agents": roster,
-                        }))).await;
-                    }
-                    Err(e) => {
-                        let _ = ws_tx.send(make_msg(serde_json::json!({
+                        })))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = ws_tx
+                        .send(make_msg(serde_json::json!({
                             "type": "error",
                             "reason": e,
-                        }))).await;
-                    }
+                        })))
+                        .await;
                 }
-            }
+            },
 
             // ── Mode get ──────────────────────────────────────────────────────
             "mode_get" => {
                 let mode = cli_bus.mode.read().await.to_string();
-                let _ = ws_tx.send(make_msg(serde_json::json!({
-                    "type": "mode",
-                    "mode": mode,
-                }))).await;
+                let _ = ws_tx
+                    .send(make_msg(serde_json::json!({
+                        "type": "mode",
+                        "mode": mode,
+                    })))
+                    .await;
             }
 
             // ── Mode set ──────────────────────────────────────────────────────
@@ -317,10 +336,12 @@ async fn handle_connection(
                 let new_mode_result: Result<CLIMode, _> = new_mode_str.parse();
                 match new_mode_result {
                     Err(_) => {
-                        let _ = ws_tx.send(make_msg(serde_json::json!({
-                            "type": "error",
-                            "reason": format!("Unknown mode: '{new_mode_str}'"),
-                        }))).await;
+                        let _ = ws_tx
+                            .send(make_msg(serde_json::json!({
+                                "type": "error",
+                                "reason": format!("Unknown mode: '{new_mode_str}'"),
+                            })))
+                            .await;
                     }
                     Ok(new_mode) => {
                         if new_mode == CLIMode::FullAuto {
@@ -342,31 +363,37 @@ async fn handle_connection(
                         // Persist
                         let _ = sqlx::query(
                             "INSERT INTO app_config (key, value) VALUES ('cli_mode', ?)
-                             ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         )
                         .bind(&mode_str)
                         .execute(&pool)
                         .await;
 
-                        let _ = ws_tx.send(make_msg(serde_json::json!({
-                            "type": "mode",
-                            "mode": mode_str,
-                            "changed": true,
-                        }))).await;
+                        let _ = ws_tx
+                            .send(make_msg(serde_json::json!({
+                                "type": "mode",
+                                "mode": mode_str,
+                                "changed": true,
+                            })))
+                            .await;
                     }
                 }
             }
 
             // ── Ping ──────────────────────────────────────────────────────────
             "ping" => {
-                let _ = ws_tx.send(make_msg(serde_json::json!({ "type": "pong" }))).await;
+                let _ = ws_tx
+                    .send(make_msg(serde_json::json!({ "type": "pong" })))
+                    .await;
             }
 
             other => {
-                let _ = ws_tx.send(make_msg(serde_json::json!({
-                    "type": "error",
-                    "reason": format!("Unknown message type: '{other}'"),
-                }))).await;
+                let _ = ws_tx
+                    .send(make_msg(serde_json::json!({
+                        "type": "error",
+                        "reason": format!("Unknown message type: '{other}'"),
+                    })))
+                    .await;
             }
         }
     }
@@ -374,7 +401,9 @@ async fn handle_connection(
     eprintln!("[CLI Operator] Connection closed: {addr}");
     {
         let mut cnt = client_count.lock().await;
-        if *cnt > 0 { *cnt -= 1; }
+        if *cnt > 0 {
+            *cnt -= 1;
+        }
     }
 }
 
@@ -408,24 +437,24 @@ async fn dispatch_operator_command(
         Ok(r) => {
             update_operator_command(&cmd.command_id, "completed", Some(&r), None, pool).await;
             Ok(CLIResponse {
-                command_id:   cmd.command_id.clone(),
-                trace_id:     cmd.trace_id.clone(),
-                status:       "completed".into(),
-                result:       Some(r),
-                error:        None,
-                audit_entry:  None,
+                command_id: cmd.command_id.clone(),
+                trace_id: cmd.trace_id.clone(),
+                status: "completed".into(),
+                result: Some(r),
+                error: None,
+                audit_entry: None,
                 completed_at: chrono::Utc::now().to_rfc3339(),
             })
         }
         Err(e) => {
             update_operator_command(&cmd.command_id, "error", None, Some(&e), pool).await;
             Ok(CLIResponse {
-                command_id:   cmd.command_id.clone(),
-                trace_id:     cmd.trace_id.clone(),
-                status:       "error".into(),
-                result:       None,
-                error:        Some(e),
-                audit_entry:  None,
+                command_id: cmd.command_id.clone(),
+                trace_id: cmd.trace_id.clone(),
+                status: "error".into(),
+                result: None,
+                error: Some(e),
+                audit_entry: None,
                 completed_at: chrono::Utc::now().to_rfc3339(),
             })
         }
@@ -507,15 +536,27 @@ async fn log_operator_command(
           intent, command, flags_json, payload, permissions_json,
           permission_ceiling, governance_hash, provenance_sig,
           result, status, error_message, issued_at, completed_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
-    .bind(&cmd.command_id).bind(&cmd.trace_id).bind(&cmd.session_id)
-    .bind(&cmd.source_agent).bind(&cmd.target_agent).bind("operator")
-    .bind(&cmd.intent).bind(&cmd.command).bind(&flags_json)
-    .bind(&cmd.payload).bind(&perms_json).bind("transactional")
-    .bind(&cmd.governance_hash).bind(&cmd.provenance_sig)
-    .bind(result).bind(status).bind(error.unwrap_or(""))
-    .bind(&cmd.timestamp).bind(&now)
+    .bind(&cmd.command_id)
+    .bind(&cmd.trace_id)
+    .bind(&cmd.session_id)
+    .bind(&cmd.source_agent)
+    .bind(&cmd.target_agent)
+    .bind("operator")
+    .bind(&cmd.intent)
+    .bind(&cmd.command)
+    .bind(&flags_json)
+    .bind(&cmd.payload)
+    .bind(&perms_json)
+    .bind("transactional")
+    .bind(&cmd.governance_hash)
+    .bind(&cmd.provenance_sig)
+    .bind(result)
+    .bind(status)
+    .bind(error.unwrap_or(""))
+    .bind(&cmd.timestamp)
+    .bind(&now)
     .execute(pool)
     .await
     .ok();
@@ -531,38 +572,47 @@ async fn update_operator_command(
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE cli_commands SET status = ?, result = ?, error_message = ?, completed_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
-    .bind(status).bind(result).bind(error.unwrap_or("")).bind(&now).bind(command_id)
-    .execute(pool).await;
+    .bind(status)
+    .bind(result)
+    .bind(error.unwrap_or(""))
+    .bind(&now)
+    .bind(command_id)
+    .execute(pool)
+    .await;
 }
 
 async fn get_roster_json(pool: &sqlx::SqlitePool) -> Result<Vec<Value>, String> {
     let rows = sqlx::query_as::<_, (String, String, String, String, String, i64, Option<i64>)>(
         "SELECT id, agent_label, target_prefix, transport, trust_domain, online, latency_ms
-         FROM cli_roster ORDER BY trust_domain, target_prefix"
+         FROM cli_roster ORDER BY trust_domain, target_prefix",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("roster query failed: {e}"))?;
 
-    Ok(rows.into_iter().map(|(id, label, prefix, transport, domain, online, latency)| {
-        serde_json::json!({
-            "id": id, "label": label, "target_prefix": prefix,
-            "transport": transport, "trust_domain": domain,
-            "online": online == 1, "latency_ms": latency,
+    Ok(rows
+        .into_iter()
+        .map(|(id, label, prefix, transport, domain, online, latency)| {
+            serde_json::json!({
+                "id": id, "label": label, "target_prefix": prefix,
+                "transport": transport, "trust_domain": domain,
+                "online": online == 1, "latency_ms": latency,
+            })
         })
-    }).collect())
+        .collect())
 }
 
 /// Mirror of cli_bus::cli_simulator_ready without pool coercion issues.
 async fn cli_simulator_ready_check(pool: &sqlx::SqlitePool) -> bool {
     sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cli_simulations'"
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='cli_simulations'",
     )
     .fetch_one(pool)
     .await
-    .unwrap_or(0) > 0
+    .unwrap_or(0)
+        > 0
 }
 
 // ─── Server start/stop ────────────────────────────────────────────────────────
@@ -576,14 +626,17 @@ pub async fn start_operator_server(
 ) -> Result<String, String> {
     let preferred = op_state.port.load(Ordering::SeqCst);
     if op_state.running.load(Ordering::SeqCst) {
-        return Ok(format!("Operator terminal already running on port {preferred}"));
+        return Ok(format!(
+            "Operator terminal already running on port {preferred}"
+        ));
     }
 
     // Try preferred port (7876); fall back to next free port if a ghost socket
     // from a previous crashed session is blocking it.
-    let (listener, actual_port) = crate::commands::port_manager::bind_with_fallback(
-        preferred, "CLI Operator",
-    ).await.map_err(|e| format!("Failed to bind operator terminal: {e}"))?;
+    let (listener, actual_port) =
+        crate::commands::port_manager::bind_with_fallback(preferred, "CLI Operator")
+            .await
+            .map_err(|e| format!("Failed to bind operator terminal: {e}"))?;
 
     // Store the actual port so status queries return the real address
     op_state.port.store(actual_port, Ordering::SeqCst);
@@ -593,7 +646,9 @@ pub async fn start_operator_server(
 
     // Register with the central port registry
     crate::commands::port_registry::register(
-        "CLI Operator", preferred, actual_port,
+        "CLI Operator",
+        preferred,
+        actual_port,
         "Operator terminal bridge — WebSocket-based CLI relay for Claude Code and IDE agents",
     );
     let running = op_state.running.clone();
@@ -602,15 +657,16 @@ pub async fn start_operator_server(
     tokio::spawn(async move {
         eprintln!("[CLI Operator] WebSocket server listening on ws://{addr}");
         while running.load(Ordering::SeqCst) {
-            match tokio::time::timeout(
-                std::time::Duration::from_millis(500),
-                listener.accept(),
-            ).await {
+            match tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept())
+                .await
+            {
                 Ok(Ok((stream, addr))) => {
-                    let pool_clone  = pool.clone();
-                    let bus_clone   = Arc::clone(&cli_bus);
-                    let cnt_clone   = Arc::clone(&client_count);
-                    tokio::spawn(handle_connection(stream, addr, pool_clone, bus_clone, cnt_clone));
+                    let pool_clone = pool.clone();
+                    let bus_clone = Arc::clone(&cli_bus);
+                    let cnt_clone = Arc::clone(&client_count);
+                    tokio::spawn(handle_connection(
+                        stream, addr, pool_clone, bus_clone, cnt_clone,
+                    ));
                 }
                 Ok(Err(e)) => {
                     eprintln!("[CLI Operator] Accept error: {e}");
@@ -625,7 +681,9 @@ pub async fn start_operator_server(
     let _ = get_or_create_cli_auth_token().await;
 
     let bound = op_state.port.load(Ordering::SeqCst);
-    Ok(format!("CLI Operator Terminal started on ws://127.0.0.1:{bound}"))
+    Ok(format!(
+        "CLI Operator Terminal started on ws://127.0.0.1:{bound}"
+    ))
 }
 
 /// Stop the WebSocket operator terminal.
@@ -647,19 +705,17 @@ pub async fn cli_operator_start(
     let pool_ref: &sqlx::SqlitePool = &state.pool;
     let pool_clone = pool_ref.clone();
     let bus_arc = Arc::new(CLIBusState {
-        mode:              bus.mode.clone(),
-        transport:         bus.transport.clone(),
+        mode: bus.mode.clone(),
+        transport: bus.transport.clone(),
         pending_approvals: bus.pending_approvals.clone(),
-        active_commands:   bus.active_commands.clone(),
+        active_commands: bus.active_commands.clone(),
     });
     start_operator_server(&op, pool_clone, bus_arc).await
 }
 
 /// Stop the CLI Operator Terminal.
 #[tauri::command]
-pub async fn cli_operator_stop(
-    op: State<'_, OperatorTerminalState>,
-) -> Result<String, String> {
+pub async fn cli_operator_stop(op: State<'_, OperatorTerminalState>) -> Result<String, String> {
     Ok(stop_operator_server(&op))
 }
 
@@ -689,7 +745,9 @@ pub async fn cli_operator_regenerate_token() -> Result<String, String> {
     let token = generate_cli_auth_token().await?;
     // Return a masked version for display (first 8 chars + dots)
     let masked = format!("{}...", &token[..token.len().min(12)]);
-    Ok(format!("CLI auth token rotated. New token hint: {masked}. Copy from Settings → CLI → Auth Token."))
+    Ok(format!(
+        "CLI auth token rotated. New token hint: {masked}. Copy from Settings → CLI → Auth Token."
+    ))
 }
 
 /// Get the CLI auth token hint (last 4 chars) for display in Settings.
@@ -716,7 +774,7 @@ pub async fn init_operator_terminal(
     if transport_enabled {
         match start_operator_server(op_state, pool, cli_bus).await {
             Ok(msg) => eprintln!("[CLI Operator] {msg}"),
-            Err(e)  => eprintln!("[CLI Operator] Failed to start on init: {e}"),
+            Err(e) => eprintln!("[CLI Operator] Failed to start on init: {e}"),
         }
     } else {
         eprintln!("[CLI Operator] Transport disabled — WebSocket server not started (enable via Settings → CLI)");

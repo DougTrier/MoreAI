@@ -12,19 +12,19 @@
 //!                             if unresponsive so crashed Ollama is invisible to the user
 
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command as TokioCmd;
-use tauri::Emitter;
 
-static SERVER_PID:      Mutex<Option<u32>> = Mutex::new(None);
+static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 // AUDIT-MED-012: Mutex<u32> → AtomicU32 — single numeric value, no composite struct.
 // pub(crate) so colosseum_engine can read the current parallelism setting.
 pub(crate) static NUM_PARALLEL: AtomicU32 = AtomicU32::new(1);
 // Starts true — Ollama never auto-restarts unless the user explicitly starts it.
 // Cleared only when the user clicks Start. Set again when the user clicks Stop.
-static USER_STOPPED:    AtomicBool         = AtomicBool::new(true);
+static USER_STOPPED: AtomicBool = AtomicBool::new(true);
 
 pub const OLLAMA_BASE: &str = "http://localhost:11434";
 
@@ -41,12 +41,19 @@ fn emit_status(app: &tauri::AppHandle, running: bool) {
 /// The value is remembered so watchdog auto-recovery reuses it.
 #[tauri::command]
 pub async fn start_ollama_server(
-    app:          tauri::AppHandle,
+    app: tauri::AppHandle,
     num_parallel: Option<u32>,
 ) -> Result<(), String> {
     USER_STOPPED.store(false, Ordering::Relaxed);
 
-    if SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).is_some() {
+    if SERVER_PID
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .is_some()
+    {
         emit_log(&app, "[More AI] Ollama is already running.");
         return Ok(());
     }
@@ -54,7 +61,10 @@ pub async fn start_ollama_server(
     let parallel = num_parallel.unwrap_or(1).max(1);
     NUM_PARALLEL.store(parallel, Ordering::Relaxed);
 
-    emit_log(&app, format!("[More AI] Starting Ollama server (OLLAMA_NUM_PARALLEL={parallel})…"));
+    emit_log(
+        &app,
+        format!("[More AI] Starting Ollama server (OLLAMA_NUM_PARALLEL={parallel})…"),
+    );
 
     let mut child = TokioCmd::new("ollama")
         .arg("serve")
@@ -69,8 +79,14 @@ pub async fn start_ollama_server(
         })?;
 
     let pid = child.id().unwrap_or(0);
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
-    emit_log(&app, format!("[More AI] Ollama process launched (PID {pid}), waiting for health…"));
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(pid);
+    emit_log(
+        &app,
+        format!("[More AI] Ollama process launched (PID {pid}), waiting for health…"),
+    );
 
     // Stream stderr — Ollama writes most output here
     if let Some(stderr) = child.stderr.take() {
@@ -98,7 +114,10 @@ pub async fn start_ollama_server(
     let app_exit = app.clone();
     tokio::spawn(async move {
         let status = child.wait().await;
-        *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         match status {
             Ok(s) => emit_log(&app_exit, format!("[More AI] Ollama stopped (exit: {s})")),
             Err(e) => emit_log(&app_exit, format!("[More AI] Ollama wait error: {e}")),
@@ -116,7 +135,8 @@ pub async fn start_ollama_server(
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if health_client
             .get(&format!("{OLLAMA_BASE}/api/tags"))
-            .send().await
+            .send()
+            .await
             .map(|r| r.status().is_success())
             .unwrap_or(false)
         {
@@ -127,7 +147,10 @@ pub async fn start_ollama_server(
     }
 
     // Process started but didn't respond within 10 s — might still be warming up.
-    emit_log(&app, "[More AI] Warning: Ollama started but did not respond within 10 s.");
+    emit_log(
+        &app,
+        "[More AI] Warning: Ollama started but did not respond within 10 s.",
+    );
     emit_status(&app, true);
     Ok(())
 }
@@ -137,11 +160,17 @@ pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
     USER_STOPPED.store(true, Ordering::Relaxed);
     emit_log(&app, "[More AI] Stopping Ollama server…");
 
-    let pid = *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let pid = *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
 
     if let Some(pid) = pid {
         kill_pid(pid);
-        *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
     }
     // Always sweep for any remaining ollama process (tray app or externally-started server).
     kill_by_name();
@@ -153,7 +182,13 @@ pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_ollama_server_running() -> bool {
-    SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).is_some()
+    SERVER_PID
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .is_some()
 }
 
 /// Called automatically before any swarm or chat that contains Ollama models.
@@ -172,7 +207,10 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         .build()
         .map_err(|e| e.to_string())?;
 
-    if probe.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
+    if probe
+        .get(&format!("{OLLAMA_BASE}/api/tags"))
+        .send()
+        .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)
     {
@@ -181,13 +219,19 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
     }
 
     // Step 2: not healthy → auto-start
-    emit_log(app, "[More AI] Ollama not running — auto-starting for swarm…");
+    emit_log(
+        app,
+        "[More AI] Ollama not running — auto-starting for swarm…",
+    );
     let _ = app.emit("ollama:auto_starting", ());
 
     USER_STOPPED.store(false, Ordering::Relaxed);
 
     // If we already have a PID but health failed, the process died — clear it.
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = None;
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
 
@@ -204,8 +248,14 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         })?;
 
     let pid = child.id().unwrap_or(0);
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
-    emit_log(app, format!("[More AI] Ollama auto-started (PID {pid}), waiting for health…"));
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(pid);
+    emit_log(
+        app,
+        format!("[More AI] Ollama auto-started (PID {pid}), waiting for health…"),
+    );
 
     // Stream stderr in background
     if let Some(stderr) = child.stderr.take() {
@@ -231,7 +281,10 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
     let app_exit = app.clone();
     tokio::spawn(async move {
         let _ = child.wait().await;
-        *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         emit_status(&app_exit, false);
     });
 
@@ -243,7 +296,10 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
 
     for _ in 0..15 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        if health.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
+        if health
+            .get(&format!("{OLLAMA_BASE}/api/tags"))
+            .send()
+            .await
             .map(|r| r.status().is_success())
             .unwrap_or(false)
         {
@@ -299,7 +355,10 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     let _ = app.emit("ollama:recovering", ());
 
     kill_by_name();
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = None;
     emit_status(&app, false);
 
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -314,14 +373,20 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
         .map_err(|e| format!("Could not start Ollama: {e}"))?;
 
     let pid = child.id().unwrap_or(0);
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(pid);
 
     // Watch for unexpected exit
     let app2 = app.clone();
     tokio::spawn(async move {
         let mut c = child;
         let _ = c.wait().await;
-        *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         emit_status(&app2, false);
     });
 
@@ -333,8 +398,10 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
 
     for _ in 0..20 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        if client.get(&format!("{OLLAMA_BASE}/api/tags"))
-            .send().await
+        if client
+            .get(&format!("{OLLAMA_BASE}/api/tags"))
+            .send()
+            .await
             .map(|r| r.status().is_success())
             .unwrap_or(false)
         {
@@ -365,12 +432,21 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
             if USER_STOPPED.load(Ordering::Relaxed) {
                 continue;
             }
-            if SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).is_none() {
+            if SERVER_PID
+                .lock()
+                .unwrap_or_else(|e| {
+                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                    e.into_inner()
+                })
+                .is_none()
+            {
                 continue;
             }
 
-            let ok = client.get(&format!("{OLLAMA_BASE}/api/tags"))
-                .send().await
+            let ok = client
+                .get(&format!("{OLLAMA_BASE}/api/tags"))
+                .send()
+                .await
                 .map(|r| r.status().is_success())
                 .unwrap_or(false);
 
@@ -398,8 +474,10 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         use tokio::io::AsyncWriteExt;
 
         let emit_progress = |stage: &str, pct: u8| {
-            let _ = app.emit("ollama:install_progress",
-                serde_json::json!({ "stage": stage, "pct": pct }));
+            let _ = app.emit(
+                "ollama:install_progress",
+                serde_json::json!({ "stage": stage, "pct": pct }),
+            );
         };
 
         // ── 1. Download ───────────────────────────────────────────────────────
@@ -426,8 +504,14 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         let mut downloaded: u64 = 0;
         let mut last_pct: u8 = 0;
 
-        while let Some(chunk) = response.chunk().await.map_err(|e| format!("Download error: {e}"))? {
-            file.write_all(&chunk).await.map_err(|e| format!("Write error: {e}"))?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("Download error: {e}"))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Write error: {e}"))?;
             downloaded += chunk.len() as u64;
             if total > 0 {
                 let pct = ((downloaded * 85) / total) as u8; // 0-85% = download phase
@@ -437,7 +521,9 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
                 }
             }
         }
-        file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
+        file.flush()
+            .await
+            .map_err(|e| format!("Flush error: {e}"))?;
         drop(file);
 
         // ── 2. Run silently ───────────────────────────────────────────────────
@@ -451,7 +537,10 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         let _ = std::fs::remove_file(&tmp_path);
 
         if !status.success() {
-            return Err(format!("Ollama installer exited with code {:?}", status.code()));
+            return Err(format!(
+                "Ollama installer exited with code {:?}",
+                status.code()
+            ));
         }
 
         // ── 3. Confirm running ────────────────────────────────────────────────
@@ -464,8 +553,10 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
 
         for _ in 0..10 {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let ok = client2.get(&format!("{OLLAMA_BASE}/api/tags"))
-                .send().await
+            let ok = client2
+                .get(&format!("{OLLAMA_BASE}/api/tags"))
+                .send()
+                .await
                 .map(|r| r.status().is_success())
                 .unwrap_or(false);
             if ok {

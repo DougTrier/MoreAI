@@ -45,58 +45,58 @@ use crate::AppState;
 /// A single step in a multi-step execution plan.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PlanStep {
-    pub id:         String,
-    pub label:      String,
-    pub action:     String,
-    pub purpose:    String,
-    pub skill:      Option<String>,
+    pub id: String,
+    pub label: String,
+    pub action: String,
+    pub purpose: String,
+    pub skill: Option<String>,
     /// original | new | replanned | kept
-    pub step_type:  String,
+    pub step_type: String,
     /// pending | running | completed | failed
-    pub status:     String,
+    pub status: String,
     pub sort_order: i64,
 }
 
 /// Payload sent when creating a new replan session.
 #[derive(Debug, Deserialize)]
 pub struct CreateReplanPayload {
-    pub trace_session_id:     String,
-    pub original_steps:       Vec<PlanStep>,
+    pub trace_session_id: String,
+    pub original_steps: Vec<PlanStep>,
     pub completed_step_count: i64,
-    pub failed_step_id:       String,
-    pub failed_step_label:    String,
-    pub failure_reason:       String,
+    pub failed_step_id: String,
+    pub failed_step_label: String,
+    pub failure_reason: String,
 }
 
 /// A full replan session record returned to the frontend.
 #[derive(Debug, Serialize)]
 pub struct ReplanSession {
-    pub id:                   String,
-    pub trace_session_id:     String,
-    pub original_steps:       Vec<PlanStep>,
+    pub id: String,
+    pub trace_session_id: String,
+    pub original_steps: Vec<PlanStep>,
     pub completed_step_count: i64,
-    pub failed_step_id:       String,
-    pub failed_step_label:    String,
-    pub failure_reason:       String,
-    pub replanned_steps:      Option<Vec<PlanStep>>,
-    pub replan_model:         Option<String>,
-    pub status:               String,
-    pub governance_check:     String,
-    pub approved_at:          Option<String>,
-    pub created_at:           String,
-    pub updated_at:           String,
+    pub failed_step_id: String,
+    pub failed_step_label: String,
+    pub failure_reason: String,
+    pub replanned_steps: Option<Vec<PlanStep>>,
+    pub replan_model: Option<String>,
+    pub status: String,
+    pub governance_check: String,
+    pub approved_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 /// Summary stats for the panel header.
 #[derive(Debug, Serialize)]
 pub struct ReplanStats {
-    pub total_sessions:     i64,
-    pub pending_approval:   i64,
-    pub approved:           i64,
-    pub rejected:           i64,
-    pub llm_generated:      i64,
-    pub rule_based:         i64,
-    pub expanded_scope:     i64,
+    pub total_sessions: i64,
+    pub pending_approval: i64,
+    pub approved: i64,
+    pub rejected: i64,
+    pub llm_generated: i64,
+    pub rule_based: i64,
+    pub expanded_scope: i64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -104,8 +104,11 @@ pub struct ReplanStats {
 
 /// Skills that are unconditionally blocked from replan injection.
 const BLOCKED_SKILLS: &[&str] = &[
-    "shell_exec", "destructive_write", "git_force_push",
-    "drop_database", "delete_all",
+    "shell_exec",
+    "destructive_write",
+    "git_force_push",
+    "drop_database",
+    "delete_all",
 ];
 
 /// Derive the governance check status for a proposed set of replanned steps
@@ -144,32 +147,28 @@ fn rule_based_replan(
 
     // Step A: diagnose the failure
     result.push(PlanStep {
-        id:         format!("{}_diag", Uuid::new_v4()),
-        label:      format!("Diagnose: {failed_step_label}"),
-        action:     format!(
-            "Investigate why '{failed_step_label}' failed. Error: {failure_reason}"
-        ),
-        purpose:    "Understand root cause before retrying".to_string(),
-        skill:      Some("analysis".to_string()),
-        step_type:  "new".to_string(),
-        status:     "pending".to_string(),
+        id: format!("{}_diag", Uuid::new_v4()),
+        label: format!("Diagnose: {failed_step_label}"),
+        action: format!("Investigate why '{failed_step_label}' failed. Error: {failure_reason}"),
+        purpose: "Understand root cause before retrying".to_string(),
+        skill: Some("analysis".to_string()),
+        step_type: "new".to_string(),
+        status: "pending".to_string(),
         sort_order: (completed_count * 10) + 1,
     });
 
     // Step B: retry with adjusted approach
     result.push(PlanStep {
-        id:         format!("{}_retry", Uuid::new_v4()),
-        label:      format!("Retry: {failed_step_label} (adjusted)"),
-        action:     format!(
-            "Retry '{failed_step_label}' using the diagnosis from the previous step."
-        ),
-        purpose:    "Complete the failed step with corrected approach".to_string(),
-        skill:      original_steps
+        id: format!("{}_retry", Uuid::new_v4()),
+        label: format!("Retry: {failed_step_label} (adjusted)"),
+        action: format!("Retry '{failed_step_label}' using the diagnosis from the previous step."),
+        purpose: "Complete the failed step with corrected approach".to_string(),
+        skill: original_steps
             .iter()
             .find(|s| s.id == failed_step_id)
             .and_then(|s| s.skill.clone()),
-        step_type:  "replanned".to_string(),
-        status:     "pending".to_string(),
+        step_type: "replanned".to_string(),
+        status: "pending".to_string(),
         sort_order: (completed_count * 10) + 2,
     });
 
@@ -179,19 +178,15 @@ fn rule_based_replan(
         .position(|s| s.id == failed_step_id)
         .unwrap_or(completed_count as usize);
 
-    for (offset, step) in original_steps
-        .iter()
-        .skip(failed_pos + 1)
-        .enumerate()
-    {
+    for (offset, step) in original_steps.iter().skip(failed_pos + 1).enumerate() {
         result.push(PlanStep {
-            id:         step.id.clone(),
-            label:      step.label.clone(),
-            action:     step.action.clone(),
-            purpose:    step.purpose.clone(),
-            skill:      step.skill.clone(),
-            step_type:  "kept".to_string(),
-            status:     "pending".to_string(),
+            id: step.id.clone(),
+            label: step.label.clone(),
+            action: step.action.clone(),
+            purpose: step.purpose.clone(),
+            skill: step.skill.clone(),
+            step_type: "kept".to_string(),
+            status: "pending".to_string(),
             sort_order: (completed_count * 10) + 3 + offset as i64,
         });
     }
@@ -209,8 +204,12 @@ async fn llm_replan(
 ) -> Option<(Vec<PlanStep>, String)> {
     // Candidate models in preference order (fast reasoning models)
     let candidates = [
-        "gemma3:1b", "qwen2.5:1.5b", "qwen2.5:0.5b",
-        "tinyllama:latest", "phi3:mini", "llama3.2:1b",
+        "gemma3:1b",
+        "qwen2.5:1.5b",
+        "qwen2.5:0.5b",
+        "tinyllama:latest",
+        "phi3:mini",
+        "llama3.2:1b",
     ];
 
     // Check which models are available via Ollama /api/tags
@@ -345,24 +344,28 @@ async fn load_session(pool: &sqlx::SqlitePool, id: &str) -> Result<ReplanSession
         .and_then(|s| serde_json::from_str(s).ok());
 
     Ok(ReplanSession {
-        id:                   row.get("id"),
-        trace_session_id:     row.get::<Option<String>, _>("trace_session_id")
-                                  .unwrap_or_default(),
+        id: row.get("id"),
+        trace_session_id: row
+            .get::<Option<String>, _>("trace_session_id")
+            .unwrap_or_default(),
         original_steps,
         completed_step_count: row.get::<i64, _>("completed_step_count"),
-        failed_step_id:       row.get::<Option<String>, _>("failed_step_id")
-                                  .unwrap_or_default(),
-        failed_step_label:    row.get::<Option<String>, _>("failed_step_label")
-                                  .unwrap_or_default(),
-        failure_reason:       row.get::<Option<String>, _>("failure_reason")
-                                  .unwrap_or_default(),
+        failed_step_id: row
+            .get::<Option<String>, _>("failed_step_id")
+            .unwrap_or_default(),
+        failed_step_label: row
+            .get::<Option<String>, _>("failed_step_label")
+            .unwrap_or_default(),
+        failure_reason: row
+            .get::<Option<String>, _>("failure_reason")
+            .unwrap_or_default(),
         replanned_steps,
-        replan_model:         row.get("replan_model"),
-        status:               row.get("status"),
-        governance_check:     row.get("governance_check"),
-        approved_at:          row.get("approved_at"),
-        created_at:           row.get("created_at"),
-        updated_at:           row.get("updated_at"),
+        replan_model: row.get("replan_model"),
+        status: row.get("status"),
+        governance_check: row.get("governance_check"),
+        approved_at: row.get("approved_at"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     })
 }
 
@@ -377,11 +380,11 @@ pub async fn create_replan_session(
     state: State<'_, AppState>,
 ) -> Result<ReplanSession, String> {
     let pool = &*state.pool;
-    let id   = Uuid::new_v4().to_string();
-    let now  = chrono::Utc::now().to_rfc3339();
+    let id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
 
-    let original_json = serde_json::to_string(&payload.original_steps)
-        .map_err(|e| e.to_string())?;
+    let original_json =
+        serde_json::to_string(&payload.original_steps).map_err(|e| e.to_string())?;
 
     sqlx::query(
         "INSERT INTO replan_sessions
@@ -418,14 +421,12 @@ pub async fn generate_replan(
 
     // Mark as generating
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "UPDATE replan_sessions SET status = 'generating', updated_at = ? WHERE id = ?",
-    )
-    .bind(&now)
-    .bind(&session_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE replan_sessions SET status = 'generating', updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     // Load full session data
     let session = load_session(pool, &session_id).await?;
@@ -455,8 +456,7 @@ pub async fn generate_replan(
     // Governance check
     let gov_check = check_governance(&session.original_steps, &replanned_steps);
 
-    let replanned_json = serde_json::to_string(&replanned_steps)
-        .map_err(|e| e.to_string())?;
+    let replanned_json = serde_json::to_string(&replanned_steps).map_err(|e| e.to_string())?;
 
     let updated_at = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -488,7 +488,7 @@ pub async fn approve_replan(
     state: State<'_, AppState>,
 ) -> Result<ReplanSession, String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
 
     // Verify the session can be approved
     let session = load_session(pool, &session_id).await?;
@@ -524,16 +524,14 @@ pub async fn reject_replan(
     state: State<'_, AppState>,
 ) -> Result<ReplanSession, String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
 
-    sqlx::query(
-        "UPDATE replan_sessions SET status = 'rejected', updated_at = ? WHERE id = ?",
-    )
-    .bind(&now)
-    .bind(&session_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE replan_sessions SET status = 'rejected', updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     load_session(pool, &session_id).await
 }
@@ -541,11 +539,11 @@ pub async fn reject_replan(
 /// List replan sessions, optionally filtered by status.
 #[tauri::command]
 pub async fn list_replan_sessions(
-    limit:  Option<i64>,
+    limit: Option<i64>,
     status: Option<String>,
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<ReplanSession>, String> {
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
     let limit = limit.unwrap_or(50).max(1).min(500);
 
     use sqlx::Row;
@@ -584,7 +582,8 @@ pub async fn list_replan_sessions(
         .into_iter()
         .map(|row| {
             let original_steps: Vec<PlanStep> = serde_json::from_str(
-                row.get::<Option<&str>, _>("original_steps_json").unwrap_or("[]"),
+                row.get::<Option<&str>, _>("original_steps_json")
+                    .unwrap_or("[]"),
             )
             .unwrap_or_default();
 
@@ -593,24 +592,28 @@ pub async fn list_replan_sessions(
                 .and_then(|s| serde_json::from_str(s).ok());
 
             ReplanSession {
-                id:                   row.get("id"),
-                trace_session_id:     row.get::<Option<String>, _>("trace_session_id")
-                                          .unwrap_or_default(),
+                id: row.get("id"),
+                trace_session_id: row
+                    .get::<Option<String>, _>("trace_session_id")
+                    .unwrap_or_default(),
                 original_steps,
                 completed_step_count: row.get("completed_step_count"),
-                failed_step_id:       row.get::<Option<String>, _>("failed_step_id")
-                                          .unwrap_or_default(),
-                failed_step_label:    row.get::<Option<String>, _>("failed_step_label")
-                                          .unwrap_or_default(),
-                failure_reason:       row.get::<Option<String>, _>("failure_reason")
-                                          .unwrap_or_default(),
+                failed_step_id: row
+                    .get::<Option<String>, _>("failed_step_id")
+                    .unwrap_or_default(),
+                failed_step_label: row
+                    .get::<Option<String>, _>("failed_step_label")
+                    .unwrap_or_default(),
+                failure_reason: row
+                    .get::<Option<String>, _>("failure_reason")
+                    .unwrap_or_default(),
                 replanned_steps,
-                replan_model:         row.get("replan_model"),
-                status:               row.get("status"),
-                governance_check:     row.get("governance_check"),
-                approved_at:          row.get("approved_at"),
-                created_at:           row.get("created_at"),
-                updated_at:           row.get("updated_at"),
+                replan_model: row.get("replan_model"),
+                status: row.get("status"),
+                governance_check: row.get("governance_check"),
+                approved_at: row.get("approved_at"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
             }
         })
         .collect();
@@ -630,9 +633,7 @@ pub async fn get_replan_session(
 
 /// Aggregate stats for the panel header.
 #[tauri::command]
-pub async fn get_replan_stats(
-    state: State<'_, AppState>,
-) -> Result<ReplanStats, String> {
+pub async fn get_replan_stats(state: State<'_, AppState>) -> Result<ReplanStats, String> {
     let pool = &*state.pool;
     use sqlx::Row;
 
@@ -656,12 +657,12 @@ pub async fn get_replan_stats(
     .map_err(|e| e.to_string())?;
 
     Ok(ReplanStats {
-        total_sessions:   row.get::<i64, _>("total"),
+        total_sessions: row.get::<i64, _>("total"),
         pending_approval: row.get::<i64, _>("pending"),
-        approved:         row.get::<i64, _>("approved"),
-        rejected:         row.get::<i64, _>("rejected"),
-        llm_generated:    row.get::<i64, _>("llm_gen"),
-        rule_based:       row.get::<i64, _>("rule_based"),
-        expanded_scope:   row.get::<i64, _>("expanded"),
+        approved: row.get::<i64, _>("approved"),
+        rejected: row.get::<i64, _>("rejected"),
+        llm_generated: row.get::<i64, _>("llm_gen"),
+        rule_based: row.get::<i64, _>("rule_based"),
+        expanded_scope: row.get::<i64, _>("expanded"),
     })
 }

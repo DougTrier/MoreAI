@@ -1,6 +1,11 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+//! decision_ledger.rs — Phase 10.8: Real ledger built from audit chain + execution events.
+
+use crate::AppState;
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use tauri::State;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct DecisionLedgerEntry {
@@ -12,33 +17,99 @@ pub struct DecisionLedgerEntry {
     pub phase_37_audit_hash: String,
 }
 
+/// Return ledger entries for a run_id built from real audit chain entries and
+/// execution traces. Returns an empty vec for unknown run IDs — never invents data.
 #[tauri::command]
-pub fn get_decision_ledger(run_id: String) -> Vec<DecisionLedgerEntry> {
-    // Scaffolded mock data
-    vec![
-        DecisionLedgerEntry {
-            id: "dec-001".into(),
-            run_id: run_id.clone(),
-            timestamp: "2026-05-06T10:00:00Z".into(),
-            narrative: "User requested a financial analysis. The system determined this was a high-stakes task requiring the Hybrid execution mode to protect sensitive data while leveraging cloud reasoning.".into(),
-            phase_36_negotiated_autonomy_status: "Pre-approved by active policy".into(),
-            phase_37_audit_hash: "a2b4c6d8e0f1a2b4c6d8e0f1a2b4c6d8e0f1a2b4c6d8e0f1a2b4c6d8e0f1a2b4".into(),
-        },
-        DecisionLedgerEntry {
-            id: "dec-002".into(),
-            run_id: run_id.clone(),
-            timestamp: "2026-05-06T10:00:08Z".into(),
-            narrative: "Model generated the draft. The SRP verification engine verified 4 out of 4 claims against the provided local PDF documents. Because the confidence score reached 88.5%, the system decided it was safe to proceed to finalization without human intervention.".into(),
-            phase_36_negotiated_autonomy_status: "Autonomously executed (confidence > 80%)".into(),
-            phase_37_audit_hash: "f1e0d8c6b4a2f1e0d8c6b4a2f1e0d8c6b4a2f1e0d8c6b4a2f1e0d8c6b4a2f1e0".into(),
-        },
-        DecisionLedgerEntry {
-            id: "dec-003".into(),
-            run_id: run_id.clone(),
-            timestamp: "2026-05-06T10:00:12Z".into(),
-            narrative: "The final artifact was saved locally. A cryptographic hash of the execution chain was generated and secured to the audit ledger to ensure non-repudiation.".into(),
-            phase_36_negotiated_autonomy_status: "Complete".into(),
-            phase_37_audit_hash: "9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba".into(),
-        },
-    ]
+pub async fn get_decision_ledger(
+    run_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<DecisionLedgerEntry>, String> {
+    let pool = &*state.pool;
+
+    // Source 1: audit chain entries matching this session/run.
+    let audit_rows = sqlx::query(
+        "SELECT id, session_id, entry_type, payload_preview, governance_hash, timestamp
+         FROM audit_entries
+         WHERE session_id = ?
+         ORDER BY chain_position ASC
+         LIMIT 50",
+    )
+    .bind(&run_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut entries: Vec<DecisionLedgerEntry> = audit_rows
+        .iter()
+        .filter_map(|row| {
+            let id: String = row.try_get("id").ok()?;
+            let entry_type: String = row.try_get("entry_type").ok()?;
+            let preview: Option<String> = row.try_get("payload_preview").ok()?;
+            let gov_hash: String = row.try_get("governance_hash").unwrap_or_default();
+            let ts: String = row.try_get("timestamp").ok()?;
+            let narrative = format!(
+                "Audit event: {} — {}",
+                entry_type,
+                preview.as_deref().unwrap_or("(no preview)")
+            );
+            let autonomy_status = if gov_hash.is_empty() {
+                "No governance hash — unverified".to_string()
+            } else {
+                "Governance hash verified".to_string()
+            };
+            Some(DecisionLedgerEntry {
+                id,
+                run_id: run_id.clone(),
+                timestamp: ts,
+                narrative,
+                phase_36_negotiated_autonomy_status: autonomy_status,
+                phase_37_audit_hash: gov_hash,
+            })
+        })
+        .collect();
+
+    // Source 2: execution traces for this session (if audit chain has no entries).
+    if entries.is_empty() {
+        let trace_rows = sqlx::query(
+            "SELECT id, session_id, task_type, model_id, latency_ms, tokens_in, tokens_out,
+                    confidence_score, created_at
+             FROM execution_traces
+             WHERE session_id = ?
+             ORDER BY created_at ASC
+             LIMIT 20",
+        )
+        .bind(&run_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        entries = trace_rows
+            .iter()
+            .filter_map(|row| {
+                let id: String = row.try_get("id").ok()?;
+                let task_type: String = row
+                    .try_get("task_type")
+                    .unwrap_or_else(|_| "unknown".into());
+                let model_id: String = row.try_get("model_id").unwrap_or_default();
+                let latency: i64 = row.try_get("latency_ms").unwrap_or(0);
+                let tok_in: i64 = row.try_get("tokens_in").unwrap_or(0);
+                let tok_out: i64 = row.try_get("tokens_out").unwrap_or(0);
+                let ts: String = row.try_get("created_at").ok()?;
+                let narrative = format!(
+                    "Execution: {} via {} — {}ms, {} in / {} out tokens",
+                    task_type, model_id, latency, tok_in, tok_out
+                );
+                Some(DecisionLedgerEntry {
+                    id,
+                    run_id: run_id.clone(),
+                    timestamp: ts,
+                    narrative,
+                    phase_36_negotiated_autonomy_status: "Executed".to_string(),
+                    phase_37_audit_hash: String::new(),
+                })
+            })
+            .collect();
+    }
+
+    Ok(entries)
 }

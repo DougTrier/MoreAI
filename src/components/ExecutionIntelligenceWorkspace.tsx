@@ -270,9 +270,9 @@ function SimulatePanel() {
   return (
     <div>
       <div className="exec-panel">
-        <h3>{t('exint.dry_run_simulation', 'Dry-Run Simulation')}</h3>
+        <h3>{t('exint.dry_run_simulation', 'Dry-Run Simulation')} <span style={{ fontSize: 11, fontWeight: 400, color: '#f59e0b' }}>— heuristic estimates, not measured values</span></h3>
         <p style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: 12 }}>
-          {t('exint.simulate_desc', 'Estimate cost, VRAM, and check policy before dispatching — no model calls are made.')}
+          {t('exint.simulate_desc', 'Estimates cost, VRAM, and policy before dispatching — no model calls are made. All values are heuristic projections, not measured results.')}
         </p>
         <div className="exec-form-row">
           <input
@@ -309,7 +309,7 @@ function SimulatePanel() {
       {result && (
         <div className="exec-panel">
           <h3>
-            {t('exint.simulation_result', 'Simulation Result')}&nbsp;
+            {t('exint.simulation_result', 'Simulation Result')} <span style={{ fontSize: 11, fontWeight: 400, color: '#94a3b8' }}>heuristic estimate</span>&nbsp;
             {result.approved
               ? <span className="badge badge--green">{t('exint.approved', 'Approved')}</span>
               : <span className="badge badge--red">{t('exint.blocked', 'Blocked')}</span>}
@@ -339,7 +339,10 @@ function SimulatePanel() {
           )}
 
           <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: 8 }}>{result.notes}</p>
-          <p style={{ fontSize: '0.7rem', color: '#475569', marginTop: 4 }}>
+          <p style={{ fontSize: '0.7rem', color: '#f59e0b', marginTop: 4 }}>
+            ⚠ These are heuristic projections based on model catalog data and hardware profiles, not measured execution results.
+          </p>
+          <p style={{ fontSize: '0.7rem', color: '#475569', marginTop: 2 }}>
             Simulation ID: <code style={{ fontFamily: 'monospace' }}>{result.simulation_id}</code>
           </p>
         </div>
@@ -435,7 +438,7 @@ function ProvenancePanel() {
           </button>
         </div>
 
-        <h3 style={{ marginTop: 16 }}>{t('exint.record_node', 'Record Node')}</h3>
+        <h3 style={{ marginTop: 16 }}>{t('exint.record_node', 'Add Manual Annotation')} <span style={{ fontSize: 11, fontWeight: 400, color: '#f59e0b' }}>— manual annotation, not automatic execution evidence</span></h3>
         <div className="exec-form-row">
           <input className="exec-input" placeholder={t('exint.run_id_placeholder', 'Run ID')} value={recRun} onChange={e => setRecRun(e.target.value)} />
           <select className="exec-input" style={{ maxWidth: 120 }} value={recType} onChange={e => setRecType(e.target.value)}>

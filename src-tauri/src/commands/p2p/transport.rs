@@ -2,15 +2,16 @@
 
 //! transport.rs — WebRTC DataChannel, audio track, and P2P message routing
 
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use bytes::Bytes;
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State, Emitter};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+use webrtc::api::media_engine::MIME_TYPE_OPUS;
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
@@ -20,9 +21,8 @@ use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
-use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
-use webrtc::api::media_engine::MIME_TYPE_OPUS;
+use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 
 /// Envelope for all messages sent over the control DataChannel.
 #[derive(Serialize, Deserialize, Clone)]
@@ -57,7 +57,7 @@ struct PeerInferenceMsg {
 // When the host calls grant_peer_resource(), that cached model_id is bound
 // into the grant so the approval is model-specific.
 
-const GRANT_TTL_SECS: u64 = 3600;     // 1-hour lease
+const GRANT_TTL_SECS: u64 = 3600; // 1-hour lease
 const GRANT_DEFAULT_BUDGET: u32 = 10; // max inference calls per grant
 
 /// A time-bounded, model-specific, budget-limited inference grant.
@@ -107,7 +107,10 @@ pub fn add_granted_session(session_id: &str) {
     // Pop the pending model_id that was cached when the request arrived.
     let model_id = pending_model_for_session()
         .lock()
-        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
         .remove(session_id);
 
     let grant = InferenceGrant {
@@ -128,7 +131,10 @@ pub fn remove_granted_session(session_id: &str) {
     // Also clear any cached pending model.
     let _ = pending_model_for_session()
         .lock()
-        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
         .remove(session_id);
 }
 
@@ -154,7 +160,10 @@ fn is_inference_granted(session_id: &str, model_id: &str) -> bool {
         // Budget check.
         if grant.budget_remaining == 0 {
             map.remove(session_id);
-            eprintln!("[P2P-GRANT] session {} budget exhausted — grant revoked", session_id);
+            eprintln!(
+                "[P2P-GRANT] session {} budget exhausted — grant revoked",
+                session_id
+            );
             return false;
         }
         // Model binding check — reject if the request uses a different model than approved.
@@ -250,28 +259,58 @@ pub async fn send_stream_message(
 fn route_envelope(app: &AppHandle, raw: &[u8]) {
     if let Ok(envelope) = serde_json::from_slice::<P2PEnvelope>(raw) {
         match envelope.msg_type.as_str() {
-            "human_chat"             => { let _ = app.emit("p2p:human_message",       &envelope.payload); }
-            "agent_chat"             => { let _ = app.emit("p2p:agent_message",        &envelope.payload); }
-            "cursor"                 => { let _ = app.emit("p2p:cursor_moved",         &envelope.payload); }
-            "crdt"                   => { let _ = app.emit("p2p:crdt_changes",         &envelope.payload); }
-            "create_doc"             => { let _ = app.emit("p2p:create_doc",           &envelope.payload); }
-            "doc_crdt"               => { let _ = app.emit("p2p:doc_crdt",             &envelope.payload); }
-            "peer_models"            => { let _ = app.emit("p2p:peer_models_updated",  &envelope.payload); }
-            "peer_inference_chunk"   => { let _ = app.emit("p2p:peer_inference_chunk", &envelope.payload); }
-            "peer_inference_done"    => { let _ = app.emit("p2p:peer_inference_done",  &envelope.payload); }
-            "peer_inference_error"   => { let _ = app.emit("p2p:peer_inference_error", &envelope.payload); }
-            "resource_request"       => { let _ = app.emit("p2p:resource_request",     &envelope.payload); }
-            "resource_granted"       => { let _ = app.emit("p2p:resource_granted",     &envelope.payload); }
-            "resource_denied"        => { let _ = app.emit("p2p:resource_denied",      &envelope.payload); }
+            "human_chat" => {
+                let _ = app.emit("p2p:human_message", &envelope.payload);
+            }
+            "agent_chat" => {
+                let _ = app.emit("p2p:agent_message", &envelope.payload);
+            }
+            "cursor" => {
+                let _ = app.emit("p2p:cursor_moved", &envelope.payload);
+            }
+            "crdt" => {
+                let _ = app.emit("p2p:crdt_changes", &envelope.payload);
+            }
+            "create_doc" => {
+                let _ = app.emit("p2p:create_doc", &envelope.payload);
+            }
+            "doc_crdt" => {
+                let _ = app.emit("p2p:doc_crdt", &envelope.payload);
+            }
+            "peer_models" => {
+                let _ = app.emit("p2p:peer_models_updated", &envelope.payload);
+            }
+            "peer_inference_chunk" => {
+                let _ = app.emit("p2p:peer_inference_chunk", &envelope.payload);
+            }
+            "peer_inference_done" => {
+                let _ = app.emit("p2p:peer_inference_done", &envelope.payload);
+            }
+            "peer_inference_error" => {
+                let _ = app.emit("p2p:peer_inference_error", &envelope.payload);
+            }
+            "resource_request" => {
+                let _ = app.emit("p2p:resource_request", &envelope.payload);
+            }
+            "resource_granted" => {
+                let _ = app.emit("p2p:resource_granted", &envelope.payload);
+            }
+            "resource_denied" => {
+                let _ = app.emit("p2p:resource_denied", &envelope.payload);
+            }
             // Latency measurement — respond to peer's ping with a pong
             "ping" => {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let ts = app_clone.state::<Arc<Mutex<TransportState>>>();
-                    let _ = send_control_message(ts.inner(), &P2PEnvelope {
-                        msg_type: "pong".to_string(),
-                        payload: "".to_string(),
-                    }).await;
+                    let _ = send_control_message(
+                        ts.inner(),
+                        &P2PEnvelope {
+                            msg_type: "pong".to_string(),
+                            payload: "".to_string(),
+                        },
+                    )
+                    .await;
                 });
             }
             // Pong received — measure round-trip time and emit p2p:latency (ms)
@@ -284,9 +323,13 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
                 }
             }
             // PCM audio chunk from peer — emitted to React for Web Audio API playback
-            "audio_chunk"            => { let _ = app.emit("p2p:audio_chunk",          &envelope.payload); }
+            "audio_chunk" => {
+                let _ = app.emit("p2p:audio_chunk", &envelope.payload);
+            }
             // Peer mute state change — show/hide muted badge in UI
-            "audio_state"            => { let _ = app.emit("p2p:peer_audio_state",     &envelope.payload); }
+            "audio_state" => {
+                let _ = app.emit("p2p:peer_audio_state", &envelope.payload);
+            }
             "peer_inference_request" => {
                 if let Ok(req) = serde_json::from_str::<PeerInferenceMsg>(&envelope.payload) {
                     // AUDIT-HIGH-007: pass model_id to the grant check so the bound model
@@ -296,7 +339,10 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
                         // the grant to this specific model when the user approves.
                         pending_model_for_session()
                             .lock()
-                            .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+                            .unwrap_or_else(|e| {
+                                eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                                e.into_inner()
+                            })
                             .insert(req.session_id.clone(), req.model_id.clone());
                         // Surface consent modal on the host's UI
                         let consent_payload = serde_json::json!({
@@ -304,20 +350,26 @@ fn route_envelope(app: &AppHandle, raw: &[u8]) {
                             "model_name": &req.model_id,
                             "task_description": "Peer inference request",
                             "session_id": &req.session_id
-                        }).to_string();
+                        })
+                        .to_string();
                         let _ = app.emit("p2p:resource_request", consent_payload);
                         // Reject this attempt; requester must retry after host grants
                         let err_payload = serde_json::json!({
                             "session_id": &req.session_id,
                             "error": "Resource consent required — host must grant access first"
-                        }).to_string();
+                        })
+                        .to_string();
                         let app_err = app.clone();
                         tauri::async_runtime::spawn(async move {
                             let ts = app_err.state::<Arc<Mutex<TransportState>>>();
-                            let _ = send_control_message(ts.inner(), &P2PEnvelope {
-                                msg_type: "peer_inference_error".to_string(),
-                                payload: err_payload,
-                            }).await;
+                            let _ = send_control_message(
+                                ts.inner(),
+                                &P2PEnvelope {
+                                    msg_type: "peer_inference_error".to_string(),
+                                    payload: err_payload,
+                                },
+                            )
+                            .await;
                         });
                         return;
                     }
@@ -396,7 +448,8 @@ pub async fn webrtc_create_offer(
     // Audio track
     let audio_track = make_audio_track();
     let _ = pc
-        .add_track(Arc::clone(&audio_track) as Arc<dyn webrtc::track::track_local::TrackLocal + Send + Sync>)
+        .add_track(Arc::clone(&audio_track)
+            as Arc<dyn webrtc::track::track_local::TrackLocal + Send + Sync>)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -422,7 +475,10 @@ pub async fn webrtc_create_offer(
             let new_token = CancellationToken::new();
             let ping_token = new_token.clone();
             {
-                let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                let mut guard = active_ping_token().lock().unwrap_or_else(|e| {
+                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                    e.into_inner()
+                });
                 if let Some(old) = guard.take() {
                     old.cancel();
                 }
@@ -463,7 +519,10 @@ pub async fn webrtc_create_offer(
             // The peer connection is gone — no further inference requests from this peer
             // are valid, and the ping loop has no channel to send on.
             {
-                let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                let mut guard = active_ping_token().lock().unwrap_or_else(|e| {
+                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                    e.into_inner()
+                });
                 if let Some(old) = guard.take() {
                     old.cancel();
                 }
@@ -479,8 +538,10 @@ pub async fn webrtc_create_offer(
             if let Some(pid) = peer_id {
                 if let Some(app_state) = app.try_state::<crate::AppState>() {
                     let _ = crate::commands::fractal_swarm::degrade_federations_for_peer(
-                        &*app_state.pool, &pid,
-                    ).await;
+                        &*app_state.pool,
+                        &pid,
+                    )
+                    .await;
                 }
             }
         })
@@ -502,7 +563,9 @@ pub async fn webrtc_create_offer(
     }));
 
     let offer = pc.create_offer(None).await.map_err(|e| e.to_string())?;
-    pc.set_local_description(offer.clone()).await.map_err(|e| e.to_string())?;
+    pc.set_local_description(offer.clone())
+        .await
+        .map_err(|e| e.to_string())?;
 
     // Store everything in state
     {
@@ -528,7 +591,8 @@ pub async fn webrtc_create_answer(
     // Audio track for the answerer
     let audio_track = make_audio_track();
     let _ = pc
-        .add_track(Arc::clone(&audio_track) as Arc<dyn webrtc::track::track_local::TrackLocal + Send + Sync>)
+        .add_track(Arc::clone(&audio_track)
+            as Arc<dyn webrtc::track::track_local::TrackLocal + Send + Sync>)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -561,7 +625,10 @@ pub async fn webrtc_create_answer(
                         let new_token = CancellationToken::new();
                         let ping_token = new_token.clone();
                         {
-                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| {
+                                eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                                e.into_inner()
+                            });
                             if let Some(old) = guard.take() {
                                 old.cancel();
                             }
@@ -600,7 +667,10 @@ pub async fn webrtc_create_answer(
 
                         // AUDIT-HIGH-008: Cancel ping loop and revoke inference grants on disconnect.
                         {
-                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                            let mut guard = active_ping_token().lock().unwrap_or_else(|e| {
+                                eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                                e.into_inner()
+                            });
                             if let Some(old) = guard.take() {
                                 old.cancel();
                             }
@@ -614,9 +684,12 @@ pub async fn webrtc_create_answer(
                         let peer_id = ts_ref.lock().await.remote_peer_id.clone();
                         if let Some(pid) = peer_id {
                             if let Some(app_state) = app.try_state::<crate::AppState>() {
-                                let _ = crate::commands::fractal_swarm::degrade_federations_for_peer(
-                                    &*app_state.pool, &pid,
-                                ).await;
+                                let _ =
+                                    crate::commands::fractal_swarm::degrade_federations_for_peer(
+                                        &*app_state.pool,
+                                        &pid,
+                                    )
+                                    .await;
                             }
                         }
                     })
@@ -655,10 +728,14 @@ pub async fn webrtc_create_answer(
     }));
 
     let desc = RTCSessionDescription::offer(offer_sdp).map_err(|e| e.to_string())?;
-    pc.set_remote_description(desc).await.map_err(|e| e.to_string())?;
+    pc.set_remote_description(desc)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let answer = pc.create_answer(None).await.map_err(|e| e.to_string())?;
-    pc.set_local_description(answer.clone()).await.map_err(|e| e.to_string())?;
+    pc.set_local_description(answer.clone())
+        .await
+        .map_err(|e| e.to_string())?;
 
     {
         let mut state = ts_arc.lock().await;
@@ -678,7 +755,9 @@ pub async fn webrtc_add_ice_candidate(
     if let Some(pc) = &state.peer_connection {
         let init: RTCIceCandidateInit =
             serde_json::from_str(&candidate_json).map_err(|e| e.to_string())?;
-        pc.add_ice_candidate(init).await.map_err(|e| e.to_string())?;
+        pc.add_ice_candidate(init)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -691,19 +770,21 @@ pub async fn webrtc_set_remote_answer(
     answer_sdp: String,
 ) -> Result<(), String> {
     let state = ts.lock().await;
-    let pc = state.peer_connection.as_ref().ok_or("No active PeerConnection")?;
+    let pc = state
+        .peer_connection
+        .as_ref()
+        .ok_or("No active PeerConnection")?;
     let desc = RTCSessionDescription::answer(answer_sdp).map_err(|e| e.to_string())?;
-    pc.set_remote_description(desc).await.map_err(|e| e.to_string())?;
+    pc.set_remote_description(desc)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 // Called by route_envelope when the peer asks us to run inference locally.
 // Streams Ollama tokens back over the DataChannel as peer_inference_chunk messages.
 // AUDIT-HIGH-031: Per-chunk timeout (30 s) prevents hanging forever if Ollama stalls.
-async fn handle_peer_inference_inner(
-    ts: Arc<Mutex<TransportState>>,
-    req: PeerInferenceMsg,
-) {
+async fn handle_peer_inference_inner(ts: Arc<Mutex<TransportState>>, req: PeerInferenceMsg) {
     const CONNECT_TIMEOUT_SECS: u64 = 10;
     const CHUNK_TIMEOUT_SECS: u64 = 30;
 
@@ -714,7 +795,14 @@ async fn handle_peer_inference_inner(
         Ok(c) => c,
         Err(e) => {
             let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("HTTP client build failed: {e}") }).to_string();
-            let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+            let _ = send_control_message(
+                &ts,
+                &P2PEnvelope {
+                    msg_type: "peer_inference_error".to_string(),
+                    payload,
+                },
+            )
+            .await;
             return;
         }
     };
@@ -733,14 +821,28 @@ async fn handle_peer_inference_inner(
         Ok(r) => r,
         Err(e) => {
             let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("Ollama unreachable: {}", e) }).to_string();
-            let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+            let _ = send_control_message(
+                &ts,
+                &P2PEnvelope {
+                    msg_type: "peer_inference_error".to_string(),
+                    payload,
+                },
+            )
+            .await;
             return;
         }
     };
 
     if !response.status().is_success() {
         let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("Ollama HTTP {}", response.status()) }).to_string();
-        let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+        let _ = send_control_message(
+            &ts,
+            &P2PEnvelope {
+                msg_type: "peer_inference_error".to_string(),
+                payload,
+            },
+        )
+        .await;
         return;
     }
 
@@ -750,7 +852,8 @@ async fn handle_peer_inference_inner(
         let chunk_result = tokio::time::timeout(
             std::time::Duration::from_secs(CHUNK_TIMEOUT_SECS),
             response.chunk(),
-        ).await;
+        )
+        .await;
 
         match chunk_result {
             Err(_elapsed) => {
@@ -758,23 +861,47 @@ async fn handle_peer_inference_inner(
                     "session_id": req.session_id,
                     "error": format!("Ollama stream timed out after {CHUNK_TIMEOUT_SECS}s — possible OOM or scheduler stall")
                 }).to_string();
-                let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+                let _ = send_control_message(
+                    &ts,
+                    &P2PEnvelope {
+                        msg_type: "peer_inference_error".to_string(),
+                        payload,
+                    },
+                )
+                .await;
                 return;
             }
             Ok(Ok(Some(bytes))) => {
                 let text = String::from_utf8_lossy(&bytes);
                 for line in text.lines() {
-                    if line.trim().is_empty() { continue; }
+                    if line.trim().is_empty() {
+                        continue;
+                    }
                     if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
                         if let Some(token) = json.get("response").and_then(|v| v.as_str()) {
                             if !token.is_empty() {
                                 let payload = serde_json::json!({ "session_id": req.session_id, "chunk": token }).to_string();
-                                let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_chunk".to_string(), payload }).await;
+                                let _ = send_control_message(
+                                    &ts,
+                                    &P2PEnvelope {
+                                        msg_type: "peer_inference_chunk".to_string(),
+                                        payload,
+                                    },
+                                )
+                                .await;
                             }
                         }
                         if json.get("done").and_then(|v| v.as_bool()).unwrap_or(false) {
-                            let payload = serde_json::json!({ "session_id": req.session_id }).to_string();
-                            let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_done".to_string(), payload }).await;
+                            let payload =
+                                serde_json::json!({ "session_id": req.session_id }).to_string();
+                            let _ = send_control_message(
+                                &ts,
+                                &P2PEnvelope {
+                                    msg_type: "peer_inference_done".to_string(),
+                                    payload,
+                                },
+                            )
+                            .await;
                             return;
                         }
                     }
@@ -783,12 +910,26 @@ async fn handle_peer_inference_inner(
             Ok(Ok(None)) => {
                 // Stream ended without explicit done flag
                 let payload = serde_json::json!({ "session_id": req.session_id }).to_string();
-                let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_done".to_string(), payload }).await;
+                let _ = send_control_message(
+                    &ts,
+                    &P2PEnvelope {
+                        msg_type: "peer_inference_done".to_string(),
+                        payload,
+                    },
+                )
+                .await;
                 return;
             }
             Ok(Err(e)) => {
                 let payload = serde_json::json!({ "session_id": req.session_id, "error": format!("Stream error: {}", e) }).to_string();
-                let _ = send_control_message(&ts, &P2PEnvelope { msg_type: "peer_inference_error".to_string(), payload }).await;
+                let _ = send_control_message(
+                    &ts,
+                    &P2PEnvelope {
+                        msg_type: "peer_inference_error".to_string(),
+                        payload,
+                    },
+                )
+                .await;
                 return;
             }
         }

@@ -32,8 +32,8 @@ We do NOT defend against:
 
 API keys, OAuth tokens, and any user secrets:
 
-- **MUST** be encrypted at rest using AES-256-GCM with a per-machine derived key
-- **MUST** be stored in the OS credential vault when available (Keychain on macOS, Secret Service on Linux, etc.); a vetted encrypted-SQLite fallback is permitted only when the vault is unavailable or unreliable
+- **MUST** be encrypted at rest using platform-bound protection: Windows DPAPI user-bound envelopes, or AES-256-GCM fallback on platforms where the OS vault is unavailable
+- **MUST** be stored in the OS credential vault when reliable (Keychain on macOS, Secret Service on Linux, etc.); Windows uses DPAPI user-bound envelopes in isolated SQLite because its desktop vault path is unreliable for this application
 - **MUST NOT** appear in any log output, stack trace, error message, or telemetry payload at any verbosity level
 - **MUST NOT** be transmitted over plaintext HTTP under any circumstance
 - **MUST** be decrypted only into ephemeral memory bound to a single use; long-lived in-memory key caches are forbidden

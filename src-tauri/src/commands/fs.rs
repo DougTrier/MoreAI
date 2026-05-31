@@ -11,12 +11,28 @@ const SAVE_DENY_FILENAMES: &[&str] = &[
     // Governance hash manifest — overwriting defeats tamper detection (AUDIT-CRIT-011)
     "HASHES.json",
     // SQLite databases — overwriting corrupts the app
-    "more_ai.db", "keys.db", "model_scores.db", "provenance.db", "memory.db",
+    "more_ai.db",
+    "keys.db",
+    "model_scores.db",
+    "provenance.db",
+    "memory.db",
     // Secrets and key material
-    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
-    ".env.development", ".env.test", ".envrc",
-    ".npmrc", ".pypirc", ".netrc", "credentials",
-    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    ".env",
+    ".env.example",
+    ".env.local",
+    ".env.production",
+    ".env.staging",
+    ".env.development",
+    ".env.test",
+    ".envrc",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "credentials",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
 ];
 
 /// Guard for all save/write operations.  Blocks writes to:
@@ -29,7 +45,10 @@ const SAVE_DENY_FILENAMES: &[&str] = &[
 fn check_save_denylist(path: &Path) -> Result<(), String> {
     // 1. Filename check
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-        if SAVE_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
+        if SAVE_DENY_FILENAMES
+            .iter()
+            .any(|d| name.eq_ignore_ascii_case(d))
+        {
             return Err(format!(
                 "Security violation: write denied — '{}' is a protected filename.",
                 name
@@ -42,7 +61,7 @@ fn check_save_denylist(path: &Path) -> Result<(), String> {
         // Use the supplied path as-is for this check; canonicalize is not
         // available for paths that don't exist yet (new file saves).
         let path_str = path.to_string_lossy();
-        let gov_str   = governance_dir.to_string_lossy();
+        let gov_str = governance_dir.to_string_lossy();
         if path_str.starts_with(gov_str.as_ref()) {
             return Err(
                 "Security violation: write denied — cannot write into governance directory."
@@ -57,7 +76,9 @@ fn normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
-            std::path::Component::ParentDir => { out.pop(); }
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
             std::path::Component::CurDir => {}
             c => out.push(c),
         }
@@ -65,9 +86,20 @@ fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
-fn build_tree_text(dir: &Path, depth: usize, max_depth: usize, out: &mut String, count: &mut usize) {
-    if depth >= max_depth || *count > 200 { return; }
-    let rd = match fs::read_dir(dir) { Ok(r) => r, Err(_) => return };
+fn build_tree_text(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    out: &mut String,
+    count: &mut usize,
+) {
+    if depth >= max_depth || *count > 200 {
+        return;
+    }
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
     let indent = "  ".repeat(depth + 1);
     let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
     entries.sort_by(|a, b| {
@@ -81,18 +113,39 @@ fn build_tree_text(dir: &Path, depth: usize, max_depth: usize, out: &mut String,
     });
     for entry in &entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') { continue; }
+        if name.starts_with('.') {
+            continue;
+        }
         *count += 1;
-        if *count > 200 { out.push_str(&format!("{}… (truncated)\n", indent)); break; }
+        if *count > 200 {
+            out.push_str(&format!("{}… (truncated)\n", indent));
+            break;
+        }
         let is_dir = entry.metadata().map(|m| m.is_dir()).unwrap_or(false);
         if is_dir {
             let name_lc = name.to_lowercase();
-            let skip = matches!(name_lc.as_str(),
-                "node_modules" | "target" | ".git" | "dist" | "__pycache__" |
-                ".next" | "build" | "_archive" | "archive" | ".cache" |
-                "vendor" | "venv" | ".venv" | "test-results" | "playwright-report"
+            let skip = matches!(
+                name_lc.as_str(),
+                "node_modules"
+                    | "target"
+                    | ".git"
+                    | "dist"
+                    | "__pycache__"
+                    | ".next"
+                    | "build"
+                    | "_archive"
+                    | "archive"
+                    | ".cache"
+                    | "vendor"
+                    | "venv"
+                    | ".venv"
+                    | "test-results"
+                    | "playwright-report"
             );
-            if skip { out.push_str(&format!("{}{}/  [skipped]\n", indent, name)); continue; }
+            if skip {
+                out.push_str(&format!("{}{}/  [skipped]\n", indent, name));
+                continue;
+            }
             out.push_str(&format!("{}{}/\n", indent, name));
             build_tree_text(&entry.path(), depth + 1, max_depth, out, count);
         } else {
@@ -125,7 +178,10 @@ fn enforce_boundary(workspace: &str, target: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub async fn read_dir(workspace_path: String, target_path: String) -> Result<Vec<FileEntry>, String> {
+pub async fn read_dir(
+    workspace_path: String,
+    target_path: String,
+) -> Result<Vec<FileEntry>, String> {
     let safe_target = enforce_boundary(&workspace_path, &target_path)?;
 
     let mut entries = Vec::new();
@@ -133,8 +189,10 @@ pub async fn read_dir(workspace_path: String, target_path: String) -> Result<Vec
 
     for entry in dir {
         let entry = entry.map_err(|e| format!("Directory entry error: {}", e))?;
-        let metadata = entry.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
-        
+        let metadata = entry
+            .metadata()
+            .map_err(|e| format!("Failed to read metadata: {}", e))?;
+
         // Skip hidden files/dirs
         if let Some(name) = entry.file_name().to_str() {
             if name.starts_with('.') {
@@ -164,17 +222,25 @@ pub async fn read_dir(workspace_path: String, target_path: String) -> Result<Vec
 }
 
 #[tauri::command]
-pub async fn read_file_content(workspace_path: String, target_path: String) -> Result<String, String> {
+pub async fn read_file_content(
+    workspace_path: String,
+    target_path: String,
+) -> Result<String, String> {
     let safe_target = enforce_boundary(&workspace_path, &target_path)?;
 
-    let metadata = fs::metadata(&safe_target).map_err(|e| format!("Failed to read metadata: {}", e))?;
+    let metadata =
+        fs::metadata(&safe_target).map_err(|e| format!("Failed to read metadata: {}", e))?;
     if metadata.len() > MAX_FILE_SIZE {
-        return Err(format!("File too large ({} bytes). Maximum supported size is 5MB.", metadata.len()));
+        return Err(format!(
+            "File too large ({} bytes). Maximum supported size is 5MB.",
+            metadata.len()
+        ));
     }
 
     let bytes = fs::read(&safe_target).map_err(|e| format!("Failed to read file: {}", e))?;
 
-    let content = String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
+    let content =
+        String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
 
     Ok(content)
 }
@@ -187,10 +253,14 @@ pub async fn read_conductor_file(target_path: String) -> Result<String, String> 
     let path = std::path::Path::new(&target_path);
     let metadata = fs::metadata(path).map_err(|e| format!("Cannot read conductor file: {}", e))?;
     if metadata.len() > MAX_FILE_SIZE {
-        return Err(format!("Conductor file too large ({} bytes). Maximum 5MB.", metadata.len()));
+        return Err(format!(
+            "Conductor file too large ({} bytes). Maximum 5MB.",
+            metadata.len()
+        ));
     }
     let bytes = fs::read(path).map_err(|e| format!("Failed to read conductor file: {}", e))?;
-    let content = String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
+    let content =
+        String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
     Ok(content)
 }
 
@@ -199,7 +269,8 @@ pub async fn read_conductor_file(target_path: String) -> Result<String, String> 
 pub async fn write_conductor_file(target_path: String, content: String) -> Result<(), String> {
     let path = std::path::Path::new(&target_path);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Cannot create conductor file dir: {}", e))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create conductor file dir: {}", e))?;
     }
     fs::write(path, content).map_err(|e| format!("Cannot write conductor file: {}", e))?;
     Ok(())
@@ -211,8 +282,8 @@ pub async fn write_file_content(
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
-    let workspace = fs::canonicalize(&workspace_path)
-        .map_err(|e| format!("Invalid workspace path: {}", e))?;
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace path: {}", e))?;
     let joined = workspace.join(&relative_path);
     let normalized = normalize_path(&joined);
     if !normalized.starts_with(&workspace) {
@@ -222,16 +293,16 @@ pub async fn write_file_content(
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create parent directories: {}", e))?;
     }
-    fs::write(&normalized, content)
-        .map_err(|e| format!("Failed to write file: {}", e))?;
+    fs::write(&normalized, content).map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn list_workspace_tree(workspace_path: String) -> Result<String, String> {
-    let workspace = fs::canonicalize(&workspace_path)
-        .map_err(|e| format!("Invalid workspace path: {}", e))?;
-    let root_name = workspace.file_name()
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace path: {}", e))?;
+    let root_name = workspace
+        .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| workspace_path.clone());
     let mut out = format!("{}/\n", root_name);
@@ -253,8 +324,7 @@ pub async fn save_text_file(path: String, content: String) -> Result<(), String>
                 .map_err(|e| format!("Failed to create directories: {}", e))?;
         }
     }
-    fs::write(&p, content.as_bytes())
-        .map_err(|e| format!("Failed to write file: {}", e))?;
+    fs::write(&p, content.as_bytes()).map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(())
 }
 
@@ -273,8 +343,7 @@ pub async fn save_binary_file(path: String, data_base64: String) -> Result<(), S
                 .map_err(|e| format!("Failed to create directories: {}", e))?;
         }
     }
-    fs::write(&p, bytes)
-        .map_err(|e| format!("Failed to write file: {}", e))?;
+    fs::write(&p, bytes).map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(())
 }
 
@@ -290,7 +359,11 @@ pub async fn delete_file(workspace_path: String, target_path: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn rename_file(workspace_path: String, from_path: String, new_name: String) -> Result<String, String> {
+pub async fn rename_file(
+    workspace_path: String,
+    from_path: String,
+    new_name: String,
+) -> Result<String, String> {
     let safe_from = enforce_boundary(&workspace_path, &from_path)?;
     let parent = safe_from.parent().ok_or("Cannot rename root")?;
     // Prevent path traversal in new_name
@@ -298,7 +371,8 @@ pub async fn rename_file(workspace_path: String, from_path: String, new_name: St
         return Err("Invalid name".to_string());
     }
     let safe_to = parent.join(&new_name);
-    let workspace = fs::canonicalize(&workspace_path).map_err(|e| format!("Bad workspace: {}", e))?;
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Bad workspace: {}", e))?;
     if !safe_to.starts_with(&workspace) {
         return Err("Security violation".to_string());
     }
@@ -308,8 +382,8 @@ pub async fn rename_file(workspace_path: String, from_path: String, new_name: St
 
 #[tauri::command]
 pub async fn create_dir(workspace_path: String, relative_path: String) -> Result<(), String> {
-    let workspace = fs::canonicalize(&workspace_path)
-        .map_err(|e| format!("Invalid workspace: {}", e))?;
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace: {}", e))?;
     let joined = workspace.join(&relative_path);
     let normalized = normalize_path(&joined);
     if !normalized.starts_with(&workspace) {
@@ -346,52 +420,110 @@ const MAX_WORKSPACE_SCAN_SECS: u64 = 30;
 /// Directories that are always skipped when collecting project-wide context.
 /// Names are matched case-insensitively (caller lowercases before comparing).
 const SKIP_DIRS: &[&str] = &[
-    "node_modules", "target", ".git", "dist", "__pycache__", ".next",
-    "build", ".svelte-kit", ".nuxt", "vendor", ".venv", "venv",
-    "test-results", "playwright-report", ".cache",
+    "node_modules",
+    "target",
+    ".git",
+    "dist",
+    "__pycache__",
+    ".next",
+    "build",
+    ".svelte-kit",
+    ".nuxt",
+    "vendor",
+    ".venv",
+    "venv",
+    "test-results",
+    "playwright-report",
+    ".cache",
     // Archive / prototype dirs — exclude from AI context to prevent stale
     // code / old patch scripts being injected into prompts (OF-001 / OF-016)
-    "_archive", "archive",
+    "_archive",
+    "archive",
     // Generated outputs — never source-of-truth for AI context
-    "screenshots", "dist-tauri", "gen",
+    "screenshots",
+    "dist-tauri",
+    "gen",
 ];
 
 /// File extensions considered as text/source files for context injection.
 /// NOTE: "env" is intentionally NOT in this list — .env files contain secrets
 /// and must never appear in AI context (AUDIT-HIGH-005).
 const TEXT_EXTENSIONS: &[&str] = &[
-    "rs", "ts", "tsx", "js", "jsx", "css", "html", "json", "toml", "yaml",
-    "yml", "md", "txt", "py", "sh", "ps1", "sql", "xml", "svg", "csv",
-    "lock", "cfg", "ini", "dockerfile", "makefile",
+    "rs",
+    "ts",
+    "tsx",
+    "js",
+    "jsx",
+    "css",
+    "html",
+    "json",
+    "toml",
+    "yaml",
+    "yml",
+    "md",
+    "txt",
+    "py",
+    "sh",
+    "ps1",
+    "sql",
+    "xml",
+    "svg",
+    "csv",
+    "lock",
+    "cfg",
+    "ini",
+    "dockerfile",
+    "makefile",
 ];
 
 /// Filenames that are ALWAYS denied from AI context, regardless of extension or
 /// hidden-file status.  Secrets, governance hashes, key material, credentials.
 /// AUDIT-HIGH-005: deny secrets from context ingestion.
 const CONTEXT_DENY_FILENAMES: &[&str] = &[
-    ".env", ".env.example", ".env.local", ".env.production", ".env.staging",
-    ".env.development", ".env.test", ".envrc",
+    ".env",
+    ".env.example",
+    ".env.local",
+    ".env.production",
+    ".env.staging",
+    ".env.development",
+    ".env.test",
+    ".envrc",
     "HASHES.json",
-    ".npmrc", ".pypirc", ".netrc", ".aws", "credentials",
-    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".aws",
+    "credentials",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
 ];
 
 fn is_text_file(path: &Path) -> bool {
-    let ext = path.extension()
+    let ext = path
+        .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase());
     match ext {
         Some(e) => TEXT_EXTENSIONS.contains(&e.as_str()),
         None => {
             // Files with no extension: check common names
-            let name = path.file_name()
+            let name = path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .map(|n| n.to_lowercase())
                 .unwrap_or_default();
-            matches!(name.as_str(),
-                "makefile" | "dockerfile" | "rakefile" | "gemfile" |
-                "procfile" | ".gitignore" |
-                "cargo.toml" | "cargo.lock"
+            matches!(
+                name.as_str(),
+                "makefile"
+                    | "dockerfile"
+                    | "rakefile"
+                    | "gemfile"
+                    | "procfile"
+                    | ".gitignore"
+                    | "cargo.toml"
+                    | "cargo.lock"
             )
         }
     }
@@ -416,7 +548,10 @@ fn collect_files_recursive(
     {
         return;
     }
-    let rd = match fs::read_dir(dir) { Ok(r) => r, Err(_) => return };
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
     let mut items: Vec<_> = rd.filter_map(|e| e.ok()).collect();
     items.sort_by_key(|e| e.file_name());
 
@@ -436,16 +571,28 @@ fn collect_files_recursive(
         // .env, .env.example, and similar secrets were previously carved out — that was wrong.
         // All dotfiles are now denied from AI context. Additional sensitive filenames
         // (e.g. HASHES.json, key files) are denied by CONTEXT_DENY_FILENAMES.
-        if name.starts_with('.') { continue; }
+        if name.starts_with('.') {
+            continue;
+        }
 
         // AUDIT-HIGH-005: Deny sensitive filenames by explicit blocklist.
-        if CONTEXT_DENY_FILENAMES.iter().any(|d| name.eq_ignore_ascii_case(d)) { continue; }
+        if CONTEXT_DENY_FILENAMES
+            .iter()
+            .any(|d| name.eq_ignore_ascii_case(d))
+        {
+            continue;
+        }
 
-        let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
 
         if meta.is_dir() {
             let lower = name.to_lowercase();
-            if SKIP_DIRS.iter().any(|s| *s == lower) { continue; }
+            if SKIP_DIRS.iter().any(|s| *s == lower) {
+                continue;
+            }
             collect_files_recursive(&path, workspace, entries, total_size, file_count, deadline);
         } else if meta.is_file() && is_text_file(&path) && meta.len() <= MAX_FILE_SIZE {
             // Read the file — this is blocking I/O; the deadline check above ensures we
@@ -484,31 +631,38 @@ fn collect_files_recursive(
 pub async fn collect_workspace_context(
     workspace_path: String,
 ) -> Result<Vec<ContextFileEntry>, String> {
-    let workspace = fs::canonicalize(&workspace_path)
-        .map_err(|e| format!("Invalid workspace path: {}", e))?;
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace path: {}", e))?;
 
     // AUDIT-HIGH-029: Run all blocking directory + file I/O on a dedicated OS thread.
     let entries = tokio::task::spawn_blocking(move || {
-        let deadline = std::time::Instant::now()
-            + std::time::Duration::from_secs(MAX_WORKSPACE_SCAN_SECS);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(MAX_WORKSPACE_SCAN_SECS);
         let mut entries: Vec<ContextFileEntry> = Vec::new();
         let mut total_size: u64 = 0;
         let mut file_count: usize = 0;
 
         collect_files_recursive(
-            &workspace, &workspace,
-            &mut entries, &mut total_size, &mut file_count,
+            &workspace,
+            &workspace,
+            &mut entries,
+            &mut total_size,
+            &mut file_count,
             deadline,
         );
 
         // Append a sentinel entry when any limit fires so the AI model sees the truncation.
-        let timed_out   = deadline.elapsed().as_secs() >= MAX_WORKSPACE_SCAN_SECS;
+        let timed_out = deadline.elapsed().as_secs() >= MAX_WORKSPACE_SCAN_SECS;
         let count_capped = file_count >= MAX_WORKSPACE_FILES;
-        let size_capped  = total_size > MAX_TOTAL_CONTEXT;
+        let size_capped = total_size > MAX_TOTAL_CONTEXT;
         if timed_out || count_capped || size_capped {
-            let reason = if timed_out { "time budget (30s) exceeded" }
-                         else if count_capped { "200-file limit reached" }
-                         else { "50 MB size limit reached" };
+            let reason = if timed_out {
+                "time budget (30s) exceeded"
+            } else if count_capped {
+                "200-file limit reached"
+            } else {
+                "50 MB size limit reached"
+            };
             entries.push(ContextFileEntry {
                 name: "[CONTEXT-TRUNCATED]".to_string(),
                 path: String::new(),

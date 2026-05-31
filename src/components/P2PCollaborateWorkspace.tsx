@@ -469,7 +469,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         setSyncStatus('done');
         setTimeout(() => setSyncStatus(null), 3000);
       }
-    } catch (e: any) {
+    } catch (_e: any) {
       showError('Sync failed. Check that the destination folder is writable.');
       setSyncStatus(null);
     }

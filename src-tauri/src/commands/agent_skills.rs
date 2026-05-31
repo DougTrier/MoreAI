@@ -129,99 +129,615 @@ struct SkillSeed {
 
 const SKILL_CATALOG: &[SkillSeed] = &[
     // ── File System (Internal) ───────────────────────────────────────────────
-    SkillSeed { id: "read_file",            category: "file_system",  label: "Read File",              description: "Read the content of any file inside the project directory.",             boundary_type: "internal",    icon: "📄" },
-    SkillSeed { id: "write_file",           category: "file_system",  label: "Write File",             description: "Write or edit a file inside the project directory.",                    boundary_type: "internal",    icon: "✏️" },
-    SkillSeed { id: "create_file",          category: "file_system",  label: "Create File",            description: "Create a new file or directory inside the project.",                    boundary_type: "internal",    icon: "📝" },
-    SkillSeed { id: "delete_file",          category: "file_system",  label: "Delete File",            description: "Permanently delete a file or directory inside the project.",            boundary_type: "destructive", icon: "🗑️" },
-    SkillSeed { id: "rename_file",          category: "file_system",  label: "Rename / Move File",     description: "Rename or move a file within the project directory.",                   boundary_type: "internal",    icon: "✂️" },
-    SkillSeed { id: "list_directory",       category: "file_system",  label: "List Directory",         description: "List files and folders in a project directory.",                        boundary_type: "internal",    icon: "📁" },
-    SkillSeed { id: "search_files",         category: "file_system",  label: "Search Files (Glob)",    description: "Find files by name pattern within the project.",                        boundary_type: "internal",    icon: "🔍" },
-    SkillSeed { id: "grep_content",         category: "file_system",  label: "Search Content (Grep)",  description: "Search file contents with regex within the project.",                   boundary_type: "internal",    icon: "🔎" },
-    SkillSeed { id: "read_file_external",   category: "file_system",  label: "Read External File",     description: "Read a file outside the project working directory.",                    boundary_type: "external",    icon: "📂" },
-    SkillSeed { id: "write_file_external",  category: "file_system",  label: "Write External File",    description: "Write a file outside the project working directory.",                   boundary_type: "external",    icon: "💾" },
-    SkillSeed { id: "delete_file_external", category: "file_system",  label: "Delete External File",   description: "Delete a file outside the project working directory.",                  boundary_type: "external",    icon: "⚠️" },
-
+    SkillSeed {
+        id: "read_file",
+        category: "file_system",
+        label: "Read File",
+        description: "Read the content of any file inside the project directory.",
+        boundary_type: "internal",
+        icon: "📄",
+    },
+    SkillSeed {
+        id: "write_file",
+        category: "file_system",
+        label: "Write File",
+        description: "Write or edit a file inside the project directory.",
+        boundary_type: "internal",
+        icon: "✏️",
+    },
+    SkillSeed {
+        id: "create_file",
+        category: "file_system",
+        label: "Create File",
+        description: "Create a new file or directory inside the project.",
+        boundary_type: "internal",
+        icon: "📝",
+    },
+    SkillSeed {
+        id: "delete_file",
+        category: "file_system",
+        label: "Delete File",
+        description: "Permanently delete a file or directory inside the project.",
+        boundary_type: "destructive",
+        icon: "🗑️",
+    },
+    SkillSeed {
+        id: "rename_file",
+        category: "file_system",
+        label: "Rename / Move File",
+        description: "Rename or move a file within the project directory.",
+        boundary_type: "internal",
+        icon: "✂️",
+    },
+    SkillSeed {
+        id: "list_directory",
+        category: "file_system",
+        label: "List Directory",
+        description: "List files and folders in a project directory.",
+        boundary_type: "internal",
+        icon: "📁",
+    },
+    SkillSeed {
+        id: "search_files",
+        category: "file_system",
+        label: "Search Files (Glob)",
+        description: "Find files by name pattern within the project.",
+        boundary_type: "internal",
+        icon: "🔍",
+    },
+    SkillSeed {
+        id: "grep_content",
+        category: "file_system",
+        label: "Search Content (Grep)",
+        description: "Search file contents with regex within the project.",
+        boundary_type: "internal",
+        icon: "🔎",
+    },
+    SkillSeed {
+        id: "read_file_external",
+        category: "file_system",
+        label: "Read External File",
+        description: "Read a file outside the project working directory.",
+        boundary_type: "external",
+        icon: "📂",
+    },
+    SkillSeed {
+        id: "write_file_external",
+        category: "file_system",
+        label: "Write External File",
+        description: "Write a file outside the project working directory.",
+        boundary_type: "external",
+        icon: "💾",
+    },
+    SkillSeed {
+        id: "delete_file_external",
+        category: "file_system",
+        label: "Delete External File",
+        description: "Delete a file outside the project working directory.",
+        boundary_type: "external",
+        icon: "⚠️",
+    },
     // ── Terminal / Build (Internal) ──────────────────────────────────────────
-    SkillSeed { id: "run_terminal",         category: "terminal",     label: "Run Terminal Command",   description: "Execute a shell command in the project CWD.",                           boundary_type: "internal",    icon: "💻" },
-    SkillSeed { id: "cargo_check",          category: "terminal",     label: "cargo check",            description: "Run Rust type-checking (no binary produced).",                         boundary_type: "internal",    icon: "🦀" },
-    SkillSeed { id: "cargo_build",          category: "terminal",     label: "cargo build",            description: "Compile the Rust project.",                                            boundary_type: "internal",    icon: "🔨" },
-    SkillSeed { id: "cargo_test",           category: "terminal",     label: "cargo test",             description: "Run the Rust test suite.",                                             boundary_type: "internal",    icon: "🧪" },
-    SkillSeed { id: "cargo_clippy",         category: "terminal",     label: "cargo clippy",           description: "Run Rust linter.",                                                     boundary_type: "internal",    icon: "📎" },
-    SkillSeed { id: "cargo_fix",            category: "terminal",     label: "cargo fix",              description: "Auto-fix Rust warnings.",                                              boundary_type: "internal",    icon: "🔧" },
-    SkillSeed { id: "npm_install",          category: "terminal",     label: "npm install",            description: "Install Node.js dependencies.",                                        boundary_type: "internal",    icon: "📦" },
-    SkillSeed { id: "npm_run_script",       category: "terminal",     label: "npm run <script>",       description: "Run an npm script from package.json.",                                 boundary_type: "internal",    icon: "▶️" },
-    SkillSeed { id: "npx_tsc",              category: "terminal",     label: "npx tsc --noEmit",       description: "Run TypeScript type checker.",                                         boundary_type: "internal",    icon: "🟦" },
-    SkillSeed { id: "run_linter",           category: "terminal",     label: "Run Linter",             description: "Run the project linter (ESLint, clippy, etc.).",                       boundary_type: "internal",    icon: "🧹" },
-    SkillSeed { id: "run_formatter",        category: "terminal",     label: "Run Formatter",          description: "Auto-format code (Prettier, rustfmt, etc.).",                         boundary_type: "internal",    icon: "🎨" },
-    SkillSeed { id: "run_tests",            category: "terminal",     label: "Run Test Suite",         description: "Execute the full test suite.",                                         boundary_type: "internal",    icon: "✅" },
-    SkillSeed { id: "run_specific_test",    category: "terminal",     label: "Run Specific Test",      description: "Run a single test or test file.",                                      boundary_type: "internal",    icon: "🎯" },
-    SkillSeed { id: "run_dev_server",       category: "terminal",     label: "Start Dev Server",       description: "Launch the local development server.",                                 boundary_type: "internal",    icon: "🚀" },
-    SkillSeed { id: "kill_process",         category: "terminal",     label: "Kill Process",           description: "Stop a running local process by name or PID.",                        boundary_type: "internal",    icon: "🛑" },
-    SkillSeed { id: "pip_install",          category: "terminal",     label: "pip install",            description: "Install Python packages.",                                             boundary_type: "internal",    icon: "🐍" },
-
+    SkillSeed {
+        id: "run_terminal",
+        category: "terminal",
+        label: "Run Terminal Command",
+        description: "Execute a shell command in the project CWD.",
+        boundary_type: "internal",
+        icon: "💻",
+    },
+    SkillSeed {
+        id: "cargo_check",
+        category: "terminal",
+        label: "cargo check",
+        description: "Run Rust type-checking (no binary produced).",
+        boundary_type: "internal",
+        icon: "🦀",
+    },
+    SkillSeed {
+        id: "cargo_build",
+        category: "terminal",
+        label: "cargo build",
+        description: "Compile the Rust project.",
+        boundary_type: "internal",
+        icon: "🔨",
+    },
+    SkillSeed {
+        id: "cargo_test",
+        category: "terminal",
+        label: "cargo test",
+        description: "Run the Rust test suite.",
+        boundary_type: "internal",
+        icon: "🧪",
+    },
+    SkillSeed {
+        id: "cargo_clippy",
+        category: "terminal",
+        label: "cargo clippy",
+        description: "Run Rust linter.",
+        boundary_type: "internal",
+        icon: "📎",
+    },
+    SkillSeed {
+        id: "cargo_fix",
+        category: "terminal",
+        label: "cargo fix",
+        description: "Auto-fix Rust warnings.",
+        boundary_type: "internal",
+        icon: "🔧",
+    },
+    SkillSeed {
+        id: "npm_install",
+        category: "terminal",
+        label: "npm install",
+        description: "Install Node.js dependencies.",
+        boundary_type: "internal",
+        icon: "📦",
+    },
+    SkillSeed {
+        id: "npm_run_script",
+        category: "terminal",
+        label: "npm run <script>",
+        description: "Run an npm script from package.json.",
+        boundary_type: "internal",
+        icon: "▶️",
+    },
+    SkillSeed {
+        id: "npx_tsc",
+        category: "terminal",
+        label: "npx tsc --noEmit",
+        description: "Run TypeScript type checker.",
+        boundary_type: "internal",
+        icon: "🟦",
+    },
+    SkillSeed {
+        id: "run_linter",
+        category: "terminal",
+        label: "Run Linter",
+        description: "Run the project linter (ESLint, clippy, etc.).",
+        boundary_type: "internal",
+        icon: "🧹",
+    },
+    SkillSeed {
+        id: "run_formatter",
+        category: "terminal",
+        label: "Run Formatter",
+        description: "Auto-format code (Prettier, rustfmt, etc.).",
+        boundary_type: "internal",
+        icon: "🎨",
+    },
+    SkillSeed {
+        id: "run_tests",
+        category: "terminal",
+        label: "Run Test Suite",
+        description: "Execute the full test suite.",
+        boundary_type: "internal",
+        icon: "✅",
+    },
+    SkillSeed {
+        id: "run_specific_test",
+        category: "terminal",
+        label: "Run Specific Test",
+        description: "Run a single test or test file.",
+        boundary_type: "internal",
+        icon: "🎯",
+    },
+    SkillSeed {
+        id: "run_dev_server",
+        category: "terminal",
+        label: "Start Dev Server",
+        description: "Launch the local development server.",
+        boundary_type: "internal",
+        icon: "🚀",
+    },
+    SkillSeed {
+        id: "kill_process",
+        category: "terminal",
+        label: "Kill Process",
+        description: "Stop a running local process by name or PID.",
+        boundary_type: "internal",
+        icon: "🛑",
+    },
+    SkillSeed {
+        id: "pip_install",
+        category: "terminal",
+        label: "pip install",
+        description: "Install Python packages.",
+        boundary_type: "internal",
+        icon: "🐍",
+    },
     // ── Code Intelligence / LSP (Internal) ──────────────────────────────────
-    SkillSeed { id: "view_diagnostics",     category: "code_intel",   label: "View Diagnostics",       description: "Get LSP errors and warnings for the current project.",                 boundary_type: "internal",    icon: "🩺" },
-    SkillSeed { id: "find_references",      category: "code_intel",   label: "Find References",        description: "Find all usages of a symbol across the project.",                     boundary_type: "internal",    icon: "🔗" },
-    SkillSeed { id: "go_to_definition",     category: "code_intel",   label: "Go to Definition",       description: "Jump to the definition of a symbol.",                                 boundary_type: "internal",    icon: "📍" },
-    SkillSeed { id: "rename_symbol",        category: "code_intel",   label: "Rename Symbol",          description: "Rename a symbol across the entire project (refactor).",               boundary_type: "internal",    icon: "🏷️" },
-    SkillSeed { id: "get_hover_info",       category: "code_intel",   label: "Get Hover Info",         description: "Get documentation and type info for a symbol.",                       boundary_type: "internal",    icon: "💬" },
-    SkillSeed { id: "code_actions",         category: "code_intel",   label: "Apply Code Action",      description: "Apply a quick-fix or refactoring code action.",                       boundary_type: "internal",    icon: "⚡" },
-    SkillSeed { id: "format_document",      category: "code_intel",   label: "Format Document",        description: "Format a specific document via LSP.",                                 boundary_type: "internal",    icon: "📐" },
-    SkillSeed { id: "inlay_hints",          category: "code_intel",   label: "Show Inlay Hints",       description: "Display inlay type hints from the language server.",                  boundary_type: "internal",    icon: "🏷" },
-
+    SkillSeed {
+        id: "view_diagnostics",
+        category: "code_intel",
+        label: "View Diagnostics",
+        description: "Get LSP errors and warnings for the current project.",
+        boundary_type: "internal",
+        icon: "🩺",
+    },
+    SkillSeed {
+        id: "find_references",
+        category: "code_intel",
+        label: "Find References",
+        description: "Find all usages of a symbol across the project.",
+        boundary_type: "internal",
+        icon: "🔗",
+    },
+    SkillSeed {
+        id: "go_to_definition",
+        category: "code_intel",
+        label: "Go to Definition",
+        description: "Jump to the definition of a symbol.",
+        boundary_type: "internal",
+        icon: "📍",
+    },
+    SkillSeed {
+        id: "rename_symbol",
+        category: "code_intel",
+        label: "Rename Symbol",
+        description: "Rename a symbol across the entire project (refactor).",
+        boundary_type: "internal",
+        icon: "🏷️",
+    },
+    SkillSeed {
+        id: "get_hover_info",
+        category: "code_intel",
+        label: "Get Hover Info",
+        description: "Get documentation and type info for a symbol.",
+        boundary_type: "internal",
+        icon: "💬",
+    },
+    SkillSeed {
+        id: "code_actions",
+        category: "code_intel",
+        label: "Apply Code Action",
+        description: "Apply a quick-fix or refactoring code action.",
+        boundary_type: "internal",
+        icon: "⚡",
+    },
+    SkillSeed {
+        id: "format_document",
+        category: "code_intel",
+        label: "Format Document",
+        description: "Format a specific document via LSP.",
+        boundary_type: "internal",
+        icon: "📐",
+    },
+    SkillSeed {
+        id: "inlay_hints",
+        category: "code_intel",
+        label: "Show Inlay Hints",
+        description: "Display inlay type hints from the language server.",
+        boundary_type: "internal",
+        icon: "🏷",
+    },
     // ── Git Local (Internal) ─────────────────────────────────────────────────
-    SkillSeed { id: "git_status",           category: "git_local",    label: "git status",             description: "Show current git working tree status.",                               boundary_type: "internal",    icon: "📊" },
-    SkillSeed { id: "git_diff",             category: "git_local",    label: "git diff",               description: "Show uncommitted diffs.",                                              boundary_type: "internal",    icon: "🔀" },
-    SkillSeed { id: "git_log",              category: "git_local",    label: "git log",                description: "View commit history.",                                                 boundary_type: "internal",    icon: "📜" },
-    SkillSeed { id: "git_add",              category: "git_local",    label: "git add",                description: "Stage files for commit.",                                              boundary_type: "internal",    icon: "➕" },
-    SkillSeed { id: "git_commit",           category: "git_local",    label: "git commit",             description: "Commit staged changes locally.",                                       boundary_type: "internal",    icon: "💾" },
-    SkillSeed { id: "git_stash",            category: "git_local",    label: "git stash",              description: "Stash or pop uncommitted changes.",                                   boundary_type: "internal",    icon: "📦" },
-    SkillSeed { id: "git_branch_create",    category: "git_local",    label: "Create Branch",          description: "Create a new local git branch.",                                      boundary_type: "internal",    icon: "🌿" },
-    SkillSeed { id: "git_checkout",         category: "git_local",    label: "git checkout",           description: "Switch branches or restore files.",                                   boundary_type: "internal",    icon: "🔄" },
-    SkillSeed { id: "git_merge_local",      category: "git_local",    label: "git merge (local)",      description: "Merge a local branch into the current branch.",                      boundary_type: "destructive", icon: "🔀" },
-    SkillSeed { id: "git_reset",            category: "git_local",    label: "git reset",              description: "Unstage or reset commits locally.",                                   boundary_type: "destructive", icon: "⏪" },
-
+    SkillSeed {
+        id: "git_status",
+        category: "git_local",
+        label: "git status",
+        description: "Show current git working tree status.",
+        boundary_type: "internal",
+        icon: "📊",
+    },
+    SkillSeed {
+        id: "git_diff",
+        category: "git_local",
+        label: "git diff",
+        description: "Show uncommitted diffs.",
+        boundary_type: "internal",
+        icon: "🔀",
+    },
+    SkillSeed {
+        id: "git_log",
+        category: "git_local",
+        label: "git log",
+        description: "View commit history.",
+        boundary_type: "internal",
+        icon: "📜",
+    },
+    SkillSeed {
+        id: "git_add",
+        category: "git_local",
+        label: "git add",
+        description: "Stage files for commit.",
+        boundary_type: "internal",
+        icon: "➕",
+    },
+    SkillSeed {
+        id: "git_commit",
+        category: "git_local",
+        label: "git commit",
+        description: "Commit staged changes locally.",
+        boundary_type: "internal",
+        icon: "💾",
+    },
+    SkillSeed {
+        id: "git_stash",
+        category: "git_local",
+        label: "git stash",
+        description: "Stash or pop uncommitted changes.",
+        boundary_type: "internal",
+        icon: "📦",
+    },
+    SkillSeed {
+        id: "git_branch_create",
+        category: "git_local",
+        label: "Create Branch",
+        description: "Create a new local git branch.",
+        boundary_type: "internal",
+        icon: "🌿",
+    },
+    SkillSeed {
+        id: "git_checkout",
+        category: "git_local",
+        label: "git checkout",
+        description: "Switch branches or restore files.",
+        boundary_type: "internal",
+        icon: "🔄",
+    },
+    SkillSeed {
+        id: "git_merge_local",
+        category: "git_local",
+        label: "git merge (local)",
+        description: "Merge a local branch into the current branch.",
+        boundary_type: "destructive",
+        icon: "🔀",
+    },
+    SkillSeed {
+        id: "git_reset",
+        category: "git_local",
+        label: "git reset",
+        description: "Unstage or reset commits locally.",
+        boundary_type: "destructive",
+        icon: "⏪",
+    },
     // ── Git Remote (External) ────────────────────────────────────────────────
-    SkillSeed { id: "git_push",             category: "git_remote",   label: "git push",               description: "Push commits to a remote repository.",                                boundary_type: "external",    icon: "⬆️" },
-    SkillSeed { id: "git_pull",             category: "git_remote",   label: "git pull",               description: "Pull changes from a remote repository.",                              boundary_type: "external",    icon: "⬇️" },
-    SkillSeed { id: "git_fetch",            category: "git_remote",   label: "git fetch",              description: "Fetch remote branch metadata.",                                       boundary_type: "external",    icon: "🔄" },
-    SkillSeed { id: "git_push_force",       category: "git_remote",   label: "git push --force",       description: "Force-push to a remote branch (destructive).",                       boundary_type: "external",    icon: "🔴" },
-
+    SkillSeed {
+        id: "git_push",
+        category: "git_remote",
+        label: "git push",
+        description: "Push commits to a remote repository.",
+        boundary_type: "external",
+        icon: "⬆️",
+    },
+    SkillSeed {
+        id: "git_pull",
+        category: "git_remote",
+        label: "git pull",
+        description: "Pull changes from a remote repository.",
+        boundary_type: "external",
+        icon: "⬇️",
+    },
+    SkillSeed {
+        id: "git_fetch",
+        category: "git_remote",
+        label: "git fetch",
+        description: "Fetch remote branch metadata.",
+        boundary_type: "external",
+        icon: "🔄",
+    },
+    SkillSeed {
+        id: "git_push_force",
+        category: "git_remote",
+        label: "git push --force",
+        description: "Force-push to a remote branch (destructive).",
+        boundary_type: "external",
+        icon: "🔴",
+    },
     // ── GitHub / PR (External) ───────────────────────────────────────────────
-    SkillSeed { id: "create_pr",            category: "github",       label: "Create Pull Request",    description: "Open a new pull request on GitHub.",                                  boundary_type: "external",    icon: "🔃" },
-    SkillSeed { id: "merge_pr",             category: "github",       label: "Merge Pull Request",     description: "Merge an open pull request.",                                         boundary_type: "external",    icon: "✅" },
-    SkillSeed { id: "close_pr",             category: "github",       label: "Close Pull Request",     description: "Close a pull request without merging.",                               boundary_type: "external",    icon: "❌" },
-    SkillSeed { id: "create_issue",         category: "github",       label: "Create Issue",           description: "Open a new GitHub issue.",                                            boundary_type: "external",    icon: "🐛" },
-    SkillSeed { id: "comment_on_pr",        category: "github",       label: "Comment on PR/Issue",    description: "Post a comment on a pull request or issue.",                         boundary_type: "external",    icon: "💬" },
-    SkillSeed { id: "approve_pr",           category: "github",       label: "Approve Pull Request",   description: "Submit a PR review approval.",                                        boundary_type: "external",    icon: "👍" },
-    SkillSeed { id: "gh_api_read",          category: "github",       label: "GitHub API (read)",      description: "Read data from the GitHub API (repos, issues, actions).",            boundary_type: "external",    icon: "📡" },
-    SkillSeed { id: "gh_release",           category: "github",       label: "Create GitHub Release",  description: "Publish a new GitHub release with assets.",                           boundary_type: "external",    icon: "🏷️" },
-
+    SkillSeed {
+        id: "create_pr",
+        category: "github",
+        label: "Create Pull Request",
+        description: "Open a new pull request on GitHub.",
+        boundary_type: "external",
+        icon: "🔃",
+    },
+    SkillSeed {
+        id: "merge_pr",
+        category: "github",
+        label: "Merge Pull Request",
+        description: "Merge an open pull request.",
+        boundary_type: "external",
+        icon: "✅",
+    },
+    SkillSeed {
+        id: "close_pr",
+        category: "github",
+        label: "Close Pull Request",
+        description: "Close a pull request without merging.",
+        boundary_type: "external",
+        icon: "❌",
+    },
+    SkillSeed {
+        id: "create_issue",
+        category: "github",
+        label: "Create Issue",
+        description: "Open a new GitHub issue.",
+        boundary_type: "external",
+        icon: "🐛",
+    },
+    SkillSeed {
+        id: "comment_on_pr",
+        category: "github",
+        label: "Comment on PR/Issue",
+        description: "Post a comment on a pull request or issue.",
+        boundary_type: "external",
+        icon: "💬",
+    },
+    SkillSeed {
+        id: "approve_pr",
+        category: "github",
+        label: "Approve Pull Request",
+        description: "Submit a PR review approval.",
+        boundary_type: "external",
+        icon: "👍",
+    },
+    SkillSeed {
+        id: "gh_api_read",
+        category: "github",
+        label: "GitHub API (read)",
+        description: "Read data from the GitHub API (repos, issues, actions).",
+        boundary_type: "external",
+        icon: "📡",
+    },
+    SkillSeed {
+        id: "gh_release",
+        category: "github",
+        label: "Create GitHub Release",
+        description: "Publish a new GitHub release with assets.",
+        boundary_type: "external",
+        icon: "🏷️",
+    },
     // ── Web / HTTP (External) ────────────────────────────────────────────────
-    SkillSeed { id: "web_search",           category: "web",          label: "Web Search",             description: "Search the internet for information.",                                 boundary_type: "external",    icon: "🌐" },
-    SkillSeed { id: "web_fetch",            category: "web",          label: "Fetch URL",              description: "Retrieve the content of a web URL.",                                  boundary_type: "external",    icon: "🔗" },
-    SkillSeed { id: "download_file",        category: "web",          label: "Download File",          description: "Download a file from the internet to the project.",                   boundary_type: "external",    icon: "⬇️" },
-    SkillSeed { id: "call_api",             category: "web",          label: "Call External API",      description: "Make an HTTP request to an external REST or GraphQL API.",            boundary_type: "external",    icon: "📡" },
-    SkillSeed { id: "call_model_api",       category: "web",          label: "Call AI Model API",      description: "Send a request to an external AI model (OpenAI, Anthropic, etc.).",   boundary_type: "external",    icon: "🤖" },
-    SkillSeed { id: "call_mcp_tool",        category: "web",          label: "Use MCP Tool Server",    description: "Invoke a tool from a connected MCP server.",                          boundary_type: "external",    icon: "🔌" },
-
+    SkillSeed {
+        id: "web_search",
+        category: "web",
+        label: "Web Search",
+        description: "Search the internet for information.",
+        boundary_type: "external",
+        icon: "🌐",
+    },
+    SkillSeed {
+        id: "web_fetch",
+        category: "web",
+        label: "Fetch URL",
+        description: "Retrieve the content of a web URL.",
+        boundary_type: "external",
+        icon: "🔗",
+    },
+    SkillSeed {
+        id: "download_file",
+        category: "web",
+        label: "Download File",
+        description: "Download a file from the internet to the project.",
+        boundary_type: "external",
+        icon: "⬇️",
+    },
+    SkillSeed {
+        id: "call_api",
+        category: "web",
+        label: "Call External API",
+        description: "Make an HTTP request to an external REST or GraphQL API.",
+        boundary_type: "external",
+        icon: "📡",
+    },
+    SkillSeed {
+        id: "call_model_api",
+        category: "web",
+        label: "Call AI Model API",
+        description: "Send a request to an external AI model (OpenAI, Anthropic, etc.).",
+        boundary_type: "external",
+        icon: "🤖",
+    },
+    SkillSeed {
+        id: "call_mcp_tool",
+        category: "web",
+        label: "Use MCP Tool Server",
+        description: "Invoke a tool from a connected MCP server.",
+        boundary_type: "external",
+        icon: "🔌",
+    },
     // ── Database (Internal) ──────────────────────────────────────────────────
-    SkillSeed { id: "query_local_db",       category: "database",     label: "Query Local DB",         description: "Run a read query against the app's SQLite databases.",                boundary_type: "internal",    icon: "🗃️" },
-    SkillSeed { id: "run_migration",        category: "database",     label: "Run DB Migration",       description: "Apply a new SQL migration to the app database.",                      boundary_type: "destructive", icon: "🔄" },
-    SkillSeed { id: "query_external_db",    category: "database",     label: "Query External DB",      description: "Connect to and query an external database.",                          boundary_type: "external",    icon: "🌐" },
-
+    SkillSeed {
+        id: "query_local_db",
+        category: "database",
+        label: "Query Local DB",
+        description: "Run a read query against the app's SQLite databases.",
+        boundary_type: "internal",
+        icon: "🗃️",
+    },
+    SkillSeed {
+        id: "run_migration",
+        category: "database",
+        label: "Run DB Migration",
+        description: "Apply a new SQL migration to the app database.",
+        boundary_type: "destructive",
+        icon: "🔄",
+    },
+    SkillSeed {
+        id: "query_external_db",
+        category: "database",
+        label: "Query External DB",
+        description: "Connect to and query an external database.",
+        boundary_type: "external",
+        icon: "🌐",
+    },
     // ── Publishing / Deploy (External) ───────────────────────────────────────
-    SkillSeed { id: "npm_publish",          category: "publishing",   label: "npm publish",            description: "Publish a package to npm.",                                           boundary_type: "external",    icon: "📤" },
-    SkillSeed { id: "cargo_publish",        category: "publishing",   label: "cargo publish",          description: "Publish a crate to crates.io.",                                       boundary_type: "external",    icon: "📤" },
-    SkillSeed { id: "deploy_app",           category: "publishing",   label: "Deploy Application",     description: "Deploy the application to a hosting platform.",                       boundary_type: "external",    icon: "🚀" },
-    SkillSeed { id: "send_notification",    category: "publishing",   label: "Send Notification",      description: "Send a message to Slack, email, or another external channel.",        boundary_type: "external",    icon: "📣" },
-
+    SkillSeed {
+        id: "npm_publish",
+        category: "publishing",
+        label: "npm publish",
+        description: "Publish a package to npm.",
+        boundary_type: "external",
+        icon: "📤",
+    },
+    SkillSeed {
+        id: "cargo_publish",
+        category: "publishing",
+        label: "cargo publish",
+        description: "Publish a crate to crates.io.",
+        boundary_type: "external",
+        icon: "📤",
+    },
+    SkillSeed {
+        id: "deploy_app",
+        category: "publishing",
+        label: "Deploy Application",
+        description: "Deploy the application to a hosting platform.",
+        boundary_type: "external",
+        icon: "🚀",
+    },
+    SkillSeed {
+        id: "send_notification",
+        category: "publishing",
+        label: "Send Notification",
+        description: "Send a message to Slack, email, or another external channel.",
+        boundary_type: "external",
+        icon: "📣",
+    },
     // ── AI / Swarm ────────────────────────────────────────────────────────────
-    SkillSeed { id: "use_local_model",      category: "ai",           label: "Use Local Model",        description: "Run inference with an Ollama/local model inside the app.",             boundary_type: "internal",    icon: "🧠" },
-    SkillSeed { id: "spawn_swarm",          category: "ai",           label: "Spawn Agent Swarm",      description: "Launch a multi-agent swarm run.",                                     boundary_type: "internal",    icon: "🐝" },
-    SkillSeed { id: "use_api_model",        category: "ai",           label: "Use API Model",          description: "Call a cloud-hosted AI model via API key.",                           boundary_type: "external",    icon: "☁️" },
-    SkillSeed { id: "generate_code",        category: "ai",           label: "Generate Code",          description: "Ask a model to generate or complete code.",                           boundary_type: "internal",    icon: "💡" },
-    SkillSeed { id: "review_code",          category: "ai",           label: "Review Code",            description: "Ask a model to review and critique code.",                            boundary_type: "internal",    icon: "👁️" },
+    SkillSeed {
+        id: "use_local_model",
+        category: "ai",
+        label: "Use Local Model",
+        description: "Run inference with an Ollama/local model inside the app.",
+        boundary_type: "internal",
+        icon: "🧠",
+    },
+    SkillSeed {
+        id: "spawn_swarm",
+        category: "ai",
+        label: "Spawn Agent Swarm",
+        description: "Launch a multi-agent swarm run.",
+        boundary_type: "internal",
+        icon: "🐝",
+    },
+    SkillSeed {
+        id: "use_api_model",
+        category: "ai",
+        label: "Use API Model",
+        description: "Call a cloud-hosted AI model via API key.",
+        boundary_type: "external",
+        icon: "☁️",
+    },
+    SkillSeed {
+        id: "generate_code",
+        category: "ai",
+        label: "Generate Code",
+        description: "Ask a model to generate or complete code.",
+        boundary_type: "internal",
+        icon: "💡",
+    },
+    SkillSeed {
+        id: "review_code",
+        category: "ai",
+        label: "Review Code",
+        description: "Ask a model to review and critique code.",
+        boundary_type: "internal",
+        icon: "👁️",
+    },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -316,15 +832,21 @@ pub async fn list_skills_with_permissions(
         let (approval_mode, is_global_default) = if let Some(m) = override_mode {
             (m, false)
         } else {
-            let global = sqlx::query(
-                "SELECT approval_mode FROM agent_skill_defaults WHERE skill_id = ?",
-            )
-            .bind(&skill_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .map(|r: sqlx::sqlite::SqliteRow| r.try_get::<String, _>("approval_mode").unwrap_or_default())
-            .unwrap_or_else(|| BoundaryType::from_str(&boundary_type).default_mode().as_str().to_string());
+            let global =
+                sqlx::query("SELECT approval_mode FROM agent_skill_defaults WHERE skill_id = ?")
+                    .bind(&skill_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map(|r: sqlx::sqlite::SqliteRow| {
+                        r.try_get::<String, _>("approval_mode").unwrap_or_default()
+                    })
+                    .unwrap_or_else(|| {
+                        BoundaryType::from_str(&boundary_type)
+                            .default_mode()
+                            .as_str()
+                            .to_string()
+                    });
             (global, true)
         };
 
@@ -353,14 +875,15 @@ pub async fn update_skill_default(
 ) -> Result<(), String> {
     let pool = &*state.pool;
 
-    let boundary: Option<String> = sqlx::query(
-        "SELECT boundary_type FROM agent_skill_definitions WHERE id = ?",
-    )
-    .bind(&skill_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .map(|r: sqlx::sqlite::SqliteRow| r.try_get::<String, _>("boundary_type").unwrap_or_default());
+    let boundary: Option<String> =
+        sqlx::query("SELECT boundary_type FROM agent_skill_definitions WHERE id = ?")
+            .bind(&skill_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r: sqlx::sqlite::SqliteRow| {
+                r.try_get::<String, _>("boundary_type").unwrap_or_default()
+            });
 
     let bt = BoundaryType::from_str(boundary.as_deref().unwrap_or("internal"));
     let mode = ApprovalMode::from_str(&approval_mode);
@@ -423,14 +946,12 @@ pub async fn remove_agent_skill_override(
 ) -> Result<(), String> {
     let pool = &*state.pool;
 
-    sqlx::query(
-        "DELETE FROM agent_skill_overrides WHERE agent_id = ? AND skill_id = ?",
-    )
-    .bind(&agent_id)
-    .bind(&skill_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM agent_skill_overrides WHERE agent_id = ? AND skill_id = ?")
+        .bind(&agent_id)
+        .bind(&skill_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -447,15 +968,16 @@ pub async fn check_skill_permission(
 ) -> Result<PermissionCheckResult, String> {
     let pool = &*state.pool;
 
-    let boundary_str: String = sqlx::query(
-        "SELECT boundary_type FROM agent_skill_definitions WHERE id = ?",
-    )
-    .bind(&skill_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .map(|r: sqlx::sqlite::SqliteRow| r.try_get::<String, _>("boundary_type").unwrap_or_default())
-    .unwrap_or_else(|| "internal".to_string());
+    let boundary_str: String =
+        sqlx::query("SELECT boundary_type FROM agent_skill_definitions WHERE id = ?")
+            .bind(&skill_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r: sqlx::sqlite::SqliteRow| {
+                r.try_get::<String, _>("boundary_type").unwrap_or_default()
+            })
+            .unwrap_or_else(|| "internal".to_string());
 
     let boundary = BoundaryType::from_str(&boundary_str);
 
@@ -472,14 +994,15 @@ pub async fn check_skill_permission(
     let configured_mode = if let Some(m) = override_mode {
         ApprovalMode::from_str(&m)
     } else {
-        let global: Option<String> = sqlx::query(
-            "SELECT approval_mode FROM agent_skill_defaults WHERE skill_id = ?",
-        )
-        .bind(&skill_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|r: sqlx::sqlite::SqliteRow| r.try_get::<String, _>("approval_mode").unwrap_or_default());
+        let global: Option<String> =
+            sqlx::query("SELECT approval_mode FROM agent_skill_defaults WHERE skill_id = ?")
+                .bind(&skill_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|r: sqlx::sqlite::SqliteRow| {
+                    r.try_get::<String, _>("approval_mode").unwrap_or_default()
+                });
 
         global
             .map(|m| ApprovalMode::from_str(&m))
@@ -548,20 +1071,26 @@ pub async fn record_skill_approval(
     .map_err(|e| e.to_string())?;
 
     if save_as_auto_approve && decision == "approved" {
-        let boundary_str: Option<String> = sqlx::query(
-            "SELECT boundary_type FROM agent_skill_definitions WHERE id = ?",
-        )
-        .bind(&skill_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|r: sqlx::sqlite::SqliteRow| r.try_get::<String, _>("boundary_type").unwrap_or_default());
+        let boundary_str: Option<String> =
+            sqlx::query("SELECT boundary_type FROM agent_skill_definitions WHERE id = ?")
+                .bind(&skill_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|r: sqlx::sqlite::SqliteRow| {
+                    r.try_get::<String, _>("boundary_type").unwrap_or_default()
+                });
 
         let bt = BoundaryType::from_str(boundary_str.as_deref().unwrap_or("internal"));
 
         if !bt.is_hard_ask() {
-            let context: serde_json::Value = serde_json::from_str(&context_json).unwrap_or_default();
-            let path = context.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let context: serde_json::Value =
+                serde_json::from_str(&context_json).unwrap_or_default();
+            let path = context
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let cwd = working_dir.unwrap_or_default();
 
             if !path_is_external(&path, &cwd) {
@@ -608,15 +1137,18 @@ pub async fn get_skill_approval_log(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| ApprovalLogEntry {
-        id: r.try_get("id").unwrap_or_default(),
-        agent_id: r.try_get("agent_id").unwrap_or_default(),
-        skill_id: r.try_get("skill_id").unwrap_or_default(),
-        context_json: r.try_get("context_json").unwrap_or_default(),
-        decision: r.try_get("decision").unwrap_or_default(),
-        auto_approve_saved: r.try_get::<i64, _>("auto_approve_saved").unwrap_or(0) != 0,
-        created_at: r.try_get("created_at").unwrap_or_default(),
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| ApprovalLogEntry {
+            id: r.try_get("id").unwrap_or_default(),
+            agent_id: r.try_get("agent_id").unwrap_or_default(),
+            skill_id: r.try_get("skill_id").unwrap_or_default(),
+            context_json: r.try_get("context_json").unwrap_or_default(),
+            decision: r.try_get("decision").unwrap_or_default(),
+            auto_approve_saved: r.try_get::<i64, _>("auto_approve_saved").unwrap_or(0) != 0,
+            created_at: r.try_get("created_at").unwrap_or_default(),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -631,7 +1163,10 @@ pub async fn reset_skill_defaults(state: State<'_, AppState>) -> Result<(), Stri
     for row in rows {
         let skill_id: String = row.try_get("id").unwrap_or_default();
         let boundary_type: String = row.try_get("boundary_type").unwrap_or_default();
-        let mode = BoundaryType::from_str(&boundary_type).default_mode().as_str().to_string();
+        let mode = BoundaryType::from_str(&boundary_type)
+            .default_mode()
+            .as_str()
+            .to_string();
 
         sqlx::query(
             r#"INSERT INTO agent_skill_defaults (skill_id, approval_mode, updated_at)

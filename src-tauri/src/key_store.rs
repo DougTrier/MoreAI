@@ -34,12 +34,15 @@
 //!   get_vault_model_ids()            -> Vec<String>
 //!   key_hint(key)                    -> String  (last 4 chars only)
 
+#[cfg(any(not(windows), test))]
+use aes_gcm::aead::OsRng;
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
 use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+#[cfg(any(not(windows), test))]
 use rand::RngCore;
 use sqlx::SqlitePool;
 use std::sync::OnceLock;
@@ -59,7 +62,8 @@ pub fn set_keys_pool(pool: SqlitePool) {
 fn get_pool() -> Result<&'static SqlitePool, String> {
     KEYS_POOL.get().ok_or_else(|| {
         "[More AI] Keys database is unavailable (initialization failed at startup). \
-         Restart the app or check disk space / permissions.".to_string()
+         Restart the app or check disk space / permissions."
+            .to_string()
     })
 }
 
@@ -67,15 +71,19 @@ fn get_pool() -> Result<&'static SqlitePool, String> {
 /// Never use this to reconstruct or validate the key.
 pub fn key_hint(key: &str) -> String {
     let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 4 {
+    if chars.len() <= 8 {
         "****".to_string()
     } else {
-        format!("...{}", &chars[chars.len() - 4..].iter().collect::<String>())
+        format!(
+            "...{}",
+            &chars[chars.len() - 4..].iter().collect::<String>()
+        )
     }
 }
 
 /// Store an API key for a model.
-/// SEC-18: tries OS credential vault first; falls back to AES-256-GCM SQLite.
+/// SEC-18: Windows uses DPAPI envelopes. Other platforms prefer the OS vault
+/// and retain the legacy encrypted SQLite fallback if their vault is unavailable.
 pub async fn store_key(model_id: &str, raw_key: &str) -> Result<(), String> {
     if try_store_in_vault(model_id, raw_key) {
         store_vault_marker(model_id, raw_key).await
@@ -105,9 +113,12 @@ pub async fn retrieve_key(model_id: &str) -> Result<String, String> {
                 keyring::Entry::new(KEYRING_SERVICE, model_id)
                     .map_err(|e| format!("Keyring entry failed: {e}"))?
                     .get_password()
-                    .map_err(|_| "API key must be re-saved — please edit the model and enter the key again".to_string())
+                    .map_err(|_| {
+                        "API key must be re-saved — please edit the model and enter the key again"
+                            .to_string()
+                    })
             } else {
-                decrypt_key(&enc)
+                decrypt_stored_key(&enc)
             }
         }
     }
@@ -144,7 +155,10 @@ pub async fn delete_key(model_id: &str) -> Result<(), String> {
 
 /// Get the key_hint (last 4 chars) for a model. Returns empty string if no key stored.
 pub async fn get_key_hint(model_id: &str) -> String {
-    let pool = match get_pool() { Ok(p) => p, Err(_) => return String::new() };
+    let pool = match get_pool() {
+        Ok(p) => p,
+        Err(_) => return String::new(),
+    };
     use sqlx::Row;
 
     let row = sqlx::query("SELECT key_hint FROM api_keys WHERE model_id = ?")
@@ -156,7 +170,11 @@ pub async fn get_key_hint(model_id: &str) -> String {
 
     match row {
         None => String::new(),
-        Some(r) => r.try_get::<Option<String>, _>("key_hint").ok().flatten().unwrap_or_default(),
+        Some(r) => r
+            .try_get::<Option<String>, _>("key_hint")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
     }
 }
 
@@ -183,7 +201,10 @@ pub async fn clear_all_keys() -> Result<u64, String> {
 
 /// Returns model_ids of keys stored via OS vault. Used for cleanup before bulk deletes.
 pub async fn get_vault_model_ids() -> Vec<String> {
-    let pool = match get_pool() { Ok(p) => p, Err(_) => return Vec::new() };
+    let pool = match get_pool() {
+        Ok(p) => p,
+        Err(_) => return Vec::new(),
+    };
     use sqlx::Row;
 
     sqlx::query("SELECT model_id FROM api_keys WHERE encrypted_key = '__vault__'")
@@ -199,7 +220,10 @@ pub async fn get_vault_model_ids() -> Vec<String> {
 /// the new `keys.db` if it is empty. Ensures existing users don't lose keys
 /// when upgrading to the isolated-DB scheme.
 pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
-    let keys_pool = match get_pool() { Ok(p) => p, Err(_) => return };
+    let keys_pool = match get_pool() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
     use sqlx::Row;
 
     // Only migrate if keys.db is currently empty
@@ -208,26 +232,30 @@ pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
         .await
         .unwrap_or(0);
 
-    if existing > 0 { return; }
+    if existing > 0 {
+        return;
+    }
 
     // Copy rows from main DB (which still has api_keys from migration 0005)
     let rows = sqlx::query(
-        "SELECT id, model_id, encrypted_key, key_hint, created_at, updated_at FROM api_keys"
+        "SELECT id, model_id, encrypted_key, key_hint, created_at, updated_at FROM api_keys",
     )
     .fetch_all(main_pool)
     .await
     .unwrap_or_default();
 
     let count = rows.len();
-    if count == 0 { return; }
+    if count == 0 {
+        return;
+    }
 
     for r in &rows {
-        let id: String          = r.try_get("id").unwrap_or_default();
-        let model_id: String    = r.try_get("model_id").unwrap_or_default();
-        let enc: String         = r.try_get("encrypted_key").unwrap_or_default();
-        let hint: Option<String>= r.try_get("key_hint").ok().flatten();
-        let created: String     = r.try_get("created_at").unwrap_or_default();
-        let updated: String     = r.try_get("updated_at").unwrap_or_default();
+        let id: String = r.try_get("id").unwrap_or_default();
+        let model_id: String = r.try_get("model_id").unwrap_or_default();
+        let enc: String = r.try_get("encrypted_key").unwrap_or_default();
+        let hint: Option<String> = r.try_get("key_hint").ok().flatten();
+        let created: String = r.try_get("created_at").unwrap_or_default();
+        let updated: String = r.try_get("updated_at").unwrap_or_default();
 
         let _ = sqlx::query(
             "INSERT OR IGNORE INTO api_keys (id, model_id, encrypted_key, key_hint, created_at, updated_at)
@@ -238,7 +266,57 @@ pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
         .await;
     }
 
-    println!("[More AI] Migrated {} API key(s) from main DB to keys.db", count);
+    println!(
+        "[More AI] Migrated {} API key(s) from main DB to keys.db",
+        count
+    );
+}
+
+/// Rewrap legacy hostname-derived AES records with Windows DPAPI.
+/// Safe to run on every startup: existing DPAPI envelopes are left unchanged.
+pub async fn migrate_legacy_keys_to_dpapi() -> Result<u64, String> {
+    #[cfg(not(windows))]
+    {
+        return Ok(0);
+    }
+
+    #[cfg(windows)]
+    {
+        use sqlx::Row;
+
+        let pool = get_pool()?;
+        let rows = sqlx::query(
+            "SELECT model_id, encrypted_key FROM api_keys WHERE encrypted_key <> '__vault__'",
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("Failed to load encrypted keys for DPAPI migration: {e}"))?;
+
+        let mut migrated = 0;
+        for row in rows {
+            let model_id: String = row.try_get("model_id").unwrap_or_default();
+            let encoded: String = row.try_get("encrypted_key").unwrap_or_default();
+
+            if crate::phase2_windows_dpapi::decode_key_from_storage(&encoded).is_ok() {
+                continue;
+            }
+
+            let rewrapped = crate::phase2_windows_dpapi::rewrap_legacy_to_dpapi(&encoded)
+                .map_err(|e| format!("Failed to migrate key ref '{model_id}' to DPAPI: {e}"))?;
+
+            sqlx::query("UPDATE api_keys SET encrypted_key = ?, updated_at = ? WHERE model_id = ?")
+                .bind(&rewrapped)
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(&model_id)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("Failed to persist DPAPI migration for '{model_id}': {e}"))?;
+
+            migrated += 1;
+        }
+
+        Ok(migrated)
+    }
 }
 
 // ── Private helpers ──────────────────────────────────────────────────────────
@@ -246,7 +324,7 @@ pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
 /// Try to store the key in the OS credential vault.
 /// Windows PasswordVault (keyring v3) accepts writes in a non-packaged .exe but
 /// the credentials disappear after process exit — reads always fail on the next
-/// launch. Skip vault on Windows entirely; use the AES-256-GCM SQLite path instead.
+/// launch. Skip vault on Windows entirely; use the DPAPI SQLite path instead.
 fn try_store_in_vault(_model_id: &str, _raw_key: &str) -> bool {
     #[cfg(windows)]
     return false;
@@ -276,9 +354,13 @@ async fn store_vault_marker(model_id: &str, raw_key: &str) -> Result<(), String>
          ON CONFLICT(model_id) DO UPDATE SET
            encrypted_key = '__vault__',
            key_hint      = excluded.key_hint,
-           updated_at    = excluded.updated_at"
+           updated_at    = excluded.updated_at",
     )
-    .bind(&key_id).bind(model_id).bind(&hint).bind(&now).bind(&now)
+    .bind(&key_id)
+    .bind(model_id)
+    .bind(&hint)
+    .bind(&now)
+    .bind(&now)
     .execute(pool)
     .await
     .map_err(|e| format!("Failed to store vault marker: {e}"))?;
@@ -288,7 +370,7 @@ async fn store_vault_marker(model_id: &str, raw_key: &str) -> Result<(), String>
 
 async fn store_key_encrypted(model_id: &str, raw_key: &str) -> Result<(), String> {
     let pool = get_pool()?;
-    let ciphertext = encrypt_key(raw_key)?;
+    let ciphertext = encrypt_key_for_storage(raw_key)?;
     let hint = key_hint(raw_key);
     let now = chrono::Utc::now().to_rfc3339();
     let key_id = uuid::Uuid::new_v4().to_string();
@@ -299,9 +381,14 @@ async fn store_key_encrypted(model_id: &str, raw_key: &str) -> Result<(), String
          ON CONFLICT(model_id) DO UPDATE SET
            encrypted_key = excluded.encrypted_key,
            key_hint      = excluded.key_hint,
-           updated_at    = excluded.updated_at"
+           updated_at    = excluded.updated_at",
     )
-    .bind(&key_id).bind(model_id).bind(&ciphertext).bind(&hint).bind(&now).bind(&now)
+    .bind(&key_id)
+    .bind(model_id)
+    .bind(&ciphertext)
+    .bind(&hint)
+    .bind(&now)
+    .bind(&now)
     .execute(pool)
     .await
     .map_err(|e| format!("Failed to store encrypted key: {e}"))?;
@@ -309,6 +396,39 @@ async fn store_key_encrypted(model_id: &str, raw_key: &str) -> Result<(), String
     Ok(())
 }
 
+fn encrypt_key_for_storage(raw_key: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        crate::phase2_windows_dpapi::encode_key_for_storage(raw_key)
+    }
+
+    #[cfg(not(windows))]
+    {
+        encrypt_key(raw_key)
+    }
+}
+
+fn decrypt_stored_key(encoded: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        match crate::phase2_windows_dpapi::decode_key_from_storage(encoded) {
+            Ok(raw_key) => Ok(raw_key),
+            Err(dpapi_error) => decrypt_key(encoded).map_err(|legacy_error| {
+                format!(
+                    "Stored key could not be decrypted as DPAPI or legacy AES: \
+                     DPAPI error: {dpapi_error}; legacy error: {legacy_error}"
+                )
+            }),
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        decrypt_key(encoded)
+    }
+}
+
+#[cfg(any(not(windows), test))]
 fn encrypt_key(raw_key: &str) -> Result<String, String> {
     let salt_str = format!(
         "more-ai-{}",
@@ -342,6 +462,14 @@ fn encrypt_key(raw_key: &str) -> Result<String, String> {
     Ok(B64.encode(&combined))
 }
 
+/// Public wrapper for decrypt_key — used by Phase 2 DPAPI rewrap migration.
+/// Performs legacy AES-256-GCM decryption with the hostname-derived key.
+/// After Phase 2 migration, this function is only called during rewrapping;
+/// all new keys use DPAPI on Windows and keyring vault on macOS/Linux.
+pub fn decrypt_key_direct(encoded: &str) -> Result<String, String> {
+    decrypt_key(encoded)
+}
+
 fn decrypt_key(encoded: &str) -> Result<String, String> {
     let combined = B64
         .decode(encoded)
@@ -368,9 +496,7 @@ fn decrypt_key(encoded: &str) -> Result<String, String> {
         .map_err(|e| format!("Argon2 failed: {e}"))?;
 
     let hash_bytes = derived.hash.ok_or("No hash produced")?.as_bytes().to_vec();
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-        .try_into()
-        .map_err(|_| "Hash too short")?;
+    let key_bytes: [u8; 32] = hash_bytes[..32].try_into().map_err(|_| "Hash too short")?;
 
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key_bytes));
     let plaintext = cipher
@@ -378,4 +504,90 @@ fn decrypt_key(encoded: &str) -> Result<String, String> {
         .map_err(|_| "Decryption failed — key may be corrupted or machine has changed")?;
 
     String::from_utf8(plaintext).map_err(|e| format!("UTF-8 decode failed: {e}"))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use sqlx::Row;
+
+    #[tokio::test]
+    async fn windows_storage_boundary_uses_dpapi_and_rewraps_legacy_aes() {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory keys database should open");
+        sqlx::query(
+            "CREATE TABLE api_keys (
+                id TEXT PRIMARY KEY NOT NULL,
+                model_id TEXT NOT NULL UNIQUE,
+                encrypted_key TEXT NOT NULL,
+                key_hint TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("api_keys table should be created");
+        set_keys_pool(pool.clone());
+
+        let new_model_id = "test-windows-dpapi-new-key";
+        let new_raw_key = "sk-test-windows-dpapi-new-key-123456";
+        store_key(new_model_id, new_raw_key)
+            .await
+            .expect("new Windows key should be stored");
+        let new_encoded: String =
+            sqlx::query("SELECT encrypted_key FROM api_keys WHERE model_id = ?")
+                .bind(new_model_id)
+                .fetch_one(&pool)
+                .await
+                .expect("new key record should exist")
+                .try_get("encrypted_key")
+                .expect("new key record should contain ciphertext");
+        let new_envelope = B64
+            .decode(&new_encoded)
+            .expect("new key envelope should be base64");
+        assert_eq!(
+            new_envelope[0],
+            crate::phase2_windows_dpapi::DPAPI_VERSION_BYTE
+        );
+        assert_eq!(retrieve_key(new_model_id).await.unwrap(), new_raw_key);
+
+        let legacy_model_id = "test-windows-dpapi-legacy-key";
+        let legacy_raw_key = "sk-test-windows-aes-legacy-key-654321";
+        let legacy_encoded =
+            encrypt_key(legacy_raw_key).expect("legacy AES fixture should encrypt");
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO api_keys (id, model_id, encrypted_key, key_hint, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(legacy_model_id)
+        .bind(&legacy_encoded)
+        .bind(key_hint(legacy_raw_key))
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("legacy AES fixture should be inserted");
+
+        assert_eq!(migrate_legacy_keys_to_dpapi().await.unwrap(), 1);
+        let migrated_encoded: String =
+            sqlx::query("SELECT encrypted_key FROM api_keys WHERE model_id = ?")
+                .bind(legacy_model_id)
+                .fetch_one(&pool)
+                .await
+                .expect("migrated key record should exist")
+                .try_get("encrypted_key")
+                .expect("migrated key record should contain ciphertext");
+        let migrated_envelope = B64
+            .decode(&migrated_encoded)
+            .expect("migrated envelope should be base64");
+        assert_eq!(
+            migrated_envelope[0],
+            crate::phase2_windows_dpapi::DPAPI_VERSION_BYTE
+        );
+        assert_eq!(retrieve_key(legacy_model_id).await.unwrap(), legacy_raw_key);
+    }
 }

@@ -57,6 +57,9 @@ pub struct ReplaySweepResult {
     pub nondeterministic_steps: usize,
     pub new_patterns_flagged: usize,
     pub kg_nodes_created: usize,
+    /// Always "heuristic_simulation" — this sweep hashes stored trace fields with a
+    /// temperature variance model, not re-executed model calls. AUD-HIGH-008 label.
+    pub mode: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -143,7 +146,9 @@ pub async fn run_replay_sweep(
     let pool = &*state.pool;
     let delta = temperature_delta.unwrap_or(0.1_f64).clamp(0.0, 1.0);
     let limit = max_traces.unwrap_or(20_i64);
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let mut scenarios_created = 0usize;
     let mut steps_analyzed = 0usize;
@@ -176,13 +181,12 @@ pub async fn run_replay_sweep(
         let tokens_out: i64 = trace.try_get("tokens_out").unwrap_or(0);
 
         // Skip if already replayed recently.
-        let existing: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM replay_scenarios WHERE source_run_id = ?",
-        )
-        .bind(&trace_id)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        let existing: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM replay_scenarios WHERE source_run_id = ?")
+                .bind(&trace_id)
+                .fetch_one(pool)
+                .await
+                .unwrap_or(0);
 
         if existing > 0 {
             continue;
@@ -239,14 +243,12 @@ pub async fn run_replay_sweep(
         steps_analyzed += 1;
 
         // Mark scenario completed.
-        sqlx::query(
-            "UPDATE replay_scenarios SET status='completed', completed_at=? WHERE id=?",
-        )
-        .bind(&now)
-        .bind(&scenario_id)
-        .execute(pool)
-        .await
-        .ok();
+        sqlx::query("UPDATE replay_scenarios SET status='completed', completed_at=? WHERE id=?")
+            .bind(&now)
+            .bind(&scenario_id)
+            .execute(pool)
+            .await
+            .ok();
 
         if !is_det {
             nondeterministic_steps += 1;
@@ -327,14 +329,17 @@ pub async fn run_replay_sweep(
     }
 
     // Emit summary event to frontend.
-    app.emit("replay:sweep_complete", serde_json::json!({
-        "scenarios_created": scenarios_created,
-        "steps_analyzed": steps_analyzed,
-        "nondeterministic_steps": nondeterministic_steps,
-        "new_patterns_flagged": new_patterns_flagged,
-        "kg_nodes_created": kg_nodes_created,
-        "timestamp": now,
-    }))
+    app.emit(
+        "replay:sweep_complete",
+        serde_json::json!({
+            "scenarios_created": scenarios_created,
+            "steps_analyzed": steps_analyzed,
+            "nondeterministic_steps": nondeterministic_steps,
+            "new_patterns_flagged": new_patterns_flagged,
+            "kg_nodes_created": kg_nodes_created,
+            "timestamp": now,
+        }),
+    )
     .ok();
 
     Ok(ReplaySweepResult {
@@ -343,33 +348,45 @@ pub async fn run_replay_sweep(
         nondeterministic_steps,
         new_patterns_flagged,
         kg_nodes_created,
+        mode: "heuristic_simulation".to_string(),
     })
 }
 
 /// Get current replay engine status and aggregate stats.
 #[tauri::command]
-pub async fn get_replay_status(
-    state: State<'_, AppState>,
-) -> Result<ReplayStatus, String> {
+pub async fn get_replay_status(state: State<'_, AppState>) -> Result<ReplayStatus, String> {
     let pool = &*state.pool;
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM replay_scenarios")
-        .fetch_one(pool).await.unwrap_or(0);
-    let completed: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM replay_scenarios WHERE status='completed'",
-    ).fetch_one(pool).await.unwrap_or(0);
-    let running: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM replay_scenarios WHERE status='running'",
-    ).fetch_one(pool).await.unwrap_or(0);
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM replay_scenarios WHERE status='pending'",
-    ).fetch_one(pool).await.unwrap_or(0);
-    let patterns: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM nondeterministic_patterns",
-    ).fetch_one(pool).await.unwrap_or(0);
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    let completed: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM replay_scenarios WHERE status='completed'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+    let running: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM replay_scenarios WHERE status='running'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+    let pending: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM replay_scenarios WHERE status='pending'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+    let patterns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nondeterministic_patterns")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
     let last_sweep: Option<String> = sqlx::query_scalar(
         "SELECT MAX(completed_at) FROM replay_scenarios WHERE status='completed'",
-    ).fetch_optional(pool).await.unwrap_or(None).flatten();
+    )
+    .fetch_optional(pool)
+    .await
+    .unwrap_or(None)
+    .flatten();
 
     Ok(ReplayStatus {
         total_scenarios: total,
@@ -397,14 +414,19 @@ pub async fn list_replay_scenarios(
                       replay_count, created_at, completed_at
                FROM replay_scenarios WHERE status=? ORDER BY created_at DESC LIMIT ?"#,
         )
-        .bind(sf).bind(lim).fetch_all(pool).await
+        .bind(sf)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             r#"SELECT id, source_run_id, run_type, status, temperature_delta,
                       replay_count, created_at, completed_at
                FROM replay_scenarios ORDER BY created_at DESC LIMIT ?"#,
         )
-        .bind(lim).fetch_all(pool).await
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| e.to_string())?;
 

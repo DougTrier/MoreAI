@@ -2,15 +2,15 @@
 
 //! vram_guard.rs — VRAM Guard Background Task
 //! =========================================================
-//! Implements ResourceBudgetManager (AI-21) to constantly monitor VRAM 
-//! pressure and demote lanes to CPU if the budget is breached, 
+//! Implements ResourceBudgetManager (AI-21) to constantly monitor VRAM
+//! pressure and demote lanes to CPU if the budget is breached,
 //! preventing Out of Memory (OOM) crashes without blocking execution (AI-15).
 
+use crate::commands::hardware_scan::read_gpu_info;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
-use serde::{Deserialize, Serialize};
-use crate::commands::hardware_scan::read_gpu_info;
 
 const POLL_INTERVAL_SECS: u64 = 5;
 const PRESSURE_THRESHOLD_MB: u32 = 600;
@@ -69,7 +69,7 @@ pub fn start_vram_guard(app: AppHandle, has_gpu: bool) -> Option<VramGuardHandle
 
                     if free_vram < PRESSURE_THRESHOLD_MB {
                         consecutive_recovered_polls = 0;
-                        
+
                         let payload = VramGuardPressureEvent {
                             free_mb: free_vram,
                             action: "demoting_lane".to_string(),

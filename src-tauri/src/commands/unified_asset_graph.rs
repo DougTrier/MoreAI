@@ -101,7 +101,7 @@ pub async fn link_asset_to_entity(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = state.pool.clone();
-    
+
     // Prevent SQL injection by validating table name
     let valid_tables = ["game_assets", "saved_agents", "avatar_jobs"];
     if !valid_tables.contains(&asset_table.as_str()) {
@@ -109,7 +109,7 @@ pub async fn link_asset_to_entity(
     }
 
     let q = format!("UPDATE {} SET entity_id = ?1 WHERE id = ?2", asset_table);
-    
+
     sqlx::query(&q)
         .bind(&entity_id)
         .bind(&asset_id)
@@ -159,11 +159,13 @@ pub async fn get_entity_assets(
     }
 
     // Avatar Jobs
-    let aj_rows = sqlx::query("SELECT id, file_name as name, created_at FROM avatar_jobs WHERE entity_id = ?1")
-        .bind(&entity_id)
-        .fetch_all(&pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let aj_rows = sqlx::query(
+        "SELECT id, file_name as name, created_at FROM avatar_jobs WHERE entity_id = ?1",
+    )
+    .bind(&entity_id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
     for row in aj_rows {
         assets.push(LinkedAsset {
             id: row.get("id"),

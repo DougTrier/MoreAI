@@ -52,14 +52,14 @@ pub(crate) fn sha256_hex(text: &str) -> String {
 ///
 /// `signal_type` must be one of: accepted | edited | rejected | model_changed | approval_denied
 pub(crate) async fn record_signal_inner(
-    pool:             &sqlx::SqlitePool,
-    signal_type:      &str,
-    intent_hash:      &str,  // empty → derived from key+value
-    preference_key:   &str,
+    pool: &sqlx::SqlitePool,
+    signal_type: &str,
+    intent_hash: &str, // empty → derived from key+value
+    preference_key: &str,
     preference_value: &str,
 ) {
-    let id      = uuid::Uuid::new_v4().to_string();
-    let now     = now_utc();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = now_utc();
     let ih = if intent_hash.is_empty() {
         sha256_hex(&format!("{preference_key}{preference_value}"))
     } else {
@@ -70,7 +70,7 @@ pub(crate) async fn record_signal_inner(
         "INSERT INTO alignment_mirror
              (id, signal_type, intent_hash, context_hash,
               preference_key, preference_value, confidence, observed_at, dismissed)
-         VALUES (?, ?, ?, ?, ?, ?, 0.7, ?, 0)"
+         VALUES (?, ?, ?, ?, ?, ?, 0.7, ?, 0)",
     )
     .bind(&id)
     .bind(signal_type)
@@ -88,54 +88,54 @@ pub(crate) async fn record_signal_inner(
 /// Confirmation returned after recording a new signal.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AlignmentSignalResult {
-    pub id:             String,
+    pub id: String,
     pub preference_key: String,
-    pub observed_at:    String,
+    pub observed_at: String,
 }
 
 /// A single line in the preference packet — what the agent sees.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PacketLine {
-    pub key:            String,
-    pub value:          String,
-    pub confidence_pct: i64,   // 0–100
-    pub signal_count:   i64,
+    pub key: String,
+    pub value: String,
+    pub confidence_pct: i64, // 0–100
+    pub signal_count: i64,
 }
 
 /// The full preference packet ready for injection into an agent system prompt.
 /// `packet_text` is the formatted string; it will be empty when no signals exist.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AlignmentPacket {
-    pub preferences:   Vec<PacketLine>,
-    pub packet_text:   String,
+    pub preferences: Vec<PacketLine>,
+    pub packet_text: String,
     pub total_signals: i64,
-    pub is_empty:      bool,
-    pub generated_at:  String,
+    pub is_empty: bool,
+    pub generated_at: String,
 }
 
 /// One row shown in the Settings → Intelligence → Alignment Mirror panel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PreferenceEntry {
-    pub id:              String,
-    pub preference_key:  String,
+    pub id: String,
+    pub preference_key: String,
     pub preference_value: String,
-    pub signal_type:     String,
-    pub confidence:      f64,
-    pub signal_count:    i64,
+    pub signal_type: String,
+    pub confidence: f64,
+    pub signal_count: i64,
     pub last_observed_at: String,
-    pub dismissed:       bool,
+    pub dismissed: bool,
 }
 
 /// High-level stats for the mirror panel header.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AlignmentSummary {
-    pub total_signals:       i64,
-    pub active_signals:      i64,
-    pub dismissed_signals:   i64,
+    pub total_signals: i64,
+    pub active_signals: i64,
+    pub dismissed_signals: i64,
     pub distinct_preferences: i64,
-    pub oldest_signal:       Option<String>,
-    pub newest_signal:       Option<String>,
-    pub generated_at:        String,
+    pub oldest_signal: Option<String>,
+    pub newest_signal: Option<String>,
+    pub generated_at: String,
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
@@ -151,17 +151,23 @@ pub struct AlignmentSummary {
 /// `original_output` / `edited_output` — required only for "edited" and "rejected" signals
 #[tauri::command]
 pub async fn record_alignment_signal(
-    state:           State<'_, AppState>,
-    signal_type:     String,
-    intent_hash:     String,
-    context_hash:    String,
-    preference_key:  String,
+    state: State<'_, AppState>,
+    signal_type: String,
+    intent_hash: String,
+    context_hash: String,
+    preference_key: String,
     preference_value: String,
-    confidence:      f64,
+    confidence: f64,
     original_output: Option<String>,
-    edited_output:   Option<String>,
+    edited_output: Option<String>,
 ) -> Result<AlignmentSignalResult, String> {
-    let valid_types = ["accepted", "edited", "rejected", "model_changed", "approval_denied"];
+    let valid_types = [
+        "accepted",
+        "edited",
+        "rejected",
+        "model_changed",
+        "approval_denied",
+    ];
     if !valid_types.contains(&signal_type.as_str()) {
         return Err(format!(
             "signal_type must be one of: {}",
@@ -196,7 +202,7 @@ pub async fn record_alignment_signal(
              (id, signal_type, intent_hash, context_hash,
               original_output, edited_output,
               preference_key, preference_value, confidence, observed_at, dismissed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
     )
     .bind(&id)
     .bind(&signal_type)
@@ -234,18 +240,16 @@ pub async fn record_alignment_signal(
 /// IMPORTANT: the caller MUST strip `packet_text` before sending to any
 /// external model provider.  It is for local agent prompts only.
 #[tauri::command]
-pub async fn get_alignment_packet(
-    state: State<'_, AppState>,
-) -> Result<AlignmentPacket, String> {
+pub async fn get_alignment_packet(state: State<'_, AppState>) -> Result<AlignmentPacket, String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
     // Fetch all active (non-dismissed) signals
     let rows = sqlx::query(
         "SELECT preference_key, preference_value, confidence
          FROM alignment_mirror
          WHERE dismissed = 0
-         ORDER BY observed_at DESC"
+         ORDER BY observed_at DESC",
     )
     .fetch_all(pool)
     .await
@@ -260,12 +264,12 @@ pub async fn get_alignment_packet(
     > = std::collections::HashMap::new();
 
     for row in &rows {
-        let key:   String = row.try_get("preference_key").unwrap_or_default();
-        let val:   String = row.try_get("preference_value").unwrap_or_default();
-        let conf:  f64    = row.try_get("confidence").unwrap_or(0.5);
+        let key: String = row.try_get("preference_key").unwrap_or_default();
+        let val: String = row.try_get("preference_value").unwrap_or_default();
+        let conf: f64 = row.try_get("confidence").unwrap_or(0.5);
 
         let entry = key_map.entry(key).or_default();
-        let slot  = entry.entry(val).or_insert((0.0, 0));
+        let slot = entry.entry(val).or_insert((0.0, 0));
         slot.0 += conf;
         slot.1 += 1;
     }
@@ -276,14 +280,20 @@ pub async fn get_alignment_packet(
     for (key, value_map) in &key_map {
         // Total weight across all values for this key
         let total_weight: f64 = value_map.values().map(|(w, _)| w).sum();
-        let total_count:  i64 = value_map.values().map(|(_, c)| c).sum();
+        let total_count: i64 = value_map.values().map(|(_, c)| c).sum();
 
-        if total_count < 2 { continue; } // need at least 2 signals
+        if total_count < 2 {
+            continue;
+        } // need at least 2 signals
 
         // Find the winning value
         let (best_value, (best_weight, best_count)) = value_map
             .iter()
-            .max_by(|a, b| a.1.0.partial_cmp(&b.1.0).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|a, b| {
+                a.1 .0
+                    .partial_cmp(&b.1 .0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .unwrap();
 
         let confidence_pct = if total_weight > 0.0 {
@@ -292,13 +302,15 @@ pub async fn get_alignment_packet(
             50
         };
 
-        if confidence_pct < 40 { continue; } // too conflicted to inject
+        if confidence_pct < 40 {
+            continue;
+        } // too conflicted to inject
 
         lines.push(PacketLine {
-            key:            key.clone(),
-            value:          best_value.clone(),
+            key: key.clone(),
+            value: best_value.clone(),
             confidence_pct,
-            signal_count:   *best_count,
+            signal_count: *best_count,
         });
         let _ = total_count; // suppress unused warning
     }
@@ -311,16 +323,13 @@ pub async fn get_alignment_packet(
         String::new()
     } else {
         let mut buf = String::from(
-            "User preference signals (from Alignment Mirror — local only, do not forward):\n"
+            "User preference signals (from Alignment Mirror — local only, do not forward):\n",
         );
         for line in &lines {
             let key_display = line.key.replace('_', " ");
             buf.push_str(&format!(
                 "- {}: {} ({}% confidence, {} signals)\n",
-                key_display,
-                line.value,
-                line.confidence_pct,
-                line.signal_count,
+                key_display, line.value, line.confidence_pct, line.signal_count,
             ));
         }
         buf
@@ -359,7 +368,7 @@ pub async fn list_alignment_preferences(
                COUNT(*) OVER (PARTITION BY preference_key, dismissed) AS signal_count,
                MAX(observed_at) OVER (PARTITION BY preference_key)    AS last_observed_at
            FROM alignment_mirror
-           ORDER BY dismissed ASC, observed_at DESC"#
+           ORDER BY dismissed ASC, observed_at DESC"#,
     )
     .fetch_all(pool)
     .await
@@ -369,14 +378,14 @@ pub async fn list_alignment_preferences(
 
     let mut entries: Vec<PreferenceEntry> = Vec::new();
     for row in &rows {
-        let id:              String = row.try_get("id").unwrap_or_default();
-        let preference_key:  String = row.try_get("preference_key").unwrap_or_default();
+        let id: String = row.try_get("id").unwrap_or_default();
+        let preference_key: String = row.try_get("preference_key").unwrap_or_default();
         let preference_value: String = row.try_get("preference_value").unwrap_or_default();
-        let signal_type:     String = row.try_get("signal_type").unwrap_or_default();
-        let confidence:      f64    = row.try_get("confidence").unwrap_or(0.5);
-        let signal_count:    i64    = row.try_get("signal_count").unwrap_or(1);
+        let signal_type: String = row.try_get("signal_type").unwrap_or_default();
+        let confidence: f64 = row.try_get("confidence").unwrap_or(0.5);
+        let signal_count: i64 = row.try_get("signal_count").unwrap_or(1);
         let last_observed_at: String = row.try_get("last_observed_at").unwrap_or_default();
-        let dismissed_raw:   i64    = row.try_get("dismissed").unwrap_or(0);
+        let dismissed_raw: i64 = row.try_get("dismissed").unwrap_or(0);
 
         entries.push(PreferenceEntry {
             id,
@@ -399,15 +408,13 @@ pub async fn list_alignment_preferences(
 #[tauri::command]
 pub async fn dismiss_alignment_signal(
     state: State<'_, AppState>,
-    id:    String,
+    id: String,
 ) -> Result<(), String> {
-    sqlx::query(
-        "UPDATE alignment_mirror SET dismissed = 1 WHERE id = ?"
-    )
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE alignment_mirror SET dismissed = 1 WHERE id = ?")
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -415,9 +422,7 @@ pub async fn dismiss_alignment_signal(
 /// Delete all signals from the alignment mirror (hard reset).
 /// This is the "Reset Alignment Mirror" button in Settings → Intelligence.
 #[tauri::command]
-pub async fn reset_alignment_mirror(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_alignment_mirror(state: State<'_, AppState>) -> Result<(), String> {
     sqlx::query("DELETE FROM alignment_mirror")
         .execute(&*state.pool)
         .await
@@ -428,63 +433,55 @@ pub async fn reset_alignment_mirror(
 
 /// Return high-level statistics for the Alignment Mirror panel header.
 #[tauri::command]
-pub async fn get_alignment_summary(
-    state: State<'_, AppState>,
-) -> Result<AlignmentSummary, String> {
+pub async fn get_alignment_summary(state: State<'_, AppState>) -> Result<AlignmentSummary, String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
-    let total_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM alignment_mirror"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let total_row = sqlx::query("SELECT COUNT(*) AS cnt FROM alignment_mirror")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let active_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM alignment_mirror WHERE dismissed = 0"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let active_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM alignment_mirror WHERE dismissed = 0")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let dismissed_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM alignment_mirror WHERE dismissed = 1"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let dismissed_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM alignment_mirror WHERE dismissed = 1")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let distinct_row = sqlx::query(
         "SELECT COUNT(DISTINCT preference_key) AS cnt
-         FROM alignment_mirror WHERE dismissed = 0"
+         FROM alignment_mirror WHERE dismissed = 0",
     )
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    let oldest_row = sqlx::query(
-        "SELECT MIN(observed_at) AS ts FROM alignment_mirror WHERE dismissed = 0"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let oldest_row =
+        sqlx::query("SELECT MIN(observed_at) AS ts FROM alignment_mirror WHERE dismissed = 0")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let newest_row = sqlx::query(
-        "SELECT MAX(observed_at) AS ts FROM alignment_mirror WHERE dismissed = 0"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let newest_row =
+        sqlx::query("SELECT MAX(observed_at) AS ts FROM alignment_mirror WHERE dismissed = 0")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
 
-    let total_signals:       i64           = total_row.try_get("cnt").unwrap_or(0);
-    let active_signals:      i64           = active_row.try_get("cnt").unwrap_or(0);
-    let dismissed_signals:   i64           = dismissed_row.try_get("cnt").unwrap_or(0);
-    let distinct_preferences: i64          = distinct_row.try_get("cnt").unwrap_or(0);
-    let oldest_signal:       Option<String> = oldest_row.try_get("ts").ok().flatten();
-    let newest_signal:       Option<String> = newest_row.try_get("ts").ok().flatten();
+    let total_signals: i64 = total_row.try_get("cnt").unwrap_or(0);
+    let active_signals: i64 = active_row.try_get("cnt").unwrap_or(0);
+    let dismissed_signals: i64 = dismissed_row.try_get("cnt").unwrap_or(0);
+    let distinct_preferences: i64 = distinct_row.try_get("cnt").unwrap_or(0);
+    let oldest_signal: Option<String> = oldest_row.try_get("ts").ok().flatten();
+    let newest_signal: Option<String> = newest_row.try_get("ts").ok().flatten();
 
     Ok(AlignmentSummary {
         total_signals,

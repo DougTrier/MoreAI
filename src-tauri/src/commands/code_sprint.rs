@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use serde::{Deserialize, Serialize};
-use tauri::{Emitter, State};
-use crate::AppState;
 use crate::commands::invariant_scanner::scan_file_invariants;
+use crate::AppState;
+use serde::{Deserialize, Serialize};
 use std::process::Command;
+use tauri::{Emitter, State};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SprintRequest {
@@ -54,7 +54,8 @@ pub async fn run_code_sprint(
         let conflict = sqlx::query!(
             "SELECT session_id, reservation_type FROM file_reservations
              WHERE file_path = ? AND released_at IS NULL AND session_id != ?",
-            file_path, session_id
+            file_path,
+            session_id
         )
         .fetch_optional(pool)
         .await
@@ -76,7 +77,8 @@ pub async fn run_code_sprint(
                reservation_type = 'exclusive_write',
                claimed_at = datetime('now'),
                released_at = NULL",
-            session_id, file_path
+            session_id,
+            file_path
         )
         .execute(pool)
         .await
@@ -87,8 +89,14 @@ pub async fn run_code_sprint(
     let diff_lines: Vec<&str> = request.patch_diff.lines().collect();
     let has_unified_diff = diff_lines.iter().any(|l| l.starts_with("--- "))
         && diff_lines.iter().any(|l| l.starts_with("@@"));
-    let plus_lines = diff_lines.iter().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count();
-    let minus_lines = diff_lines.iter().filter(|l| l.starts_with('-') && !l.starts_with("---")).count();
+    let plus_lines = diff_lines
+        .iter()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .count();
+    let minus_lines = diff_lines
+        .iter()
+        .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+        .count();
     let full_rewrite = plus_lines > 50 && minus_lines == 0;
 
     if !has_unified_diff {
@@ -97,15 +105,22 @@ pub async fn run_code_sprint(
     }
     if full_rewrite {
         release_reservations(pool, session_id).await;
-        return Err("Patch-only gate: full-file rewrite detected. Submit a targeted diff instead.".to_string());
+        return Err(
+            "Patch-only gate: full-file rewrite detected. Submit a targeted diff instead."
+                .to_string(),
+        );
     }
 
     // Step 3 — Compile check (detect changed file types)
     let mut run_tsc = false;
     let mut run_cargo = false;
     for f in &request.files_to_change {
-        if f.ends_with(".ts") || f.ends_with(".tsx") { run_tsc = true; }
-        if f.ends_with(".rs") { run_cargo = true; }
+        if f.ends_with(".ts") || f.ends_with(".tsx") {
+            run_tsc = true;
+        }
+        if f.ends_with(".rs") {
+            run_cargo = true;
+        }
     }
 
     let mut compile_errors: Vec<String> = Vec::new();
@@ -123,10 +138,7 @@ pub async fn run_code_sprint(
         }
     }
     if run_tsc {
-        let out = Command::new("npx")
-            .args(["tsc", "--noEmit"])
-            .output()
-            .ok();
+        let out = Command::new("npx").args(["tsc", "--noEmit"]).output().ok();
         if let Some(o) = out {
             if !o.status.success() {
                 compile_errors.push(String::from_utf8_lossy(&o.stdout).into_owned());
@@ -142,8 +154,12 @@ pub async fn run_code_sprint(
     for file_path in &request.files_to_change {
         if let Ok(canonical) = std::fs::canonicalize(file_path) {
             if let Ok(content) = std::fs::read_to_string(&canonical) {
-                if let Ok(report) = scan_file_invariants(canonical.to_string_lossy().into_owned(), content).await {
-                    if !report.passed { invariant_passed = false; }
+                if let Ok(report) =
+                    scan_file_invariants(canonical.to_string_lossy().into_owned(), content).await
+                {
+                    if !report.passed {
+                        invariant_passed = false;
+                    }
                     invariant_summaries.push(InvariantSummary {
                         file_path: report.file_path,
                         error_count: report.error_count,
@@ -165,7 +181,10 @@ pub async fn run_code_sprint(
         goal: request.goal.clone(),
         files_changed: request.files_to_change.clone(),
         compile_passed,
-        compile_errors: compile_errors.into_iter().filter(|e| !e.trim().is_empty()).collect(),
+        compile_errors: compile_errors
+            .into_iter()
+            .filter(|e| !e.trim().is_empty())
+            .collect(),
         invariant_passed,
         invariant_summaries,
         risk_level: request.risk_level.clone(),
@@ -204,11 +223,16 @@ pub async fn get_sprint_history(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| serde_json::json!({
-        "session_id": r.session_id,
-        "plan_valid": r.plan_valid != 0,
-        "diff_valid": r.diff_valid != 0,
-        "rejection_reason": r.rejection_reason,
-        "attempted_at": r.attempted_at,
-    })).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "session_id": r.session_id,
+                "plan_valid": r.plan_valid != 0,
+                "diff_valid": r.diff_valid != 0,
+                "rejection_reason": r.rejection_reason,
+                "attempted_at": r.attempted_at,
+            })
+        })
+        .collect())
 }

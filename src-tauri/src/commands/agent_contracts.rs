@@ -18,7 +18,7 @@ pub struct AgentContract {
     pub output_schema: serde_json::Value,
     pub allowed_tools: Vec<String>,
     pub validation_rules: Vec<String>,
-    pub failure_behavior: String,   // Retry / Escalate / Abort / Fallback
+    pub failure_behavior: String, // Retry / Escalate / Abort / Fallback
     pub fallback_agent_id: Option<String>,
     pub max_retries: i64,
     pub created_at: String,
@@ -27,7 +27,7 @@ pub struct AgentContract {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ContractViolation {
     pub agent_id: String,
-    pub violation_type: String,  // input_schema / output_schema / tool_not_allowed / validation_rule
+    pub violation_type: String, // input_schema / output_schema / tool_not_allowed / validation_rule
     pub field: Option<String>,
     pub message: String,
     pub failure_behavior: String,
@@ -117,9 +117,11 @@ pub async fn validate_agent_tool_use(
 ) -> Result<bool, String> {
     let contract = get_agent_contract(agent_id.clone(), state).await?;
     match contract {
-        None => Ok(true),  // No contract = unrestricted
+        None => Ok(true), // No contract = unrestricted
         Some(c) => {
-            if c.allowed_tools.is_empty() { return Ok(true); }
+            if c.allowed_tools.is_empty() {
+                return Ok(true);
+            }
             Ok(c.allowed_tools.contains(&tool_name))
         }
     }
@@ -140,12 +142,15 @@ pub async fn record_contract_violation(
         "violation_type": violation_type,
         "field": field,
         "message": message
-    })).unwrap_or_default();
+    }))
+    .unwrap_or_default();
 
     sqlx::query!(
         r#"INSERT INTO agent_traces (id, agent_id, action_type, tool_calls, output_quality_score)
            VALUES (?, ?, 'contract_violation', ?, 0.0)"#,
-        id, agent_id, detail
+        id,
+        agent_id,
+        detail
     )
     .execute(pool)
     .await

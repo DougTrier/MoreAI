@@ -27,12 +27,12 @@
 //!
 //! Commands missing any required field are rejected before reaching the governance gate.
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tauri::State;
 use uuid::Uuid;
-use sha2::{Digest, Sha256};
-use chrono::Utc;
 
 use crate::AppState;
 
@@ -42,88 +42,88 @@ use crate::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pCliTrustConfig {
-    pub peer_id:             String,
-    pub peer_label:          String,
-    pub cli_trust_level:     String,
-    pub cli_enabled:         bool,
-    pub permission_ceiling:  String,
-    pub governance_scope:    String,
-    pub cli_trust_set_at:    Option<String>,
+    pub peer_id: String,
+    pub peer_label: String,
+    pub cli_trust_level: String,
+    pub cli_enabled: bool,
+    pub permission_ceiling: String,
+    pub governance_scope: String,
+    pub cli_trust_set_at: Option<String>,
 }
 
 /// A P2P CLI command envelope — the wire format for all cross-peer CLI commands.
 /// All six provenance fields are required; missing any causes immediate rejection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pCliCommandEnvelope {
-    pub command_id:          String,
-    pub peer_id:             String,
-    pub command:             String,
-    pub target_agent:        String,
-    pub flags_json:          String,
-    pub execution_intent:    String,
-    pub permission_ceiling:  String,
-    pub provenance_sig:      String,
-    pub trust_sig:           String,
-    pub governance_scope:    String,
-    pub audit_hash:          String,
-    pub issued_at:           String,
+    pub command_id: String,
+    pub peer_id: String,
+    pub command: String,
+    pub target_agent: String,
+    pub flags_json: String,
+    pub execution_intent: String,
+    pub permission_ceiling: String,
+    pub provenance_sig: String,
+    pub trust_sig: String,
+    pub governance_scope: String,
+    pub audit_hash: String,
+    pub issued_at: String,
 }
 
 /// A pending approval in supervised mode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pCliApproval {
-    pub id:                  String,
-    pub p2p_cmd_id:          String,
-    pub peer_id:             String,
-    pub peer_label:          String,
-    pub command:             String,
-    pub target_agent:        String,
-    pub execution_intent:    String,
-    pub permission_ceiling:  String,
-    pub governance_scope:    String,
-    pub audit_hash:          String,
-    pub received_at:         String,
+    pub id: String,
+    pub p2p_cmd_id: String,
+    pub peer_id: String,
+    pub peer_label: String,
+    pub command: String,
+    pub target_agent: String,
+    pub execution_intent: String,
+    pub permission_ceiling: String,
+    pub governance_scope: String,
+    pub audit_hash: String,
+    pub received_at: String,
 }
 
 /// Summary row for CLI command history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pCliCommandSummary {
-    pub id:               String,
-    pub peer_id:          String,
-    pub direction:        String,
-    pub trust_level:      String,
-    pub command:          String,
-    pub target_agent:     String,
+    pub id: String,
+    pub peer_id: String,
+    pub direction: String,
+    pub trust_level: String,
+    pub command: String,
+    pub target_agent: String,
     pub execution_intent: String,
-    pub status:           String,
-    pub result:           Option<String>,
-    pub error_message:    String,
-    pub issued_at:        String,
-    pub resolved_at:      Option<String>,
+    pub status: String,
+    pub result: Option<String>,
+    pub error_message: String,
+    pub issued_at: String,
+    pub resolved_at: Option<String>,
 }
 
 /// Response returned after command dispatch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pCliDispatchResult {
-    pub command_id:  String,
-    pub status:      String,   // approved | queued_for_approval | rejected | executed
-    pub message:     String,
-    pub result:      Option<String>,
+    pub command_id: String,
+    pub status: String, // approved | queued_for_approval | rejected | executed
+    pub message: String,
+    pub result: Option<String>,
     pub approval_id: Option<String>,
 }
 
 /// Local compute availability — reported to federated peers for routing decisions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pComputeStatus {
-    pub peer_id:           String,
-    pub vram_total_mb:     u64,
-    pub vram_free_mb:      u64,
-    pub cpu_cores:         u32,
-    pub cpu_load_percent:  f32,
-    pub local_models:      Vec<String>,
-    pub accepting_jobs:    bool,
-    pub max_concurrent:    u32,
-    pub reported_at:       String,
+    pub peer_id: String,
+    pub vram_total_mb: u64,
+    pub vram_free_mb: u64,
+    pub cpu_cores: u32,
+    pub cpu_load_percent: f32,
+    pub local_models: Vec<String>,
+    pub accepting_jobs: bool,
+    pub max_concurrent: u32,
+    pub reported_at: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -133,16 +133,16 @@ pub struct P2pComputeStatus {
 /// Compute SHA-256 of a command envelope for the audit_hash field.
 /// The hash covers all fields except audit_hash itself.
 fn compute_envelope_hash(
-    command_id:         &str,
-    peer_id:            &str,
-    command:            &str,
-    target_agent:       &str,
-    execution_intent:   &str,
+    command_id: &str,
+    peer_id: &str,
+    command: &str,
+    target_agent: &str,
+    execution_intent: &str,
     permission_ceiling: &str,
-    provenance_sig:     &str,
-    trust_sig:          &str,
-    governance_scope:   &str,
-    issued_at:          &str,
+    provenance_sig: &str,
+    trust_sig: &str,
+    governance_scope: &str,
+    issued_at: &str,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(command_id.as_bytes());
@@ -170,15 +170,26 @@ fn compute_envelope_hash(
 /// Verify audit_hash matches a recomputed hash of the envelope fields.
 fn verify_envelope_hash(env: &P2pCliCommandEnvelope) -> Result<(), String> {
     let expected = compute_envelope_hash(
-        &env.command_id, &env.peer_id, &env.command, &env.target_agent,
-        &env.execution_intent, &env.permission_ceiling, &env.provenance_sig,
-        &env.trust_sig, &env.governance_scope, &env.issued_at,
+        &env.command_id,
+        &env.peer_id,
+        &env.command,
+        &env.target_agent,
+        &env.execution_intent,
+        &env.permission_ceiling,
+        &env.provenance_sig,
+        &env.trust_sig,
+        &env.governance_scope,
+        &env.issued_at,
     );
     if expected != env.audit_hash {
         return Err(format!(
             "audit_hash mismatch — envelope may be tampered. expected={}..., got={}...",
             &expected[..16],
-            if env.audit_hash.len() >= 16 { &env.audit_hash[..16] } else { &env.audit_hash }
+            if env.audit_hash.len() >= 16 {
+                &env.audit_hash[..16]
+            } else {
+                &env.audit_hash
+            }
         ));
     }
     Ok(())
@@ -204,18 +215,27 @@ fn validate_provenance_fields(env: &P2pCliCommandEnvelope) -> Result<(), String>
     if env.audit_hash.is_empty() {
         return Err("Missing required field: audit_hash".into());
     }
-    let valid_ceilings = ["read_only", "suggest_only", "execute_governed", "execute_autonomous"];
+    let valid_ceilings = [
+        "read_only",
+        "suggest_only",
+        "execute_governed",
+        "execute_autonomous",
+    ];
     if !valid_ceilings.contains(&env.permission_ceiling.as_str()) {
         return Err(format!(
             "Invalid permission_ceiling '{}'. Must be one of: {}",
-            env.permission_ceiling, valid_ceilings.join(", ")
+            env.permission_ceiling,
+            valid_ceilings.join(", ")
         ));
     }
     Ok(())
 }
 
 /// Look up a peer's CLI trust configuration.
-async fn get_peer_cli_config(peer_id: &str, pool: &SqlitePool) -> Result<P2pCliTrustConfig, String> {
+async fn get_peer_cli_config(
+    peer_id: &str,
+    pool: &SqlitePool,
+) -> Result<P2pCliTrustConfig, String> {
     // Note: p2p_peers has original nullable columns (peer_id, display_name) and
     // NOT NULL columns added via ALTER TABLE (cli_trust_level etc.).
     // SQLx infers PKs as Option<String> for SQLite; ALTER TABLE NOT NULL as String.
@@ -234,13 +254,13 @@ async fn get_peer_cli_config(peer_id: &str, pool: &SqlitePool) -> Result<P2pCliT
     .ok_or_else(|| format!("Unknown peer: {}", peer_id))?;
 
     Ok(P2pCliTrustConfig {
-        peer_id:            row.peer_id.unwrap_or_default(),
-        peer_label:         row.display_name.unwrap_or_default(),
-        cli_trust_level:    row.cli_trust_level,   // NOT NULL from ALTER TABLE → String
-        cli_enabled:        row.cli_enabled != 0,  // NOT NULL from ALTER TABLE → i64
-        permission_ceiling: row.cli_permission_ceiling,   // NOT NULL → String
-        governance_scope:   row.cli_governance_scope,     // NOT NULL → String
-        cli_trust_set_at:   row.cli_trust_set_at,         // nullable → Option<String>
+        peer_id: row.peer_id.unwrap_or_default(),
+        peer_label: row.display_name.unwrap_or_default(),
+        cli_trust_level: row.cli_trust_level, // NOT NULL from ALTER TABLE → String
+        cli_enabled: row.cli_enabled != 0,    // NOT NULL from ALTER TABLE → i64
+        permission_ceiling: row.cli_permission_ceiling, // NOT NULL → String
+        governance_scope: row.cli_governance_scope, // NOT NULL → String
+        cli_trust_set_at: row.cli_trust_set_at, // nullable → Option<String>
     })
 }
 
@@ -260,19 +280,25 @@ pub async fn p2p_cli_set_trust(
     if !valid_levels.contains(&trust_level.as_str()) {
         return Err(format!(
             "Invalid trust_level '{}'. Must be one of: {}",
-            trust_level, valid_levels.join(", ")
+            trust_level,
+            valid_levels.join(", ")
         ));
     }
 
     let ceiling = permission_ceiling.unwrap_or_else(|| match trust_level.as_str() {
-        "observer"   => "read_only".into(),
+        "observer" => "read_only".into(),
         "supervised" => "read_only".into(),
-        "shared"     => "execute_governed".into(),
-        "federated"  => "execute_governed".into(),
-        _            => "read_only".into(),
+        "shared" => "execute_governed".into(),
+        "federated" => "execute_governed".into(),
+        _ => "read_only".into(),
     });
 
-    let valid_ceilings = ["read_only", "suggest_only", "execute_governed", "execute_autonomous"];
+    let valid_ceilings = [
+        "read_only",
+        "suggest_only",
+        "execute_governed",
+        "execute_autonomous",
+    ];
     if !valid_ceilings.contains(&ceiling.as_str()) {
         return Err(format!("Invalid permission_ceiling '{}'", ceiling));
     }
@@ -289,7 +315,11 @@ pub async fn p2p_cli_set_trust(
                cli_trust_set_at       = ?
         WHERE  peer_id = ?
         "#,
-        trust_level, cli_enabled, ceiling, now, peer_id
+        trust_level,
+        cli_enabled,
+        ceiling,
+        now,
+        peer_id
     )
     .execute(&*state.pool)
     .await
@@ -327,15 +357,18 @@ pub async fn p2p_cli_list_peers(
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    Ok(rows.into_iter().map(|row| P2pCliTrustConfig {
-        peer_id:            row.peer_id.unwrap_or_default(),
-        peer_label:         row.display_name.unwrap_or_default(),
-        cli_trust_level:    row.cli_trust_level,
-        cli_enabled:        row.cli_enabled != 0,
-        permission_ceiling: row.cli_permission_ceiling,
-        governance_scope:   row.cli_governance_scope,
-        cli_trust_set_at:   row.cli_trust_set_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| P2pCliTrustConfig {
+            peer_id: row.peer_id.unwrap_or_default(),
+            peer_label: row.display_name.unwrap_or_default(),
+            cli_trust_level: row.cli_trust_level,
+            cli_enabled: row.cli_enabled != 0,
+            permission_ceiling: row.cli_permission_ceiling,
+            governance_scope: row.cli_governance_scope,
+            cli_trust_set_at: row.cli_trust_set_at,
+        })
+        .collect())
 }
 
 /// Receive an inbound P2P CLI command envelope from a peer.
@@ -372,35 +405,46 @@ pub async fn p2p_cli_receive(
                  status, error_message, issued_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             "#,
-            cmd_id, env.peer_id, "inbound", peer_cfg.cli_trust_level,
-            "p2p", env.command, env.target_agent, env.execution_intent,
-            env.permission_ceiling, env.provenance_sig, env.trust_sig,
-            env.governance_scope, env.audit_hash,
-            "rejected", "CLI not enabled for this peer", env.issued_at
+            cmd_id,
+            env.peer_id,
+            "inbound",
+            peer_cfg.cli_trust_level,
+            "p2p",
+            env.command,
+            env.target_agent,
+            env.execution_intent,
+            env.permission_ceiling,
+            env.provenance_sig,
+            env.trust_sig,
+            env.governance_scope,
+            env.audit_hash,
+            "rejected",
+            "CLI not enabled for this peer",
+            env.issued_at
         )
         .execute(&*state.pool)
         .await
         .map_err(|e| format!("DB error: {}", e))?;
 
         return Ok(P2pCliDispatchResult {
-            command_id:  env.command_id,
-            status:      "rejected".into(),
-            message:     "CLI is not enabled for this peer. Set trust level to enable.".into(),
-            result:      None,
+            command_id: env.command_id,
+            status: "rejected".into(),
+            message: "CLI is not enabled for this peer. Set trust level to enable.".into(),
+            result: None,
             approval_id: None,
         });
     }
 
     let ceiling_rank = |c: &str| match c {
-        "read_only"          => 0u8,
-        "suggest_only"       => 1,
-        "execute_governed"   => 2,
+        "read_only" => 0u8,
+        "suggest_only" => 1,
+        "execute_governed" => 2,
         "execute_autonomous" => 3,
-        _                    => 0,
+        _ => 0,
     };
 
     if ceiling_rank(&env.permission_ceiling) > ceiling_rank(&peer_cfg.permission_ceiling) {
-        let cmd_id  = Uuid::new_v4().to_string();
+        let cmd_id = Uuid::new_v4().to_string();
         let err_msg = format!(
             "Requested ceiling '{}' exceeds configured ceiling '{}' for this peer",
             env.permission_ceiling, peer_cfg.permission_ceiling
@@ -414,30 +458,41 @@ pub async fn p2p_cli_receive(
                  status, error_message, issued_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             "#,
-            cmd_id, env.peer_id, "inbound", peer_cfg.cli_trust_level,
-            "p2p", env.command, env.target_agent, env.execution_intent,
-            env.permission_ceiling, env.provenance_sig, env.trust_sig,
-            env.governance_scope, env.audit_hash,
-            "rejected", err_msg, env.issued_at
+            cmd_id,
+            env.peer_id,
+            "inbound",
+            peer_cfg.cli_trust_level,
+            "p2p",
+            env.command,
+            env.target_agent,
+            env.execution_intent,
+            env.permission_ceiling,
+            env.provenance_sig,
+            env.trust_sig,
+            env.governance_scope,
+            env.audit_hash,
+            "rejected",
+            err_msg,
+            env.issued_at
         )
         .execute(&*state.pool)
         .await
         .map_err(|e| format!("DB error: {}", e))?;
 
         return Ok(P2pCliDispatchResult {
-            command_id:  env.command_id,
-            status:      "rejected".into(),
-            message:     format!(
+            command_id: env.command_id,
+            status: "rejected".into(),
+            message: format!(
                 "Permission ceiling violation: requested '{}', allowed '{}'",
                 env.permission_ceiling, peer_cfg.permission_ceiling
             ),
-            result:      None,
+            result: None,
             approval_id: None,
         });
     }
 
     let cmd_id = Uuid::new_v4().to_string();
-    let now    = Utc::now().to_rfc3339();
+    let now = Utc::now().to_rfc3339();
 
     match peer_cfg.cli_trust_level.as_str() {
         "observer" => {
@@ -450,21 +505,32 @@ pub async fn p2p_cli_receive(
                      status, error_message, issued_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 "#,
-                cmd_id, env.peer_id, "inbound", "observer",
-                "p2p", env.command, env.target_agent, env.execution_intent,
-                env.permission_ceiling, env.provenance_sig, env.trust_sig,
-                env.governance_scope, env.audit_hash,
-                "rejected", "Observers cannot issue commands", env.issued_at
+                cmd_id,
+                env.peer_id,
+                "inbound",
+                "observer",
+                "p2p",
+                env.command,
+                env.target_agent,
+                env.execution_intent,
+                env.permission_ceiling,
+                env.provenance_sig,
+                env.trust_sig,
+                env.governance_scope,
+                env.audit_hash,
+                "rejected",
+                "Observers cannot issue commands",
+                env.issued_at
             )
             .execute(&*state.pool)
             .await
             .map_err(|e| format!("DB error: {}", e))?;
 
             Ok(P2pCliDispatchResult {
-                command_id:  env.command_id,
-                status:      "rejected".into(),
-                message:     "Observer peers cannot issue CLI commands.".into(),
-                result:      None,
+                command_id: env.command_id,
+                status: "rejected".into(),
+                message: "Observer peers cannot issue CLI commands.".into(),
+                result: None,
                 approval_id: None,
             })
         }
@@ -479,11 +545,21 @@ pub async fn p2p_cli_receive(
                      status, issued_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 "#,
-                cmd_id, env.peer_id, "inbound", "supervised",
-                "p2p", env.command, env.target_agent, env.execution_intent,
-                env.permission_ceiling, env.provenance_sig, env.trust_sig,
-                env.governance_scope, env.audit_hash,
-                "pending", env.issued_at
+                cmd_id,
+                env.peer_id,
+                "inbound",
+                "supervised",
+                "p2p",
+                env.command,
+                env.target_agent,
+                env.execution_intent,
+                env.permission_ceiling,
+                env.provenance_sig,
+                env.trust_sig,
+                env.governance_scope,
+                env.audit_hash,
+                "pending",
+                env.issued_at
             )
             .execute(&*state.pool)
             .await
@@ -498,10 +574,18 @@ pub async fn p2p_cli_receive(
                      audit_hash, status, received_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                 "#,
-                approval_id, cmd_id, env.peer_id, peer_cfg.peer_label,
-                env.command, env.target_agent, env.execution_intent,
-                env.permission_ceiling, env.governance_scope, env.audit_hash,
-                "pending", now
+                approval_id,
+                cmd_id,
+                env.peer_id,
+                peer_cfg.peer_label,
+                env.command,
+                env.target_agent,
+                env.execution_intent,
+                env.permission_ceiling,
+                env.governance_scope,
+                env.audit_hash,
+                "pending",
+                now
             )
             .execute(&*state.pool)
             .await
@@ -509,20 +593,21 @@ pub async fn p2p_cli_receive(
 
             sqlx::query!(
                 "UPDATE p2p_cli_commands SET approval_id = ? WHERE id = ?",
-                approval_id, cmd_id
+                approval_id,
+                cmd_id
             )
             .execute(&*state.pool)
             .await
             .map_err(|e| format!("DB error: {}", e))?;
 
             Ok(P2pCliDispatchResult {
-                command_id:  env.command_id,
-                status:      "queued_for_approval".into(),
-                message:     format!(
+                command_id: env.command_id,
+                status: "queued_for_approval".into(),
+                message: format!(
                     "Command from '{}' queued for approval (supervised mode). approval_id={}",
                     peer_cfg.peer_label, approval_id
                 ),
-                result:      None,
+                result: None,
                 approval_id: Some(approval_id),
             })
         }
@@ -537,24 +622,39 @@ pub async fn p2p_cli_receive(
                      status, issued_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 "#,
-                cmd_id, env.peer_id, "inbound", peer_cfg.cli_trust_level,
-                "p2p", env.command, env.target_agent, env.execution_intent,
-                env.permission_ceiling, env.provenance_sig, env.trust_sig,
-                env.governance_scope, env.audit_hash,
-                "approved", env.issued_at
+                cmd_id,
+                env.peer_id,
+                "inbound",
+                peer_cfg.cli_trust_level,
+                "p2p",
+                env.command,
+                env.target_agent,
+                env.execution_intent,
+                env.permission_ceiling,
+                env.provenance_sig,
+                env.trust_sig,
+                env.governance_scope,
+                env.audit_hash,
+                "approved",
+                env.issued_at
             )
             .execute(&*state.pool)
             .await
             .map_err(|e| format!("DB error: {}", e))?;
 
             let result = dispatch_to_cli_bus(
-                &env.command, &env.target_agent, &env.execution_intent,
-                &env.permission_ceiling, &env.peer_id, &peer_cfg.cli_trust_level,
+                &env.command,
+                &env.target_agent,
+                &env.execution_intent,
+                &env.permission_ceiling,
+                &env.peer_id,
+                &peer_cfg.cli_trust_level,
                 &*state.pool,
-            ).await;
+            )
+            .await;
 
             let (status, result_val, error_msg) = match result {
-                Ok(r)  => ("completed".to_string(), Some(r), String::new()),
+                Ok(r) => ("completed".to_string(), Some(r), String::new()),
                 Err(e) => ("failed".to_string(), None, e),
             };
 
@@ -564,26 +664,33 @@ pub async fn p2p_cli_receive(
                 SET    status = ?, result = ?, error_message = ?, resolved_at = ?
                 WHERE  id = ?
                 "#,
-                status, result_val, error_msg, now, cmd_id
+                status,
+                result_val,
+                error_msg,
+                now,
+                cmd_id
             )
             .execute(&*state.pool)
             .await
             .map_err(|e| format!("DB error: {}", e))?;
 
             Ok(P2pCliDispatchResult {
-                command_id:  env.command_id,
-                status:      status.clone(),
-                message:     if status == "completed" {
-                    format!("Command executed via {} trust lane", peer_cfg.cli_trust_level)
+                command_id: env.command_id,
+                status: status.clone(),
+                message: if status == "completed" {
+                    format!(
+                        "Command executed via {} trust lane",
+                        peer_cfg.cli_trust_level
+                    )
                 } else {
                     error_msg.clone()
                 },
-                result:      result_val,
+                result: result_val,
                 approval_id: None,
             })
         }
 
-        _ => Err(format!("Unknown trust level: {}", peer_cfg.cli_trust_level))
+        _ => Err(format!("Unknown trust level: {}", peer_cfg.cli_trust_level)),
     }
 }
 
@@ -620,7 +727,8 @@ pub async fn p2p_cli_approve(
 
     sqlx::query!(
         "UPDATE p2p_cli_approvals SET status = 'approved', reviewed_at = ? WHERE id = ?",
-        now, approval_id
+        now,
+        approval_id
     )
     .execute(&*state.pool)
     .await
@@ -634,10 +742,11 @@ pub async fn p2p_cli_approve(
         &approval.peer_id,
         "supervised",
         &*state.pool,
-    ).await;
+    )
+    .await;
 
     let (status, result_val, error_msg) = match result {
-        Ok(r)  => ("completed".to_string(), Some(r), String::new()),
+        Ok(r) => ("completed".to_string(), Some(r), String::new()),
         Err(e) => ("failed".to_string(), None, e),
     };
 
@@ -648,20 +757,24 @@ pub async fn p2p_cli_approve(
         SET    status = ?, result = ?, error_message = ?, resolved_at = ?
         WHERE  id = ?
         "#,
-        status, result_val, error_msg, now, approval.p2p_cmd_id
+        status,
+        result_val,
+        error_msg,
+        now,
+        approval.p2p_cmd_id
     )
     .execute(&*state.pool)
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
     Ok(P2pCliDispatchResult {
-        command_id:  approval.p2p_cmd_id,
+        command_id: approval.p2p_cmd_id,
         status,
-        message:     format!(
+        message: format!(
             "Approved and dispatched command from peer '{}'",
             approval.peer_label
         ),
-        result:      result_val,
+        result: result_val,
         approval_id: Some(approval_id),
     })
 }
@@ -698,7 +811,9 @@ pub async fn p2p_cli_reject(
         SET    status = 'rejected', rejection_reason = ?, reviewed_at = ?
         WHERE  id = ?
         "#,
-        reason, now, approval_id
+        reason,
+        now,
+        approval_id
     )
     .execute(&*state.pool)
     .await
@@ -711,13 +826,18 @@ pub async fn p2p_cli_reject(
         SET    status = 'rejected', error_message = ?, resolved_at = ?
         WHERE  id = ?
         "#,
-        reason, now, approval.p2p_cmd_id
+        reason,
+        now,
+        approval.p2p_cmd_id
     )
     .execute(&*state.pool)
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    Ok(format!("Rejected command approval {}: {}", approval_id, reason))
+    Ok(format!(
+        "Rejected command approval {}: {}",
+        approval_id, reason
+    ))
 }
 
 /// List all pending approvals (supervised mode queue).
@@ -739,20 +859,23 @@ pub async fn p2p_cli_list_approvals(
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    Ok(rows.into_iter().map(|row| P2pCliApproval {
-        // id is PRIMARY KEY — may be Option<String> in sqlx SQLite inference
-        id:               row.id.unwrap_or_default(),
-        p2p_cmd_id:       row.p2p_cmd_id,          // TEXT NOT NULL → String
-        peer_id:          row.peer_id,              // TEXT NOT NULL → String
-        peer_label:       row.peer_label,           // TEXT NOT NULL DEFAULT '' → String
-        command:          row.command,              // TEXT NOT NULL → String
-        target_agent:     row.target_agent,         // TEXT NOT NULL → String
-        execution_intent: row.execution_intent,     // TEXT NOT NULL → String
-        permission_ceiling: row.permission_ceiling, // TEXT NOT NULL → String
-        governance_scope: row.governance_scope,     // TEXT NOT NULL → String
-        audit_hash:       row.audit_hash,           // TEXT NOT NULL → String
-        received_at:      row.received_at,          // TEXT NOT NULL → String
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| P2pCliApproval {
+            // id is PRIMARY KEY — may be Option<String> in sqlx SQLite inference
+            id: row.id.unwrap_or_default(),
+            p2p_cmd_id: row.p2p_cmd_id,     // TEXT NOT NULL → String
+            peer_id: row.peer_id,           // TEXT NOT NULL → String
+            peer_label: row.peer_label,     // TEXT NOT NULL DEFAULT '' → String
+            command: row.command,           // TEXT NOT NULL → String
+            target_agent: row.target_agent, // TEXT NOT NULL → String
+            execution_intent: row.execution_intent, // TEXT NOT NULL → String
+            permission_ceiling: row.permission_ceiling, // TEXT NOT NULL → String
+            governance_scope: row.governance_scope, // TEXT NOT NULL → String
+            audit_hash: row.audit_hash,     // TEXT NOT NULL → String
+            received_at: row.received_at,   // TEXT NOT NULL → String
+        })
+        .collect())
 }
 
 /// Send a CLI command to a connected peer.
@@ -774,13 +897,18 @@ pub async fn p2p_cli_send(
     }
 
     let ceiling = permission_ceiling.unwrap_or_else(|| "read_only".into());
-    let valid_ceilings = ["read_only", "suggest_only", "execute_governed", "execute_autonomous"];
+    let valid_ceilings = [
+        "read_only",
+        "suggest_only",
+        "execute_governed",
+        "execute_autonomous",
+    ];
     if !valid_ceilings.contains(&ceiling.as_str()) {
         return Err(format!("Invalid permission_ceiling '{}'", ceiling));
     }
 
-    let cmd_id   = Uuid::new_v4().to_string();
-    let now      = Utc::now().to_rfc3339();
+    let cmd_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
 
     let mut hasher = Sha256::new();
     hasher.update(cmd_id.as_bytes());
@@ -797,9 +925,16 @@ pub async fn p2p_cli_send(
     let governance_scope = "local:governance_pipeline:v1".to_string();
 
     let audit_hash = compute_envelope_hash(
-        &cmd_id, &peer_id, &command, &target_agent,
-        &execution_intent, &ceiling, &prov_sig, &trust_sig,
-        &governance_scope, &now,
+        &cmd_id,
+        &peer_id,
+        &command,
+        &target_agent,
+        &execution_intent,
+        &ceiling,
+        &prov_sig,
+        &trust_sig,
+        &governance_scope,
+        &now,
     );
 
     let cmd_db_id = Uuid::new_v4().to_string();
@@ -812,32 +947,43 @@ pub async fn p2p_cli_send(
              status, issued_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         "#,
-        cmd_db_id, peer_id, "outbound", peer_cfg.cli_trust_level,
-        "p2p", command, target_agent, execution_intent,
-        ceiling, prov_sig, trust_sig, governance_scope, audit_hash,
-        "pending", now
+        cmd_db_id,
+        peer_id,
+        "outbound",
+        peer_cfg.cli_trust_level,
+        "p2p",
+        command,
+        target_agent,
+        execution_intent,
+        ceiling,
+        prov_sig,
+        trust_sig,
+        governance_scope,
+        audit_hash,
+        "pending",
+        now
     )
     .execute(&*state.pool)
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
     let envelope = P2pCliCommandEnvelope {
-        command_id:         cmd_id.clone(),
-        peer_id:            peer_id.clone(),
-        command:            command.clone(),
-        target_agent:       target_agent.clone(),
-        flags_json:         "{}".into(),
-        execution_intent:   execution_intent.clone(),
+        command_id: cmd_id.clone(),
+        peer_id: peer_id.clone(),
+        command: command.clone(),
+        target_agent: target_agent.clone(),
+        flags_json: "{}".into(),
+        execution_intent: execution_intent.clone(),
         permission_ceiling: ceiling.clone(),
-        provenance_sig:     prov_sig,
+        provenance_sig: prov_sig,
         trust_sig,
         governance_scope,
         audit_hash,
-        issued_at:          now.clone(),
+        issued_at: now.clone(),
     };
 
-    let envelope_json = serde_json::to_string(&envelope)
-        .map_err(|e| format!("Serialization error: {}", e))?;
+    let envelope_json =
+        serde_json::to_string(&envelope).map_err(|e| format!("Serialization error: {}", e))?;
 
     sqlx::query!(
         "UPDATE p2p_cli_commands SET status = 'executing' WHERE id = ?",
@@ -848,13 +994,13 @@ pub async fn p2p_cli_send(
     .map_err(|e| format!("DB error: {}", e))?;
 
     Ok(P2pCliDispatchResult {
-        command_id:  cmd_id,
-        status:      "dispatched".into(),
-        message:     format!(
+        command_id: cmd_id,
+        status: "dispatched".into(),
+        message: format!(
             "Command dispatched to peer {} via {} trust lane",
             peer_cfg.peer_label, peer_cfg.cli_trust_level
         ),
-        result:      Some(envelope_json),
+        result: Some(envelope_json),
         approval_id: None,
     })
 }
@@ -884,20 +1030,22 @@ pub async fn p2p_cli_list_commands(
         .fetch_all(&*state.pool)
         .await
         .map_err(|e| format!("DB error: {}", e))?
-        .into_iter().map(|row| P2pCliCommandSummary {
-            id:               row.id.unwrap_or_default(),
-            peer_id:          row.peer_id,
-            direction:        row.direction,
-            trust_level:      row.trust_level,
-            command:          row.command,
-            target_agent:     row.target_agent,
+        .into_iter()
+        .map(|row| P2pCliCommandSummary {
+            id: row.id.unwrap_or_default(),
+            peer_id: row.peer_id,
+            direction: row.direction,
+            trust_level: row.trust_level,
+            command: row.command,
+            target_agent: row.target_agent,
             execution_intent: row.execution_intent,
-            status:           row.status,
-            result:           row.result,
-            error_message:    row.error_message,
-            issued_at:        row.issued_at,
-            resolved_at:      row.resolved_at,
-        }).collect()
+            status: row.status,
+            result: row.result,
+            error_message: row.error_message,
+            issued_at: row.issued_at,
+            resolved_at: row.resolved_at,
+        })
+        .collect()
     } else {
         sqlx::query!(
             r#"
@@ -908,25 +1056,28 @@ pub async fn p2p_cli_list_commands(
             ORDER  BY issued_at DESC
             LIMIT  ?
             "#,
-            peer_id, lim
+            peer_id,
+            lim
         )
         .fetch_all(&*state.pool)
         .await
         .map_err(|e| format!("DB error: {}", e))?
-        .into_iter().map(|row| P2pCliCommandSummary {
-            id:               row.id.unwrap_or_default(),
-            peer_id:          row.peer_id,
-            direction:        row.direction,
-            trust_level:      row.trust_level,
-            command:          row.command,
-            target_agent:     row.target_agent,
+        .into_iter()
+        .map(|row| P2pCliCommandSummary {
+            id: row.id.unwrap_or_default(),
+            peer_id: row.peer_id,
+            direction: row.direction,
+            trust_level: row.trust_level,
+            command: row.command,
+            target_agent: row.target_agent,
             execution_intent: row.execution_intent,
-            status:           row.status,
-            result:           row.result,
-            error_message:    row.error_message,
-            issued_at:        row.issued_at,
-            resolved_at:      row.resolved_at,
-        }).collect()
+            status: row.status,
+            result: row.result,
+            error_message: row.error_message,
+            issued_at: row.issued_at,
+            resolved_at: row.resolved_at,
+        })
+        .collect()
     };
 
     Ok(summaries)
@@ -938,13 +1089,11 @@ pub async fn p2p_cli_compute_status(
     state: State<'_, AppState>,
 ) -> Result<P2pComputeStatus, String> {
     // app_config.value is TEXT NOT NULL → query_scalar returns Option<String> from fetch_optional
-    let peer_id = sqlx::query_scalar!(
-        "SELECT value FROM app_config WHERE key = 'p2p_peer_id'"
-    )
-    .fetch_optional(&*state.pool)
-    .await
-    .map_err(|e| format!("DB error: {}", e))?
-    .unwrap_or_else(|| "local".into());
+    let peer_id = sqlx::query_scalar!("SELECT value FROM app_config WHERE key = 'p2p_peer_id'")
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {}", e))?
+        .unwrap_or_else(|| "local".into());
 
     // Get list of locally available Ollama models
     // Note: models table has model_name TEXT NOT NULL, source_class TEXT
@@ -961,16 +1110,16 @@ pub async fn p2p_cli_compute_status(
 
     Ok(P2pComputeStatus {
         peer_id,
-        vram_total_mb:    0,  // populated by hardware_scanner when available
-        vram_free_mb:     0,
-        cpu_cores:        std::thread::available_parallelism()
-                              .map(|n| n.get() as u32)
-                              .unwrap_or(1),
-        cpu_load_percent: 0.0,  // populated by performance_monitor when available
-        local_models:     models,
-        accepting_jobs:   true,
-        max_concurrent:   2,    // conservative default for federation routing
-        reported_at:      Utc::now().to_rfc3339(),
+        vram_total_mb: 0, // populated by hardware_scanner when available
+        vram_free_mb: 0,
+        cpu_cores: std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1),
+        cpu_load_percent: 0.0, // populated by performance_monitor when available
+        local_models: models,
+        accepting_jobs: true,
+        max_concurrent: 2, // conservative default for federation routing
+        reported_at: Utc::now().to_rfc3339(),
     })
 }
 
@@ -983,13 +1132,21 @@ pub async fn p2p_cli_build_envelope(
     execution_intent: String,
     permission_ceiling: String,
 ) -> Result<P2pCliCommandEnvelope, String> {
-    let valid_ceilings = ["read_only", "suggest_only", "execute_governed", "execute_autonomous"];
+    let valid_ceilings = [
+        "read_only",
+        "suggest_only",
+        "execute_governed",
+        "execute_autonomous",
+    ];
     if !valid_ceilings.contains(&permission_ceiling.as_str()) {
-        return Err(format!("Invalid permission_ceiling '{}'", permission_ceiling));
+        return Err(format!(
+            "Invalid permission_ceiling '{}'",
+            permission_ceiling
+        ));
     }
 
     let cmd_id = Uuid::new_v4().to_string();
-    let now    = Utc::now().to_rfc3339();
+    let now = Utc::now().to_rfc3339();
 
     let mut h = Sha256::new();
     h.update(cmd_id.as_bytes());
@@ -1006,24 +1163,31 @@ pub async fn p2p_cli_build_envelope(
     let governance_scope = "local:governance_pipeline:v1".to_string();
 
     let audit_hash = compute_envelope_hash(
-        &cmd_id, &peer_id, &command, &target_agent,
-        &execution_intent, &permission_ceiling, &prov_sig, &trust_sig,
-        &governance_scope, &now,
+        &cmd_id,
+        &peer_id,
+        &command,
+        &target_agent,
+        &execution_intent,
+        &permission_ceiling,
+        &prov_sig,
+        &trust_sig,
+        &governance_scope,
+        &now,
     );
 
     Ok(P2pCliCommandEnvelope {
-        command_id:         cmd_id,
+        command_id: cmd_id,
         peer_id,
         command,
         target_agent,
-        flags_json:         "{}".into(),
+        flags_json: "{}".into(),
         execution_intent,
         permission_ceiling,
-        provenance_sig:     prov_sig,
+        provenance_sig: prov_sig,
         trust_sig,
         governance_scope,
         audit_hash,
-        issued_at:          now,
+        issued_at: now,
     })
 }
 
@@ -1033,17 +1197,17 @@ pub async fn p2p_cli_build_envelope(
 
 /// Dispatch an approved/pre-trusted P2P command through the local CLI Bus.
 async fn dispatch_to_cli_bus(
-    command:            &str,
-    target_agent:       &str,
-    execution_intent:   &str,
+    command: &str,
+    target_agent: &str,
+    execution_intent: &str,
     permission_ceiling: &str,
-    peer_id:            &str,
-    _trust_level:       &str,
-    pool:               &SqlitePool,
+    peer_id: &str,
+    _trust_level: &str,
+    pool: &SqlitePool,
 ) -> Result<String, String> {
-    let cmd_id   = Uuid::new_v4().to_string();
+    let cmd_id = Uuid::new_v4().to_string();
     let trace_id = Uuid::new_v4().to_string();
-    let now      = Utc::now().to_rfc3339();
+    let now = Utc::now().to_rfc3339();
     let from_agent = format!("p2p:{}", peer_id);
 
     // Insert into cli_commands for full governance pipeline tracing
@@ -1055,11 +1219,19 @@ async fn dispatch_to_cli_bus(
              permission_ceiling, governance_hash, status, issued_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
         "#,
-        cmd_id, trace_id, "",
-        from_agent, target_agent,
-        "p2p", execution_intent, command,
-        "{}", permission_ceiling,
-        "", "pending", now
+        cmd_id,
+        trace_id,
+        "",
+        from_agent,
+        target_agent,
+        "p2p",
+        execution_intent,
+        command,
+        "{}",
+        permission_ceiling,
+        "",
+        "pending",
+        now
     )
     .execute(pool)
     .await
@@ -1072,7 +1244,9 @@ async fn dispatch_to_cli_bus(
 
     sqlx::query!(
         "UPDATE cli_commands SET status = 'completed', result = ?, completed_at = ? WHERE id = ?",
-        result_msg, now, cmd_id
+        result_msg,
+        now,
+        cmd_id
     )
     .execute(pool)
     .await

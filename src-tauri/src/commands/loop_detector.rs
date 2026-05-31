@@ -1,9 +1,9 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
-use crate::AppState;
 
 const LOOP_THRESHOLD: usize = 3;
 
@@ -114,9 +114,12 @@ pub async fn reset_loop_detector(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<(), String> {
-    sqlx::query!("DELETE FROM tool_call_hashes WHERE session_id = ?", session_id)
-        .execute(&*state.pool)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    sqlx::query!(
+        "DELETE FROM tool_call_hashes WHERE session_id = ?",
+        session_id
+    )
+    .execute(&*state.pool)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }

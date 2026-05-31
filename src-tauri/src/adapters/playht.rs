@@ -11,9 +11,7 @@
 //! List     : same /voices endpoint; returns ModelInfo for the engine variants.
 //! Liveness : same /voices probe (per spec §6 — generation is paid).
 
-use super::{
-    AdapterError, HealthStatus, ModelInfo, ProviderAdapter,
-};
+use super::{AdapterError, HealthStatus, ModelInfo, ProviderAdapter};
 use async_trait::async_trait;
 
 pub const PLAYHT_BASE: &str = "https://api.play.ht/api/v2";
@@ -25,10 +23,16 @@ fn http_to_health(status: u16) -> HealthStatus {
     match status {
         200 => HealthStatus::Verified,
         401 | 403 => HealthStatus::AccessDenied,
-        402 => HealthStatus::TierRequired { message: "Creator plan required".into() },
+        402 => HealthStatus::TierRequired {
+            message: "Creator plan required".into(),
+        },
         404 => HealthStatus::Deprecated,
-        429 => HealthStatus::Errored { message: "Rate limited".into() },
-        s => HealthStatus::Errored { message: format!("HTTP {s}") },
+        429 => HealthStatus::Errored {
+            message: "Rate limited".into(),
+        },
+        s => HealthStatus::Errored {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
@@ -36,12 +40,18 @@ fn split_combined(combined: &str) -> Option<(&str, &str)> {
     let mut it = combined.splitn(2, PLAYHT_USER_ID_DELIM);
     let user = it.next()?;
     let key = it.next()?;
-    if user.is_empty() || key.is_empty() { None } else { Some((user, key)) }
+    if user.is_empty() || key.is_empty() {
+        None
+    } else {
+        Some((user, key))
+    }
 }
 
 #[async_trait]
 impl ProviderAdapter for PlayHTAdapter {
-    fn id(&self) -> &'static str { "playht" }
+    fn id(&self) -> &'static str {
+        "playht"
+    }
 
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError> {
         let Some((user_id, key)) = split_combined(api_key) else {
@@ -50,19 +60,25 @@ impl ProviderAdapter for PlayHTAdapter {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{PLAYHT_BASE}/voices"))
             .bearer_auth(key)
             .header("X-USER-ID", user_id)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         match resp.status().as_u16() {
             200 => Ok(()),
             401 | 403 => Err(AdapterError::InvalidKey),
             429 => Err(AdapterError::RateLimited),
-            s => Err(AdapterError::Unknown { message: format!("HTTP {s}") }),
+            s => Err(AdapterError::Unknown {
+                message: format!("HTTP {s}"),
+            }),
         }
     }
 
@@ -108,14 +124,18 @@ impl ProviderAdapter for PlayHTAdapter {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{PLAYHT_BASE}/voices"))
             .bearer_auth(key)
             .header("X-USER-ID", user_id)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         Ok(http_to_health(resp.status().as_u16()))
     }
 }

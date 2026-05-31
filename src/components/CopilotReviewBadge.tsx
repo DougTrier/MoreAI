@@ -211,7 +211,7 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
   return (
     <div className={`copilot-review-container ${isEmphasized ? 'emphasized' : ''}`}>
       {!verdict && !isLoading && (
-        <div className="copilot-badge" onClick={() => triggerReview(reviewMode)} title={`~2.5s, uses Copilot quota${localConfidence ? ` (Local confidence: ${localConfidence})` : ''}`}>
+        <div className="copilot-badge" onClick={() => triggerReview(reviewMode)} title={`~2.5s, uses Copilot quota${localConfidence ? ` (Heuristic Risk Score: ${localConfidence}/100 — not model confidence)` : ''}`}>
           <span className="copilot-icon">✨</span>
           {badgeText}
           {reviewMode === 'chat' ? ' (ask follow-ups)' : ''}

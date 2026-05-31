@@ -21,15 +21,17 @@ use crate::commands::fractal_swarm::{
     generate_audit_artifact,
 };
 use crate::AppState;
+use chrono;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
 use uuid::Uuid;
-use chrono;
 
 // ─── Data types ──────────────────────────────────────────────────────────────
 
-fn default_role_type() -> String { "standard".to_string() }
+fn default_role_type() -> String {
+    "standard".to_string()
+}
 
 /// Per-slot worker configuration stored in conductor_sessions.worker_config_json.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -117,10 +119,7 @@ fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-async fn load_session_raw(
-    pool: &SqlitePool,
-    session_id: &str,
-) -> Result<ConductorSession, String> {
+async fn load_session_raw(pool: &SqlitePool, session_id: &str) -> Result<ConductorSession, String> {
     let row = sqlx::query!(
         "SELECT id, name, orchestrator_model_id, worker_config_json,
                 hierarchy_mode, parent_session_id, status, task_description,
@@ -137,7 +136,7 @@ async fn load_session_raw(
         serde_json::from_str(&row.worker_config_json).unwrap_or_default();
 
     Ok(ConductorSession {
-        id: row.id.unwrap_or_default(),          // TEXT PRIMARY KEY → Option<String>
+        id: row.id.unwrap_or_default(), // TEXT PRIMARY KEY → Option<String>
         name: row.name,
         orchestrator_model_id: row.orchestrator_model_id,
         workers,
@@ -246,7 +245,11 @@ pub async fn conductor_create_session(
         .unwrap_or(None);
 
         if let Some(hw_row) = hw {
-            let tier = derive_tier(hw_row.has_gpu != 0, hw_row.vram_total_mb, hw_row.ram_total_mb);
+            let tier = derive_tier(
+                hw_row.has_gpu != 0,
+                hw_row.vram_total_mb,
+                hw_row.ram_total_mb,
+            );
             (tier.to_string(), ceilings_for_tier(tier))
         } else {
             ("standard".to_string(), ceilings_for_tier("standard"))
@@ -287,7 +290,9 @@ pub async fn conductor_create_session(
             let child_budget = parent_remaining / divisor;
 
             // Floor: $0.10 minimum; Ceiling: tier-default maximum
-            child_budget.max(0.10).min(ceilings.default_token_budget_usd)
+            child_budget
+                .max(0.10)
+                .min(ceilings.default_token_budget_usd)
         } else {
             ceilings.default_token_budget_usd
         }
@@ -304,14 +309,21 @@ pub async fn conductor_create_session(
         let mut cur = parent_id.to_string();
         loop {
             let row = sqlx::query!(
-                "SELECT parent_session_id FROM conductor_sessions WHERE id = ?", cur
+                "SELECT parent_session_id FROM conductor_sessions WHERE id = ?",
+                cur
             )
             .fetch_optional(pool)
             .await
             .unwrap_or(None);
             match row.and_then(|r| r.parent_session_id) {
                 None => break,
-                Some(p) => { depth += 1; cur = p; if depth > 20 { break; } }
+                Some(p) => {
+                    depth += 1;
+                    cur = p;
+                    if depth > 20 {
+                        break;
+                    }
+                }
             }
         }
         depth + 1
@@ -361,17 +373,27 @@ pub async fn conductor_create_session(
     .map_err(|e| format!("DB error setting governance columns: {e}"))?;
 
     // Emit session-start event attributed to the orchestrator.
+    // AUD-MED-008: emit the computed token_budget_usd (not the tier default).
+    // Previously emitted ceilings.default_token_budget_usd which could differ from
+    // the actual computed budget stored in the session row.
     let detail = serde_json::json!({
         "task": task_description,
         "hierarchy_mode": hmode,
         "hardware_tier": hw_tier,
         "max_depth": ceilings.max_depth,
         "max_fan_out": ceilings.max_fan_out,
-        "token_budget_usd": ceilings.default_token_budget_usd
+        "token_budget_usd": token_budget_usd
     })
     .to_string();
-    emit_event(pool, &id, &orchestrator_model_id, "orchestrator", "task_assigned", &detail)
-        .await?;
+    emit_event(
+        pool,
+        &id,
+        &orchestrator_model_id,
+        "orchestrator",
+        "task_assigned",
+        &detail,
+    )
+    .await?;
 
     Ok(id)
 }
@@ -411,14 +433,11 @@ pub async fn conductor_assign_worker(
     let is_sub = is_sub_orchestrator.unwrap_or(false);
     if is_sub {
         // Sub-orchestrators must also have can_orchestrate=1.
-        let can_orch = sqlx::query!(
-            "SELECT can_orchestrate FROM models WHERE id = ?",
-            model_id
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("DB error: {e}"))?
-        .can_orchestrate;
+        let can_orch = sqlx::query!("SELECT can_orchestrate FROM models WHERE id = ?", model_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+            .can_orchestrate;
 
         if can_orch == 0 {
             return Err(format!(
@@ -435,10 +454,14 @@ pub async fn conductor_assign_worker(
     }
 
     // Validate + normalise role_type
-    let valid_roles = ["standard", "synthesis", "verifier", "cache", "execution_only"];
-    let resolved_role_type = role_type
-        .as_deref()
-        .unwrap_or("standard");
+    let valid_roles = [
+        "standard",
+        "synthesis",
+        "verifier",
+        "cache",
+        "execution_only",
+    ];
+    let resolved_role_type = role_type.as_deref().unwrap_or("standard");
     if !valid_roles.contains(&resolved_role_type) {
         return Err(format!(
             "Invalid role_type '{resolved_role_type}'. Valid: {}",
@@ -479,8 +502,7 @@ pub async fn conductor_assign_worker(
     if let Some(iv) = interval_row {
         let expiry_secs = iv.heartbeat_interval_secs * 3;
         let now = now_utc();
-        let lease_expires_at = (chrono::Utc::now()
-            + chrono::Duration::seconds(expiry_secs))
+        let lease_expires_at = (chrono::Utc::now() + chrono::Duration::seconds(expiry_secs))
             .format("%Y-%m-%dT%H:%M:%SZ")
             .to_string();
         let lease_id = Uuid::new_v4().to_string();
@@ -521,7 +543,15 @@ pub async fn conductor_assign_worker(
         "is_sub_orchestrator": is_sub
     })
     .to_string();
-    emit_event(pool, &session_id, &model_id, &role_label, "task_assigned", &detail).await?;
+    emit_event(
+        pool,
+        &session_id,
+        &model_id,
+        &role_label,
+        "task_assigned",
+        &detail,
+    )
+    .await?;
 
     Ok(())
 }
@@ -769,9 +799,8 @@ pub async fn conductor_send_to_worker(
         .unwrap_or("worker")
         .to_string();
 
-    let detail = detail_json.unwrap_or_else(|| {
-        serde_json::json!({ "directive": directive }).to_string()
-    });
+    let detail =
+        detail_json.unwrap_or_else(|| serde_json::json!({ "directive": directive }).to_string());
 
     let event_id = emit_event(
         pool,
@@ -805,9 +834,8 @@ pub async fn conductor_broadcast(
         ));
     }
 
-    let detail = detail_json.unwrap_or_else(|| {
-        serde_json::json!({ "directive": directive }).to_string()
-    });
+    let detail =
+        detail_json.unwrap_or_else(|| serde_json::json!({ "directive": directive }).to_string());
 
     let mut event_ids = Vec::new();
     for worker in &session.workers {
@@ -880,8 +908,11 @@ pub async fn conductor_resume_session(
     Ok(())
 }
 
-/// Abort a session — cancels all workers cleanly, marks completed_at.
-/// Active file reservations must be released by their owners (cli_bus governance).
+/// Abort a session — marks status aborted and emits an error event.
+/// AUD-MED-009: this command does NOT cancel active worker loops, release leases,
+/// or release reservations. Those are handled by the worker's own cancellation token
+/// and reservation cleanup in Phase 8. Until Phase 8 wires cancellation, callers
+/// should not rely on this command to stop in-flight work.
 #[tauri::command]
 pub async fn conductor_abort_session(
     state: State<'_, AppState>,
@@ -932,8 +963,7 @@ pub async fn conductor_save_profile(
         saved_at: now_utc(),
     };
 
-    let json = serde_json::to_string(&profile)
-        .map_err(|e| format!("Serialization error: {e}"))?;
+    let json = serde_json::to_string(&profile).map_err(|e| format!("Serialization error: {e}"))?;
 
     let key = format!("conductor_profile:{profile_name}");
 
@@ -966,8 +996,8 @@ pub async fn conductor_load_profile(
         .map_err(|e| format!("DB error: {e}"))?
         .ok_or_else(|| format!("Profile not found: '{profile_name}'"))?;
 
-    let profile: SavedProfile = serde_json::from_str(&row.value)
-        .map_err(|e| format!("Profile parse error: {e}"))?;
+    let profile: SavedProfile =
+        serde_json::from_str(&row.value).map_err(|e| format!("Profile parse error: {e}"))?;
 
     // Create a new session from the profile.
     let id = Uuid::new_v4().to_string();
@@ -1013,12 +1043,11 @@ pub async fn conductor_list_profiles(
 ) -> Result<Vec<ConductorProfileEntry>, String> {
     let pool = &*state.pool;
 
-    let rows = sqlx::query!(
-        "SELECT key, value FROM app_config WHERE key LIKE 'conductor_profile:%'"
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+    let rows =
+        sqlx::query!("SELECT key, value FROM app_config WHERE key LIKE 'conductor_profile:%'")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?;
 
     let mut profiles = Vec::new();
     for row in rows {
@@ -1081,7 +1110,7 @@ async fn fetch_swarm_models(
     // performance_rank lives on api_catalog (not models) — joined below.
     #[derive(sqlx::FromRow)]
     struct ModelRow {
-        id: Option<String>,       // TEXT PRIMARY KEY → Option<String>
+        id: Option<String>, // TEXT PRIMARY KEY → Option<String>
         model_name: String,
         provider_type: String,
         can_orchestrate: i64,
@@ -1121,7 +1150,12 @@ async fn fetch_swarm_models(
     // Map (model_name, provider_type) → (cost_tier, performance_rank)
     let catalog_lookup: std::collections::HashMap<(String, String), (String, i64)> = catalog
         .into_iter()
-        .map(|r| ((r.model_name, r.provider_type), (r.cost_tier, r.performance_rank)))
+        .map(|r| {
+            (
+                (r.model_name, r.provider_type),
+                (r.cost_tier, r.performance_rank),
+            )
+        })
         .collect();
 
     let tier_filter = cost_tier_filter.as_deref().unwrap_or("all");
@@ -1137,8 +1171,8 @@ async fn fetch_swarm_models(
 
             let passes_filter = match tier_filter {
                 "cheap" => cost_tier == "cheap" || cost_tier == "free",
-                "mid"   => matches!(cost_tier.as_str(), "cheap" | "free" | "mid"),
-                _       => true,
+                "mid" => matches!(cost_tier.as_str(), "cheap" | "free" | "mid"),
+                _ => true,
             };
 
             if !passes_filter {
@@ -1221,4 +1255,419 @@ pub async fn conductor_auto_assign(
         workers,
         warning,
     })
+}
+
+// ── Phase 8: Staged Conductor Execution ──────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConductorWorkerResult {
+    pub model_id: String,
+    pub model_name: String,
+    pub directive: String,
+    pub output: String,
+    pub status: String, // "completed" | "failed"
+    pub cost_usd: f64,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ConductorSessionResult {
+    pub session_id: String,
+    pub plan: String,
+    pub worker_results: Vec<ConductorWorkerResult>,
+    pub synthesis: String,
+    pub total_cost_usd: f64,
+    pub status: String,
+}
+
+/// Phase 8 — Execute a real staged Conductor session.
+///
+/// Lifecycle:
+///   1. Create a Phase 9 session for audit trail.
+///   2. Run the conductor model to produce a structured delegation plan (JSON).
+///   3. Parse and validate the plan against the assigned workers.
+///   4. Send each worker their specific directive and run a real completion.
+///   5. Record cost per worker through conductor_record_cost.
+///   6. Run the conductor synthesis turn on the aggregated worker outputs.
+///   7. Mark the session complete with an audit artifact.
+///
+/// Workers currently use model_completion (single-turn). Full agent-loop
+/// (tool use, file reads) per worker is deferred to Phase 8 follow-up.
+/// Status: Degraded — real staged coordination, limited worker tooling.
+#[tauri::command]
+pub async fn execute_conductor_session(
+    state: State<'_, AppState>,
+    conductor_model_id: String,
+    worker_model_ids: Vec<String>,
+    task: String,
+    workspace_path: Option<String>,
+) -> Result<ConductorSessionResult, String> {
+    let pool = &*state.pool;
+    let ws = workspace_path.unwrap_or_default();
+
+    // ── 1. Create Phase 9 session directly (bypasses Tauri command wrapper) ──
+    let session_id = Uuid::new_v4().to_string();
+    let now_ts = now_utc();
+    sqlx::query(
+        "INSERT INTO conductor_sessions
+         (id, orchestrator_model_id, task_description, hierarchy_mode, status, created_at)
+         VALUES (?, ?, ?, 0, 'active', ?)",
+    )
+    .bind(&session_id)
+    .bind(&conductor_model_id)
+    .bind(&task)
+    .bind(&now_ts)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Failed to create conductor session: {e}"))?;
+
+    emit_event(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        "planning_start",
+        &serde_json::json!({"task": task}).to_string(),
+    )
+    .await?;
+
+    // ── 2. Planning turn: conductor produces delegation plan ──────────────
+    let worker_names = future_worker_names(pool, &worker_model_ids).await;
+    let plan_system = format!(
+        "You are a Conductor coordinating a team of AI workers.\n\
+         Workers available: {workers}\n\
+         Produce a delegation plan as JSON with this exact shape:\n\
+         {{\"assignments\": [\n\
+           {{\"model_id\": \"<worker model_id>\", \"directive\": \"<specific task for this worker>\"}},\n\
+           ...\n\
+         ], \"synthesis_goal\": \"<what to produce from worker outputs>\"}}\n\
+         Use the exact model_ids provided. Do not invent IDs. \
+         Output ONLY the JSON — no markdown, no explanation.",
+        workers = worker_names.iter()
+            .map(|(id, name)| format!("{name} (id: {id})"))
+            .collect::<Vec<_>>().join(", ")
+    );
+
+    let plan_result = crate::commands::model_completion::complete(
+        pool,
+        crate::commands::model_completion::CompletionRequest {
+            model_id: conductor_model_id.clone(),
+            system: plan_system,
+            user: format!("Task: {task}\nWorkspace: {ws}"),
+            max_tokens: Some(1024),
+        },
+    )
+    .await
+    .map_err(|e| format!("Conductor planning failed: {e}"))?;
+
+    // Record conductor planning cost.
+    record_cost_internal(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        plan_result.cost_usd,
+        plan_result.input_tokens,
+        plan_result.output_tokens,
+    )
+    .await;
+
+    emit_event(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        "plan_produced",
+        &serde_json::json!({"plan_snippet": &plan_result.text[..plan_result.text.len().min(200)]})
+            .to_string(),
+    )
+    .await?;
+
+    // ── 3. Parse plan ─────────────────────────────────────────────────────
+    let assignments = parse_conductor_plan(&plan_result.text, &worker_model_ids);
+
+    // ── 4. Execute each worker with their specific directive ──────────────
+    let mut worker_results: Vec<ConductorWorkerResult> = Vec::new();
+    let mut total_cost = plan_result.cost_usd;
+
+    for (model_id, directive) in &assignments {
+        emit_event(
+            pool,
+            &session_id,
+            model_id,
+            "worker",
+            "task_assigned",
+            &serde_json::json!({"directive": directive}).to_string(),
+        )
+        .await?;
+
+        // Gather real source context for this worker from the workspace.
+        // Each worker gets up to 12K chars of actual code matched to its directive.
+        let file_ctx = if ws.is_empty() {
+            String::new()
+        } else {
+            crate::commands::agent_orchestrator::gather_worker_context_with_lines(
+                &ws, directive, 12_000,
+            )
+            .await
+        };
+
+        let worker_system = format!(
+            "You are a specialist worker in a Conductor-directed multi-agent session.\n\
+             Overall task: {task}\n\
+             Workspace: {ws}\n\
+             Your specific assignment: {directive}\n\
+             Be focused, concrete, and accurate. Do not guess — if you cannot determine \
+             something from the source code shown, say so explicitly.\n\
+             Reference real file names, line numbers, and function names from the code.\n\n\
+             {file_ctx}"
+        );
+
+        let worker_req = crate::commands::model_completion::CompletionRequest {
+            model_id: model_id.clone(),
+            system: worker_system,
+            user: directive.clone(),
+            max_tokens: Some(4096),
+        };
+
+        let (wr_status, wr_output, wr_cost, wr_latency, wr_name) =
+            match crate::commands::model_completion::complete(pool, worker_req).await {
+                Ok(r) => {
+                    record_cost_internal(
+                        pool,
+                        &session_id,
+                        model_id,
+                        "worker",
+                        r.cost_usd,
+                        r.input_tokens,
+                        r.output_tokens,
+                    )
+                    .await;
+                    let name = r.model_name.clone();
+                    (
+                        "completed".to_string(),
+                        r.text,
+                        r.cost_usd,
+                        r.latency_ms,
+                        name,
+                    )
+                }
+                Err(e) => {
+                    emit_event(
+                        pool,
+                        &session_id,
+                        model_id,
+                        "worker",
+                        "task_failed",
+                        &serde_json::json!({"error": &e}).to_string(),
+                    )
+                    .await?;
+                    (
+                        "failed".to_string(),
+                        format!("Worker failed: {e}"),
+                        0.0,
+                        0,
+                        model_id.clone(),
+                    )
+                }
+            };
+
+        total_cost += wr_cost;
+        emit_event(
+            pool,
+            &session_id,
+            model_id,
+            "worker",
+            "task_completed",
+            &serde_json::json!({"status": &wr_status, "cost_usd": wr_cost}).to_string(),
+        )
+        .await?;
+
+        worker_results.push(ConductorWorkerResult {
+            model_id: model_id.clone(),
+            model_name: wr_name,
+            directive: directive.clone(),
+            output: wr_output,
+            status: wr_status,
+            cost_usd: wr_cost,
+            latency_ms: wr_latency,
+        });
+    }
+
+    // ── 5. Synthesis turn ─────────────────────────────────────────────────
+    let synthesis_goal = extract_synthesis_goal(&plan_result.text);
+    let worker_block: String = worker_results
+        .iter()
+        .map(|wr| {
+            let out = crate::text_utils::truncate_chars(&wr.output, 2000);
+            format!(
+                "\n\n## Worker: {} ({})\nStatus: {}\n{}",
+                wr.model_name, wr.model_id, wr.status, out
+            )
+        })
+        .collect();
+
+    let synthesis_result = crate::commands::model_completion::complete(pool,
+        crate::commands::model_completion::CompletionRequest {
+            model_id: conductor_model_id.clone(),
+            system: "You are a Conductor synthesizing your workers' outputs into a final coherent answer. \
+                     Be comprehensive, eliminate redundancy, and structure clearly.".to_string(),
+            user: format!("Synthesis goal: {synthesis_goal}\n\nWorker outputs:{worker_block}"),
+            max_tokens: Some(4096),
+        }
+    ).await;
+
+    let (synthesis_text, synthesis_cost) = match synthesis_result {
+        Ok(r) => {
+            record_cost_internal(
+                pool,
+                &session_id,
+                &conductor_model_id,
+                "orchestrator",
+                r.cost_usd,
+                r.input_tokens,
+                r.output_tokens,
+            )
+            .await;
+            total_cost += r.cost_usd;
+            (r.text, r.cost_usd)
+        }
+        Err(e) => (format!("Synthesis failed: {e}"), 0.0),
+    };
+    let _ = synthesis_cost;
+
+    // ── 6. Complete session ───────────────────────────────────────────────
+    emit_event(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        "session_complete",
+        &serde_json::json!({"total_cost_usd": total_cost}).to_string(),
+    )
+    .await?;
+
+    let all_ok = worker_results.iter().all(|w| w.status == "completed");
+    let final_status = if all_ok { "completed" } else { "degraded" };
+    let completed_ts = now_utc();
+    sqlx::query!(
+        "UPDATE conductor_sessions SET status = ?, completed_at = ? WHERE id = ?",
+        final_status,
+        completed_ts,
+        session_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error completing session: {e}"))?;
+
+    Ok(ConductorSessionResult {
+        session_id,
+        plan: plan_result.text,
+        worker_results,
+        synthesis: synthesis_text,
+        total_cost_usd: total_cost,
+        status: final_status.to_string(),
+    })
+}
+
+// ── Helpers for execute_conductor_session ─────────────────────────────────────
+
+async fn future_worker_names(pool: &SqlitePool, model_ids: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for id in model_ids {
+        let name: String =
+            sqlx::query_scalar("SELECT display_name FROM models WHERE id = ? LIMIT 1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| id.clone());
+        out.push((id.clone(), name));
+    }
+    out
+}
+
+fn parse_conductor_plan(raw: &str, worker_ids: &[String]) -> Vec<(String, String)> {
+    // Try to extract JSON from the conductor's plan output.
+    let json_candidate = if let Some(start) = raw.find('{') {
+        let mut depth = 0i32;
+        let mut end = start;
+        for (i, ch) in raw[start..].char_indices() {
+            if ch == '{' {
+                depth += 1;
+            }
+            if ch == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    end = start + i + 1;
+                    break;
+                }
+            }
+        }
+        &raw[start..end]
+    } else {
+        raw
+    };
+
+    let assignments: Vec<(String, String)> =
+        serde_json::from_str::<serde_json::Value>(json_candidate)
+            .ok()
+            .and_then(|v| v["assignments"].as_array().cloned())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| {
+                        let id = a["model_id"].as_str()?.to_string();
+                        let dir = a["directive"].as_str()?.to_string();
+                        // Only accept assignments to known workers.
+                        if worker_ids.contains(&id) {
+                            Some((id, dir))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+    // Fallback: if no valid assignments, distribute task equally to all workers.
+    if assignments.is_empty() {
+        worker_ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    format!("Analyze and report on the assigned portion of the task."),
+                )
+            })
+            .collect()
+    } else {
+        assignments
+    }
+}
+
+fn extract_synthesis_goal(plan_text: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(plan_text)
+        .ok()
+        .and_then(|v| v["synthesis_goal"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "Synthesize all worker outputs into a unified final answer.".to_string())
+}
+
+async fn record_cost_internal(
+    pool: &SqlitePool,
+    session_id: &str,
+    model_id: &str,
+    role: &str,
+    cost_usd: f64,
+    input_tokens: u32,
+    output_tokens: u32,
+) {
+    let detail = serde_json::json!({
+        "cost_usd": cost_usd,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "role": role,
+    })
+    .to_string();
+    let _ = emit_event(pool, session_id, model_id, role, "cost_recorded", &detail).await;
 }

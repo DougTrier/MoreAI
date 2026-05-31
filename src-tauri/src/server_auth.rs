@@ -25,7 +25,6 @@ pub fn get_session_token() -> &'static str {
 pub fn auth_header() -> (reqwest::header::HeaderName, reqwest::header::HeaderValue) {
     (
         reqwest::header::HeaderName::from_static("x-more-ai-token"),
-        reqwest::header::HeaderValue::from_str(get_session_token())
-            .expect("token is valid ASCII"),
+        reqwest::header::HeaderValue::from_str(get_session_token()).expect("token is valid ASCII"),
     )
 }

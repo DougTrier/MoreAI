@@ -111,7 +111,8 @@ export default function ModelRegistry() {
   const toggleProvider = (pt: string) => {
     setCollapsedProviders(prev => {
       const next = new Set(prev);
-      next.has(pt) ? next.delete(pt) : next.add(pt);
+      if (next.has(pt)) next.delete(pt);
+      else next.add(pt);
       return next;
     });
   };
@@ -668,4 +669,3 @@ export default function ModelRegistry() {
     </div>
   );
 }
-

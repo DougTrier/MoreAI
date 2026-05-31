@@ -53,7 +53,7 @@ export default function GlobalSearchModal({ isOpen, onClose, onNavigate }: Props
     }
     
     // Filter static results
-    let filtered = staticResults.filter(r => 
+    const filtered = staticResults.filter(r =>
       r.title.toLowerCase().includes(q) || (r.subtitle && r.subtitle.toLowerCase().includes(q))
     );
     

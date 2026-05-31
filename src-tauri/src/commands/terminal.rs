@@ -22,7 +22,9 @@ pub async fn execute_terminal_command(
     command: String,
 ) -> Result<String, String> {
     if command.len() > MAX_CMD_BYTES {
-        return Err(format!("Command exceeds maximum length ({MAX_CMD_BYTES} bytes)"));
+        return Err(format!(
+            "Command exceeds maximum length ({MAX_CMD_BYTES} bytes)"
+        ));
     }
 
     // Resolve working directory — fall back to cwd if invalid
@@ -78,7 +80,7 @@ pub async fn execute_terminal_command(
                 }
                 Err(e) => Err(e.to_string()),
             }
-        })
+        }),
     )
     .await
     .map_err(|_| "Command timed out after 30 seconds".to_string())?

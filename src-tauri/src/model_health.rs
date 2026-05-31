@@ -5,7 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
-use tauri::{State, Emitter};
+use tauri::{Emitter, State};
 
 // AUDIT-HIGH-032: Deduplication guard — prevents N concurrent background refreshes
 // for the same model_id when UI polls at high frequency.
@@ -29,12 +29,12 @@ pub struct HealthResult {
 
 pub fn derive_runtime_source(provider_type: &str, _endpoint_url: &str) -> &'static str {
     match provider_type {
-        "ollama"    => "ollama",
+        "ollama" => "ollama",
         "llama_cpp" => "llama_cpp",
-        "vllm"      => "vllm",
-        "bitnet"    => "embedded",
-        "openrouter"=> "openrouter",
-        _           => "direct_api",
+        "vllm" => "vllm",
+        "bitnet" => "embedded",
+        "openrouter" => "openrouter",
+        _ => "direct_api",
     }
 }
 
@@ -78,7 +78,10 @@ pub fn needs_refresh(last_verified_at: Option<&str>) -> RefreshPolicy {
     RefreshPolicy::BlockAndPing
 }
 
-pub fn classify_response(status: u16, _elapsed_ms: u64) -> (String, String, String, Option<String>) {
+pub fn classify_response(
+    status: u16,
+    _elapsed_ms: u64,
+) -> (String, String, String, Option<String>) {
     let mut deprecated_reason = None;
     let (avail, auth, health) = match status {
         200 => ("online", "valid", "healthy"),
@@ -95,7 +98,12 @@ pub fn classify_response(status: u16, _elapsed_ms: u64) -> (String, String, Stri
         500..=599 => ("online", "valid", "degraded"),
         _ => ("unknown", "unknown", "error"),
     };
-    (avail.to_string(), auth.to_string(), health.to_string(), deprecated_reason)
+    (
+        avail.to_string(),
+        auth.to_string(),
+        health.to_string(),
+        deprecated_reason,
+    )
 }
 
 pub async fn write_health_result(result: &HealthResult, pool: &sqlx::SqlitePool) {
@@ -108,7 +116,7 @@ pub async fn write_health_result(result: &HealthResult, pool: &sqlx::SqlitePool)
             deprecated_reason = ?,
             runtime_source = ?,
             model_snapshot_hash = ?
-        WHERE id = ?"
+        WHERE id = ?",
     )
     .bind(&result.availability_status)
     .bind(&result.auth_status)
@@ -126,21 +134,29 @@ pub async fn write_health_result(result: &HealthResult, pool: &sqlx::SqlitePool)
 /// Uses models-list or health endpoints — zero token cost, no chat completion.
 fn ping_url(provider_type: &str, endpoint_url: &str) -> String {
     match provider_type {
-        "anthropic"  => "https://api.anthropic.com/v1/models".into(),
-        "openai"     => "https://api.openai.com/v1/models".into(),
-        "google"     => "https://generativelanguage.googleapis.com/v1beta/models".into(),
-        "deepseek"   => "https://api.deepseek.com/v1/models".into(),
-        "xai"        => "https://api.x.ai/v1/models".into(),
+        "anthropic" => "https://api.anthropic.com/v1/models".into(),
+        "openai" => "https://api.openai.com/v1/models".into(),
+        "google" => "https://generativelanguage.googleapis.com/v1beta/models".into(),
+        "deepseek" => "https://api.deepseek.com/v1/models".into(),
+        "xai" => "https://api.x.ai/v1/models".into(),
         "mistral" | "mistralai" => "https://api.mistral.ai/v1/models".into(),
-        "groq"       => "https://api.groq.com/openai/v1/models".into(),
-        "together"   => "https://api.together.xyz/v1/models".into(),
+        "groq" => "https://api.groq.com/openai/v1/models".into(),
+        "together" => "https://api.together.xyz/v1/models".into(),
         "openrouter" | "custom_openai" => "https://openrouter.ai/api/v1/models".into(),
-        "ollama"     => {
-            let base = if endpoint_url.is_empty() { "http://127.0.0.1:11434" } else { endpoint_url };
+        "ollama" => {
+            let base = if endpoint_url.is_empty() {
+                "http://127.0.0.1:11434"
+            } else {
+                endpoint_url
+            };
             format!("{}/api/tags", base.trim_end_matches('/'))
         }
         "llama_cpp" | "vllm" | "bridge" => {
-            let base = if endpoint_url.is_empty() { "http://127.0.0.1:8080" } else { endpoint_url };
+            let base = if endpoint_url.is_empty() {
+                "http://127.0.0.1:8080"
+            } else {
+                endpoint_url
+            };
             format!("{}/health", base.trim_end_matches('/'))
         }
         _ => format!("{}/v1/models", endpoint_url.trim_end_matches('/')),
@@ -164,26 +180,40 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
     };
 
     let provider_type = row.provider_type;
-    let endpoint_url  = row.endpoint_url;
-    let model_name    = row.model_name;
-    let api_key_ref   = row.api_key_ref;
+    let endpoint_url = row.endpoint_url;
+    let model_name = row.model_name;
+    let api_key_ref = row.api_key_ref;
 
     let runtime = derive_runtime_source(&provider_type, &endpoint_url);
-    let snap    = model_snapshot_hash(&provider_type, &model_name, None, None, runtime, None);
+    let snap = model_snapshot_hash(&provider_type, &model_name, None, None, runtime, None);
 
     // Retrieve API key (empty string for local providers)
     // When api_key_ref is empty, the key was stored under the model UUID (add_model flow).
     // Fall back to model_id lookup so probe uses the same path as health_check_models.
-    let api_key = if matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
+    let api_key = if matches!(
+        provider_type.as_str(),
+        "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
+    ) {
         String::new()
     } else {
-        let key_lookup = if api_key_ref.is_empty() { &model_id } else { &api_key_ref };
-        crate::key_store::retrieve_key(key_lookup).await.unwrap_or_default()
+        let key_lookup = if api_key_ref.is_empty() {
+            &model_id
+        } else {
+            &api_key_ref
+        };
+        crate::key_store::retrieve_key(key_lookup)
+            .await
+            .unwrap_or_default()
     };
 
     // No key available — probing without auth would yield a false 401 / 'invalid'.
     // Return an 'unknown' result without writing to the DB.
-    if api_key.is_empty() && !matches!(provider_type.as_str(), "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet") {
+    if api_key.is_empty()
+        && !matches!(
+            provider_type.as_str(),
+            "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
+        )
+    {
         return Ok(HealthResult {
             model_id: model_id.clone(),
             availability_status: "unknown".into(),
@@ -227,12 +257,8 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
 
     let (availability_status, auth_status, health_status, deprecated_reason) = match resp {
         Ok(r) => classify_response(r.status().as_u16(), elapsed_ms),
-        Err(e) if e.is_timeout() => (
-            "unknown".into(), "unknown".into(), "timeout".into(), None,
-        ),
-        Err(_) => (
-            "unavailable".into(), "unknown".into(), "error".into(), None,
-        ),
+        Err(e) if e.is_timeout() => ("unknown".into(), "unknown".into(), "timeout".into(), None),
+        Err(_) => ("unavailable".into(), "unknown".into(), "error".into(), None),
     };
 
     let res = HealthResult {
@@ -295,9 +321,10 @@ pub async fn get_model_health_status(
                     // AUDIT-HIGH-032: Only spawn refresh if no refresh is already in-flight
                     // for this model_id. The guard is held only briefly (insert + check).
                     let already_refreshing = {
-                        let mut set = in_flight_refreshes()
-                            .lock()
-                            .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+                        let mut set = in_flight_refreshes().lock().unwrap_or_else(|e| {
+                            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                            e.into_inner()
+                        });
                         !set.insert(model_id.clone()) // insert returns false if already present
                     };
                     if !already_refreshing {
@@ -350,19 +377,21 @@ pub async fn ping_all_models_health(
 /// Called from lib.rs startup — not exposed as a Tauri command.
 pub async fn run_daily_probe_if_due(pool: &sqlx::SqlitePool) {
     // Check last run timestamp from app_config
-    let last_ran: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM app_config WHERE key = 'last_daily_probe_at'"
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let last_ran: Option<String> =
+        sqlx::query_scalar("SELECT value FROM app_config WHERE key = 'last_daily_probe_at'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
 
     if let Some(ts) = last_ran {
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&ts) {
             let age = chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc));
             if age.num_hours() < 23 {
-                println!("[More AI] Daily probe: skipped (last ran {} hours ago)", age.num_hours());
+                println!(
+                    "[More AI] Daily probe: skipped (last ran {} hours ago)",
+                    age.num_hours()
+                );
                 return;
             }
         }
@@ -373,22 +402,32 @@ pub async fn run_daily_probe_if_due(pool: &sqlx::SqlitePool) {
         "SELECT id FROM models WHERE source_class = 'online_api' AND enabled = 1"
     )
     .fetch_all(pool)
-    .await {
+    .await
+    {
         Ok(r) => r,
-        Err(e) => { eprintln!("[More AI] Daily probe: DB error: {e}"); return; }
+        Err(e) => {
+            eprintln!("[More AI] Daily probe: DB error: {e}");
+            return;
+        }
     };
 
     if rows.is_empty() {
         println!("[More AI] Daily probe: no enabled online_api models to probe");
     } else {
-        println!("[More AI] Daily probe: probing {} online model(s)…", rows.len());
+        println!(
+            "[More AI] Daily probe: probing {} online model(s)…",
+            rows.len()
+        );
         let mut ok = 0usize;
         let mut fail = 0usize;
         for row in rows {
             match ping_model(row.id, pool).await {
                 Ok(r) if r.health_status == "healthy" => ok += 1,
                 Ok(_) => fail += 1,
-                Err(e) => { eprintln!("[More AI] Daily probe error: {e}"); fail += 1; }
+                Err(e) => {
+                    eprintln!("[More AI] Daily probe error: {e}");
+                    fail += 1;
+                }
             }
         }
         println!("[More AI] Daily probe complete: {ok} healthy, {fail} failed/offline");
@@ -398,7 +437,7 @@ pub async fn run_daily_probe_if_due(pool: &sqlx::SqlitePool) {
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "INSERT INTO app_config (key, value) VALUES ('last_daily_probe_at', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
     .bind(&now)
     .execute(pool)

@@ -15,30 +15,32 @@
 //!   list_project_context_versions → panel version history
 //!   deactivate_project_context → user disables injection
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::path::Path;
 use tauri::State;
-use crate::AppState;
 
 // ── Limits ────────────────────────────────────────────────────────────────────
 
-const MAX_FILE_BYTES: usize  = 25_000;  // 25 KB per file (truncate beyond this)
+const MAX_FILE_BYTES: usize = 25_000; // 25 KB per file (truncate beyond this)
 const MAX_TOTAL_BYTES: usize = 300_000; // 300 KB total — raised for schema + migration awareness
-const MAX_FILES: usize       = 30;      // raised to accommodate migrations
+const MAX_FILES: usize = 30; // raised to accommodate migrations
 
 // ── Root-level files scanned in priority order ────────────────────────────────
 
 const SCAN_TARGETS: &[&str] = &[
-    "README.md", "README.txt",
+    "README.md",
+    "README.txt",
     "ROADMAP.md",
-    "CHANGELOG.md", "CHANGES.md",
+    "CHANGELOG.md",
+    "CHANGES.md",
     "CLAUDE.md",
     "CONTRIBUTING.md",
     "ARCHITECTURE.md",
     "MoreAI Governance.md", // Phase 28A: governance rules + file header standard
-    "SCHEMA.md",         // Phase 28A: schema documentation if present
+    "SCHEMA.md",            // Phase 28A: schema documentation if present
     "package.json",
     "Cargo.toml",
     "tsconfig.json",
@@ -82,12 +84,16 @@ pub struct ProjectContextRecord {
 
 fn read_file_limited(path: &Path, root: &Path, total_bytes: &mut usize) -> Option<ScannedFile> {
     let remaining_budget = MAX_TOTAL_BYTES.saturating_sub(*total_bytes);
-    if remaining_budget == 0 { return None; }
+    if remaining_budget == 0 {
+        return None;
+    }
 
     let raw = std::fs::read(path).ok()?;
 
     // Skip binary files (null byte in first 512 bytes)
-    if raw.iter().take(512).any(|&b| b == 0) { return None; }
+    if raw.iter().take(512).any(|&b| b == 0) {
+        return None;
+    }
 
     let full_str = String::from_utf8(raw).ok()?;
     let size_bytes = full_str.len();
@@ -95,8 +101,12 @@ fn read_file_limited(path: &Path, root: &Path, total_bytes: &mut usize) -> Optio
 
     let (content, truncated) = if full_str.len() > limit {
         (
-            format!("{}\n… [truncated — showing first {} KB of {} KB total]",
-                &full_str[..limit], limit / 1024, size_bytes / 1024),
+            format!(
+                "{}\n… [truncated — showing first {} KB of {} KB total]",
+                crate::text_utils::truncate_bytes(&full_str, limit),
+                limit / 1024,
+                size_bytes / 1024
+            ),
             true,
         )
     } else {
@@ -108,12 +118,19 @@ fn read_file_limited(path: &Path, root: &Path, total_bytes: &mut usize) -> Optio
     let relative_path = path
         .strip_prefix(root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned());
+        .unwrap_or_else(|_| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
 
-    Some(ScannedFile { relative_path, content, size_bytes, truncated })
+    Some(ScannedFile {
+        relative_path,
+        content,
+        size_bytes,
+        truncated,
+    })
 }
 
 fn do_scan(project_path: &str) -> Result<Vec<ScannedFile>, String> {
@@ -127,7 +144,9 @@ fn do_scan(project_path: &str) -> Result<Vec<ScannedFile>, String> {
 
     // Pass 1: root-level named targets
     for &name in SCAN_TARGETS {
-        if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES { break; }
+        if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES {
+            break;
+        }
         let path = root.join(name);
         if path.exists() {
             if let Some(f) = read_file_limited(&path, root, &mut total_bytes) {
@@ -138,9 +157,13 @@ fn do_scan(project_path: &str) -> Result<Vec<ScannedFile>, String> {
 
     // Pass 2: subdirectory files — .md for most dirs, .sql also for migrations/
     for &dir_name in SCAN_SUBDIRS {
-        if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES { break; }
+        if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES {
+            break;
+        }
         let dir = root.join(dir_name);
-        if !dir.is_dir() { continue; }
+        if !dir.is_dir() {
+            continue;
+        }
 
         let is_migrations = dir_name == "migrations";
 
@@ -149,11 +172,13 @@ fn do_scan(project_path: &str) -> Result<Vec<ScannedFile>, String> {
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .filter(|p| {
-                if !p.is_file() { return false; }
+                if !p.is_file() {
+                    return false;
+                }
                 match p.extension().and_then(|e| e.to_str()) {
-                    Some("md")  => true,
+                    Some("md") => true,
                     Some("sql") => is_migrations,
-                    _           => false,
+                    _ => false,
                 }
             })
             .collect();
@@ -169,7 +194,9 @@ fn do_scan(project_path: &str) -> Result<Vec<ScannedFile>, String> {
         };
 
         for path in slice {
-            if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES { break; }
+            if files.len() >= MAX_FILES || total_bytes >= MAX_TOTAL_BYTES {
+                break;
+            }
             if let Some(f) = read_file_limited(path, root, &mut total_bytes) {
                 files.push(f);
             }
@@ -185,21 +212,25 @@ fn compute_hash(files: &[ScannedFile]) -> String {
         hasher.update(f.relative_path.as_bytes());
         hasher.update(f.content.as_bytes());
     }
-    hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 // ── DB helpers ────────────────────────────────────────────────────────────────
 
 fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<ProjectContextRecord, String> {
-    let id: String             = row.try_get("id").map_err(|e| e.to_string())?;
-    let project_path: String   = row.try_get("project_path").map_err(|e| e.to_string())?;
-    let version: i64            = row.try_get("version").map_err(|e| e.to_string())?;
-    let scan_hash: String      = row.try_get("scan_hash").map_err(|e| e.to_string())?;
-    let files_json: String     = row.try_get("files_json").map_err(|e| e.to_string())?;
-    let summary: Option<String>= row.try_get("summary").map_err(|e| e.to_string())?;
-    let is_active: i64         = row.try_get("is_active").map_err(|e| e.to_string())?;
+    let id: String = row.try_get("id").map_err(|e| e.to_string())?;
+    let project_path: String = row.try_get("project_path").map_err(|e| e.to_string())?;
+    let version: i64 = row.try_get("version").map_err(|e| e.to_string())?;
+    let scan_hash: String = row.try_get("scan_hash").map_err(|e| e.to_string())?;
+    let files_json: String = row.try_get("files_json").map_err(|e| e.to_string())?;
+    let summary: Option<String> = row.try_get("summary").map_err(|e| e.to_string())?;
+    let is_active: i64 = row.try_get("is_active").map_err(|e| e.to_string())?;
     let approved_at: Option<String> = row.try_get("approved_at").map_err(|e| e.to_string())?;
-    let created_at: String     = row.try_get("created_at").map_err(|e| e.to_string())?;
+    let created_at: String = row.try_get("created_at").map_err(|e| e.to_string())?;
 
     let files: Vec<ScannedFile> = serde_json::from_str(&files_json)
         .map_err(|e| format!("Failed to parse files_json: {e}"))?;
@@ -239,14 +270,14 @@ pub async fn save_project_context(
 ) -> Result<ProjectContextRecord, String> {
     let pool = state.pool.clone();
     let scan_hash = compute_hash(&files);
-    let files_json = serde_json::to_string(&files)
-        .map_err(|e| format!("Serialization failed: {e}"))?;
+    let files_json =
+        serde_json::to_string(&files).map_err(|e| format!("Serialization failed: {e}"))?;
     let now = chrono::Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
 
     // Determine next version number for this path
     let next_version: i64 = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(MAX(version), 0) + 1 FROM project_contexts WHERE project_path = ?"
+        "SELECT COALESCE(MAX(version), 0) + 1 FROM project_contexts WHERE project_path = ?",
     )
     .bind(&project_path)
     .fetch_one(&pool)
@@ -301,7 +332,7 @@ pub async fn get_active_project_context(
     let pool = state.pool.clone();
 
     let row = sqlx::query(
-        "SELECT * FROM project_contexts WHERE project_path = ? AND is_active = 1 LIMIT 1"
+        "SELECT * FROM project_contexts WHERE project_path = ? AND is_active = 1 LIMIT 1",
     )
     .bind(&project_path)
     .fetch_optional(&pool)
@@ -322,13 +353,12 @@ pub async fn list_project_context_versions(
 ) -> Result<Vec<ProjectContextRecord>, String> {
     let pool = state.pool.clone();
 
-    let rows = sqlx::query(
-        "SELECT * FROM project_contexts WHERE project_path = ? ORDER BY version DESC"
-    )
-    .bind(&project_path)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+    let rows =
+        sqlx::query("SELECT * FROM project_contexts WHERE project_path = ? ORDER BY version DESC")
+            .bind(&project_path)
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?;
 
     rows.iter().map(row_to_record).collect()
 }
@@ -368,7 +398,9 @@ pub struct MigrationState {
 #[tauri::command]
 pub async fn get_migration_state(project_path: String) -> Result<MigrationState, String> {
     tokio::task::spawn_blocking(move || {
-        let mig_dir = std::path::Path::new(&project_path).join("src-tauri").join("migrations");
+        let mig_dir = std::path::Path::new(&project_path)
+            .join("src-tauri")
+            .join("migrations");
         if !mig_dir.is_dir() {
             // Try alternative path (migrations at root)
             let alt = std::path::Path::new(&project_path).join("migrations");
@@ -376,8 +408,14 @@ pub async fn get_migration_state(project_path: String) -> Result<MigrationState,
                 return Err(format!("migrations/ not found under {project_path}"));
             }
         }
-        let dir = if std::path::Path::new(&project_path).join("src-tauri").join("migrations").is_dir() {
-            std::path::Path::new(&project_path).join("src-tauri").join("migrations")
+        let dir = if std::path::Path::new(&project_path)
+            .join("src-tauri")
+            .join("migrations")
+            .is_dir()
+        {
+            std::path::Path::new(&project_path)
+                .join("src-tauri")
+                .join("migrations")
         } else {
             std::path::Path::new(&project_path).join("migrations")
         };

@@ -44,14 +44,18 @@ pub const ALLOWED_ACTIONS: &[&str] = &[
 ];
 
 const RESERVED_NAMES: &[&str] = &[
-    "system", "core", "executor", "sandbox", "kernel", "admin",
-    "root", "more_ai", "trier_os",
+    "system", "core", "executor", "sandbox", "kernel", "admin", "root", "more_ai", "trier_os",
 ];
 
 const NETWORK_ACTIONS: &[&str] = &["web_search", "fetch_video_metadata"];
 const GENERATE_ACTIONS: &[&str] = &[
-    "generate_text", "generate_image", "generate_video", "generate_audio",
-    "generate_voice", "generate_blog_post", "summarize_text",
+    "generate_text",
+    "generate_image",
+    "generate_video",
+    "generate_audio",
+    "generate_voice",
+    "generate_blog_post",
+    "summarize_text",
 ];
 
 // ─────────────────────────────────────────────
@@ -61,29 +65,41 @@ const GENERATE_ACTIONS: &[&str] = &[
 #[derive(Serialize, Clone, Debug)]
 pub struct CheckResult {
     pub check_id: String,
-    pub passed:   bool,
-    pub message:  String,
+    pub passed: bool,
+    pub message: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ValidationReport {
-    pub passed:         bool,
-    pub checks:         Vec<CheckResult>,
-    pub error_count:    usize,
+    pub passed: bool,
+    pub checks: Vec<CheckResult>,
+    pub error_count: usize,
 }
 
 impl ValidationReport {
     fn new(checks: Vec<CheckResult>) -> Self {
         let error_count = checks.iter().filter(|c| !c.passed).count();
-        ValidationReport { passed: error_count == 0, error_count, checks }
+        ValidationReport {
+            passed: error_count == 0,
+            error_count,
+            checks,
+        }
     }
 }
 
 fn ok(id: &str, msg: &str) -> CheckResult {
-    CheckResult { check_id: id.to_string(), passed: true, message: msg.to_string() }
+    CheckResult {
+        check_id: id.to_string(),
+        passed: true,
+        message: msg.to_string(),
+    }
 }
 fn fail(id: &str, msg: &str) -> CheckResult {
-    CheckResult { check_id: id.to_string(), passed: false, message: msg.to_string() }
+    CheckResult {
+        check_id: id.to_string(),
+        passed: false,
+        message: msg.to_string(),
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -91,7 +107,8 @@ fn fail(id: &str, msg: &str) -> CheckResult {
 // ─────────────────────────────────────────────
 
 fn step_ids(steps: &[serde_json::Value]) -> HashSet<String> {
-    steps.iter()
+    steps
+        .iter()
         .filter_map(|s| s["id"].as_str())
         .map(|s| s.to_string())
         .collect()
@@ -120,7 +137,8 @@ fn topo_sort(steps: &[serde_json::Value]) -> Result<Vec<String>, String> {
         }
     }
 
-    let mut queue: VecDeque<String> = in_degree.iter()
+    let mut queue: VecDeque<String> = in_degree
+        .iter()
         .filter(|(_, &deg)| deg == 0)
         .map(|(id, _)| id.clone())
         .collect();
@@ -159,19 +177,39 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
             return ValidationReport::new(checks);
         }
     };
-    let has_name    = skill.get("name").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
-    let has_steps   = skill.get("steps").and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false);
+    let has_name = skill
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let has_steps = skill
+        .get("steps")
+        .and_then(|v| v.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
     let has_outputs = skill.get("outputs").and_then(|v| v.as_array()).is_some();
-    let has_perms   = skill.get("permissions").is_some();
+    let has_perms = skill.get("permissions").is_some();
 
     if has_name && has_steps && has_outputs && has_perms {
-        checks.push(ok("SKB-V-001", "schema conformance: name, steps, outputs, permissions present"));
+        checks.push(ok(
+            "SKB-V-001",
+            "schema conformance: name, steps, outputs, permissions present",
+        ));
     } else {
         let missing: Vec<_> = [
-            (!has_name, "name"), (!has_steps, "steps"),
-            (!has_outputs, "outputs"), (!has_perms, "permissions"),
-        ].iter().filter(|(m, _)| *m).map(|(_, n)| *n).collect();
-        checks.push(fail("SKB-V-001", &format!("missing required fields: {}", missing.join(", "))));
+            (!has_name, "name"),
+            (!has_steps, "steps"),
+            (!has_outputs, "outputs"),
+            (!has_perms, "permissions"),
+        ]
+        .iter()
+        .filter(|(m, _)| *m)
+        .map(|(_, n)| *n)
+        .collect();
+        checks.push(fail(
+            "SKB-V-001",
+            &format!("missing required fields: {}", missing.join(", ")),
+        ));
     }
 
     let steps = skill["steps"].as_array().cloned().unwrap_or_default();
@@ -179,90 +217,136 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
 
     // ── SKB-V-002: Input declarations ──
     let inputs = skill["inputs"].as_array().cloned().unwrap_or_default();
-    let valid_inputs = inputs.iter().filter(|i| {
-        i["name"].as_str().map(|s| !s.is_empty()).unwrap_or(false) &&
-        i["type"].as_str().is_some()
-    }).count();
+    let valid_inputs = inputs
+        .iter()
+        .filter(|i| {
+            i["name"].as_str().map(|s| !s.is_empty()).unwrap_or(false)
+                && i["type"].as_str().is_some()
+        })
+        .count();
     if valid_inputs > 0 || inputs.is_empty() {
         // 0 inputs is allowed (some skills take no user inputs)
-        checks.push(ok("SKB-V-002", &format!("{valid_inputs} valid input declaration(s)")));
+        checks.push(ok(
+            "SKB-V-002",
+            &format!("{valid_inputs} valid input declaration(s)"),
+        ));
     } else {
-        checks.push(fail("SKB-V-002", "inputs declared but missing name or type fields"));
+        checks.push(fail(
+            "SKB-V-002",
+            "inputs declared but missing name or type fields",
+        ));
     }
 
     // ── SKB-V-003: Step structure ──
-    let malformed: Vec<_> = steps.iter().filter(|s| {
-        s["id"].as_str().map(|v| v.is_empty()).unwrap_or(true) ||
-        s["action"].as_str().map(|v| v.is_empty()).unwrap_or(true)
-    }).collect();
+    let malformed: Vec<_> = steps
+        .iter()
+        .filter(|s| {
+            s["id"].as_str().map(|v| v.is_empty()).unwrap_or(true)
+                || s["action"].as_str().map(|v| v.is_empty()).unwrap_or(true)
+        })
+        .collect();
     if malformed.is_empty() {
         checks.push(ok("SKB-V-003", "all steps have id and action"));
     } else {
-        checks.push(fail("SKB-V-003", &format!("{} step(s) missing id or action", malformed.len())));
+        checks.push(fail(
+            "SKB-V-003",
+            &format!("{} step(s) missing id or action", malformed.len()),
+        ));
     }
 
     // ── SKB-V-004: Allowlist enforcement ──
-    let disallowed: Vec<_> = steps.iter()
+    let disallowed: Vec<_> = steps
+        .iter()
         .filter_map(|s| s["action"].as_str())
         .filter(|a| !ALLOWED_ACTIONS.contains(a))
         .collect();
     if disallowed.is_empty() {
         checks.push(ok("SKB-V-004", "all actions are on the approved allowlist"));
     } else {
-        checks.push(fail("SKB-V-004", &format!("disallowed action(s): {}", disallowed.join(", "))));
+        checks.push(fail(
+            "SKB-V-004",
+            &format!("disallowed action(s): {}", disallowed.join(", ")),
+        ));
     }
 
     // ── SKB-V-005: Dependency graph integrity ──
     let ids = step_ids(&steps);
-    let bad_deps: Vec<_> = steps.iter().flat_map(|s| {
-        s["depends_on"].as_array().cloned().unwrap_or_default()
-            .into_iter()
-            .filter_map(|d| d.as_str().map(|s| s.to_string()))
-            .filter(|d| !ids.contains(d))
-            .collect::<Vec<_>>()
-    }).collect();
+    let bad_deps: Vec<_> = steps
+        .iter()
+        .flat_map(|s| {
+            s["depends_on"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|d| d.as_str().map(|s| s.to_string()))
+                .filter(|d| !ids.contains(d))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     if bad_deps.is_empty() {
-        checks.push(ok("SKB-V-005", "all depends_on references resolve to valid step IDs"));
+        checks.push(ok(
+            "SKB-V-005",
+            "all depends_on references resolve to valid step IDs",
+        ));
     } else {
-        checks.push(fail("SKB-V-005", &format!("unresolved depends_on: {}", bad_deps.join(", "))));
+        checks.push(fail(
+            "SKB-V-005",
+            &format!("unresolved depends_on: {}", bad_deps.join(", ")),
+        ));
     }
 
     // ── SKB-V-006: Cycle detection ──
     match topo_sort(&steps) {
-        Ok(_)  => checks.push(ok("SKB-V-006", "dependency graph is acyclic")),
+        Ok(_) => checks.push(ok("SKB-V-006", "dependency graph is acyclic")),
         Err(e) => checks.push(fail("SKB-V-006", &format!("cycle detected: {e}"))),
     }
 
     // ── SKB-V-007: Output declarations ──
-    let output_step_refs: Vec<_> = outputs.iter()
-        .filter_map(|o| o["from"].as_str())
-        .collect();
-    let bad_output_refs: Vec<_> = output_step_refs.iter()
+    let output_step_refs: Vec<_> = outputs.iter().filter_map(|o| o["from"].as_str()).collect();
+    let bad_output_refs: Vec<_> = output_step_refs
+        .iter()
         .filter(|r| !ids.contains(**r))
         .collect();
     if outputs.is_empty() {
         checks.push(fail("SKB-V-007", "at least one output must be declared"));
     } else if !bad_output_refs.is_empty() {
-        checks.push(fail("SKB-V-007", &format!("output 'from' refs invalid step IDs: {:?}", bad_output_refs)));
+        checks.push(fail(
+            "SKB-V-007",
+            &format!("output 'from' refs invalid step IDs: {:?}", bad_output_refs),
+        ));
     } else {
-        checks.push(ok("SKB-V-007", &format!("{} output(s) declared, all refs valid", outputs.len())));
+        checks.push(ok(
+            "SKB-V-007",
+            &format!("{} output(s) declared, all refs valid", outputs.len()),
+        ));
     }
 
     // ── SKB-V-008: Permission manifest ──
     let perms = &skill["permissions"];
-    let has_network_key  = perms.get("network").is_some();
-    let has_fs_key       = perms.get("filesystem").is_some();
+    let has_network_key = perms.get("network").is_some();
+    let has_fs_key = perms.get("filesystem").is_some();
     if has_network_key && has_fs_key {
-        checks.push(ok("SKB-V-008", "network and filesystem permissions declared"));
+        checks.push(ok(
+            "SKB-V-008",
+            "network and filesystem permissions declared",
+        ));
     } else {
         let missing: Vec<_> = [(!has_network_key, "network"), (!has_fs_key, "filesystem")]
-            .iter().filter(|(m,_)| *m).map(|(_,n)| *n).collect();
-        checks.push(fail("SKB-V-008", &format!("permission manifest missing: {}", missing.join(", "))));
+            .iter()
+            .filter(|(m, _)| *m)
+            .map(|(_, n)| *n)
+            .collect();
+        checks.push(fail(
+            "SKB-V-008",
+            &format!("permission manifest missing: {}", missing.join(", ")),
+        ));
     }
 
     // ── SKB-V-009: Network→LLM sanitization ──
     // Build a map of step_id → action for reachability check
-    let step_action: HashMap<_, _> = steps.iter()
+    let step_action: HashMap<_, _> = steps
+        .iter()
         .filter_map(|s| {
             let id = s["id"].as_str()?.to_string();
             let act = s["action"].as_str()?.to_string();
@@ -281,7 +365,10 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
         if let Some(deps) = s["depends_on"].as_array() {
             for dep in deps {
                 if let Some(dep_id) = dep.as_str() {
-                    deps_of.entry(dep_id.to_string()).or_default().push(id.clone());
+                    deps_of
+                        .entry(dep_id.to_string())
+                        .or_default()
+                        .push(id.clone());
                 }
             }
         }
@@ -291,12 +378,16 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
     for s in &steps {
         let id = s["id"].as_str().unwrap_or("");
         let action = s["action"].as_str().unwrap_or("");
-        if !GENERATE_ACTIONS.contains(&action) { continue; }
+        if !GENERATE_ACTIONS.contains(&action) {
+            continue;
+        }
 
         // BFS backward through depends_on
         let mut visited = HashSet::new();
-        let mut queue: VecDeque<String> = s["depends_on"].as_array()
-            .cloned().unwrap_or_default()
+        let mut queue: VecDeque<String> = s["depends_on"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
             .iter()
             .filter_map(|d| d.as_str().map(|s| s.to_string()))
             .collect();
@@ -305,7 +396,9 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
         let mut sanitize_between = false;
 
         while let Some(anc_id) = queue.pop_front() {
-            if visited.contains(&anc_id) { continue; }
+            if visited.contains(&anc_id) {
+                continue;
+            }
             visited.insert(anc_id.clone());
 
             let anc_action = step_action.get(&anc_id).map(|s| s.as_str()).unwrap_or("");
@@ -335,7 +428,10 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
     }
 
     if sanitization_violations.is_empty() {
-        checks.push(ok("SKB-V-009", "all network→generate paths include sanitize_content"));
+        checks.push(ok(
+            "SKB-V-009",
+            "all network→generate paths include sanitize_content",
+        ));
     } else {
         checks.push(fail("SKB-V-009", &format!(
             "steps {} receive unsanitized network data — add sanitize_content between network and generate steps",
@@ -345,20 +441,30 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
 
     // ── SKB-V-010: Unique step IDs ──
     let mut seen_ids = HashSet::new();
-    let duplicates: Vec<_> = steps.iter()
+    let duplicates: Vec<_> = steps
+        .iter()
         .filter_map(|s| s["id"].as_str())
         .filter(|id| !seen_ids.insert(*id))
         .collect();
     if duplicates.is_empty() {
         checks.push(ok("SKB-V-010", "all step IDs are unique"));
     } else {
-        checks.push(fail("SKB-V-010", &format!("duplicate step IDs: {}", duplicates.join(", "))));
+        checks.push(fail(
+            "SKB-V-010",
+            &format!("duplicate step IDs: {}", duplicates.join(", ")),
+        ));
     }
 
     // ── SKB-V-011: Reserved name check ──
     let name = skill["name"].as_str().unwrap_or("").to_lowercase();
-    if RESERVED_NAMES.iter().any(|r| name == *r || name.starts_with(r)) {
-        checks.push(fail("SKB-V-011", &format!("skill name '{}' collides with a reserved system name", name)));
+    if RESERVED_NAMES
+        .iter()
+        .any(|r| name == *r || name.starts_with(r))
+    {
+        checks.push(fail(
+            "SKB-V-011",
+            &format!("skill name '{}' collides with a reserved system name", name),
+        ));
     } else {
         checks.push(ok("SKB-V-011", "skill name is not reserved"));
     }
@@ -372,7 +478,7 @@ pub fn validate_skill_json(skill_json: &serde_json::Value) -> ValidationReport {
 
 #[tauri::command]
 pub fn validate_skill_plan(skill_json: String) -> Result<ValidationReport, String> {
-    let parsed: serde_json::Value = serde_json::from_str(&skill_json)
-        .map_err(|e| format!("Invalid JSON: {e}"))?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&skill_json).map_err(|e| format!("Invalid JSON: {e}"))?;
     Ok(validate_skill_json(&parsed))
 }

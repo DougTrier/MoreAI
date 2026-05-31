@@ -1,12 +1,12 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use serde::{Deserialize, Serialize};
-use tauri::{State, AppHandle};
-use chrono::Utc;
-use uuid::Uuid;
 use crate::AppState;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use std::fs;
+use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
+use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct OutcomeMetrics {
@@ -81,23 +81,33 @@ pub async fn get_journal_entries(
     let mut entries = Vec::new();
     for row in rows {
         let mut keep = true;
-        
+
         if let Some(ref start) = filter.start_date {
-            if row.created_at < *start { keep = false; }
+            if row.created_at < *start {
+                keep = false;
+            }
         }
         if let Some(ref end) = filter.end_date {
-            if row.created_at > *end { keep = false; }
+            if row.created_at > *end {
+                keep = false;
+            }
         }
         if let Some(ref model_id) = filter.model_id {
-            if !row.models_used_json.contains(model_id) { keep = false; }
+            if !row.models_used_json.contains(model_id) {
+                keep = false;
+            }
         }
         if let Some(ref pipe) = filter.pipeline_id {
-            if row.pipeline_id.as_ref() != Some(pipe) { keep = false; }
+            if row.pipeline_id.as_ref() != Some(pipe) {
+                keep = false;
+            }
         }
         if let Some(min_score) = filter.min_quality_score {
             if let Ok(outcome) = serde_json::from_str::<OutcomeMetrics>(&row.outcome_metrics_json) {
                 if let Some(score) = outcome.quality_score {
-                    if score < min_score { keep = false; }
+                    if score < min_score {
+                        keep = false;
+                    }
                 } else {
                     keep = false;
                 }
@@ -130,10 +140,14 @@ pub async fn annotate_journal_entry(
     annotation: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    sqlx::query!("UPDATE journal_entries SET user_annotation = ? WHERE id = ?", annotation, id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    sqlx::query!(
+        "UPDATE journal_entries SET user_annotation = ? WHERE id = ?",
+        annotation,
+        id
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -158,7 +172,12 @@ pub async fn export_journal_as_intent_training_data(
         jsonl.push('\n');
     }
 
-    if let Some(path) = app.dialog().file().add_filter("JSONL", &["jsonl"]).blocking_save_file() {
+    if let Some(path) = app
+        .dialog()
+        .file()
+        .add_filter("JSONL", &["jsonl"])
+        .blocking_save_file()
+    {
         let file_path = path.into_path().map_err(|_| "Invalid path".to_string())?;
         fs::write(&file_path, jsonl).map_err(|e| e.to_string())?;
         Ok(file_path.to_string_lossy().to_string())
@@ -168,26 +187,38 @@ pub async fn export_journal_as_intent_training_data(
 }
 
 #[tauri::command]
-pub async fn export_journal(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<String, String> {
-    let filter = JournalFilter { start_date: None, end_date: None, model_id: None, pipeline_id: None, min_quality_score: None };
+pub async fn export_journal(state: State<'_, AppState>, app: AppHandle) -> Result<String, String> {
+    let filter = JournalFilter {
+        start_date: None,
+        end_date: None,
+        model_id: None,
+        pipeline_id: None,
+        min_quality_score: None,
+    };
     let entries = get_journal_entries(filter, state).await?;
-    
+
     let mut md = String::from("# Decision Journal Export\n\n");
     for entry in entries {
         md.push_str(&format!("## {}\n", entry.created_at));
         md.push_str(&format!("**Intent:** {}\n", entry.intent_summary));
         md.push_str(&format!("**Session:** {}\n", entry.session_id));
-        if let Some(p) = entry.pipeline_id { md.push_str(&format!("**Pipeline:** {}\n", p)); }
+        if let Some(p) = entry.pipeline_id {
+            md.push_str(&format!("**Pipeline:** {}\n", p));
+        }
         md.push_str(&format!("**Models:** {}\n", entry.models_used_json));
         md.push_str(&format!("**Metrics:** {}\n", entry.outcome_metrics_json));
-        if let Some(a) = entry.user_annotation { md.push_str(&format!("**Annotation:** {}\n", a)); }
+        if let Some(a) = entry.user_annotation {
+            md.push_str(&format!("**Annotation:** {}\n", a));
+        }
         md.push_str("\n---\n\n");
     }
 
-    if let Some(path) = app.dialog().file().add_filter("Markdown", &["md"]).blocking_save_file() {
+    if let Some(path) = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md"])
+        .blocking_save_file()
+    {
         let file_path = path.into_path().map_err(|_| "Invalid path".to_string())?;
         fs::write(&file_path, md).map_err(|e| e.to_string())?;
         Ok(file_path.to_string_lossy().to_string())

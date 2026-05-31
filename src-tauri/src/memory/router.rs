@@ -1,10 +1,10 @@
-use serde::{Deserialize, Serialize};
 use crate::AppState;
-use std::sync::{Mutex, OnceLock};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::timeout;
-use std::time::Duration;
 
 #[derive(Deserialize, Debug)]
 pub struct RouterContext {
@@ -59,7 +59,9 @@ fn compress_payload(raw: &str) -> String {
     let mut groups: Vec<((String, String), Vec<(String, String)>)> = Vec::new();
 
     for line in raw.lines() {
-        if line.is_empty() { continue; }
+        if line.is_empty() {
+            continue;
+        }
         // Expected format: "[Layer] key: value"
         if let Some(rest) = line.strip_prefix('[') {
             if let Some(bracket_end) = rest.find(']') {
@@ -88,24 +90,38 @@ fn compress_payload(raw: &str) -> String {
         if entries.len() == 1 {
             let (key, value) = &entries[0];
             let truncated = if value.len() > 100 {
-                format!("{}…", &value[..value.char_indices().nth(97).map(|(i, _)| i).unwrap_or(value.len())])
+                format!(
+                    "{}…",
+                    &value[..value
+                        .char_indices()
+                        .nth(97)
+                        .map(|(i, _)| i)
+                        .unwrap_or(value.len())]
+                )
             } else {
                 value.clone()
             };
             result.push_str(&format!("[{}] {}: {}\n", abbrev, key, truncated));
         } else {
             // Merge all entries sharing the same key prefix into one compact line
-            let parts: Vec<String> = entries.iter().map(|(k, v)| {
-                let suffix = k.strip_prefix(&format!("{}_", prefix))
-                    .or_else(|| k.strip_prefix(&format!("{}.", prefix)))
-                    .unwrap_or(k.as_str());
-                let v_short = if v.len() > 60 {
-                    format!("{}…", &v[..v.char_indices().nth(57).map(|(i, _)| i).unwrap_or(v.len())])
-                } else {
-                    v.clone()
-                };
-                format!("{}: {}", suffix, v_short)
-            }).collect();
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|(k, v)| {
+                    let suffix = k
+                        .strip_prefix(&format!("{}_", prefix))
+                        .or_else(|| k.strip_prefix(&format!("{}.", prefix)))
+                        .unwrap_or(k.as_str());
+                    let v_short = if v.len() > 60 {
+                        format!(
+                            "{}…",
+                            &v[..v.char_indices().nth(57).map(|(i, _)| i).unwrap_or(v.len())]
+                        )
+                    } else {
+                        v.clone()
+                    };
+                    format!("{}: {}", suffix, v_short)
+                })
+                .collect();
             result.push_str(&format!("[{}] {}: {}\n", abbrev, prefix, parts.join("; ")));
         }
     }
@@ -139,27 +155,53 @@ pub fn get_metrics() -> &'static Mutex<RouterMetrics> {
 }
 
 pub fn invalidate_router_cache() {
-    get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clear();
+    get_cache()
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clear();
 }
 
 #[tauri::command]
 pub async fn get_memory_metrics() -> Result<RouterMetrics, String> {
-    let metrics = get_metrics().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
+    let metrics = get_metrics()
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clone();
     Ok(metrics)
 }
 
 #[tauri::command]
-pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterContext) -> Result<RouterResponse, String> {
+pub async fn memory_router(
+    state: tauri::State<'_, AppState>,
+    context: RouterContext,
+) -> Result<RouterResponse, String> {
     let pool = &*state.memory_pool;
     let budget = context.token_budget.unwrap_or(800);
-    
+
     let start_time = std::time::Instant::now();
-    let cache_key = format!("{}:{}:{}", context.active_tab, context.project_id.as_deref().unwrap_or(""), context.workflow_type);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let cache_key = format!(
+        "{}:{}:{}",
+        context.active_tab,
+        context.project_id.as_deref().unwrap_or(""),
+        context.workflow_type
+    );
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
 
     // Check cache
     {
-        let cache = get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+        let cache = get_cache().lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        });
         if let Some(entry) = cache.get(&cache_key) {
             if now - entry.timestamp <= 60 {
                 if let Ok(mut m) = get_metrics().lock() {
@@ -170,10 +212,10 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
             }
         }
     }
-    
+
     // Wrap entire execution in a timeout (200ms)
     let execution_result = timeout(Duration::from_millis(200), async {
-    
+
     // 1. Gather candidates from all relevant unarchived memory layers.
     let mut candidates: Vec<CandidateMemory> = Vec::new();
 
@@ -243,10 +285,10 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
     candidates.sort_by(|a, b| {
         let mut conf_a = a.confidence;
         let mut conf_b = b.confidence;
-        
+
         let uses_a = *session_usage.get(&a.id).unwrap_or(&0);
         let uses_b = *session_usage.get(&b.id).unwrap_or(&0);
-        
+
         if uses_a >= 3 { conf_a -= 10.0; } // Severely penalize confidence for sorting
         if uses_b >= 3 { conf_b -= 10.0; }
 
@@ -262,14 +304,14 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
     let mut items_dropped = 0;
 
     let mut keys_seen = std::collections::HashSet::new();
-    
+
     // Process Tier 1: Governance Rules (Max 200 tokens)
     let tier1_budget = 200;
     let mut tier1_used = 0;
 
     for (id, key, value) in gov_rows {
         if keys_seen.contains(&key) { continue; }
-        
+
         let entry_text = format!("[Governance] {}: {}\n", key, value);
         let entry_tokens = estimate_tokens(&entry_text);
 
@@ -286,7 +328,7 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
         items_retrieved += 1;
         explainability.push(format!("Included Governance Rule '{}' (Tier 1)", key));
     }
-    
+
     // Process remaining candidates in tiers
     let tier2_budget = 400;
     let mut tier2_used = 0;
@@ -313,7 +355,7 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
                 continue; // Skip challenger 95% of the time
             }
         }
-        
+
         keys_seen.insert(candidate.key.clone());
 
         let entry_text = format!("[{}] {}: {}\n", candidate.source_layer, candidate.key, candidate.value);
@@ -351,21 +393,21 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
         payload.push_str(&entry_text);
         tokens_used += entry_tokens;
         items_retrieved += 1;
-        
+
         // Track usage for Blast Radius Cap
         let count = session_usage.entry(candidate.id.clone()).or_insert(0);
         *count += 1;
-        
+
         let mut explain_msg = format!(
             "Included '{}' (confidence: {:.2} — reinforced {} times, last reinforced at: {})",
-            candidate.key, candidate.confidence, candidate.reinforcement_count, 
+            candidate.key, candidate.confidence, candidate.reinforcement_count,
             if candidate.last_reinforced_at.is_empty() { "N/A" } else { &candidate.last_reinforced_at }
         );
-        
+
         if *count >= 3 {
             explain_msg.push_str(" [WARNING: Blast Radius Cap Reached - Deprioritizing next retrieval]");
         }
-        
+
         explainability.push(explain_msg);
     }
 
@@ -396,15 +438,24 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
                 m.total_latency_ms += latency;
                 m.tokens_used += resp.tokens_used as u64;
             }
-            
+
             // Insert to cache
-            get_cache().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).insert(cache_key, CacheEntry {
-                response: resp.clone(),
-                timestamp: now,
-            });
+            get_cache()
+                .lock()
+                .unwrap_or_else(|e| {
+                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                    e.into_inner()
+                })
+                .insert(
+                    cache_key,
+                    CacheEntry {
+                        response: resp.clone(),
+                        timestamp: now,
+                    },
+                );
 
             resp
-        },
+        }
         Ok(Err(e)) => return Err(e),
         Err(_) => {
             // Timeout occurred
@@ -413,12 +464,15 @@ pub async fn memory_router(state: tauri::State<'_, AppState>, context: RouterCon
                 m.total_latency_ms += 200;
                 m.queries_timeout += 1;
             }
-            
+
             println!("Memory Router: Latency exceeded 200ms. Serving no memory context.");
-            
+
             RouterResponse {
                 payload: String::new(),
-                warnings: vec!["Memory retrieval timed out (> 200ms). Proceeding without operational memory.".to_string()],
+                warnings: vec![
+                    "Memory retrieval timed out (> 200ms). Proceeding without operational memory."
+                        .to_string(),
+                ],
                 items_retrieved: 0,
                 tokens_used: 0,
                 items_dropped: 0,

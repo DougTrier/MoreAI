@@ -139,9 +139,13 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn detect_doc_type(path: &str) -> &'static str {
     let lower = path.to_lowercase();
-    if lower.ends_with(".pdf") { "pdf" }
-    else if lower.ends_with(".html") || lower.ends_with(".htm") { "html" }
-    else { "txt" }
+    if lower.ends_with(".pdf") {
+        "pdf"
+    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "html"
+    } else {
+        "txt"
+    }
 }
 
 fn parse_schema_json(raw: &str) -> serde_json::Value {
@@ -151,10 +155,18 @@ fn parse_schema_json(raw: &str) -> serde_json::Value {
     }
     let inner = if let Some(s) = trimmed.find("```json") {
         let after = &trimmed[s + 7..];
-        if let Some(e) = after.rfind("```") { after[..e].trim() } else { trimmed }
+        if let Some(e) = after.rfind("```") {
+            after[..e].trim()
+        } else {
+            trimmed
+        }
     } else if let Some(s) = trimmed.find("```") {
         let after = &trimmed[s + 3..];
-        if let Some(e) = after.rfind("```") { after[..e].trim() } else { trimmed }
+        if let Some(e) = after.rfind("```") {
+            after[..e].trim()
+        } else {
+            trimmed
+        }
     } else if let (Some(s), Some(e)) = (trimmed.find('{'), trimmed.rfind('}')) {
         &trimmed[s..=e]
     } else {
@@ -169,11 +181,15 @@ fn json_field(v: &serde_json::Value, key: &str) -> serde_json::Value {
 }
 
 fn json_arr(v: &serde_json::Value, key: &str) -> serde_json::Value {
-    v.get(key).cloned().unwrap_or_else(|| serde_json::Value::Array(vec![]))
+    v.get(key)
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Array(vec![]))
 }
 
 fn json_obj(v: &serde_json::Value, key: &str) -> serde_json::Value {
-    v.get(key).cloned().unwrap_or_else(|| serde_json::Value::Object(Default::default()))
+    v.get(key)
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Object(Default::default()))
 }
 
 fn map_schema(row: &sqlx::sqlite::SqliteRow) -> HardwareSchema {
@@ -266,14 +282,13 @@ pub async fn extract_hardware_schema(
     let pool = &*state.pool;
 
     // 1. Resolve model
-    let model_row = sqlx::query(
-        "SELECT endpoint_url, model_name, display_name FROM models WHERE id = ?"
-    )
-    .bind(&llm_model_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?
-    .ok_or_else(|| format!("Model '{llm_model_id}' not found"))?;
+    let model_row =
+        sqlx::query("SELECT endpoint_url, model_name, display_name FROM models WHERE id = ?")
+            .bind(&llm_model_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+            .ok_or_else(|| format!("Model '{llm_model_id}' not found"))?;
 
     let endpoint_url: String = model_row.get("endpoint_url");
     let model_name: String = model_row.get("model_name");
@@ -350,16 +365,25 @@ pub async fn extract_hardware_schema(
     let electrical_spec = json_obj(&parsed, "electrical_spec");
     let timing_constraints = json_arr(&parsed, "timing_constraints");
     let known_erratas = json_arr(&parsed, "known_erratas");
-    let confidence = parsed.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
+    let confidence = parsed
+        .get("confidence")
+        .and_then(|c| c.as_f64())
+        .unwrap_or(0.0);
 
     let extraction_notes_val = json_field(&parsed, "extraction_notes");
     let mut notes = extraction_notes_val.as_str().unwrap_or("").to_string();
     if !trunc_note.is_empty() {
-        if !notes.is_empty() { notes.push(' '); }
+        if !notes.is_empty() {
+            notes.push(' ');
+        }
         notes.push_str(trunc_note);
     }
 
-    let status = if confidence < 0.4 { "needs_review" } else { "extracted" };
+    let status = if confidence < 0.4 {
+        "needs_review"
+    } else {
+        "extracted"
+    };
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -371,7 +395,7 @@ pub async fn extract_hardware_schema(
           electrical_spec, timing_constraints, known_erratas,
           confidence_score, llm_model_used, extraction_notes, status,
           created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&id)
     .bind(&part_id)
@@ -416,7 +440,7 @@ pub async fn list_hardware_schemas(
 
     let rows = if let Some(ref pid) = part_id_filter {
         sqlx::query(
-            "SELECT * FROM hardware_schemas WHERE part_id = ? ORDER BY created_at DESC LIMIT ?"
+            "SELECT * FROM hardware_schemas WHERE part_id = ? ORDER BY created_at DESC LIMIT ?",
         )
         .bind(pid)
         .bind(lim)
@@ -501,14 +525,12 @@ pub async fn link_schema_to_part(
     part_id: String,
 ) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "UPDATE hardware_schemas SET part_id = ?, updated_at = ? WHERE id = ?"
-    )
-    .bind(&part_id)
-    .bind(&now)
-    .bind(&schema_id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+    sqlx::query("UPDATE hardware_schemas SET part_id = ?, updated_at = ? WHERE id = ?")
+        .bind(&part_id)
+        .bind(&now)
+        .bind(&schema_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }

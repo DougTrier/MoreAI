@@ -16,41 +16,41 @@ use crate::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ExecutionProfile {
-    pub id:           String,
-    pub name:         String,
+    pub id: String,
+    pub name: String,
     pub profile_type: String,
     pub timeout_secs: i64,
-    pub applies_to:   String,
-    pub active:       bool,
+    pub applies_to: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UserRow {
-    pub id:           String,
-    pub username:     String,
-    pub role:         String,
+    pub id: String,
+    pub username: String,
+    pub role: String,
     pub display_name: Option<String>,
-    pub created_at:   String,
-    pub last_active:  Option<String>,
+    pub created_at: String,
+    pub last_active: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SharingPolicy {
-    pub allow_local_llm:   bool,
-    pub allow_paid_api:    bool,
+    pub allow_local_llm: bool,
+    pub allow_paid_api: bool,
     pub allow_cloud_relay: bool,
-    pub eu_ai_act_mode:    bool,
-    pub updated_at:        String,
+    pub eu_ai_act_mode: bool,
+    pub updated_at: String,
 }
 
 #[derive(Serialize)]
 pub struct ComplianceReport {
-    pub generated_at:  String,
+    pub generated_at: String,
     pub eu_ai_act_mode: bool,
     pub active_profiles: Vec<ExecutionProfile>,
-    pub user_count:     usize,
+    pub user_count: usize,
     pub sharing_policy: SharingPolicy,
-    pub markdown:       String,
+    pub markdown: String,
 }
 
 // ── Execution Profile Commands ────────────────────────────────────────────────
@@ -65,17 +65,20 @@ pub async fn list_execution_profiles(
     )
     .fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| {
-        use sqlx::Row;
-        ExecutionProfile {
-            id:           r.get("id"),
-            name:         r.get("name"),
-            profile_type: r.get("profile_type"),
-            timeout_secs: r.get("timeout_secs"),
-            applies_to:   r.get("applies_to"),
-            active:       r.get::<i64, _>("active") != 0,
-        }
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| {
+            use sqlx::Row;
+            ExecutionProfile {
+                id: r.get("id"),
+                name: r.get("name"),
+                profile_type: r.get("profile_type"),
+                timeout_secs: r.get("timeout_secs"),
+                applies_to: r.get("applies_to"),
+                active: r.get::<i64, _>("active") != 0,
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -91,21 +94,22 @@ pub async fn get_active_profile(
          FROM execution_profiles
          WHERE active = 1 AND (applies_to = ? OR applies_to = 'all')
          ORDER BY CASE applies_to WHEN ? THEN 0 ELSE 1 END
-         LIMIT 1"
+         LIMIT 1",
     )
     .bind(&applies_to)
     .bind(&applies_to)
-    .fetch_one(pool).await
+    .fetch_one(pool)
+    .await
     .map_err(|_| format!("No active profile found for '{applies_to}'"))?;
 
     use sqlx::Row;
     Ok(ExecutionProfile {
-        id:           row.get("id"),
-        name:         row.get("name"),
+        id: row.get("id"),
+        name: row.get("name"),
         profile_type: row.get("profile_type"),
         timeout_secs: row.get("timeout_secs"),
-        applies_to:   row.get("applies_to"),
-        active:       true,
+        applies_to: row.get("applies_to"),
+        active: true,
     })
 }
 
@@ -120,18 +124,24 @@ pub async fn set_active_profile(
     // Deactivate all profiles for this applies_to scope
     sqlx::query("UPDATE execution_profiles SET active = 0 WHERE applies_to = ?")
         .bind(&applies_to)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     // Activate the chosen profile_type for this scope
     let updated = sqlx::query(
-        "UPDATE execution_profiles SET active = 1 WHERE applies_to = ? AND profile_type = ?"
+        "UPDATE execution_profiles SET active = 1 WHERE applies_to = ? AND profile_type = ?",
     )
     .bind(&applies_to)
     .bind(&profile_type)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     if updated.rows_affected() == 0 {
-        return Err(format!("No profile '{profile_type}' found for scope '{applies_to}'"));
+        return Err(format!(
+            "No profile '{profile_type}' found for scope '{applies_to}'"
+        ));
     }
 
     Ok(())
@@ -155,26 +165,27 @@ pub async fn update_profile_timeout(
 // ── RBAC Commands ─────────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub async fn list_users(
-    state: tauri::State<'_, AppState>,
-) -> Result<Vec<UserRow>, String> {
+pub async fn list_users(state: tauri::State<'_, AppState>) -> Result<Vec<UserRow>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, username, role, display_name, created_at, last_active FROM users ORDER BY created_at"
     )
     .fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| {
-        use sqlx::Row;
-        UserRow {
-            id:           r.get("id"),
-            username:     r.get("username"),
-            role:         r.get("role"),
-            display_name: r.get("display_name"),
-            created_at:   r.get("created_at"),
-            last_active:  r.get("last_active"),
-        }
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| {
+            use sqlx::Row;
+            UserRow {
+                id: r.get("id"),
+                username: r.get("username"),
+                role: r.get("role"),
+                display_name: r.get("display_name"),
+                created_at: r.get("created_at"),
+                last_active: r.get("last_active"),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -186,23 +197,44 @@ pub async fn add_user(
 ) -> Result<UserRow, String> {
     let valid_roles = ["admin", "builder", "operator", "auditor"];
     if !valid_roles.contains(&role.as_str()) {
-        return Err(format!("Invalid role '{role}'. Must be: {}", valid_roles.join(", ")));
+        return Err(format!(
+            "Invalid role '{role}'. Must be: {}",
+            valid_roles.join(", ")
+        ));
     }
 
     let pool = &*state.pool;
-    let id   = uuid::Uuid::new_v4().to_string();
-    let now  = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     sqlx::query(
-        "INSERT INTO users (id, username, role, display_name, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO users (id, username, role, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(&id).bind(&username).bind(&role).bind(&display_name).bind(&now)
-    .execute(pool).await.map_err(|e| {
-        if e.to_string().contains("UNIQUE") { "Username already exists".to_string() }
-        else { e.to_string() }
+    .bind(&id)
+    .bind(&username)
+    .bind(&role)
+    .bind(&display_name)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(|e| {
+        if e.to_string().contains("UNIQUE") {
+            "Username already exists".to_string()
+        } else {
+            e.to_string()
+        }
     })?;
 
-    Ok(UserRow { id, username, role, display_name, created_at: now, last_active: None })
+    Ok(UserRow {
+        id,
+        username,
+        role,
+        display_name,
+        created_at: now,
+        last_active: None,
+    })
 }
 
 #[tauri::command]
@@ -216,23 +248,25 @@ pub async fn update_user_role(
         return Err(format!("Invalid role '{role}'"));
     }
     sqlx::query("UPDATE users SET role = ? WHERE id = ?")
-        .bind(&role).bind(&id)
-        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+        .bind(&role)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn remove_user(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn remove_user(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
     // Cannot remove the default admin
     if id == "00000000-0000-0000-0000-000000000001" {
         return Err("Cannot remove the default administrator account".to_string());
     }
     sqlx::query("DELETE FROM users WHERE id = ?")
         .bind(&id)
-        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -243,31 +277,35 @@ pub async fn get_sharing_policy(
     state: tauri::State<'_, AppState>,
 ) -> Result<SharingPolicy, String> {
     let pool = &*state.pool;
-    let row  = sqlx::query(
+    let row = sqlx::query(
         "SELECT allow_local_llm, allow_paid_api, allow_cloud_relay, eu_ai_act_mode, updated_at
-         FROM sharing_policy WHERE id = 'singleton'"
+         FROM sharing_policy WHERE id = 'singleton'",
     )
-    .fetch_one(pool).await.map_err(|e| e.to_string())?;
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
     Ok(SharingPolicy {
-        allow_local_llm:   row.get::<i64, _>("allow_local_llm") != 0,
-        allow_paid_api:    row.get::<i64, _>("allow_paid_api") != 0,
+        allow_local_llm: row.get::<i64, _>("allow_local_llm") != 0,
+        allow_paid_api: row.get::<i64, _>("allow_paid_api") != 0,
         allow_cloud_relay: row.get::<i64, _>("allow_cloud_relay") != 0,
-        eu_ai_act_mode:    row.get::<i64, _>("eu_ai_act_mode") != 0,
-        updated_at:        row.get("updated_at"),
+        eu_ai_act_mode: row.get::<i64, _>("eu_ai_act_mode") != 0,
+        updated_at: row.get("updated_at"),
     })
 }
 
 #[tauri::command]
 pub async fn update_sharing_policy(
     state: tauri::State<'_, AppState>,
-    allow_local_llm:   bool,
-    allow_paid_api:    bool,
+    allow_local_llm: bool,
+    allow_paid_api: bool,
     allow_cloud_relay: bool,
-    eu_ai_act_mode:    bool,
+    eu_ai_act_mode: bool,
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE sharing_policy SET allow_local_llm = ?, allow_paid_api = ?, allow_cloud_relay = ?, eu_ai_act_mode = ?, updated_at = ? WHERE id = 'singleton'"
     )
@@ -287,23 +325,41 @@ pub async fn generate_compliance_report(
     state: tauri::State<'_, AppState>,
 ) -> Result<ComplianceReport, String> {
     let profiles = list_execution_profiles(state.clone()).await?;
-    let users    = list_users(state.clone()).await?;
-    let policy   = get_sharing_policy(state.clone()).await?;
-    let active   = profiles.iter().filter(|p| p.active).cloned().collect::<Vec<_>>();
-    let now      = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let users = list_users(state.clone()).await?;
+    let policy = get_sharing_policy(state.clone()).await?;
+    let active = profiles
+        .iter()
+        .filter(|p| p.active)
+        .cloned()
+        .collect::<Vec<_>>();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
-    let profile_lines: String = active.iter().map(|p| {
-        format!("- **{}** (scope: `{}`, type: `{}`{})\n",
-            p.name, p.applies_to, p.profile_type,
-            if p.timeout_secs > 0 { format!(", timeout: {}s", p.timeout_secs) } else { String::new() })
-    }).collect();
+    let profile_lines: String = active
+        .iter()
+        .map(|p| {
+            format!(
+                "- **{}** (scope: `{}`, type: `{}`{})\n",
+                p.name,
+                p.applies_to,
+                p.profile_type,
+                if p.timeout_secs > 0 {
+                    format!(", timeout: {}s", p.timeout_secs)
+                } else {
+                    String::new()
+                }
+            )
+        })
+        .collect();
 
-    let user_lines: String = users.iter().map(|u| {
-        format!("- `{}` — role: **{}**\n", u.username, u.role)
-    }).collect();
+    let user_lines: String = users
+        .iter()
+        .map(|u| format!("- `{}` — role: **{}**\n", u.username, u.role))
+        .collect();
 
     let markdown = format!(
-r#"# More AI — Compliance Report
+        r#"# More AI — Compliance Report
 Generated: {now}
 
 ## EU AI Act Compliance Mode
@@ -324,14 +380,30 @@ Generated: {now}
 - Governance folder hash recorded in every session
 - All escalations logged with agent proposed action + user decision
 "#,
-        now          = now,
-        eu_mode      = if policy.eu_ai_act_mode { "**Enabled** — high-risk tasks require human oversight per Art. 13/14" } else { "Disabled" },
+        now = now,
+        eu_mode = if policy.eu_ai_act_mode {
+            "**Enabled** — high-risk tasks require human oversight per Art. 13/14"
+        } else {
+            "Disabled"
+        },
         profile_lines = profile_lines,
-        user_count   = users.len(),
-        user_lines   = user_lines,
-        local_llm    = if policy.allow_local_llm { "Allowed" } else { "Blocked" },
-        paid         = if policy.allow_paid_api { "Allowed (override)" } else { "Blocked (default)" },
-        cloud        = if policy.allow_cloud_relay { "Allowed" } else { "Blocked (default)" },
+        user_count = users.len(),
+        user_lines = user_lines,
+        local_llm = if policy.allow_local_llm {
+            "Allowed"
+        } else {
+            "Blocked"
+        },
+        paid = if policy.allow_paid_api {
+            "Allowed (override)"
+        } else {
+            "Blocked (default)"
+        },
+        cloud = if policy.allow_cloud_relay {
+            "Allowed"
+        } else {
+            "Blocked (default)"
+        },
     );
 
     Ok(ComplianceReport {

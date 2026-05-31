@@ -24,25 +24,25 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SkillRegistryEntry {
-    pub skill_id:                String,
-    pub name:                    String,
-    pub description:             Option<String>,
-    pub version:                 String,
-    pub status:                  String,
-    pub compilation_hash:        String,
-    pub policy_snapshot_id:      String,
+    pub skill_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub version: String,
+    pub status: String,
+    pub compilation_hash: String,
+    pub policy_snapshot_id: String,
     pub worker_registry_version: String,
-    pub created_at:              String,
-    pub deprecated_at:           Option<String>,
+    pub created_at: String,
+    pub deprecated_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct RegisterSkillInput {
-    pub name:                    String,
-    pub description:             Option<String>,
-    pub version:                 String,
-    pub compiled_skill_json:     String,  // full sealed artifact JSON
-    pub policy_snapshot_id:      String,
+    pub name: String,
+    pub description: Option<String>,
+    pub version: String,
+    pub compiled_skill_json: String, // full sealed artifact JSON
+    pub policy_snapshot_id: String,
     pub worker_registry_version: String,
 }
 
@@ -63,12 +63,15 @@ pub async fn register_skill(
     let artifact: serde_json::Value = serde_json::from_str(&input.compiled_skill_json)
         .map_err(|e| format!("SKB-E-001: compiled_skill_json is not valid JSON: {e}"))?;
 
-    let compilation_hash = artifact["compilation_hash"].as_str()
+    let compilation_hash = artifact["compilation_hash"]
+        .as_str()
         .ok_or("SKB-E-001: compiled_skill_json missing compilation_hash field")?
         .to_string();
 
     if compilation_hash.len() != 64 {
-        return Err("SKB-E-001: compilation_hash must be a 64-character SHA-256 hex string".to_string());
+        return Err(
+            "SKB-E-001: compilation_hash must be a 64-character SHA-256 hex string".to_string(),
+        );
     }
 
     let skill_id = Uuid::new_v4().to_string();
@@ -78,7 +81,7 @@ pub async fn register_skill(
         "INSERT INTO skill_registry
          (skill_id, name, description, version, status, compiled_skill_json, compilation_hash,
           policy_snapshot_id, worker_registry_version, created_at)
-         VALUES (?, ?, ?, ?, 'registered', ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, 'registered', ?, ?, ?, ?, ?)",
     )
     .bind(&skill_id)
     .bind(&input.name)
@@ -93,7 +96,10 @@ pub async fn register_skill(
     .await
     .map_err(|e| {
         if e.to_string().contains("UNIQUE") {
-            format!("SKB-E-002: a skill with compilation_hash '{}' is already registered", &compilation_hash[..8])
+            format!(
+                "SKB-E-002: a skill with compilation_hash '{}' is already registered",
+                &compilation_hash[..8]
+            )
         } else {
             format!("DB error registering skill: {e}")
         }
@@ -115,32 +121,37 @@ pub async fn list_skills(
         sqlx::query(
             "SELECT skill_id, name, description, version, status, compilation_hash,
                     policy_snapshot_id, worker_registry_version, created_at, deprecated_at
-             FROM skill_registry ORDER BY created_at DESC"
+             FROM skill_registry ORDER BY created_at DESC",
         )
-        .fetch_all(pool).await
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             "SELECT skill_id, name, description, version, status, compilation_hash,
                     policy_snapshot_id, worker_registry_version, created_at, deprecated_at
-             FROM skill_registry WHERE status = 'registered' ORDER BY created_at DESC"
+             FROM skill_registry WHERE status = 'registered' ORDER BY created_at DESC",
         )
-        .fetch_all(pool).await
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| format!("DB error listing skills: {e}"))?;
 
     use sqlx::Row;
-    Ok(rows.iter().map(|r| SkillRegistryEntry {
-        skill_id:                r.try_get("skill_id").unwrap_or_default(),
-        name:                    r.try_get("name").unwrap_or_default(),
-        description:             r.try_get("description").ok().flatten(),
-        version:                 r.try_get("version").unwrap_or_default(),
-        status:                  r.try_get("status").unwrap_or_default(),
-        compilation_hash:        r.try_get("compilation_hash").unwrap_or_default(),
-        policy_snapshot_id:      r.try_get("policy_snapshot_id").unwrap_or_default(),
-        worker_registry_version: r.try_get("worker_registry_version").unwrap_or_default(),
-        created_at:              r.try_get("created_at").unwrap_or_default(),
-        deprecated_at:           r.try_get("deprecated_at").ok().flatten(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| SkillRegistryEntry {
+            skill_id: r.try_get("skill_id").unwrap_or_default(),
+            name: r.try_get("name").unwrap_or_default(),
+            description: r.try_get("description").ok().flatten(),
+            version: r.try_get("version").unwrap_or_default(),
+            status: r.try_get("status").unwrap_or_default(),
+            compilation_hash: r.try_get("compilation_hash").unwrap_or_default(),
+            policy_snapshot_id: r.try_get("policy_snapshot_id").unwrap_or_default(),
+            worker_registry_version: r.try_get("worker_registry_version").unwrap_or_default(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            deprecated_at: r.try_get("deprecated_at").ok().flatten(),
+        })
+        .collect())
 }
 
 /// Get a single skill by ID including its compiled artifact JSON.
@@ -178,10 +189,7 @@ pub async fn get_skill(
 
 /// Deprecate a skill. Deprecated skills cannot be run by the Executor.
 #[tauri::command]
-pub async fn deprecate_skill(
-    state: State<'_, AppState>,
-    skill_id: String,
-) -> Result<(), String> {
+pub async fn deprecate_skill(state: State<'_, AppState>, skill_id: String) -> Result<(), String> {
     let pool = &*state.pool;
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -193,7 +201,10 @@ pub async fn deprecate_skill(
     .map_err(|e| format!("DB error deprecating skill: {e}"))?;
 
     if result.rows_affected() == 0 {
-        return Err(format!("skill '{}' not found or already deprecated", skill_id));
+        return Err(format!(
+            "skill '{}' not found or already deprecated",
+            skill_id
+        ));
     }
     Ok(())
 }

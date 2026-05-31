@@ -99,7 +99,9 @@ pub fn format_prompt(state: &MastermindState) -> String {
     );
 
     if state.guesses.is_empty() {
-        p.push_str("No guesses yet. Your first guess should maximally partition the color space.\n");
+        p.push_str(
+            "No guesses yet. Your first guess should maximally partition the color space.\n",
+        );
     } else {
         p.push_str("=== GUESS HISTORY ===\n");
         p.push_str("(⚫ = right color + right position, ⚪ = right color + wrong position)\n");
@@ -142,7 +144,12 @@ pub fn parse_action(response: &str) -> Vec<String> {
     }
 
     // Fallback: default to "R G B Y"
-    vec!["R".to_string(), "G".to_string(), "B".to_string(), "Y".to_string()]
+    vec![
+        "R".to_string(),
+        "G".to_string(),
+        "B".to_string(),
+        "Y".to_string(),
+    ]
 }
 
 // ─── Apply action ─────────────────────────────────────────────────────────────
@@ -164,7 +171,9 @@ pub fn apply_action(mut state: MastermindState, code: &[String]) -> (MastermindS
     //
     // Build the set of colors that are confirmed ABSENT: any previous guess where
     // (black + white) == 0 means every color in that guess is not in the secret at all.
-    let known_absent: Vec<&str> = state.guesses.iter()
+    let known_absent: Vec<&str> = state
+        .guesses
+        .iter()
         .filter(|g| g.black == 0 && g.white == 0)
         .flat_map(|g| g.code.iter().map(|c| c.as_str()))
         .collect();
@@ -179,7 +188,12 @@ pub fn apply_action(mut state: MastermindState, code: &[String]) -> (MastermindS
         0.1 // knowingly used an eliminated color — very poor
     } else if state.guesses.is_empty() {
         // First guess: score by variety (canonical optimal opener = 4 distinct colors).
-        match unique_colors { 4 => 1.0, 3 => 0.85, 2 => 0.70, _ => 0.50 }
+        match unique_colors {
+            4 => 1.0,
+            3 => 0.85,
+            2 => 0.70,
+            _ => 0.50,
+        }
     } else {
         // Subsequent guesses with no known violations.
         // Bonus for using all-green info (black == 4 would be a win, but partial greens help).

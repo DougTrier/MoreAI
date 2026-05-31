@@ -8,7 +8,7 @@
 //! and for how long.
 //!
 //! ## Contract example
-//! ```
+//! ```text
 //! name:              nightly-code-review
 //! scope:             ["src/"]
 //! allowed_actions:   ["read_files", "run_linter", "run_tests"]
@@ -18,7 +18,7 @@
 //! ```
 //!
 //! ## Status lifecycle
-//! ```
+//! ```text
 //! [contract_create] → draft
 //!                       │
 //!              [contract_approve]
@@ -60,12 +60,12 @@ use uuid::Uuid;
 /// A command is within contract scope when `tier(command) ≤ tier(contract)`.
 fn tier_rank(ceiling: &str) -> u8 {
     match ceiling {
-        "read_only"     => 0,
+        "read_only" => 0,
         "transactional" => 1,
-        "destructive"   => 2,
-        "external"      => 3,
-        "autonomous"    => 4,
-        _               => 5,
+        "destructive" => 2,
+        "external" => 3,
+        "autonomous" => 4,
+        _ => 5,
     }
 }
 
@@ -75,57 +75,57 @@ fn tier_rank(ceiling: &str) -> u8 {
 #[derive(Debug, Deserialize)]
 pub struct ContractCreate {
     /// Human-readable name — must be unique. Used in `more-ai cancel <name>`.
-    pub name:                String,
-    pub description:         Option<String>,
+    pub name: String,
+    pub description: Option<String>,
     /// Paths or glob patterns the agent may operate within. `["*"]` = no path restriction.
-    pub scope:               Vec<String>,
+    pub scope: Vec<String>,
     /// Explicit list of permitted action types (e.g. "read_files", "run_linter").
-    pub allowed_actions:     Vec<String>,
+    pub allowed_actions: Vec<String>,
     /// Explicit list of forbidden action types (e.g. "write_files", "git_push").
-    pub forbidden_actions:   Vec<String>,
+    pub forbidden_actions: Vec<String>,
     /// Maximum ActionTier allowed within this contract.
-    pub permission_ceiling:  Option<String>,
+    pub permission_ceiling: Option<String>,
     /// Which CLI trust domains this contract covers.
-    pub trust_domains:       Option<Vec<String>>,
+    pub trust_domains: Option<Vec<String>>,
     /// Maximum duration in seconds. Default 1800 (30 minutes).
-    pub duration_s:          Option<i64>,
+    pub duration_s: Option<i64>,
     /// Optional CLI session_id this contract is scoped to (None = standing contract).
-    pub session_id:          Option<String>,
+    pub session_id: Option<String>,
 }
 
 /// A full Execution Contract row.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecutionContract {
-    pub id:                    String,
-    pub name:                  String,
-    pub description:           String,
-    pub scope:                 Vec<String>,
-    pub allowed_actions:       Vec<String>,
-    pub forbidden_actions:     Vec<String>,
-    pub permission_ceiling:    String,
-    pub trust_domains:         Vec<String>,
-    pub duration_s:            i64,
-    pub status:                String,
-    pub approved_by:           String,
-    pub approved_at:           Option<String>,
-    pub expires_at:            Option<String>,
-    pub revoked_at:            Option<String>,
-    pub revoke_reason:         String,
-    pub session_id:            Option<String>,
-    pub created_at:            String,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub scope: Vec<String>,
+    pub allowed_actions: Vec<String>,
+    pub forbidden_actions: Vec<String>,
+    pub permission_ceiling: String,
+    pub trust_domains: Vec<String>,
+    pub duration_s: i64,
+    pub status: String,
+    pub approved_by: String,
+    pub approved_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub revoke_reason: String,
+    pub session_id: Option<String>,
+    pub created_at: String,
 }
 
 /// Result of checking whether a CLI command is covered by an active contract.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CommandCoverageResult {
     /// True if at least one active contract permits this command.
-    pub covered:         bool,
+    pub covered: bool,
     /// Human-readable explanation of the coverage decision.
-    pub reason:          String,
+    pub reason: String,
     /// ID of the matching contract (if covered).
-    pub contract_id:     Option<String>,
+    pub contract_id: Option<String>,
     /// Name of the matching contract (if covered).
-    pub contract_name:   Option<String>,
+    pub contract_name: Option<String>,
     /// The action that triggered a forbidden match (if rejected).
     pub blocking_action: Option<String>,
 }
@@ -136,44 +136,44 @@ pub struct CommandCoverageResult {
 /// derived FromRow struct exactly as cli_simulator.rs does with SimRow.
 #[derive(sqlx::FromRow)]
 struct ContractDbRow {
-    id:                     String,
-    name:                   String,
-    description:            String,
-    scope_json:             String,
-    allowed_actions_json:   String,
+    id: String,
+    name: String,
+    description: String,
+    scope_json: String,
+    allowed_actions_json: String,
     forbidden_actions_json: String,
-    permission_ceiling:     String,
-    trust_domains_json:     String,
-    duration_s:             i64,
-    status:                 String,
-    approved_by:            String,
-    approved_at:            Option<String>,
-    expires_at:             Option<String>,
-    revoked_at:             Option<String>,
-    revoke_reason:          String,
-    session_id:             Option<String>,
-    created_at:             String,
+    permission_ceiling: String,
+    trust_domains_json: String,
+    duration_s: i64,
+    status: String,
+    approved_by: String,
+    approved_at: Option<String>,
+    expires_at: Option<String>,
+    revoked_at: Option<String>,
+    revoke_reason: String,
+    session_id: Option<String>,
+    created_at: String,
 }
 
 fn row_to_contract(row: ContractDbRow) -> ExecutionContract {
     ExecutionContract {
-        id:                row.id,
-        name:              row.name,
-        description:       row.description,
-        scope:             serde_json::from_str(&row.scope_json).unwrap_or_default(),
-        allowed_actions:   serde_json::from_str(&row.allowed_actions_json).unwrap_or_default(),
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        scope: serde_json::from_str(&row.scope_json).unwrap_or_default(),
+        allowed_actions: serde_json::from_str(&row.allowed_actions_json).unwrap_or_default(),
         forbidden_actions: serde_json::from_str(&row.forbidden_actions_json).unwrap_or_default(),
         permission_ceiling: row.permission_ceiling,
-        trust_domains:     serde_json::from_str(&row.trust_domains_json).unwrap_or_default(),
-        duration_s:        row.duration_s,
-        status:            row.status,
-        approved_by:       row.approved_by,
-        approved_at:       row.approved_at,
-        expires_at:        row.expires_at,
-        revoked_at:        row.revoked_at,
-        revoke_reason:     row.revoke_reason,
-        session_id:        row.session_id,
-        created_at:        row.created_at,
+        trust_domains: serde_json::from_str(&row.trust_domains_json).unwrap_or_default(),
+        duration_s: row.duration_s,
+        status: row.status,
+        approved_by: row.approved_by,
+        approved_at: row.approved_at,
+        expires_at: row.expires_at,
+        revoked_at: row.revoked_at,
+        revoke_reason: row.revoke_reason,
+        session_id: row.session_id,
+        created_at: row.created_at,
     }
 }
 
@@ -201,12 +201,11 @@ pub async fn has_active_contract(pool: &sqlx::SqlitePool) -> bool {
     // Sweep expired rows first so the count is accurate
     sweep_expired(pool).await;
 
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM cli_execution_contracts WHERE status = 'active'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM cli_execution_contracts WHERE status = 'active'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
     count > 0
 }
@@ -226,27 +225,37 @@ pub async fn contract_create(
         return Err("Contract name must not be empty".into());
     }
 
-    let id          = Uuid::new_v4().to_string();
-    let now         = chrono::Utc::now().to_rfc3339();
+    let id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
     let description = input.description.unwrap_or_default();
-    let ceiling     = input.permission_ceiling
+    let ceiling = input
+        .permission_ceiling
         .unwrap_or_else(|| "transactional".into());
-    let duration_s  = input.duration_s.unwrap_or(1800).max(60);
-    let trust_json  = serde_json::to_string(
-        &input.trust_domains.unwrap_or_else(|| vec!["internal".into()])
-    ).unwrap_or_else(|_| r#"["internal"]"#.into());
-    let scope_json     = serde_json::to_string(&input.scope)
-        .unwrap_or_else(|_| r#"["*"]"#.into());
-    let allowed_json   = serde_json::to_string(&input.allowed_actions)
-        .unwrap_or_else(|_| "[]".into());
-    let forbidden_json = serde_json::to_string(&input.forbidden_actions)
-        .unwrap_or_else(|_| "[]".into());
+    let duration_s = input.duration_s.unwrap_or(1800).max(60);
+    let trust_json = serde_json::to_string(
+        &input
+            .trust_domains
+            .unwrap_or_else(|| vec!["internal".into()]),
+    )
+    .unwrap_or_else(|_| r#"["internal"]"#.into());
+    let scope_json = serde_json::to_string(&input.scope).unwrap_or_else(|_| r#"["*"]"#.into());
+    let allowed_json =
+        serde_json::to_string(&input.allowed_actions).unwrap_or_else(|_| "[]".into());
+    let forbidden_json =
+        serde_json::to_string(&input.forbidden_actions).unwrap_or_else(|_| "[]".into());
 
-    let valid_ceilings = ["read_only", "transactional", "destructive", "external", "autonomous"];
+    let valid_ceilings = [
+        "read_only",
+        "transactional",
+        "destructive",
+        "external",
+        "autonomous",
+    ];
     if !valid_ceilings.contains(&ceiling.as_str()) {
         return Err(format!(
             "Invalid permission_ceiling '{}'. Must be one of: {}",
-            ceiling, valid_ceilings.join(", ")
+            ceiling,
+            valid_ceilings.join(", ")
         ));
     }
 
@@ -296,22 +305,20 @@ pub async fn contract_create(
 /// Only draft contracts can be approved.
 #[tauri::command]
 pub async fn contract_approve(
-    id:    String,
+    id: String,
     state: State<'_, AppState>,
 ) -> Result<ExecutionContract, String> {
     let pool = &*state.pool;
 
     // Verify it exists and is in draft
-    let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT status, duration_s FROM cli_execution_contracts WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT status, duration_s FROM cli_execution_contracts WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let (status, duration_s) = row
-        .ok_or_else(|| format!("No contract found with id '{}'", id))?;
+    let (status, duration_s) = row.ok_or_else(|| format!("No contract found with id '{}'", id))?;
 
     if status != "draft" {
         return Err(format!(
@@ -320,9 +327,9 @@ pub async fn contract_approve(
         ));
     }
 
-    let now        = chrono::Utc::now();
+    let now = chrono::Utc::now();
     let approved_at = now.to_rfc3339();
-    let expires_at  = (now + chrono::Duration::seconds(duration_s)).to_rfc3339();
+    let expires_at = (now + chrono::Duration::seconds(duration_s)).to_rfc3339();
 
     sqlx::query(
         "UPDATE cli_execution_contracts
@@ -353,7 +360,7 @@ pub async fn contract_approve(
 /// Fetch a single contract by its ID.
 #[tauri::command]
 pub async fn contract_get(
-    id:    String,
+    id: String,
     state: State<'_, AppState>,
 ) -> Result<Option<ExecutionContract>, String> {
     let pool = &*state.pool;
@@ -379,7 +386,7 @@ pub async fn contract_get(
 #[tauri::command]
 pub async fn contract_list(
     status_filter: Option<String>,
-    state:         State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<ExecutionContract>, String> {
     let pool = &*state.pool;
     sweep_expired(pool).await;
@@ -415,12 +422,12 @@ pub async fn contract_list(
 /// `reason` is logged in `revoke_reason` for the audit trail.
 #[tauri::command]
 pub async fn contract_revoke(
-    id:     String,
+    id: String,
     reason: Option<String>,
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let pool   = &*state.pool;
-    let now    = chrono::Utc::now().to_rfc3339();
+    let pool = &*state.pool;
+    let now = chrono::Utc::now().to_rfc3339();
     let reason = reason.unwrap_or_else(|| "User revoked".into());
 
     let affected = sqlx::query(
@@ -451,10 +458,10 @@ pub async fn contract_revoke(
 #[tauri::command]
 pub async fn contract_stop_all(
     reason: Option<String>,
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    let pool   = &*state.pool;
-    let now    = chrono::Utc::now().to_rfc3339();
+    let pool = &*state.pool;
+    let now = chrono::Utc::now().to_rfc3339();
     let reason = reason.unwrap_or_else(|| "Stop All — user master kill".into());
 
     let affected = sqlx::query(
@@ -482,10 +489,10 @@ pub async fn contract_stop_all(
 /// If no active contract exists, the command is not covered — FULL AUTO would block it.
 #[tauri::command]
 pub async fn contract_check_command(
-    command_type:       String,
-    trust_domain:       String,
+    command_type: String,
+    trust_domain: String,
     permission_ceiling: String,
-    state:              State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<CommandCoverageResult, String> {
     let pool = &*state.pool;
     sweep_expired(pool).await;
@@ -502,11 +509,12 @@ pub async fn contract_check_command(
 
     if rows.is_empty() {
         return Ok(CommandCoverageResult {
-            covered:         false,
-            reason:          "No active Execution Contract exists. \
-                              Create and approve a contract before enabling FULL AUTO.".into(),
-            contract_id:     None,
-            contract_name:   None,
+            covered: false,
+            reason: "No active Execution Contract exists. \
+                              Create and approve a contract before enabling FULL AUTO."
+                .into(),
+            contract_id: None,
+            contract_name: None,
             blocking_action: None,
         });
     }
@@ -528,44 +536,45 @@ pub async fn contract_check_command(
         }
 
         // Check 3: command type not explicitly forbidden
-        let blocked = contract.forbidden_actions.iter().any(|f| {
-            f.to_lowercase() == command_type.to_lowercase()
-        });
+        let blocked = contract
+            .forbidden_actions
+            .iter()
+            .any(|f| f.to_lowercase() == command_type.to_lowercase());
         if blocked {
             return Ok(CommandCoverageResult {
-                covered:         false,
-                reason:          format!(
+                covered: false,
+                reason: format!(
                     "Command type '{}' is explicitly forbidden by contract '{}'",
                     command_type, contract.name
                 ),
-                contract_id:     Some(contract.id),
-                contract_name:   Some(contract.name),
+                contract_id: Some(contract.id),
+                contract_name: Some(contract.name),
                 blocking_action: Some(command_type),
             });
         }
 
         // All checks passed — this contract covers the command
         return Ok(CommandCoverageResult {
-            covered:         true,
-            reason:          format!(
+            covered: true,
+            reason: format!(
                 "Covered by contract '{}' (ceiling: {}, trust: {})",
                 contract.name, contract.permission_ceiling, trust_domain
             ),
-            contract_id:     Some(contract.id),
-            contract_name:   Some(contract.name.clone()),
+            contract_id: Some(contract.id),
+            contract_name: Some(contract.name.clone()),
             blocking_action: None,
         });
     }
 
     // Iterated all contracts — none matched
     Ok(CommandCoverageResult {
-        covered:         false,
-        reason:          format!(
+        covered: false,
+        reason: format!(
             "No active contract covers trust_domain='{}', ceiling='{}', command='{}'",
             trust_domain, permission_ceiling, command_type
         ),
-        contract_id:     None,
-        contract_name:   None,
+        contract_id: None,
+        contract_name: None,
         blocking_action: None,
     })
 }

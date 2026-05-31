@@ -121,7 +121,9 @@ pub async fn propagate_replay_confidence(
     variance_score: f64,
 ) -> Result<f64, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Update replay verification counters.
     sqlx::query(
@@ -155,7 +157,11 @@ pub async fn propagate_replay_confidence(
         pool,
         &source_run_id,
         delta,
-        if is_deterministic { "replay_pass" } else { "replay_fail" },
+        if is_deterministic {
+            "replay_pass"
+        } else {
+            "replay_fail"
+        },
         &reason,
         &now,
     )
@@ -171,7 +177,9 @@ pub async fn propagate_downstream_failure(
     session_id: String,
 ) -> Result<usize, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Find traces from the same session that ran BEFORE the failed one.
     let upstream: Vec<String> = {
@@ -223,7 +231,9 @@ pub async fn run_confidence_decay_sweep(
     state: State<'_, AppState>,
 ) -> Result<DecaySweepResult, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Only decay traces not updated in the last 24 hours, with confidence above floor.
     let rows = sqlx::query(
@@ -265,7 +275,10 @@ pub async fn run_confidence_decay_sweep(
             &trace_id,
             decay,
             "time_decay",
-            &format!("Time decay: age={:.1} days, rate={:.4}", age, DAILY_DECAY_RATE),
+            &format!(
+                "Time decay: age={:.1} days, rate={:.4}",
+                age, DAILY_DECAY_RATE
+            ),
             &now,
         )
         .await
@@ -310,7 +323,11 @@ pub async fn get_weighted_traces(
                  AND COALESCE(confidence_score, 1.0) >= ?
                ORDER BY confidence_score DESC LIMIT ?"#,
         )
-        .bind(tt).bind(min_conf).bind(lim).fetch_all(pool).await
+        .bind(tt)
+        .bind(min_conf)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             r#"SELECT id,
@@ -324,7 +341,10 @@ pub async fn get_weighted_traces(
                  AND COALESCE(confidence_score, 1.0) >= ?
                ORDER BY confidence_score DESC LIMIT ?"#,
         )
-        .bind(min_conf).bind(lim).fetch_all(pool).await
+        .bind(min_conf)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| e.to_string())?;
 

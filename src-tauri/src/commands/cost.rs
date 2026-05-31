@@ -28,13 +28,14 @@ pub fn get_session_cost(session_id: String) -> Result<CostReport, String> {
 
 #[tauri::command]
 pub fn track_cost(
-    _session_id: String, 
-    _model_id: String, 
-    input_tokens: u32, 
-    output_tokens: u32, 
-    cost_per_1k_in: f32, 
-    cost_per_1k_out: f32
+    _session_id: String,
+    _model_id: String,
+    input_tokens: u32,
+    output_tokens: u32,
+    cost_per_1k_in: f32,
+    cost_per_1k_out: f32,
 ) -> Result<f32, String> {
-    let cost = (input_tokens as f32 / 1000.0) * cost_per_1k_in + (output_tokens as f32 / 1000.0) * cost_per_1k_out;
+    let cost = (input_tokens as f32 / 1000.0) * cost_per_1k_in
+        + (output_tokens as f32 / 1000.0) * cost_per_1k_out;
     Ok(cost)
 }

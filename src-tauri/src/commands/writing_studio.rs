@@ -8,8 +8,8 @@
 //! 14D — Long-Form Writing: persistent context → AI continues from any point
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use sqlx::Row;
+use tauri::State;
 
 use crate::key_store;
 
@@ -26,7 +26,7 @@ async fn llm_call(
     let pool = &*state.pool;
 
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1"
+        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1",
     )
     .bind(model_id)
     .fetch_optional(pool)
@@ -39,7 +39,9 @@ async fn llm_call(
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
 
     let api_key = if !api_key_ref.is_empty() {
-        key_store::retrieve_key(&api_key_ref).await.unwrap_or_default()
+        key_store::retrieve_key(&api_key_ref)
+            .await
+            .unwrap_or_default()
     } else {
         String::new()
     };
@@ -77,7 +79,10 @@ async fn llm_call(
             ]
         });
         let resp = client
-            .post(format!("{}/chat/completions", endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/chat/completions",
+                endpoint.trim_end_matches('/')
+            ))
             .header("Authorization", format!("Bearer {}", api_key))
             .header("content-type", "application/json")
             .json(&body)
@@ -100,9 +105,9 @@ async fn llm_call(
 pub struct ScreenplayRequest {
     pub premise: String,
     pub genre: String,
-    pub characters: Vec<String>,  // optional character names/descriptions
+    pub characters: Vec<String>, // optional character names/descriptions
     pub tone: Option<String>,
-    pub act_count: Option<u32>,   // 1, 2, or 3 — default 3
+    pub act_count: Option<u32>, // 1, 2, or 3 — default 3
     pub model_id: String,
 }
 
@@ -173,10 +178,10 @@ pub async fn expand_screenplay_scene(
 pub struct PresentationSlide {
     pub slide_number: u32,
     pub title: String,
-    pub content: Vec<String>,   // bullet points
+    pub content: Vec<String>, // bullet points
     pub speaker_notes: String,
-    pub image_prompt: String,   // for AI image generation
-    pub slide_type: String,     // title | content | section | closing
+    pub image_prompt: String, // for AI image generation
+    pub slide_type: String,   // title | content | section | closing
 }
 
 #[derive(Serialize, Deserialize)]
@@ -194,10 +199,16 @@ pub async fn generate_presentation(
     request: PresentationRequest,
     state: State<'_, crate::AppState>,
 ) -> Result<Vec<PresentationSlide>, String> {
-    let audience = request.audience.as_deref().unwrap_or("general professional audience");
+    let audience = request
+        .audience
+        .as_deref()
+        .unwrap_or("general professional audience");
     let tone = request.tone.as_deref().unwrap_or("professional");
     let slide_hint = request.slide_count.unwrap_or(0);
-    let points_text = request.points.iter().enumerate()
+    let points_text = request
+        .points
+        .iter()
+        .enumerate()
         .map(|(i, p)| format!("{}. {}", i + 1, p))
         .collect::<Vec<_>>()
         .join("\n");
@@ -238,15 +249,33 @@ Respond with JSON array only."#,
         points_text,
         audience,
         tone,
-        if slide_hint > 0 { format!("Target: approximately {} slides.", slide_hint) } else { String::new() },
-        if slide_hint > 0 { format!("Generate exactly {} slides.", slide_hint) } else { String::new() },
+        if slide_hint > 0 {
+            format!("Target: approximately {} slides.", slide_hint)
+        } else {
+            String::new()
+        },
+        if slide_hint > 0 {
+            format!("Generate exactly {} slides.", slide_hint)
+        } else {
+            String::new()
+        },
     );
 
     let raw = llm_call(&system, &user, &request.model_id, &state).await?;
     let json_str = {
         let s = raw.trim();
-        let s = if s.starts_with("```json") { &s[7..] } else if s.starts_with("```") { &s[3..] } else { s };
-        let s = if s.ends_with("```") { &s[..s.len()-3] } else { s };
+        let s = if s.starts_with("```json") {
+            &s[7..]
+        } else if s.starts_with("```") {
+            &s[3..]
+        } else {
+            s
+        };
+        let s = if s.ends_with("```") {
+            &s[..s.len() - 3]
+        } else {
+            s
+        };
         s.trim().to_string()
     };
 
@@ -268,17 +297,17 @@ pub struct TranscriptionResult {
 #[tauri::command]
 pub async fn transcribe_audio(
     file_path: String,
-    output_format: String,  // "srt" | "vtt" | "txt"
-    api_key_ref: String,    // key reference in keys.db
+    output_format: String, // "srt" | "vtt" | "txt"
+    api_key_ref: String,   // key reference in keys.db
     _state: State<'_, crate::AppState>,
 ) -> Result<TranscriptionResult, String> {
-    let api_key = key_store::retrieve_key(&api_key_ref).await
+    let api_key = key_store::retrieve_key(&api_key_ref)
+        .await
         .map_err(|e| e.to_string())?;
 
-    let canonical = std::fs::canonicalize(&file_path)
-        .map_err(|e| format!("Invalid file path: {e}"))?;
-    let file_bytes = std::fs::read(&canonical)
-        .map_err(|e| format!("Cannot read file: {e}"))?;
+    let canonical =
+        std::fs::canonicalize(&file_path).map_err(|e| format!("Invalid file path: {e}"))?;
+    let file_bytes = std::fs::read(&canonical).map_err(|e| format!("Cannot read file: {e}"))?;
 
     let file_name = std::path::Path::new(&file_path)
         .file_name()
@@ -295,8 +324,10 @@ pub async fn transcribe_audio(
     let form = reqwest::multipart::Form::new()
         .text("model", "whisper-1")
         .text("response_format", fmt.to_string())
-        .part("file", reqwest::multipart::Part::bytes(file_bytes)
-            .file_name(file_name));
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(file_bytes).file_name(file_name),
+        );
 
     let resp = client
         .post("https://api.openai.com/v1/audio/transcriptions")
@@ -326,20 +357,25 @@ fn strip_srt_to_plain(srt: &str) -> String {
     let mut lines = Vec::new();
     for line in srt.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        if trimmed.is_empty()
+            || trimmed
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+        {
             continue;
         }
-        if trimmed.contains("-->") { continue; }
+        if trimmed.contains("-->") {
+            continue;
+        }
         lines.push(trimmed);
     }
     lines.join(" ")
 }
 
 #[tauri::command]
-pub async fn save_transcript(
-    content: String,
-    file_name: String,
-) -> Result<String, String> {
+pub async fn save_transcript(content: String, file_name: String) -> Result<String, String> {
     let docs = dirs::document_dir()
         .or_else(dirs::home_dir)
         .ok_or("Cannot resolve documents directory")?;
@@ -373,7 +409,10 @@ pub async fn continue_writing(
 ) -> Result<String, String> {
     let target_words = word_count.max(50).min(1000);
     let last_chunk = if existing_text.len() > 2000 {
-        format!("...[earlier text omitted]...\n\n{}", &existing_text[existing_text.len()-2000..])
+        format!(
+            "...[earlier text omitted]...\n\n{}",
+            &existing_text[existing_text.len() - 2000..]
+        )
     } else {
         existing_text.clone()
     };
@@ -395,7 +434,11 @@ pub async fn continue_writing(
     let user = format!(
         "Existing text:\n---\n{}\n---\n\nInstruction: {}\n\nContinue for approximately {} words.",
         last_chunk,
-        if instruction.is_empty() { "Continue the story naturally".to_string() } else { instruction },
+        if instruction.is_empty() {
+            "Continue the story naturally".to_string()
+        } else {
+            instruction
+        },
         target_words,
     );
 
@@ -410,7 +453,10 @@ pub async fn rewrite_passage(
     state: State<'_, crate::AppState>,
 ) -> Result<String, String> {
     let system = "You are a skilled editor. Rewrite the given passage according to the instruction. Output only the rewritten passage — no preamble, no explanation.";
-    let user = format!("Passage:\n---\n{}\n---\n\nInstruction: {}", passage, instruction);
+    let user = format!(
+        "Passage:\n---\n{}\n---\n\nInstruction: {}",
+        passage, instruction
+    );
     llm_call(&system, &user, &model_id, &state).await
 }
 
@@ -418,7 +464,7 @@ pub async fn rewrite_passage(
 pub async fn save_writing_document(
     content: String,
     title: String,
-    format: String,  // "md" | "txt"
+    format: String, // "md" | "txt"
 ) -> Result<String, String> {
     let docs = dirs::document_dir()
         .or_else(dirs::home_dir)
@@ -428,7 +474,13 @@ pub async fn save_writing_document(
 
     let safe_title = title
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == ' ' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect::<String>()
         .trim()
         .replace(' ', "_");

@@ -138,7 +138,10 @@ async fn check_url_governance_raw(pool: &SqlitePool, url: &str) -> BrowserGovern
 }
 
 /// Record a page visit — shared by browser_record_visit and browser_push_page_context.
-async fn record_visit_raw(pool: &SqlitePool, payload: PageContextPayload) -> Result<String, String> {
+async fn record_visit_raw(
+    pool: &SqlitePool,
+    payload: PageContextPayload,
+) -> Result<String, String> {
     let gov = check_url_governance_raw(pool, &payload.url).await;
 
     if !matches!(gov.mode.as_str(), "cooperative" | "approval" | "governed") {
@@ -156,9 +159,16 @@ async fn record_visit_raw(pool: &SqlitePool, payload: PageContextPayload) -> Res
              (id, domain, url, title, page_type, content_summary, content_json,
               governance_mode, session_id, visited_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        id, payload.domain, payload.url, payload.title, payload.page_type,
-        payload.content_summary, payload.content_json, gov.mode,
-        payload.session_id, visited_at
+        id,
+        payload.domain,
+        payload.url,
+        payload.title,
+        payload.page_type,
+        payload.content_summary,
+        payload.content_json,
+        gov.mode,
+        payload.session_id,
+        visited_at
     )
     .execute(pool)
     .await
@@ -195,23 +205,87 @@ async fn get_playbook_raw(pool: &SqlitePool, name: &str) -> Result<BrowserPlaybo
 
 pub async fn seed_browser_skills(pool: &SqlitePool) {
     let skills = [
-        ("browser.navigate",          "Browser: Navigate",          "Navigate to a URL in the governed browser",         "external", "🌐"),
-        ("browser.extract",           "Browser: Extract",           "Extract structured content from the current page",  "external", "📋"),
-        ("browser.extract_table",     "Browser: Extract Table",     "Pull all tables from a page as JSON",               "external", "📊"),
-        ("browser.compare",           "Browser: Compare Pages",     "Diff two pages or two states of one page",          "external", "🔀"),
-        ("browser.fill_form",         "Browser: Fill Form",         "Fill form fields (approval required)",              "external", "📝"),
-        ("browser.capture",           "Browser: Capture",           "Screenshot + metadata of the current page",         "external", "📸"),
-        ("browser.monitor",           "Browser: Monitor URL",       "Watch a URL for changes, emit event on diff",       "external", "👁"),
-        ("browser.watch_dom",         "Browser: Watch DOM",         "Watch a CSS selector for mutations",                "external", "🔍"),
-        ("browser.wait_for",          "Browser: Wait For",          "Wait until a condition is met, then continue",      "external", "⏳"),
-        ("browser.knowledge_extract", "Browser: Knowledge Extract", "Convert page content into a knowledge base entry",  "external", "🧠"),
+        (
+            "browser.navigate",
+            "Browser: Navigate",
+            "Navigate to a URL in the governed browser",
+            "external",
+            "🌐",
+        ),
+        (
+            "browser.extract",
+            "Browser: Extract",
+            "Extract structured content from the current page",
+            "external",
+            "📋",
+        ),
+        (
+            "browser.extract_table",
+            "Browser: Extract Table",
+            "Pull all tables from a page as JSON",
+            "external",
+            "📊",
+        ),
+        (
+            "browser.compare",
+            "Browser: Compare Pages",
+            "Diff two pages or two states of one page",
+            "external",
+            "🔀",
+        ),
+        (
+            "browser.fill_form",
+            "Browser: Fill Form",
+            "Fill form fields (approval required)",
+            "external",
+            "📝",
+        ),
+        (
+            "browser.capture",
+            "Browser: Capture",
+            "Screenshot + metadata of the current page",
+            "external",
+            "📸",
+        ),
+        (
+            "browser.monitor",
+            "Browser: Monitor URL",
+            "Watch a URL for changes, emit event on diff",
+            "external",
+            "👁",
+        ),
+        (
+            "browser.watch_dom",
+            "Browser: Watch DOM",
+            "Watch a CSS selector for mutations",
+            "external",
+            "🔍",
+        ),
+        (
+            "browser.wait_for",
+            "Browser: Wait For",
+            "Wait until a condition is met, then continue",
+            "external",
+            "⏳",
+        ),
+        (
+            "browser.knowledge_extract",
+            "Browser: Knowledge Extract",
+            "Convert page content into a knowledge base entry",
+            "external",
+            "🧠",
+        ),
     ];
     for (id, label, desc, boundary, icon) in &skills {
         let _ = sqlx::query!(
             "INSERT OR IGNORE INTO agent_skill_definitions
                  (id, category, label, description, boundary_type, icon)
              VALUES (?, 'browser', ?, ?, ?, ?)",
-            id, label, desc, boundary, icon
+            id,
+            label,
+            desc,
+            boundary,
+            icon
         )
         .execute(pool)
         .await;
@@ -220,15 +294,37 @@ pub async fn seed_browser_skills(pool: &SqlitePool) {
 
 pub async fn seed_browser_mesh_nodes(pool: &SqlitePool) {
     let nodes = [
-        ("@browser/chrome",   "Chrome Browser",      "browser",  "cooperative"),
-        ("@browser/edge",     "Edge Browser",        "browser",  "cooperative"),
-        ("@browser/firefox",  "Firefox Browser",     "browser",  "listen"),
-        ("@browser/brave",    "Brave Browser",       "browser",  "listen"),
-        ("@browser/webview2", "WebView2 (embedded)", "internal", "governed"),
+        (
+            "@browser/chrome",
+            "Chrome Browser",
+            "browser",
+            "cooperative",
+        ),
+        ("@browser/edge", "Edge Browser", "browser", "cooperative"),
+        ("@browser/firefox", "Firefox Browser", "browser", "listen"),
+        ("@browser/brave", "Brave Browser", "browser", "listen"),
+        (
+            "@browser/webview2",
+            "WebView2 (embedded)",
+            "internal",
+            "governed",
+        ),
     ];
     for (agent_id, label, transport, mode) in &nodes {
-        let id = format!("mesh-{}", agent_id.trim_start_matches('@').replace('/', "-"));
-        let caps = serde_json::json!(["navigate","extract","capture","fill_form","monitor","watch_dom","knowledge_extract"]).to_string();
+        let id = format!(
+            "mesh-{}",
+            agent_id.trim_start_matches('@').replace('/', "-")
+        );
+        let caps = serde_json::json!([
+            "navigate",
+            "extract",
+            "capture",
+            "fill_form",
+            "monitor",
+            "watch_dom",
+            "knowledge_extract"
+        ])
+        .to_string();
         // Column names from migration 0242: agent_label, announced_at (not label/created_at)
         let _ = sqlx::query!(
             r#"INSERT INTO cli_mesh_agents
@@ -236,7 +332,12 @@ pub async fn seed_browser_mesh_nodes(pool: &SqlitePool) {
                     trust_domain, mode, online, announced_at)
                VALUES (?, ?, ?, ?, ?, 'external', ?, 0, datetime('now'))
                ON CONFLICT(agent_id) DO NOTHING"#,
-            id, agent_id, label, transport, caps, mode
+            id,
+            agent_id,
+            label,
+            transport,
+            caps,
+            mode
         )
         .execute(pool)
         .await;
@@ -253,15 +354,23 @@ pub async fn init_browser_cli(pool: &SqlitePool) {
 #[tauri::command]
 pub async fn browser_get_auth_token(state: State<'_, AppState>) -> Result<String, String> {
     let pool = &*state.pool;
-    if let Some(row) = sqlx::query!("SELECT value FROM app_config WHERE key = 'browser_ext_auth_token'")
-        .fetch_optional(pool).await.map_err(|e| format!("DB error: {e}"))? {
+    if let Some(row) =
+        sqlx::query!("SELECT value FROM app_config WHERE key = 'browser_ext_auth_token'")
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+    {
         return Ok(row.value);
     }
     let token = format!("bext-{}", Uuid::new_v4());
     sqlx::query!(
         "INSERT INTO app_config (key, value) VALUES ('browser_ext_auth_token', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value", token
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        token
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(token)
 }
 
@@ -271,8 +380,12 @@ pub async fn browser_rotate_auth_token(state: State<'_, AppState>) -> Result<Str
     let token = format!("bext-{}", Uuid::new_v4());
     sqlx::query!(
         "INSERT INTO app_config (key, value) VALUES ('browser_ext_auth_token', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value", token
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        token
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(token)
 }
 
@@ -307,8 +420,12 @@ pub async fn browser_extension_disconnected(
     let pool = &*state.pool;
     let agent_id = format!("@browser/{browser_type}");
     sqlx::query!(
-        "UPDATE cli_mesh_agents SET online = 0 WHERE agent_id = ?", agent_id
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+        "UPDATE cli_mesh_agents SET online = 0 WHERE agent_id = ?",
+        agent_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }
 
@@ -322,16 +439,22 @@ pub async fn browser_get_governance_profiles(
     let rows = sqlx::query!(
         "SELECT id, domain_pattern, mode, permission_ceiling, note, created_at
          FROM browser_governance_profiles ORDER BY domain_pattern"
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| BrowserGovernanceProfile {
-        id: r.id.unwrap_or_default(),
-        domain_pattern: r.domain_pattern,
-        mode: r.mode,
-        permission_ceiling: r.permission_ceiling,
-        note: r.note,
-        created_at: r.created_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| BrowserGovernanceProfile {
+            id: r.id.unwrap_or_default(),
+            domain_pattern: r.domain_pattern,
+            mode: r.mode,
+            permission_ceiling: r.permission_ceiling,
+            note: r.note,
+            created_at: r.created_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -345,10 +468,19 @@ pub async fn browser_set_governance_profile(
     let pool = &*state.pool;
     let valid_modes = ["listen", "read_only", "cooperative", "approval", "governed"];
     if !valid_modes.contains(&mode.as_str()) {
-        return Err(format!("Invalid mode '{mode}'. Must be one of: {}", valid_modes.join(", ")));
+        return Err(format!(
+            "Invalid mode '{mode}'. Must be one of: {}",
+            valid_modes.join(", ")
+        ));
     }
-    let id = format!("bgp-{}", domain_pattern.chars()
-        .filter(|c| c.is_alphanumeric() || *c == '-').collect::<String>().to_lowercase());
+    let id = format!(
+        "bgp-{}",
+        domain_pattern
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-')
+            .collect::<String>()
+            .to_lowercase()
+    );
     let ceiling = permission_ceiling.unwrap_or_else(|| "read_only".into());
     let note_str = note.unwrap_or_default();
     let created_at = now_utc();
@@ -360,8 +492,16 @@ pub async fn browser_set_governance_profile(
          ON CONFLICT(domain_pattern) DO UPDATE SET
              mode = excluded.mode, permission_ceiling = excluded.permission_ceiling,
              note = excluded.note",
-        id, domain_pattern, mode, ceiling, note_str, created_at
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+        id,
+        domain_pattern,
+        mode,
+        ceiling,
+        note_str,
+        created_at
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(id)
 }
 
@@ -371,8 +511,13 @@ pub async fn browser_delete_governance_profile(
     domain_pattern: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    sqlx::query!("DELETE FROM browser_governance_profiles WHERE domain_pattern = ?", domain_pattern)
-        .execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    sqlx::query!(
+        "DELETE FROM browser_governance_profiles WHERE domain_pattern = ?",
+        domain_pattern
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }
 
@@ -387,20 +532,28 @@ pub async fn browser_check_url_governance(
 // ─── Phase 7.3 — Browser Skills ──────────────────────────────────────────────
 
 #[tauri::command]
-pub async fn browser_get_skills(state: State<'_, AppState>) -> Result<Vec<BrowserSkillEntry>, String> {
+pub async fn browser_get_skills(
+    state: State<'_, AppState>,
+) -> Result<Vec<BrowserSkillEntry>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!(
         "SELECT id, label, description, boundary_type, icon
          FROM agent_skill_definitions WHERE category = 'browser' ORDER BY id"
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| BrowserSkillEntry {
-        id: r.id.unwrap_or_default(),
-        label: r.label,
-        description: r.description,
-        boundary_type: r.boundary_type,
-        icon: r.icon,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| BrowserSkillEntry {
+            id: r.id.unwrap_or_default(),
+            label: r.label,
+            description: r.description,
+            boundary_type: r.boundary_type,
+            icon: r.icon,
+        })
+        .collect())
 }
 
 // ─── Phase 7.4 — Browser Session Memory ──────────────────────────────────────
@@ -423,15 +576,28 @@ pub async fn browser_get_recent_context(
     let rows = sqlx::query!(
         "SELECT id, domain, url, title, page_type, content_summary, content_json,
                 governance_mode, session_id, visited_at
-         FROM browser_session_memory ORDER BY visited_at DESC LIMIT ?", lim
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+         FROM browser_session_memory ORDER BY visited_at DESC LIMIT ?",
+        lim
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| BrowserVisit {
-        id: r.id.unwrap_or_default(), domain: r.domain, url: r.url, title: r.title,
-        page_type: r.page_type, content_summary: r.content_summary,
-        content_json: r.content_json, governance_mode: r.governance_mode,
-        session_id: r.session_id, visited_at: r.visited_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| BrowserVisit {
+            id: r.id.unwrap_or_default(),
+            domain: r.domain,
+            url: r.url,
+            title: r.title,
+            page_type: r.page_type,
+            content_summary: r.content_summary,
+            content_json: r.content_json,
+            governance_mode: r.governance_mode,
+            session_id: r.session_id,
+            visited_at: r.visited_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -445,14 +611,26 @@ pub async fn browser_get_research_trail(
                 governance_mode, session_id, visited_at
          FROM browser_session_memory WHERE session_id = ? ORDER BY visited_at ASC",
         session_id
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| BrowserVisit {
-        id: r.id.unwrap_or_default(), domain: r.domain, url: r.url, title: r.title,
-        page_type: r.page_type, content_summary: r.content_summary,
-        content_json: r.content_json, governance_mode: r.governance_mode,
-        session_id: r.session_id, visited_at: r.visited_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| BrowserVisit {
+            id: r.id.unwrap_or_default(),
+            domain: r.domain,
+            url: r.url,
+            title: r.title,
+            page_type: r.page_type,
+            content_summary: r.content_summary,
+            content_json: r.content_json,
+            governance_mode: r.governance_mode,
+            session_id: r.session_id,
+            visited_at: r.visited_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -461,8 +639,13 @@ pub async fn browser_clear_domain_history(
     domain: String,
 ) -> Result<u64, String> {
     let pool = &*state.pool;
-    let result = sqlx::query!("DELETE FROM browser_session_memory WHERE domain = ?", domain)
-        .execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    let result = sqlx::query!(
+        "DELETE FROM browser_session_memory WHERE domain = ?",
+        domain
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(result.rows_affected())
 }
 
@@ -477,8 +660,8 @@ pub async fn browser_playbook_save(
     domain: Option<String>,
 ) -> Result<String, String> {
     let pool = &*state.pool;
-    let steps: Vec<serde_json::Value> = serde_json::from_str(&steps_json)
-        .map_err(|e| format!("Invalid steps JSON: {e}"))?;
+    let steps: Vec<serde_json::Value> =
+        serde_json::from_str(&steps_json).map_err(|e| format!("Invalid steps JSON: {e}"))?;
     let id = Uuid::new_v4().to_string();
     let desc = description.unwrap_or_default();
     let dom = domain.unwrap_or_default();
@@ -497,30 +680,51 @@ pub async fn browser_playbook_save(
 }
 
 #[tauri::command]
-pub async fn browser_playbook_list(state: State<'_, AppState>) -> Result<Vec<BrowserPlaybook>, String> {
+pub async fn browser_playbook_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<BrowserPlaybook>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!(
         "SELECT id, name, description, steps_json, domain, step_count, last_run_at, created_at
          FROM browser_playbooks ORDER BY created_at DESC"
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| BrowserPlaybook {
-        id: r.id.unwrap_or_default(), name: r.name, description: r.description,
-        steps_json: r.steps_json, domain: r.domain, step_count: r.step_count,
-        last_run_at: r.last_run_at, created_at: r.created_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| BrowserPlaybook {
+            id: r.id.unwrap_or_default(),
+            name: r.name,
+            description: r.description,
+            steps_json: r.steps_json,
+            domain: r.domain,
+            step_count: r.step_count,
+            last_run_at: r.last_run_at,
+            created_at: r.created_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
-pub async fn browser_playbook_get(state: State<'_, AppState>, name: String) -> Result<BrowserPlaybook, String> {
+pub async fn browser_playbook_get(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<BrowserPlaybook, String> {
     get_playbook_raw(&*state.pool, &name).await
 }
 
 #[tauri::command]
-pub async fn browser_playbook_delete(state: State<'_, AppState>, name: String) -> Result<(), String> {
+pub async fn browser_playbook_delete(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query!("DELETE FROM browser_playbooks WHERE name = ?", name)
-        .execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }
 
@@ -534,7 +738,8 @@ pub async fn browser_playbook_start_replay(
     let playbook = get_playbook_raw(pool, &name).await?;
 
     if dry_run.unwrap_or(false) {
-        let steps: Vec<serde_json::Value> = serde_json::from_str(&playbook.steps_json).unwrap_or_default();
+        let steps: Vec<serde_json::Value> =
+            serde_json::from_str(&playbook.steps_json).unwrap_or_default();
         return Ok(serde_json::json!({
             "mode": "simulate", "name": name,
             "step_count": playbook.step_count, "steps": steps,
@@ -543,8 +748,14 @@ pub async fn browser_playbook_start_replay(
     }
 
     let now = now_utc();
-    sqlx::query!("UPDATE browser_playbooks SET last_run_at = ? WHERE name = ?", now, name)
-        .execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    sqlx::query!(
+        "UPDATE browser_playbooks SET last_run_at = ? WHERE name = ?",
+        now,
+        name
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
     Ok(serde_json::json!({
         "mode": "replay", "name": name, "step_count": playbook.step_count,
@@ -565,13 +776,19 @@ pub async fn browser_mesh_set_online(
     let online_i: i64 = if online { 1 } else { 0 };
     sqlx::query!(
         "UPDATE cli_mesh_agents SET online = ?, last_seen_at = datetime('now') WHERE agent_id = ?",
-        online_i, agent_id
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+        online_i,
+        agent_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn browser_mesh_list(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+pub async fn browser_mesh_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<serde_json::Value>, String> {
     let pool = &*state.pool;
     // agent_label is the column name in migration 0242 (not 'label').
     let rows = sqlx::query!(
@@ -579,12 +796,20 @@ pub async fn browser_mesh_list(state: State<'_, AppState>) -> Result<Vec<serde_j
          FROM cli_mesh_agents
          WHERE trust_domain = 'external' AND agent_id LIKE '@browser/%'
          ORDER BY agent_id"
-    ).fetch_all(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| serde_json::json!({
-        "agent_id": r.agent_id, "label": r.agent_label,
-        "online": r.online == 1, "last_seen_at": r.last_seen_at, "mode": r.mode,
-    })).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "agent_id": r.agent_id, "label": r.agent_label,
+                "online": r.online == 1, "last_seen_at": r.last_seen_at, "mode": r.mode,
+            })
+        })
+        .collect())
 }
 
 // ─── Phase 7.7 — Live Context Streaming ──────────────────────────────────────
@@ -626,24 +851,41 @@ pub async fn browser_get_latest_context(
 
     // Build query dynamically so all arms return the same QueryAs<_, VisitRow, _> type.
     let row: Option<VisitRow> = match (page_type, domain) {
-        (Some(pt), _) => sqlx::query_as::<_, VisitRow>(
-            &format!("{sel} WHERE page_type = ? ORDER BY visited_at DESC LIMIT 1"),
-        ).bind(pt).fetch_optional(pool).await.map_err(|e| format!("DB error: {e}"))?,
+        (Some(pt), _) => sqlx::query_as::<_, VisitRow>(&format!(
+            "{sel} WHERE page_type = ? ORDER BY visited_at DESC LIMIT 1"
+        ))
+        .bind(pt)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?,
 
-        (None, Some(dom)) => sqlx::query_as::<_, VisitRow>(
-            &format!("{sel} WHERE domain = ? ORDER BY visited_at DESC LIMIT 1"),
-        ).bind(dom).fetch_optional(pool).await.map_err(|e| format!("DB error: {e}"))?,
+        (None, Some(dom)) => sqlx::query_as::<_, VisitRow>(&format!(
+            "{sel} WHERE domain = ? ORDER BY visited_at DESC LIMIT 1"
+        ))
+        .bind(dom)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?,
 
-        (None, None) => sqlx::query_as::<_, VisitRow>(
-            &format!("{sel} ORDER BY visited_at DESC LIMIT 1"),
-        ).fetch_optional(pool).await.map_err(|e| format!("DB error: {e}"))?,
+        (None, None) => {
+            sqlx::query_as::<_, VisitRow>(&format!("{sel} ORDER BY visited_at DESC LIMIT 1"))
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| format!("DB error: {e}"))?
+        }
     };
 
     Ok(row.map(|r| BrowserVisit {
-        id: r.id.unwrap_or_default(), domain: r.domain, url: r.url, title: r.title,
-        page_type: r.page_type, content_summary: r.content_summary,
-        content_json: r.content_json, governance_mode: r.governance_mode,
-        session_id: r.session_id, visited_at: r.visited_at,
+        id: r.id.unwrap_or_default(),
+        domain: r.domain,
+        url: r.url,
+        title: r.title,
+        page_type: r.page_type,
+        content_summary: r.content_summary,
+        content_json: r.content_json,
+        governance_mode: r.governance_mode,
+        session_id: r.session_id,
+        visited_at: r.visited_at,
     }))
 }
 
@@ -655,12 +897,21 @@ pub async fn browser_proxy_enable(
     target_model_id: String,
 ) -> Result<BrowserProxyStatus, String> {
     let pool = &*state.pool;
-    let config = serde_json::json!({"enabled":true,"port":7878,"target_model_id":target_model_id}).to_string();
+    let config = serde_json::json!({"enabled":true,"port":7878,"target_model_id":target_model_id})
+        .to_string();
     sqlx::query!(
         "INSERT INTO app_config (key, value) VALUES ('browser_proxy_config', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value", config
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
-    Ok(BrowserProxyStatus { enabled: true, port: 7878, target_model_id })
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        config
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+    Ok(BrowserProxyStatus {
+        enabled: true,
+        port: 7878,
+        target_model_id,
+    })
 }
 
 #[tauri::command]
@@ -669,24 +920,35 @@ pub async fn browser_proxy_disable(state: State<'_, AppState>) -> Result<(), Str
     sqlx::query!(
         "INSERT INTO app_config (key, value) VALUES ('browser_proxy_config', '{\"enabled\":false}')
          ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-    ).execute(pool).await.map_err(|e| format!("DB error: {e}"))?;
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn browser_proxy_status(state: State<'_, AppState>) -> Result<BrowserProxyStatus, String> {
+pub async fn browser_proxy_status(
+    state: State<'_, AppState>,
+) -> Result<BrowserProxyStatus, String> {
     let pool = &*state.pool;
     let row = sqlx::query!("SELECT value FROM app_config WHERE key = 'browser_proxy_config'")
-        .fetch_optional(pool).await.map_err(|e| format!("DB error: {e}"))?;
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
 
     if let Some(r) = row {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&r.value) {
             return Ok(BrowserProxyStatus {
-                enabled:         v["enabled"].as_bool().unwrap_or(false),
-                port:            v["port"].as_u64().unwrap_or(7878) as u16,
+                enabled: v["enabled"].as_bool().unwrap_or(false),
+                port: v["port"].as_u64().unwrap_or(7878) as u16,
                 target_model_id: v["target_model_id"].as_str().unwrap_or("").to_string(),
             });
         }
     }
-    Ok(BrowserProxyStatus { enabled: false, port: 7878, target_model_id: String::new() })
+    Ok(BrowserProxyStatus {
+        enabled: false,
+        port: 7878,
+        target_model_id: String::new(),
+    })
 }

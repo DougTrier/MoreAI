@@ -47,29 +47,40 @@ pub enum StepStatus {
 impl StepStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
-            StepStatus::Pending   => "pending",
-            StepStatus::Running   => "running",
-            StepStatus::Complete  => "complete",
-            StepStatus::Failed    => "failed",
-            StepStatus::Retrying  => "retrying",
-            StepStatus::Blocked   => "blocked",
-            StepStatus::Skipped   => "skipped",
+            StepStatus::Pending => "pending",
+            StepStatus::Running => "running",
+            StepStatus::Complete => "complete",
+            StepStatus::Failed => "failed",
+            StepStatus::Retrying => "retrying",
+            StepStatus::Blocked => "blocked",
+            StepStatus::Skipped => "skipped",
         }
     }
 
     /// Enforce valid transitions per Executor Contract state machine.
     pub fn validate_transition(&self, to: &StepStatus) -> Result<(), String> {
         let allowed = match self {
-            StepStatus::Pending   => matches!(to, StepStatus::Running | StepStatus::Blocked | StepStatus::Skipped),
-            StepStatus::Running   => matches!(to, StepStatus::Complete | StepStatus::Failed),
-            StepStatus::Failed    => matches!(to, StepStatus::Retrying | StepStatus::Skipped | StepStatus::Running),
-            StepStatus::Retrying  => matches!(to, StepStatus::Running | StepStatus::Failed),
-            StepStatus::Blocked   => matches!(to, StepStatus::Running | StepStatus::Skipped),
-            StepStatus::Complete  => false,
-            StepStatus::Skipped   => false,
+            StepStatus::Pending => matches!(
+                to,
+                StepStatus::Running | StepStatus::Blocked | StepStatus::Skipped
+            ),
+            StepStatus::Running => matches!(to, StepStatus::Complete | StepStatus::Failed),
+            StepStatus::Failed => matches!(
+                to,
+                StepStatus::Retrying | StepStatus::Skipped | StepStatus::Running
+            ),
+            StepStatus::Retrying => matches!(to, StepStatus::Running | StepStatus::Failed),
+            StepStatus::Blocked => matches!(to, StepStatus::Running | StepStatus::Skipped),
+            StepStatus::Complete => false,
+            StepStatus::Skipped => false,
         };
-        if allowed { Ok(()) } else {
-            Err(format!("EXC-E-004: invalid state transition {:?} → {:?}", self, to))
+        if allowed {
+            Ok(())
+        } else {
+            Err(format!(
+                "EXC-E-004: invalid state transition {:?} → {:?}",
+                self, to
+            ))
         }
     }
 }
@@ -77,38 +88,42 @@ impl StepStatus {
 /// Compiled skill artifact shape — deserialized from skill_registry.compiled_skill_json.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CompiledSkill {
-    pub skill_id:                String,
-    pub name:                    String,
-    pub compilation_hash:        String,
-    pub policy_snapshot_id:      String,
+    pub skill_id: String,
+    pub name: String,
+    pub compilation_hash: String,
+    pub policy_snapshot_id: String,
     pub worker_registry_version: String,
-    pub steps:                   Vec<StepNode>,
+    pub steps: Vec<StepNode>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StepNode {
-    pub step_id:               String,
-    pub action:                String,
-    pub depends_on:            Vec<String>,
+    pub step_id: String,
+    pub action: String,
+    pub depends_on: Vec<String>,
     #[serde(default = "default_idempotency")]
-    pub idempotency_class:     String,
-    pub execution_context:     String,
-    pub worker:                String,
-    pub inputs:                serde_json::Value,
-    pub failure_handling:      FailureHandling,
-    pub quality_gate:          Option<QualityGate>,
+    pub idempotency_class: String,
+    pub execution_context: String,
+    pub worker: String,
+    pub inputs: serde_json::Value,
+    pub failure_handling: FailureHandling,
+    pub quality_gate: Option<QualityGate>,
     pub resource_requirements: ResourceRequirements,
 }
 
-fn default_idempotency() -> String { "non_idempotent".to_string() }
+fn default_idempotency() -> String {
+    "non_idempotent".to_string()
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FailureHandling {
     #[serde(default = "default_retry")]
-    pub retry:    u32,
+    pub retry: u32,
     pub fallback: Option<String>,
 }
-fn default_retry() -> u32 { 0 }
+fn default_retry() -> u32 {
+    0
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct QualityGate {
@@ -124,10 +139,10 @@ pub struct ResourceRequirements {
 /// Result returned from worker dispatch.
 #[derive(Debug, Clone)]
 pub struct WorkerResult {
-    pub artifact_key:  String,
-    pub file_path:     Option<String>,
-    pub size_bytes:    Option<i64>,
-    pub output_hash:   String,
+    pub artifact_key: String,
+    pub file_path: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub output_hash: String,
     pub quality_score: Option<f64>,
     /// Inline artifact content (e.g. generated text). None for file-backed artifacts.
     pub artifact_data: Option<String>,
@@ -137,7 +152,9 @@ pub struct WorkerResult {
 // DB helpers
 // ─────────────────────────────────────────────
 
-fn now_iso() -> String { chrono::Utc::now().to_rfc3339() }
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
 
 /// SHA-256 of raw bytes, returned as lowercase hex string.
 fn sha256_hex(data: &[u8]) -> String {
@@ -199,11 +216,13 @@ async fn write_step_intent(
     let about_to_do = serde_json::json!({
         "action": step.action, "worker": step.worker,
         "execution_context": step.execution_context, "estimated_cost": null
-    }).to_string();
+    })
+    .to_string();
     let allowed_to_do = serde_json::json!({
         "read_paths": [], "write_paths": [],
         "vram_required": step.resource_requirements.vram_gb
-    }).to_string();
+    })
+    .to_string();
     let blocked_str = blocked_reason.map(|v| v.to_string());
 
     sqlx::query(
@@ -220,7 +239,10 @@ async fn write_step_intent(
 }
 
 async fn update_step_running(
-    pool: &SqlitePool, run_id: &str, step_id: &str, input_hash: &str,
+    pool: &SqlitePool,
+    run_id: &str,
+    step_id: &str,
+    input_hash: &str,
 ) -> Result<(), String> {
     sqlx::query(
         "UPDATE workflow_run_steps SET status='running', started_at=?, input_hash=? WHERE run_id=? AND step_id=?"
@@ -232,8 +254,11 @@ async fn update_step_running(
 }
 
 async fn write_step_artifact(
-    pool: &SqlitePool, run_id: &str, step_id: &str,
-    result: &WorkerResult, artifact_status: &str,
+    pool: &SqlitePool,
+    run_id: &str,
+    step_id: &str,
+    result: &WorkerResult,
+    artifact_status: &str,
 ) -> Result<String, String> {
     let artifact_id = Uuid::new_v4().to_string();
     sqlx::query(
@@ -251,38 +276,58 @@ async fn write_step_artifact(
 
 /// Checkpoint write — only called after quality gate PASS. "Only verified state can advance."
 async fn write_step_checkpoint(
-    pool: &SqlitePool, run_id: &str, step_id: &str,
-    output_hash: &str, output_ref: &str,
+    pool: &SqlitePool,
+    run_id: &str,
+    step_id: &str,
+    output_hash: &str,
+    output_ref: &str,
 ) -> Result<(), String> {
     sqlx::query(
         "UPDATE workflow_run_steps
          SET status='complete', completed_at=?, output_hash=?, output_ref=?
-         WHERE run_id=? AND step_id=?"
+         WHERE run_id=? AND step_id=?",
     )
-    .bind(now_iso()).bind(output_hash).bind(output_ref).bind(run_id).bind(step_id)
-    .execute(pool).await
+    .bind(now_iso())
+    .bind(output_hash)
+    .bind(output_ref)
+    .bind(run_id)
+    .bind(step_id)
+    .execute(pool)
+    .await
     .map_err(|e| format!("DB error writing checkpoint: {e}"))?;
     Ok(())
 }
 
 async fn update_step_failed(
-    pool: &SqlitePool, run_id: &str, step_id: &str,
-    status: &str, error: serde_json::Value, retry_count: u32,
+    pool: &SqlitePool,
+    run_id: &str,
+    step_id: &str,
+    status: &str,
+    error: serde_json::Value,
+    retry_count: u32,
 ) -> Result<(), String> {
     sqlx::query(
         "UPDATE workflow_run_steps
          SET status=?, completed_at=?, error_json=?, retry_count=?
-         WHERE run_id=? AND step_id=?"
+         WHERE run_id=? AND step_id=?",
     )
-    .bind(status).bind(now_iso()).bind(error.to_string()).bind(retry_count as i64)
-    .bind(run_id).bind(step_id)
-    .execute(pool).await
+    .bind(status)
+    .bind(now_iso())
+    .bind(error.to_string())
+    .bind(retry_count as i64)
+    .bind(run_id)
+    .bind(step_id)
+    .execute(pool)
+    .await
     .map_err(|e| format!("DB error updating step failed: {e}"))?;
     Ok(())
 }
 
 async fn skip_step(
-    pool: &SqlitePool, run_id: &str, step_id: &str, reason: &str,
+    pool: &SqlitePool,
+    run_id: &str,
+    step_id: &str,
+    reason: &str,
 ) -> Result<(), String> {
     sqlx::query(
         "UPDATE workflow_run_steps SET status='skipped', completed_at=?, skip_reason=? WHERE run_id=? AND step_id=?"
@@ -295,8 +340,11 @@ async fn skip_step(
 
 async fn finalize_run(pool: &SqlitePool, run_id: &str, status: &str) -> Result<(), String> {
     sqlx::query("UPDATE workflow_runs SET status=?, updated_at=? WHERE run_id=?")
-        .bind(status).bind(now_iso()).bind(run_id)
-        .execute(pool).await
+        .bind(status)
+        .bind(now_iso())
+        .bind(run_id)
+        .execute(pool)
+        .await
         .map_err(|e| format!("DB error finalizing run: {e}"))?;
 
     // O10 — evict the run-scoped sub-query cache and persist the stats
@@ -339,7 +387,9 @@ async fn dispatch_step(
     idempotency_key: &str,
 ) -> Result<WorkerResult, String> {
     use tauri::Manager;
-    let app_data_dir = app.path().app_data_dir()
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| format!("EXC-E-008: cannot resolve app data dir: {e}"))?;
     super::worker_dispatch::dispatch(pool, run_id, step, idempotency_key, app_data_dir).await
 }
@@ -348,7 +398,11 @@ async fn dispatch_step(
 // Executor core loop
 // ─────────────────────────────────────────────
 
-async fn seed_step_rows(pool: &SqlitePool, run_id: &str, skill: &CompiledSkill) -> Result<(), String> {
+async fn seed_step_rows(
+    pool: &SqlitePool,
+    run_id: &str,
+    skill: &CompiledSkill,
+) -> Result<(), String> {
     let now = now_iso();
     for step in &skill.steps {
         sqlx::query(
@@ -364,11 +418,17 @@ async fn seed_step_rows(pool: &SqlitePool, run_id: &str, skill: &CompiledSkill) 
 /// Main executor loop — spawned as an independent Tokio task.
 /// Emits `executor:step_update` and `executor:run_complete` events to the frontend.
 async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: CompiledSkill) {
-    let _step_map: std::collections::HashMap<String, StepNode> =
-        skill.steps.iter().map(|s| (s.step_id.clone(), s.clone())).collect();
+    let _step_map: std::collections::HashMap<String, StepNode> = skill
+        .steps
+        .iter()
+        .map(|s| (s.step_id.clone(), s.clone()))
+        .collect();
 
-    let mut retry_counts: std::collections::HashMap<String, u32> =
-        skill.steps.iter().map(|s| (s.step_id.clone(), 0u32)).collect();
+    let mut retry_counts: std::collections::HashMap<String, u32> = skill
+        .steps
+        .iter()
+        .map(|s| (s.step_id.clone(), 0u32))
+        .collect();
 
     let mut hard_failed: std::collections::HashSet<String> = Default::default();
     let max_iterations = skill.steps.len() * 10 + 20;
@@ -385,27 +445,51 @@ async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: Co
         // Check for external abort
         let cancelled = sqlx::query("SELECT status FROM workflow_runs WHERE run_id=?")
             .bind(&run_id)
-            .fetch_optional(&pool).await.ok().flatten()
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten()
             .and_then(|r| r.try_get::<String, _>("status").ok())
             .map(|s| s == "cancelled")
             .unwrap_or(false);
-        if cancelled { return; }
+        if cancelled {
+            return;
+        }
 
         // Load all step statuses
-        let rows = sqlx::query("SELECT step_id, status, output_ref, input_hash FROM workflow_run_steps WHERE run_id=?")
-            .bind(&run_id)
-            .fetch_all(&pool).await.unwrap_or_default();
+        let rows = sqlx::query(
+            "SELECT step_id, status, output_ref, input_hash FROM workflow_run_steps WHERE run_id=?",
+        )
+        .bind(&run_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
 
-        let statuses: std::collections::HashMap<String, String> = rows.iter()
-            .filter_map(|r| Some((r.try_get::<String, _>("step_id").ok()?, r.try_get::<String, _>("status").ok()?)))
+        let statuses: std::collections::HashMap<String, String> = rows
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r.try_get::<String, _>("step_id").ok()?,
+                    r.try_get::<String, _>("status").ok()?,
+                ))
+            })
             .collect();
 
         // Terminal check
-        let all_terminal = statuses.values().all(|s| matches!(s.as_str(), "complete" | "failed" | "skipped"));
+        let all_terminal = statuses
+            .values()
+            .all(|s| matches!(s.as_str(), "complete" | "failed" | "skipped"));
         if all_terminal {
-            let final_status = if statuses.values().any(|s| s == "failed") { "failed" } else { "complete" };
+            let final_status = if statuses.values().any(|s| s == "failed") {
+                "failed"
+            } else {
+                "complete"
+            };
             let _ = finalize_run(&pool, &run_id, final_status).await;
-            let _ = app.emit("executor:run_complete", serde_json::json!({"run_id": &run_id, "status": final_status}));
+            let _ = app.emit(
+                "executor:run_complete",
+                serde_json::json!({"run_id": &run_id, "status": final_status}),
+            );
             return;
         }
 
@@ -414,16 +498,26 @@ async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: Co
         let mut to_skip: Vec<(&StepNode, &'static str)> = Vec::new();
 
         for step in &skill.steps {
-            let current = statuses.get(&step.step_id).map(|s| s.as_str()).unwrap_or("pending");
-            if current != "pending" { continue; }
+            let current = statuses
+                .get(&step.step_id)
+                .map(|s| s.as_str())
+                .unwrap_or("pending");
+            if current != "pending" {
+                continue;
+            }
 
             let dep_hard_failed = step.depends_on.iter().any(|d| hard_failed.contains(d));
             if dep_hard_failed {
                 to_skip.push((step, "dependency_failed"));
                 continue;
             }
-            let deps_complete = step.depends_on.iter().all(|d| statuses.get(d).map(|s| s == "complete").unwrap_or(false));
-            if deps_complete { ready.push(step); }
+            let deps_complete = step
+                .depends_on
+                .iter()
+                .all(|d| statuses.get(d).map(|s| s == "complete").unwrap_or(false));
+            if deps_complete {
+                ready.push(step);
+            }
         }
 
         for (step, reason) in to_skip {
@@ -439,16 +533,19 @@ async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: Co
         }
 
         let concurrency_limit = 5;
-        let batch = ready.into_iter().take(concurrency_limit).collect::<Vec<_>>();
+        let batch = ready
+            .into_iter()
+            .take(concurrency_limit)
+            .collect::<Vec<_>>();
 
         // Dispatch batch concurrently
         let mut handles = Vec::new();
         for step in &batch {
-            let pool_c   = pool.clone();
-            let app_c    = app.clone();
+            let pool_c = pool.clone();
+            let app_c = app.clone();
             let run_id_c = run_id.clone();
-            let step_c   = (*step).clone();
-            let retry_c  = *retry_counts.get(&step.step_id).unwrap_or(&0);
+            let step_c = (*step).clone();
+            let retry_c = *retry_counts.get(&step.step_id).unwrap_or(&0);
             handles.push(tokio::spawn(async move {
                 execute_step(pool_c, app_c, run_id_c, step_c, retry_c).await
             }));
@@ -458,10 +555,16 @@ async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: Co
             let step_id = batch[i].step_id.clone();
             match handle.await {
                 Ok(Ok((sid, new_retry, hard_fail))) => {
-                    if let Some(c) = retry_counts.get_mut(&sid) { *c = new_retry; }
-                    if hard_fail { hard_failed.insert(sid); }
+                    if let Some(c) = retry_counts.get_mut(&sid) {
+                        *c = new_retry;
+                    }
+                    if hard_fail {
+                        hard_failed.insert(sid);
+                    }
                 }
-                _ => { hard_failed.insert(step_id); }
+                _ => {
+                    hard_failed.insert(step_id);
+                }
             }
         }
     }
@@ -470,8 +573,11 @@ async fn execute_run(pool: SqlitePool, app: AppHandle, run_id: String, skill: Co
 /// Execute a single step through the full state machine lifecycle.
 /// Returns (step_id, retry_count, hard_failed).
 async fn execute_step(
-    pool: SqlitePool, app: AppHandle,
-    run_id: String, step: StepNode, retry_count: u32,
+    pool: SqlitePool,
+    app: AppHandle,
+    run_id: String,
+    step: StepNode,
+    retry_count: u32,
 ) -> Result<(String, u32, bool), String> {
     let idempotency_key = format!("{}:{}", run_id, step.step_id);
     let input_hash = compute_input_hash(&step.inputs);
@@ -482,13 +588,17 @@ async fn execute_step(
             "SELECT wrs.output_ref, wrs.output_hash
              FROM workflow_run_steps wrs
              WHERE wrs.step_id = ? AND wrs.input_hash = ? AND wrs.status = 'complete'
-             ORDER BY wrs.completed_at DESC LIMIT 1"
+             ORDER BY wrs.completed_at DESC LIMIT 1",
         )
-        .bind(&step.step_id).bind(&input_hash)
-        .fetch_optional(&pool).await.ok().flatten();
+        .bind(&step.step_id)
+        .bind(&input_hash)
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
 
         if let Some(row) = cached_row {
-            let output_ref:  Option<String> = row.try_get("output_ref").ok().flatten();
+            let output_ref: Option<String> = row.try_get("output_ref").ok().flatten();
             let output_hash: Option<String> = row.try_get("output_hash").ok().flatten();
             if let (Some(ref oref), Some(ref ohash)) = (output_ref, output_hash) {
                 let valid = if oref.contains('/') || oref.contains('\\') {
@@ -523,43 +633,72 @@ async fn execute_step(
             .bind(policy_result.to_blocked_reason_json().map(|v| v.to_string()))
             .bind(&run_id).bind(&step.step_id)
             .execute(&pool).await.map_err(|e| format!("Failed to record blocked step: {e}"))?;
-        let _ = app.emit("executor:step_update", serde_json::json!({
-            "run_id": &run_id, "step_id": &step.step_id, "status": "blocked"
-        }));
+        let _ = app.emit(
+            "executor:step_update",
+            serde_json::json!({
+                "run_id": &run_id, "step_id": &step.step_id, "status": "blocked"
+            }),
+        );
         return Ok((step.step_id, retry_count, true));
     }
 
     // ── Intent log write (synchronous — must commit before dispatch) ───────────
-    write_step_intent(&pool, &run_id, &step, "about_to_do", None).await
+    write_step_intent(&pool, &run_id, &step, "about_to_do", None)
+        .await
         .map_err(|e| format!("EXC-E-002: {e}"))?;
 
     // ── Transition to running ──────────────────────────────────────────────────
     update_step_running(&pool, &run_id, &step.step_id, &input_hash).await?;
-    let _ = app.emit("executor:step_update", serde_json::json!({
-        "run_id": &run_id, "step_id": &step.step_id, "status": "running"
-    }));
+    let _ = app.emit(
+        "executor:step_update",
+        serde_json::json!({
+            "run_id": &run_id, "step_id": &step.step_id, "status": "running"
+        }),
+    );
 
     // ── Worker dispatch ───────────────────────────────────────────────────────
     match dispatch_step(&pool, &app, &run_id, &step, &idempotency_key).await {
         Err(e) => {
             let new_count = retry_count + 1;
             if new_count <= step.failure_handling.retry {
-                let _ = update_step_failed(&pool, &run_id, &step.step_id, "retrying",
-                    serde_json::json!({"code": "EXC-W-002", "message": &e}), new_count).await;
+                let _ = update_step_failed(
+                    &pool,
+                    &run_id,
+                    &step.step_id,
+                    "retrying",
+                    serde_json::json!({"code": "EXC-W-002", "message": &e}),
+                    new_count,
+                )
+                .await;
                 // Reset to pending so main loop re-dispatches after delay
-                sqlx::query("UPDATE workflow_run_steps SET status='pending' WHERE run_id=? AND step_id=?")
-                    .bind(&run_id).bind(&step.step_id).execute(&pool).await
-                    .map_err(|e| format!("Failed to reset step to pending for retry: {e}"))?;
+                sqlx::query(
+                    "UPDATE workflow_run_steps SET status='pending' WHERE run_id=? AND step_id=?",
+                )
+                .bind(&run_id)
+                .bind(&step.step_id)
+                .execute(&pool)
+                .await
+                .map_err(|e| format!("Failed to reset step to pending for retry: {e}"))?;
                 let _ = app.emit("executor:step_update", serde_json::json!({
                     "run_id": &run_id, "step_id": &step.step_id, "status": "retrying", "retry_count": new_count
                 }));
                 return Ok((step.step_id, new_count, false));
             }
-            let _ = update_step_failed(&pool, &run_id, &step.step_id, "failed",
-                serde_json::json!({"code": "EXC-E-003", "message": e}), new_count).await;
-            let _ = app.emit("executor:step_update", serde_json::json!({
-                "run_id": &run_id, "step_id": &step.step_id, "status": "failed"
-            }));
+            let _ = update_step_failed(
+                &pool,
+                &run_id,
+                &step.step_id,
+                "failed",
+                serde_json::json!({"code": "EXC-E-003", "message": e}),
+                new_count,
+            )
+            .await;
+            let _ = app.emit(
+                "executor:step_update",
+                serde_json::json!({
+                    "run_id": &run_id, "step_id": &step.step_id, "status": "failed"
+                }),
+            );
             Ok((step.step_id, new_count, true))
         }
 
@@ -573,12 +712,19 @@ async fn execute_step(
                 Some(gate) => match result.quality_score {
                     Some(score) if score >= gate.min_score => true,
                     Some(score) => {
-                        let _ = update_step_failed(&pool, &run_id, &step.step_id, "failed",
+                        let _ = update_step_failed(
+                            &pool,
+                            &run_id,
+                            &step.step_id,
+                            "failed",
                             serde_json::json!({
                                 "code": "EXC-E-003",
                                 "message": "Quality gate failed — checkpoint withheld",
                                 "score": score, "min_score": gate.min_score
-                            }), retry_count).await;
+                            }),
+                            retry_count,
+                        )
+                        .await;
                         let _ = app.emit("executor:step_update", serde_json::json!({
                             "run_id": &run_id, "step_id": &step.step_id, "status": "failed",
                             "quality_gate_failed": true, "score": score, "min_score": gate.min_score
@@ -591,16 +737,26 @@ async fn execute_step(
                             retry_count).await;
                         return Ok((step.step_id, retry_count, true));
                     }
-                }
+                },
             };
 
             // ── Checkpoint (only on gate PASS) ─────────────────────────────────
             let output_ref = result.file_path.clone().unwrap_or_default();
-            write_step_checkpoint(&pool, &run_id, &step.step_id, &result.output_hash, &output_ref).await?;
-            let _ = app.emit("executor:step_update", serde_json::json!({
-                "run_id": &run_id, "step_id": &step.step_id,
-                "status": "complete", "output_ref": &output_ref
-            }));
+            write_step_checkpoint(
+                &pool,
+                &run_id,
+                &step.step_id,
+                &result.output_hash,
+                &output_ref,
+            )
+            .await?;
+            let _ = app.emit(
+                "executor:step_update",
+                serde_json::json!({
+                    "run_id": &run_id, "step_id": &step.step_id,
+                    "status": "complete", "output_ref": &output_ref
+                }),
+            );
             let _ = gate_passed; // used above; suppress lint
             Ok((step.step_id, retry_count, false))
         }
@@ -613,25 +769,25 @@ async fn execute_step(
 
 #[derive(Serialize)]
 pub struct WorkflowRunSummary {
-    pub run_id:            String,
-    pub skill_id:          String,
-    pub status:            String,
+    pub run_id: String,
+    pub skill_id: String,
+    pub status: String,
     pub execution_profile: String,
-    pub created_at:        String,
-    pub updated_at:        Option<String>,
+    pub created_at: String,
+    pub updated_at: Option<String>,
     pub cost_cents_actual: Option<i64>,
 }
 
 #[derive(Serialize)]
 pub struct WorkflowRunStepView {
-    pub step_id:      String,
-    pub status:       String,
-    pub started_at:   Option<String>,
+    pub step_id: String,
+    pub status: String,
+    pub started_at: Option<String>,
     pub completed_at: Option<String>,
-    pub retry_count:  i64,
-    pub from_cache:   bool,
-    pub error_json:   Option<String>,
-    pub output_ref:   Option<String>,
+    pub retry_count: i64,
+    pub from_cache: bool,
+    pub error_json: Option<String>,
+    pub output_ref: Option<String>,
 }
 
 // ─────────────────────────────────────────────
@@ -649,18 +805,23 @@ pub async fn start_workflow_run(
 ) -> Result<String, String> {
     let pool = &*state.pool;
 
-    let row = sqlx::query("SELECT compiled_skill_json, compilation_hash, status FROM skill_registry WHERE skill_id=?")
-        .bind(&skill_id)
-        .fetch_optional(pool).await
-        .map_err(|e| format!("DB error loading skill: {e}"))?
-        .ok_or("EXC-E-001: skill not found in registry")?;
+    let row = sqlx::query(
+        "SELECT compiled_skill_json, compilation_hash, status FROM skill_registry WHERE skill_id=?",
+    )
+    .bind(&skill_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("DB error loading skill: {e}"))?
+    .ok_or("EXC-E-001: skill not found in registry")?;
 
     let status: String = row.try_get("status").map_err(|e| e.to_string())?;
     if status != "registered" {
         return Err(format!("EXC-E-001: skill '{}' is deprecated", skill_id));
     }
 
-    let compiled_json: String = row.try_get("compiled_skill_json").map_err(|e| e.to_string())?;
+    let compiled_json: String = row
+        .try_get("compiled_skill_json")
+        .map_err(|e| e.to_string())?;
     let compilation_hash: String = row.try_get("compilation_hash").map_err(|e| e.to_string())?;
 
     let skill: CompiledSkill = serde_json::from_str(&compiled_json)
@@ -670,11 +831,19 @@ pub async fn start_workflow_run(
         return Err("EXC-E-001: cannot execute uncompiled artifact".to_string());
     }
 
-    let run_id  = Uuid::new_v4().to_string();
+    let run_id = Uuid::new_v4().to_string();
     let trigger = triggered_by.unwrap_or_else(|| "user".to_string());
     let profile = execution_profile.unwrap_or_else(|| "balanced".to_string());
 
-    write_run_initialization(pool, &run_id, &skill_id, &trigger, &profile, &compilation_hash).await?;
+    write_run_initialization(
+        pool,
+        &run_id,
+        &skill_id,
+        &trigger,
+        &profile,
+        &compilation_hash,
+    )
+    .await?;
     seed_step_rows(pool, &run_id, &skill).await?;
 
     let pool_bg = pool.clone();
@@ -699,12 +868,12 @@ pub async fn get_workflow_run(
     .ok_or_else(|| format!("run '{}' not found", run_id))?;
 
     Ok(WorkflowRunSummary {
-        run_id:            row.try_get("run_id").unwrap_or_default(),
-        skill_id:          row.try_get("skill_id").unwrap_or_default(),
-        status:            row.try_get("status").unwrap_or_default(),
+        run_id: row.try_get("run_id").unwrap_or_default(),
+        skill_id: row.try_get("skill_id").unwrap_or_default(),
+        status: row.try_get("status").unwrap_or_default(),
         execution_profile: row.try_get("execution_profile").unwrap_or_default(),
-        created_at:        row.try_get("created_at").unwrap_or_default(),
-        updated_at:        row.try_get("updated_at").ok().flatten(),
+        created_at: row.try_get("created_at").unwrap_or_default(),
+        updated_at: row.try_get("updated_at").ok().flatten(),
         cost_cents_actual: row.try_get("cost_cents_actual").ok().flatten(),
     })
 }
@@ -723,16 +892,19 @@ pub async fn get_run_steps(
     .fetch_all(pool).await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| WorkflowRunStepView {
-        step_id:      r.try_get("step_id").unwrap_or_default(),
-        status:       r.try_get("status").unwrap_or_default(),
-        started_at:   r.try_get("started_at").ok().flatten(),
-        completed_at: r.try_get("completed_at").ok().flatten(),
-        retry_count:  r.try_get::<i64, _>("retry_count").unwrap_or(0),
-        from_cache:   r.try_get::<i64, _>("from_cache").unwrap_or(0) != 0,
-        error_json:   r.try_get("error_json").ok().flatten(),
-        output_ref:   r.try_get("output_ref").ok().flatten(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| WorkflowRunStepView {
+            step_id: r.try_get("step_id").unwrap_or_default(),
+            status: r.try_get("status").unwrap_or_default(),
+            started_at: r.try_get("started_at").ok().flatten(),
+            completed_at: r.try_get("completed_at").ok().flatten(),
+            retry_count: r.try_get::<i64, _>("retry_count").unwrap_or(0),
+            from_cache: r.try_get::<i64, _>("from_cache").unwrap_or(0) != 0,
+            error_json: r.try_get("error_json").ok().flatten(),
+            output_ref: r.try_get("output_ref").ok().flatten(),
+        })
+        .collect())
 }
 
 /// List all runs, most recent first.
@@ -750,23 +922,23 @@ pub async fn list_workflow_runs(
     .fetch_all(pool).await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| WorkflowRunSummary {
-        run_id:            r.try_get("run_id").unwrap_or_default(),
-        skill_id:          r.try_get("skill_id").unwrap_or_default(),
-        status:            r.try_get("status").unwrap_or_default(),
-        execution_profile: r.try_get("execution_profile").unwrap_or_default(),
-        created_at:        r.try_get("created_at").unwrap_or_default(),
-        updated_at:        r.try_get("updated_at").ok().flatten(),
-        cost_cents_actual: r.try_get("cost_cents_actual").ok().flatten(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| WorkflowRunSummary {
+            run_id: r.try_get("run_id").unwrap_or_default(),
+            skill_id: r.try_get("skill_id").unwrap_or_default(),
+            status: r.try_get("status").unwrap_or_default(),
+            execution_profile: r.try_get("execution_profile").unwrap_or_default(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            updated_at: r.try_get("updated_at").ok().flatten(),
+            cost_cents_actual: r.try_get("cost_cents_actual").ok().flatten(),
+        })
+        .collect())
 }
 
 /// Abort a running workflow. Executor checks this flag on each tick.
 #[tauri::command]
-pub async fn abort_workflow_run(
-    state: State<'_, AppState>,
-    run_id: String,
-) -> Result<(), String> {
+pub async fn abort_workflow_run(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE workflow_runs SET status='cancelled', updated_at=? WHERE run_id=? AND status='running'")
         .bind(now_iso()).bind(&run_id)
@@ -796,26 +968,35 @@ pub async fn replay_workflow_run(
     .map_err(|e| format!("DB error: {e}"))?
     .ok_or_else(|| format!("EXC-E-007: source run '{}' not found or not complete", source_run_id))?;
 
-    let skill_id:         String = source_row.try_get("skill_id").map_err(|e| e.to_string())?;
-    let compilation_hash: String = source_row.try_get("compilation_hash").map_err(|e| e.to_string())?;
-    let orig_profile:     String = source_row.try_get("execution_profile").map_err(|e| e.to_string())?;
+    let skill_id: String = source_row.try_get("skill_id").map_err(|e| e.to_string())?;
+    let compilation_hash: String = source_row
+        .try_get("compilation_hash")
+        .map_err(|e| e.to_string())?;
+    let orig_profile: String = source_row
+        .try_get("execution_profile")
+        .map_err(|e| e.to_string())?;
     let profile = execution_profile.unwrap_or(orig_profile);
 
     // Load the compiled skill from skill_registry
-    let skill_row = sqlx::query(
-        "SELECT compiled_skill_json, status FROM skill_registry WHERE skill_id=?"
-    )
-    .bind(&skill_id)
-    .fetch_optional(pool).await
-    .map_err(|e| format!("DB error loading skill: {e}"))?
-    .ok_or_else(|| format!("EXC-E-001: skill '{}' not found", skill_id))?;
+    let skill_row =
+        sqlx::query("SELECT compiled_skill_json, status FROM skill_registry WHERE skill_id=?")
+            .bind(&skill_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error loading skill: {e}"))?
+            .ok_or_else(|| format!("EXC-E-001: skill '{}' not found", skill_id))?;
 
     let status: String = skill_row.try_get("status").map_err(|e| e.to_string())?;
     if status != "registered" {
-        return Err(format!("EXC-E-001: skill '{}' is deprecated — cannot replay", skill_id));
+        return Err(format!(
+            "EXC-E-001: skill '{}' is deprecated — cannot replay",
+            skill_id
+        ));
     }
 
-    let compiled_json: String = skill_row.try_get("compiled_skill_json").map_err(|e| e.to_string())?;
+    let compiled_json: String = skill_row
+        .try_get("compiled_skill_json")
+        .map_err(|e| e.to_string())?;
     let skill: CompiledSkill = serde_json::from_str(&compiled_json)
         .map_err(|e| format!("EXC-E-001: compiled skill JSON is malformed: {e}"))?;
 
@@ -827,11 +1008,17 @@ pub async fn replay_workflow_run(
         "INSERT INTO workflow_runs
          (run_id, skill_id, triggered_by, status, execution_profile, compilation_hash,
           replay_of_run_id, created_at, updated_at)
-         VALUES (?, ?, 'user', 'running', ?, ?, ?, ?, ?)"
+         VALUES (?, ?, 'user', 'running', ?, ?, ?, ?, ?)",
     )
-    .bind(&new_run_id).bind(&skill_id).bind(&profile)
-    .bind(&compilation_hash).bind(&source_run_id).bind(&now).bind(&now)
-    .execute(pool).await
+    .bind(&new_run_id)
+    .bind(&skill_id)
+    .bind(&profile)
+    .bind(&compilation_hash)
+    .bind(&source_run_id)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
     .map_err(|e| format!("EXC-E-002: failed to initialize replay run: {e}"))?;
 
     seed_step_rows(pool, &new_run_id, &skill).await?;
@@ -856,10 +1043,11 @@ pub async fn get_run_report(
     let run_row = sqlx::query(
         "SELECT run_id, skill_id, status, execution_profile, compilation_hash, governance_hash,
                 model_fingerprint_hash, cost_cents_actual, created_at, updated_at, replay_of_run_id
-         FROM workflow_runs WHERE run_id=?"
+         FROM workflow_runs WHERE run_id=?",
     )
     .bind(&run_id)
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| e.to_string())?
     .ok_or_else(|| format!("run '{}' not found", run_id))?;
 
@@ -867,9 +1055,12 @@ pub async fn get_run_report(
     let steps = sqlx::query(
         "SELECT step_id, status, started_at, completed_at, input_hash, output_hash, output_ref,
                 from_cache, retry_count, skip_reason, error_json
-         FROM workflow_run_steps WHERE run_id=? ORDER BY id ASC"
+         FROM workflow_run_steps WHERE run_id=? ORDER BY id ASC",
     )
-    .bind(&run_id).fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .bind(&run_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // Load intent log
     let intent_rows = sqlx::query(
@@ -878,20 +1069,25 @@ pub async fn get_run_report(
     )
     .bind(&run_id).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    let steps_json: Vec<serde_json::Value> = steps.iter().map(|r| serde_json::json!({
-        "step_id":      r.try_get::<String, _>("step_id").unwrap_or_default(),
-        "status":       r.try_get::<String, _>("status").unwrap_or_default(),
-        "started_at":   r.try_get::<Option<String>, _>("started_at").ok().flatten(),
-        "completed_at": r.try_get::<Option<String>, _>("completed_at").ok().flatten(),
-        "input_hash":   r.try_get::<Option<String>, _>("input_hash").ok().flatten(),
-        "output_hash":  r.try_get::<Option<String>, _>("output_hash").ok().flatten(),
-        "output_ref":   r.try_get::<Option<String>, _>("output_ref").ok().flatten(),
-        "from_cache":   r.try_get::<i64, _>("from_cache").unwrap_or(0) != 0,
-        "retry_count":  r.try_get::<i64, _>("retry_count").unwrap_or(0),
-        "skip_reason":  r.try_get::<Option<String>, _>("skip_reason").ok().flatten(),
-        "error":        r.try_get::<Option<String>, _>("error_json").ok().flatten()
-                          .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
-    })).collect();
+    let steps_json: Vec<serde_json::Value> = steps
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "step_id":      r.try_get::<String, _>("step_id").unwrap_or_default(),
+                "status":       r.try_get::<String, _>("status").unwrap_or_default(),
+                "started_at":   r.try_get::<Option<String>, _>("started_at").ok().flatten(),
+                "completed_at": r.try_get::<Option<String>, _>("completed_at").ok().flatten(),
+                "input_hash":   r.try_get::<Option<String>, _>("input_hash").ok().flatten(),
+                "output_hash":  r.try_get::<Option<String>, _>("output_hash").ok().flatten(),
+                "output_ref":   r.try_get::<Option<String>, _>("output_ref").ok().flatten(),
+                "from_cache":   r.try_get::<i64, _>("from_cache").unwrap_or(0) != 0,
+                "retry_count":  r.try_get::<i64, _>("retry_count").unwrap_or(0),
+                "skip_reason":  r.try_get::<Option<String>, _>("skip_reason").ok().flatten(),
+                "error":        r.try_get::<Option<String>, _>("error_json").ok().flatten()
+                                  .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
+            })
+        })
+        .collect();
 
     let intent_json: Vec<serde_json::Value> = intent_rows.iter().map(|r| serde_json::json!({
         "step_id":        r.try_get::<String, _>("step_id").unwrap_or_default(),
@@ -949,21 +1145,33 @@ pub async fn get_intent_log(
     .fetch_all(pool).await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| {
-        let about: serde_json::Value = r.try_get::<String, _>("about_to_do_json").ok()
-            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let allowed: serde_json::Value = r.try_get::<String, _>("allowed_to_do_json").ok()
-            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let blocked: Option<serde_json::Value> = r.try_get::<Option<String>, _>("blocked_reason_json").ok().flatten()
-            .and_then(|s| serde_json::from_str(&s).ok());
-        serde_json::json!({
-            "id":             r.try_get::<i64, _>("id").unwrap_or(0),
-            "step_id":        r.try_get::<String, _>("step_id").unwrap_or_default(),
-            "timestamp":      r.try_get::<String, _>("timestamp").unwrap_or_default(),
-            "status":         r.try_get::<String, _>("status").unwrap_or_default(),
-            "about_to_do":    about,
-            "allowed_to_do":  allowed,
-            "blocked_reason": blocked,
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let about: serde_json::Value = r
+                .try_get::<String, _>("about_to_do_json")
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let allowed: serde_json::Value = r
+                .try_get::<String, _>("allowed_to_do_json")
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let blocked: Option<serde_json::Value> = r
+                .try_get::<Option<String>, _>("blocked_reason_json")
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str(&s).ok());
+            serde_json::json!({
+                "id":             r.try_get::<i64, _>("id").unwrap_or(0),
+                "step_id":        r.try_get::<String, _>("step_id").unwrap_or_default(),
+                "timestamp":      r.try_get::<String, _>("timestamp").unwrap_or_default(),
+                "status":         r.try_get::<String, _>("status").unwrap_or_default(),
+                "about_to_do":    about,
+                "allowed_to_do":  allowed,
+                "blocked_reason": blocked,
+            })
         })
-    }).collect())
+        .collect())
 }

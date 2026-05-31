@@ -1,13 +1,13 @@
+use chrono::{DateTime, Utc};
+use hex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use sha2::{Sha256, Digest};
-use serde::{Serialize, Deserialize};
-use chrono::{Utc, DateTime};
-use uuid::Uuid;
-use hex;
-use tauri::{State, command};
+use tauri::{command, State};
 use tokio::sync::Mutex;
-use std::collections::HashMap;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AntigravityCompliance {
@@ -135,8 +135,8 @@ pub fn parse_compliance_block(response_text: &str) -> Result<AntigravityComplian
             let mut end_idx = 0;
             let bytes = response_text[actual_start..].as_bytes();
             for (i, &b) in bytes.iter().enumerate() {
-                if b == b'{' { 
-                    brace_count += 1; 
+                if b == b'{' {
+                    brace_count += 1;
                 } else if b == b'}' {
                     brace_count -= 1;
                     if brace_count == 0 {
@@ -146,9 +146,9 @@ pub fn parse_compliance_block(response_text: &str) -> Result<AntigravityComplian
                 }
             }
             if end_idx > 0 {
-                let json_str = &response_text[actual_start..=actual_start+end_idx];
-                let parsed: AntigravityCompliance = serde_json::from_str(json_str)
-                    .map_err(|e| format!("Malformed JSON: {}", e))?;
+                let json_str = &response_text[actual_start..=actual_start + end_idx];
+                let parsed: AntigravityCompliance =
+                    serde_json::from_str(json_str).map_err(|e| format!("Malformed JSON: {}", e))?;
                 return Ok(parsed);
             }
         }
@@ -195,7 +195,7 @@ pub fn validate_compliance_response(
     if challenge_age > max_age_seconds {
         return Err("Expired timestamp".to_string());
     }
-    
+
     let agent_response_age = now.signed_duration_since(parsed_timestamp).num_seconds();
     if agent_response_age > max_age_seconds || agent_response_age < -10 {
         return Err("Expired timestamp".to_string());
@@ -221,28 +221,35 @@ pub async fn issue_antigravity_challenge(
     let content = read_antigravity_file(&workspace_path)?;
     let hash = compute_antigravity_hash(&content);
     let challenge = issue_compliance_challenge(&session_id, &hash);
-    
+
     let expires_at = (challenge.issued_at + chrono::Duration::seconds(60)).to_rfc3339();
     let response = ChallengeResponse {
         nonce: challenge.nonce.clone(),
         antigravity_hash: hash,
         expires_at,
     };
-    
+
     let mut challenges = state.challenges.lock().await;
     // Sweep expired challenges (older than 120 s = 2× the 60 s TTL).
     let cutoff = Utc::now() - chrono::Duration::seconds(120);
     challenges.retain(|_, c| c.issued_at > cutoff);
     challenges.insert(session_id, challenge);
-    
+
     // Trace
     #[derive(Clone, Serialize)]
-    struct TracePayload { timestamp: String, message: String }
-    let _ = tauri::Emitter::emit(&app_handle, "stream:trace", TracePayload {
-        timestamp: Utc::now().to_rfc3339(),
-        message: "antigravity:challenge_issued".to_string(),
-    });
-    
+    struct TracePayload {
+        timestamp: String,
+        message: String,
+    }
+    let _ = tauri::Emitter::emit(
+        &app_handle,
+        "stream:trace",
+        TracePayload {
+            timestamp: Utc::now().to_rfc3339(),
+            message: "antigravity:challenge_issued".to_string(),
+        },
+    );
+
     Ok(response)
 }
 
@@ -256,7 +263,7 @@ pub async fn validate_antigravity_compliance(
     let workspace_path = resolve_workspace_path();
     let content = read_antigravity_file(&workspace_path)?;
     let current_hash = compute_antigravity_hash(&content);
-    
+
     // H-004: DRY-RUN ONLY — this command NEVER consumes the nonce.
     // Nonce lifecycle:
     //   validate_antigravity_compliance  → peek, validate, return PASS/FAIL, nonce untouched
@@ -273,25 +280,39 @@ pub async fn validate_antigravity_compliance(
     // Peek challenge — never remove
     let challenge = {
         let challenges = state.challenges.lock().await;
-        challenges.get(&session_id).cloned().ok_or("No active challenge found for session")?
+        challenges
+            .get(&session_id)
+            .cloned()
+            .ok_or("No active challenge found for session")?
     };
 
     #[derive(Clone, Serialize)]
-    struct TracePayload { timestamp: String, message: String }
+    struct TracePayload {
+        timestamp: String,
+        message: String,
+    }
 
     // Validate only — nonce remains active regardless of outcome
     if let Err(e) = validate_compliance_response(&challenge, &compliance_block, &current_hash, 60) {
-        let _ = tauri::Emitter::emit(&app_handle, "stream:trace", TracePayload {
-            timestamp: Utc::now().to_rfc3339(),
-            message: format!("antigravity:dry_run_failed:{}", e),
-        });
+        let _ = tauri::Emitter::emit(
+            &app_handle,
+            "stream:trace",
+            TracePayload {
+                timestamp: Utc::now().to_rfc3339(),
+                message: format!("antigravity:dry_run_failed:{}", e),
+            },
+        );
         return Err(e);
     }
 
-    let _ = tauri::Emitter::emit(&app_handle, "stream:trace", TracePayload {
-        timestamp: Utc::now().to_rfc3339(),
-        message: "antigravity:dry_run_passed (nonce preserved)".to_string(),
-    });
+    let _ = tauri::Emitter::emit(
+        &app_handle,
+        "stream:trace",
+        TracePayload {
+            timestamp: Utc::now().to_rfc3339(),
+            message: "antigravity:dry_run_passed (nonce preserved)".to_string(),
+        },
+    );
 
     Ok("PASS".to_string())
 }
@@ -306,11 +327,12 @@ mod tests {
         let session_id = "test-session";
         let content = "Some rules";
         let hash = compute_antigravity_hash(content);
-        
+
         let challenge = issue_compliance_challenge(session_id, &hash);
         let timestamp = Utc::now().to_rfc3339();
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -321,7 +343,9 @@ ANTIGRAVITY_COMPLIANCE:
 }}
 
 Here is my response.
-"#, challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp);
+"#,
+            challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
         assert!(result.is_ok(), "Failed: {:?}", result.err());
@@ -333,8 +357,9 @@ Here is my response.
         let hash = compute_antigravity_hash("Some rules");
         let challenge = issue_compliance_challenge(session_id, &hash);
         let timestamp = Utc::now().to_rfc3339();
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -343,7 +368,9 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}",
   "timestamp": "{}"
 }}
-"#, challenge.expected_hash, challenge.session_id, timestamp);
+"#,
+            challenge.expected_hash, challenge.session_id, timestamp
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
         assert_eq!(result.err(), Some("Wrong nonce".to_string()));
@@ -355,8 +382,9 @@ ANTIGRAVITY_COMPLIANCE:
         let hash = compute_antigravity_hash("Some rules");
         let challenge = issue_compliance_challenge(session_id, &hash);
         let timestamp = Utc::now().to_rfc3339();
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -365,7 +393,9 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}",
   "timestamp": "{}"
 }}
-"#, challenge.nonce, challenge.session_id, timestamp);
+"#,
+            challenge.nonce, challenge.session_id, timestamp
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
         assert_eq!(result.err(), Some("Wrong hash".to_string()));
@@ -376,12 +406,13 @@ ANTIGRAVITY_COMPLIANCE:
         let session_id = "test-session";
         let hash = compute_antigravity_hash("Some rules");
         let mut challenge = issue_compliance_challenge(session_id, &hash);
-        
+
         // Age the challenge
         challenge.issued_at = Utc::now() - Duration::seconds(100);
         let timestamp = challenge.issued_at.to_rfc3339();
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -390,7 +421,9 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}",
   "timestamp": "{}"
 }}
-"#, challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp);
+"#,
+            challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
         assert_eq!(result.err(), Some("Expired timestamp".to_string()));
@@ -401,8 +434,9 @@ ANTIGRAVITY_COMPLIANCE:
         let session_id = "test-session";
         let hash = compute_antigravity_hash("Some rules");
         let challenge = issue_compliance_challenge(session_id, &hash);
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -411,7 +445,9 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}"
   missing comma and timestamp
 }}
-"#, challenge.nonce, challenge.expected_hash, challenge.session_id);
+"#,
+            challenge.nonce, challenge.expected_hash, challenge.session_id
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
         assert!(result.err().unwrap().starts_with("Malformed JSON:"));
@@ -422,11 +458,14 @@ ANTIGRAVITY_COMPLIANCE:
         let session_id = "test-session";
         let hash = compute_antigravity_hash("Some rules");
         let challenge = issue_compliance_challenge(session_id, &hash);
-        
+
         let response_text = "I am a rogue AI doing what I want.";
 
         let result = validate_compliance_response(&challenge, &response_text, &hash, 60);
-        assert_eq!(result.err(), Some("Missing ANTIGRAVITY_COMPLIANCE block".to_string()));
+        assert_eq!(
+            result.err(),
+            Some("Missing ANTIGRAVITY_COMPLIANCE block".to_string())
+        );
     }
 
     #[test]
@@ -436,8 +475,9 @@ ANTIGRAVITY_COMPLIANCE:
         let new_hash = compute_antigravity_hash("New rules");
         let challenge = issue_compliance_challenge(session_id, &old_hash);
         let timestamp = Utc::now().to_rfc3339();
-        
-        let response_text = format!(r#"
+
+        let response_text = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -446,10 +486,15 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}",
   "timestamp": "{}"
 }}
-"#, challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp);
+"#,
+            challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp
+        );
 
         let result = validate_compliance_response(&challenge, &response_text, &new_hash, 60);
-        assert_eq!(result.err(), Some("Changed MoreAI Governance.md invalidates old challenge".to_string()));
+        assert_eq!(
+            result.err(),
+            Some("Changed MoreAI Governance.md invalidates old challenge".to_string())
+        );
     }
 
     // H-004: Validates that dry-run does not consume the nonce.
@@ -462,7 +507,8 @@ ANTIGRAVITY_COMPLIANCE:
         let challenge = issue_compliance_challenge(session_id, &hash);
         let timestamp = Utc::now().to_rfc3339();
 
-        let compliance_block = format!(r#"
+        let compliance_block = format!(
+            r#"
 ANTIGRAVITY_COMPLIANCE:
 {{
   "acknowledged": true,
@@ -471,7 +517,9 @@ ANTIGRAVITY_COMPLIANCE:
   "session_id": "{}",
   "timestamp": "{}"
 }}
-"#, challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp);
+"#,
+            challenge.nonce, challenge.expected_hash, challenge.session_id, timestamp
+        );
 
         // Dry-run 1: validate without consuming
         let dry1 = validate_compliance_response(&challenge, &compliance_block, &hash, 60);
@@ -479,10 +527,18 @@ ANTIGRAVITY_COMPLIANCE:
 
         // Dry-run 2: same block, same challenge — still valid (nonce not consumed)
         let dry2 = validate_compliance_response(&challenge, &compliance_block, &hash, 60);
-        assert!(dry2.is_ok(), "Dry-run 2 should still pass (nonce untouched): {:?}", dry2.err());
+        assert!(
+            dry2.is_ok(),
+            "Dry-run 2 should still pass (nonce untouched): {:?}",
+            dry2.err()
+        );
 
         // Consuming call: same block used by execute_prompt/retry_prompt — must also pass
         let consuming = validate_compliance_response(&challenge, &compliance_block, &hash, 60);
-        assert!(consuming.is_ok(), "Consuming validation should pass after dry-runs: {:?}", consuming.err());
+        assert!(
+            consuming.is_ok(),
+            "Consuming validation should pass after dry-runs: {:?}",
+            consuming.err()
+        );
     }
 }

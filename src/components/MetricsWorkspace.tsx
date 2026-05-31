@@ -203,7 +203,7 @@ export default function MetricsWorkspace() {
         try {
           const scores = await invoke<CalibrationScoreRow[]>('get_calibration_scores', { modelId: m.model_id });
           scoresMap[m.model_id] = scores;
-        } catch (e) {
+        } catch (_e) {
           console.warn("Failed to fetch scores for", m.model_id);
         }
       }

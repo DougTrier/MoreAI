@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! commands/federated_intelligence.rs — Federated Execution Intelligence
 //! ======================================================================
@@ -85,26 +85,31 @@ pub async fn export_execution_metrics_for_federation(
     .await
     .map_err(|e| e.to_string())?;
 
-    let task_type_metrics: Vec<TaskTypeAggregate> = rows.iter().map(|r| {
-        // Hash model_id for privacy
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        r.model_id.hash(&mut hasher);
-        let hash = format!("{:x}", hasher.finish());
+    let task_type_metrics: Vec<TaskTypeAggregate> = rows
+        .iter()
+        .map(|r| {
+            // Hash model_id for privacy
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            r.model_id.hash(&mut hasher);
+            let hash = format!("{:x}", hasher.finish());
 
-        TaskTypeAggregate {
-            task_type: r.task_type.clone(),
-            model_id_hash: hash,
-            avg_latency_ms: r.avg_latency,
-            avg_quality_score: r.avg_quality,
-            success_rate: r.success_rate,
-            sample_count: r.sample_count,
-        }
-    }).collect();
+            TaskTypeAggregate {
+                task_type: r.task_type.clone(),
+                model_id_hash: hash,
+                avg_latency_ms: r.avg_latency,
+                avg_quality_score: r.avg_quality,
+                success_rate: r.success_rate,
+                sample_count: r.sample_count,
+            }
+        })
+        .collect();
 
     Ok(ExportPackage {
         source_node_id: node_id,
-        export_timestamp: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        export_timestamp: chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string(),
         task_type_metrics,
         schema_version: "1.0".to_string(),
     })
@@ -120,13 +125,18 @@ pub async fn import_federated_metrics(
     let pool = &*state.pool;
 
     if package.schema_version != "1.0" {
-        return Err(format!("Unsupported schema version: {}", package.schema_version));
+        return Err(format!(
+            "Unsupported schema version: {}",
+            package.schema_version
+        ));
     }
     if package.task_type_metrics.is_empty() {
         return Ok(0);
     }
 
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let mut imported = 0usize;
 
     for metric in &package.task_type_metrics {
@@ -140,9 +150,15 @@ pub async fn import_federated_metrics(
                (id, peer_node_id, task_type, model_id_hash, avg_latency_ms,
                 avg_quality_score, success_rate, sample_count, received_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-            id, package.source_node_id, metric.task_type, metric.model_id_hash,
-            metric.avg_latency_ms, metric.avg_quality_score, metric.success_rate,
-            metric.sample_count, now
+            id,
+            package.source_node_id,
+            metric.task_type,
+            metric.model_id_hash,
+            metric.avg_latency_ms,
+            metric.avg_quality_score,
+            metric.success_rate,
+            metric.sample_count,
+            now
         )
         .execute(pool)
         .await
@@ -174,9 +190,12 @@ pub async fn get_federated_insights(
                FROM federated_execution_metrics
                WHERE task_type = ?
                GROUP BY task_type, model_id_hash
-               ORDER BY peer_avg_quality DESC"#)
+               ORDER BY peer_avg_quality DESC"#,
+        )
         .bind(tt)
-        .fetch_all(pool).await.map_err(|e| e.to_string())?
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
     } else {
         sqlx::query(
             r#"SELECT task_type,
@@ -188,25 +207,45 @@ pub async fn get_federated_insights(
                       COUNT(DISTINCT peer_node_id) as source_node_count
                FROM federated_execution_metrics
                GROUP BY task_type, model_id_hash
-               ORDER BY task_type, peer_avg_quality DESC"#)
-        .fetch_all(pool).await.map_err(|e| e.to_string())?
+               ORDER BY task_type, peer_avg_quality DESC"#,
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
     };
 
-    Ok(rows.iter().map(|r| FederatedInsight {
-        task_type: r.try_get::<String, _>("task_type").unwrap_or_default(),
-        model_id_hash: r.try_get::<String, _>("model_id_hash").unwrap_or_default(),
-        peer_avg_latency_ms: r.try_get::<Option<f64>, _>("peer_avg_latency_ms").ok().flatten().unwrap_or(0.0),
-        peer_avg_quality: r.try_get::<Option<f64>, _>("peer_avg_quality").ok().flatten().unwrap_or(0.5),
-        peer_success_rate: r.try_get::<Option<f64>, _>("peer_success_rate").ok().flatten().unwrap_or(0.0),
-        peer_sample_count: r.try_get::<Option<i64>, _>("peer_sample_count").ok().flatten().unwrap_or(0),
-        source_node_count: r.try_get::<i64, _>("source_node_count").unwrap_or(0),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| FederatedInsight {
+            task_type: r.try_get::<String, _>("task_type").unwrap_or_default(),
+            model_id_hash: r.try_get::<String, _>("model_id_hash").unwrap_or_default(),
+            peer_avg_latency_ms: r
+                .try_get::<Option<f64>, _>("peer_avg_latency_ms")
+                .ok()
+                .flatten()
+                .unwrap_or(0.0),
+            peer_avg_quality: r
+                .try_get::<Option<f64>, _>("peer_avg_quality")
+                .ok()
+                .flatten()
+                .unwrap_or(0.5),
+            peer_success_rate: r
+                .try_get::<Option<f64>, _>("peer_success_rate")
+                .ok()
+                .flatten()
+                .unwrap_or(0.0),
+            peer_sample_count: r
+                .try_get::<Option<i64>, _>("peer_sample_count")
+                .ok()
+                .flatten()
+                .unwrap_or(0),
+            source_node_count: r.try_get::<i64, _>("source_node_count").unwrap_or(0),
+        })
+        .collect())
 }
 
 #[tauri::command]
-pub async fn list_federated_peer_nodes(
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
+pub async fn list_federated_peer_nodes(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
     sqlx::query_scalar!(
         "SELECT DISTINCT peer_node_id FROM federated_execution_metrics ORDER BY peer_node_id"
@@ -223,7 +262,12 @@ pub async fn clear_federated_metrics_from_peer(
     peer_node_id: String,
 ) -> Result<u64, String> {
     let pool = &*state.pool;
-    let result = sqlx::query!("DELETE FROM federated_execution_metrics WHERE peer_node_id = ?", peer_node_id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+    let result = sqlx::query!(
+        "DELETE FROM federated_execution_metrics WHERE peer_node_id = ?",
+        peer_node_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(result.rows_affected())
 }

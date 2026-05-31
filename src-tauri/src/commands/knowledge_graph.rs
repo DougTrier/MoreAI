@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! commands/knowledge_graph.rs — Knowledge Graph CRUD
 //! ===================================================
@@ -55,7 +55,9 @@ pub async fn add_kg_node(
     let id = uuid::Uuid::new_v4().to_string();
     let props = properties.unwrap_or_else(|| "{}".to_string());
     let conf = confidence.unwrap_or(1.0_f64).clamp(0.0, 1.0);
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     sqlx::query!(
         r#"INSERT INTO kg_nodes (id, node_type, label, properties, source_session_id, confidence, created_at, updated_at)
@@ -66,8 +68,16 @@ pub async fn add_kg_node(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(KgNode { id: Some(id), node_type, label, properties: props, source_session_id, confidence: conf,
-        created_at: now.clone(), updated_at: now })
+    Ok(KgNode {
+        id: Some(id),
+        node_type,
+        label,
+        properties: props,
+        source_session_id,
+        confidence: conf,
+        created_at: now.clone(),
+        updated_at: now,
+    })
 }
 
 #[tauri::command]
@@ -84,7 +94,9 @@ pub async fn add_kg_edge(
     let id = uuid::Uuid::new_v4().to_string();
     let w = weight.unwrap_or(1.0_f64).clamp(0.0, 10.0);
     let props = properties.unwrap_or_else(|| "{}".to_string());
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     sqlx::query!(
         r#"INSERT INTO kg_edges (id, from_node_id, to_node_id, relation_type, weight, properties, source_session_id, created_at)
@@ -95,8 +107,16 @@ pub async fn add_kg_edge(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(KgEdge { id: Some(id), from_node_id, to_node_id, relation_type, weight: w,
-        properties: props, source_session_id, created_at: now })
+    Ok(KgEdge {
+        id: Some(id),
+        from_node_id,
+        to_node_id,
+        relation_type,
+        weight: w,
+        properties: props,
+        source_session_id,
+        created_at: now,
+    })
 }
 
 /// Return all nodes directly connected to `node_id` (single hop), plus the edges.
@@ -109,19 +129,28 @@ pub async fn get_related_kg_nodes(
     let pool = &*state.pool;
 
     let edges: Vec<KgEdge> = if let Some(ref rt) = relation_type {
-        sqlx::query_as!(KgEdge,
+        sqlx::query_as!(
+            KgEdge,
             r#"SELECT id, from_node_id, to_node_id, relation_type, weight,
                       properties, source_session_id, created_at
                FROM kg_edges WHERE from_node_id = ? AND relation_type = ?"#,
-            node_id, rt)
-        .fetch_all(pool).await.map_err(|e| e.to_string())?
+            node_id,
+            rt
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
     } else {
-        sqlx::query_as!(KgEdge,
+        sqlx::query_as!(
+            KgEdge,
             r#"SELECT id, from_node_id, to_node_id, relation_type, weight,
                       properties, source_session_id, created_at
                FROM kg_edges WHERE from_node_id = ?"#,
-            node_id)
-        .fetch_all(pool).await.map_err(|e| e.to_string())?
+            node_id
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
     };
 
     let neighbor_ids: Vec<String> = edges.iter().map(|e| e.to_node_id.clone()).collect();
@@ -135,7 +164,11 @@ pub async fn get_related_kg_nodes(
         }
     }
 
-    Ok(KgNeighborhood { origin_id: node_id, nodes, edges })
+    Ok(KgNeighborhood {
+        origin_id: node_id,
+        nodes,
+        edges,
+    })
 }
 
 #[tauri::command]
@@ -177,26 +210,33 @@ pub async fn list_kg_nodes(
 }
 
 #[tauri::command]
-pub async fn delete_kg_node(
-    state: State<'_, AppState>,
-    node_id: String,
-) -> Result<(), String> {
+pub async fn delete_kg_node(state: State<'_, AppState>, node_id: String) -> Result<(), String> {
     let pool = &*state.pool;
-    sqlx::query!("DELETE FROM kg_edges WHERE from_node_id = ? OR to_node_id = ?", node_id, node_id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+    sqlx::query!(
+        "DELETE FROM kg_edges WHERE from_node_id = ? OR to_node_id = ?",
+        node_id,
+        node_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     sqlx::query!("DELETE FROM kg_nodes WHERE id = ?", node_id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn get_kg_stats(
-    state: State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
+pub async fn get_kg_stats(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let pool = &*state.pool;
     let node_count: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM kg_nodes")
-        .fetch_one(pool).await.map_err(|e| e.to_string())?;
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let edge_count: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM kg_edges")
-        .fetch_one(pool).await.map_err(|e| e.to_string())?;
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "node_count": node_count, "edge_count": edge_count }))
 }

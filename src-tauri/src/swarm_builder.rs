@@ -5,10 +5,10 @@
 //! Assembles SwarmConfigurations based on headroom and local model availability.
 //! Handles automatically starting Ollama pulls for missing models.
 
-use crate::AppState;
 use crate::commands::hardware_scan::SystemProfile;
-use crate::commands::swarm_headroom::calculate_headroom_pure;
 use crate::commands::models::ModelRecord;
+use crate::commands::swarm_headroom::calculate_headroom_pure;
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -58,79 +58,93 @@ fn default_topology() -> SwarmTopologyConfig {
     SwarmTopologyConfig {
         strength_roles: vec![
             StrengthRole {
-                strength:  "reasoning".into(),
-                name:      "Analytical Reasoner".into(),
+                strength: "reasoning".into(),
+                name: "Analytical Reasoner".into(),
                 directive: "Focus on logical decomposition, step-by-step analysis, and critically \
-                            evaluating all claims. Challenge unsupported assumptions.".into(),
+                            evaluating all claims. Challenge unsupported assumptions."
+                    .into(),
             },
             StrengthRole {
-                strength:  "code".into(),
-                name:      "Code Specialist".into(),
+                strength: "code".into(),
+                name: "Code Specialist".into(),
                 directive: "Focus on implementation quality, architecture decisions, and \
-                            production-ready solutions. Write and critique code with precision.".into(),
+                            production-ready solutions. Write and critique code with precision."
+                    .into(),
             },
             StrengthRole {
-                strength:  "creative".into(),
-                name:      "Creative Lead".into(),
+                strength: "creative".into(),
+                name: "Creative Lead".into(),
                 directive: "Focus on novel approaches, lateral thinking, and expressive output. \
-                            Challenge conventional solutions and offer alternatives.".into(),
+                            Challenge conventional solutions and offer alternatives."
+                    .into(),
             },
             StrengthRole {
-                strength:  "factual".into(),
-                name:      "Research Analyst".into(),
+                strength: "factual".into(),
+                name: "Research Analyst".into(),
                 directive: "Focus on factual accuracy, comprehensive coverage of sources, and \
-                            identifying gaps in knowledge or reasoning.".into(),
+                            identifying gaps in knowledge or reasoning."
+                    .into(),
             },
             StrengthRole {
-                strength:  "math".into(),
-                name:      "Mathematical Reasoner".into(),
+                strength: "math".into(),
+                name: "Mathematical Reasoner".into(),
                 directive: "Focus on quantitative analysis, formal verification, and precise \
-                            calculation. Challenge any unverified numbers.".into(),
+                            calculation. Challenge any unverified numbers."
+                    .into(),
             },
             StrengthRole {
-                strength:  "multimodal".into(),
-                name:      "Context Synthesizer".into(),
+                strength: "multimodal".into(),
+                name: "Context Synthesizer".into(),
                 directive: "Focus on integrating multiple streams of information and identifying \
-                            cross-domain patterns.".into(),
+                            cross-domain patterns."
+                    .into(),
             },
             StrengthRole {
-                strength:  "summarization".into(),
-                name:      "Synthesis Specialist".into(),
-                directive: "Focus on distilling consensus, identifying key insights, and producing \
-                            actionable summaries from all perspectives.".into(),
+                strength: "summarization".into(),
+                name: "Synthesis Specialist".into(),
+                directive:
+                    "Focus on distilling consensus, identifying key insights, and producing \
+                            actionable summaries from all perspectives."
+                        .into(),
             },
             StrengthRole {
-                strength:  "classification".into(),
-                name:      "Decision Analyst".into(),
+                strength: "classification".into(),
+                name: "Decision Analyst".into(),
                 directive: "Focus on structured categorization, comparative analysis, and clear \
-                            decision frameworks.".into(),
+                            decision frameworks."
+                    .into(),
             },
         ],
         fallback_roles: vec![
             FallbackRole {
-                name:      "Analytical Reasoner".into(),
+                name: "Analytical Reasoner".into(),
                 directive: "Focus on logical decomposition, step-by-step analysis, and critically \
-                            evaluating all claims. Challenge unsupported assumptions.".into(),
+                            evaluating all claims. Challenge unsupported assumptions."
+                    .into(),
             },
             FallbackRole {
-                name:      "Code Specialist".into(),
+                name: "Code Specialist".into(),
                 directive: "Focus on implementation quality, architecture decisions, and \
-                            production-ready solutions. Write and critique code with precision.".into(),
+                            production-ready solutions. Write and critique code with precision."
+                    .into(),
             },
             FallbackRole {
-                name:      "Creative Lead".into(),
+                name: "Creative Lead".into(),
                 directive: "Focus on novel approaches, lateral thinking, and expressive output. \
-                            Challenge conventional solutions and offer alternatives.".into(),
+                            Challenge conventional solutions and offer alternatives."
+                    .into(),
             },
             FallbackRole {
-                name:      "Research Analyst".into(),
+                name: "Research Analyst".into(),
                 directive: "Focus on factual accuracy, comprehensive coverage of sources, and \
-                            identifying gaps in knowledge or reasoning.".into(),
+                            identifying gaps in knowledge or reasoning."
+                    .into(),
             },
             FallbackRole {
-                name:      "Critical Reviewer".into(),
+                name: "Critical Reviewer".into(),
                 directive: "Focus on finding flaws, edge cases, and failure modes in any proposed \
-                            solution. Be the devil's advocate.".into(),
+                            solution. Be the devil's advocate."
+                    .into(),
             },
         ],
     }
@@ -162,7 +176,9 @@ pub fn get_swarm_topology() -> &'static SwarmTopologyConfig {
 pub fn ensure_topology_file() {
     let Some(home) = dirs::home_dir() else { return };
     let path = home.join(".more_ai").join("swarm_topology.json");
-    if path.exists() { return; }
+    if path.exists() {
+        return;
+    }
     if let Ok(json) = serde_json::to_string_pretty(&default_topology()) {
         let _ = std::fs::write(&path, json);
     }
@@ -171,16 +187,17 @@ pub fn ensure_topology_file() {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LaneContextMetadata {
     pub model_id: String,
-    pub context_mode: String,         // "full" | "tight" | "compressed" | "utility"
+    pub context_mode: String, // "full" | "tight" | "compressed" | "utility"
     pub context_tokens_seen: i64,
     pub summary_used: bool,
     pub effective_context_tokens: i64,
-    pub historical_claims_allowed: bool,  // false when context_mode = "utility"
-    pub context_confidence: String,   // "high" | "medium" | "low"
+    pub historical_claims_allowed: bool, // false when context_mode = "utility"
+    pub context_confidence: String,      // "high" | "medium" | "low"
 }
 
 pub fn usable_context(model: &ModelRecord) -> i64 {
-    let effective = model.effective_context_tokens
+    let effective = model
+        .effective_context_tokens
         .unwrap_or((model.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
     let margin = model.context_safety_margin_pct.unwrap_or(0.85);
     (effective as f64 * margin) as i64
@@ -220,27 +237,47 @@ pub struct SwarmConfiguration {
 /// (OpenRouter models use provider_type='custom_openai' with slug like "anthropic/claude-opus-4").
 fn provider_family(model_name: &str, provider_type: &str) -> &'static str {
     match provider_type {
-        "anthropic"                  => return "anthropic",
-        "openai" | "azure_openai"    => return "openai",
-        "google"                     => return "google",
-        "deepseek"                   => return "deepseek",
-        "mistral" | "mistralai"      => return "mistral",
-        "xai"                        => return "xai",
-        "groq"                       => return "groq",
-        "together"                   => return "together",
+        "anthropic" => return "anthropic",
+        "openai" | "azure_openai" => return "openai",
+        "google" => return "google",
+        "deepseek" => return "deepseek",
+        "mistral" | "mistralai" => return "mistral",
+        "xai" => return "xai",
+        "groq" => return "groq",
+        "together" => return "together",
         _ => {}
     }
     let lower = model_name.to_lowercase();
-    if lower.starts_with("anthropic/")               { return "anthropic"; }
-    if lower.starts_with("openai/")                  { return "openai"; }
-    if lower.starts_with("google/")                  { return "google"; }
-    if lower.starts_with("meta-llama/") || lower.starts_with("meta/") { return "meta"; }
-    if lower.starts_with("mistralai/") || lower.starts_with("mistral/") { return "mistral"; }
-    if lower.starts_with("deepseek/")                { return "deepseek"; }
-    if lower.starts_with("nvidia/")                  { return "nvidia"; }
-    if lower.starts_with("qwen/")                    { return "qwen"; }
-    if lower.starts_with("cohere/")                  { return "cohere"; }
-    if lower.starts_with("x-ai/")                    { return "xai"; }
+    if lower.starts_with("anthropic/") {
+        return "anthropic";
+    }
+    if lower.starts_with("openai/") {
+        return "openai";
+    }
+    if lower.starts_with("google/") {
+        return "google";
+    }
+    if lower.starts_with("meta-llama/") || lower.starts_with("meta/") {
+        return "meta";
+    }
+    if lower.starts_with("mistralai/") || lower.starts_with("mistral/") {
+        return "mistral";
+    }
+    if lower.starts_with("deepseek/") {
+        return "deepseek";
+    }
+    if lower.starts_with("nvidia/") {
+        return "nvidia";
+    }
+    if lower.starts_with("qwen/") {
+        return "qwen";
+    }
+    if lower.starts_with("cohere/") {
+        return "cohere";
+    }
+    if lower.starts_with("x-ai/") {
+        return "xai";
+    }
     "other"
 }
 
@@ -258,7 +295,7 @@ fn provider_family(model_name: &str, provider_type: &str) -> &'static str {
 fn ctx_size_for_ram(ram_total_mb: u32) -> u32 {
     let ram_gb = ram_total_mb / 1024;
     let raw: u32 = if ram_gb >= 64 {
-        131_072  // will be clamped — communicates "as large as possible"
+        131_072 // will be clamped — communicates "as large as possible"
     } else if ram_gb >= 32 {
         65_536
     } else if ram_gb >= 16 {
@@ -268,7 +305,7 @@ fn ctx_size_for_ram(ram_total_mb: u32) -> u32 {
     } else {
         8_192
     };
-    raw.clamp(512, 65_536)  // hard ceiling matches bitnet_server.rs
+    raw.clamp(512, 65_536) // hard ceiling matches bitnet_server.rs
 }
 
 /// Returns true if this model is an image-generation-only model and must never
@@ -313,13 +350,19 @@ fn local_ollama_family_match(
         // Check if the candidate family+size appear in the normalized HF repo name.
         // "llama3.2:3b" → fam_norm="llama32", sz_norm="3b" → matches "llama323bindruct..."
         if local.starts_with("hf.co/") {
-            let local_norm: String = local.to_lowercase().chars()
-                .filter(|c| c.is_ascii_alphanumeric()).collect();
+            let local_norm: String = local
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
             let candidate_lc = candidate.to_lowercase();
-            let (fam, sz) = candidate_lc.split_once(':').unwrap_or((candidate_lc.as_str(), ""));
+            let (fam, sz) = candidate_lc
+                .split_once(':')
+                .unwrap_or((candidate_lc.as_str(), ""));
             let fam_norm: String = fam.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
             let sz_norm: String = sz.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-            if !fam_norm.is_empty() && !sz_norm.is_empty()
+            if !fam_norm.is_empty()
+                && !sz_norm.is_empty()
                 && local_norm.contains(&fam_norm)
                 && local_norm.contains(&sz_norm)
             {
@@ -347,15 +390,18 @@ pub async fn build_swarm_config(
     let headroom = calculate_headroom_pure(&profile, &registry, &intent);
 
     let mut pending_downloads: Vec<String> = Vec::new();
-    let mut pending_seen:      std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut pending_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut gpu_lanes = Vec::new();
-    let mut gpu_lanes_seen:    std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut gpu_lanes_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut ram_lanes = Vec::new();
     let mut api_lane_model_ids = Vec::new();
 
     // Get local ollama library
-    let local_models = crate::commands::ollama::list_local_ollama_models().await.unwrap_or_default();
-    let local_tags: std::collections::HashSet<String> = local_models.into_iter().map(|m| m.name).collect();
+    let local_models = crate::commands::ollama::list_local_ollama_models()
+        .await
+        .unwrap_or_default();
+    let local_tags: std::collections::HashSet<String> =
+        local_models.into_iter().map(|m| m.name).collect();
 
     // Get installed llama.cpp models from DB — these cover the CPU/RAM lane.
     // Only ONE model is used: llama-server loads a single GGUF at a time.
@@ -373,12 +419,13 @@ pub async fn build_swarm_config(
                ELSE 5
              END,
              model_name
-           LIMIT 1"#
+           LIMIT 1"#,
     )
     .fetch_all(&*state.pool)
     .await
     .unwrap_or_default();
-    let llama_cpp_lane_model_ids: Vec<String> = llama_cpp_rows.into_iter().map(|(id, _)| id).collect();
+    let llama_cpp_lane_model_ids: Vec<String> =
+        llama_cpp_rows.into_iter().map(|(id, _)| id).collect();
     let has_llama_cpp = !llama_cpp_lane_model_ids.is_empty();
 
     let mut total_download_size_mb: u64 = 0;
@@ -403,7 +450,10 @@ pub async fn build_swarm_config(
             // for this model_name+provider_type combination, so repeated swarm
             // activations never accumulate duplicate rows.
             let reg_id = uuid::Uuid::new_v4().to_string();
-            let display = local_match.split(':').next().unwrap_or(&local_match)
+            let display = local_match
+                .split(':')
+                .next()
+                .unwrap_or(&local_match)
                 .replace(['-', '_'], " ");
             let _ = sqlx::query!(
                 "INSERT INTO models
@@ -423,13 +473,15 @@ pub async fn build_swarm_config(
                 // Also skip if we already have a download queued that resolves to the
                 // same family (e.g., two quants of qwen2.5 — only download one)
                 let base = tag.split('-').next().unwrap_or(&tag).to_string();
-                let already_queued = pending_downloads.iter().any(|t| {
-                    t.split('-').next().unwrap_or(t) == base
-                });
+                let already_queued = pending_downloads
+                    .iter()
+                    .any(|t| t.split('-').next().unwrap_or(t) == base);
                 if !already_queued {
                     gpu_lanes.push(tag.clone());
                     pending_downloads.push(tag.clone());
-                    if let Some(vram_mb) = crate::commands::easy_swarm::estimate_vram_for_tag(&registry, &tag) {
+                    if let Some(vram_mb) =
+                        crate::commands::easy_swarm::estimate_vram_for_tag(&registry, &tag)
+                    {
                         total_download_size_mb += vram_mb as u64;
                     }
                 }
@@ -460,7 +512,8 @@ pub async fn build_swarm_config(
     }
 
     let disk_free_mb = (profile.disk_free_gb as u64).saturating_mul(1024);
-    let disk_check_failed = !pending_downloads.is_empty() && (total_download_size_mb > disk_free_mb);
+    let disk_check_failed =
+        !pending_downloads.is_empty() && (total_download_size_mb > disk_free_mb);
 
     // Reset health_status and auth_status for all direct-API catalog providers so a
     // prior failed health check (e.g. before the user added their key) doesn't
@@ -505,11 +558,13 @@ pub async fn build_swarm_config(
     // cloud API models regardless of what api_agent_count is passed.
     let pref = cost_preference.as_deref().unwrap_or("balanced");
     let agent_limit = if mode == "local" {
-        0i64  // force zero API agents for local-only swarms
+        0i64 // force zero API agents for local-only swarms
     } else {
         api_agent_count.unwrap_or(1).clamp(1, 10) as i64
     };
-    eprintln!("[SWARM DEBUG] build_swarm_config: mode={mode} pref={pref} agent_limit={agent_limit}");
+    eprintln!(
+        "[SWARM DEBUG] build_swarm_config: mode={mode} pref={pref} agent_limit={agent_limit}"
+    );
     if agent_limit > 0 {
         // ── Pre-step: clear stale 'offline' flags for providers with valid keys ─
         // The "Test All Online" button marks models offline on transient failures.
@@ -518,13 +573,17 @@ pub async fn build_swarm_config(
         crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
 
         // ── Source 1: API Catalog (auto-discovers all providers with keys) ─────
-        let catalog_candidates = crate::api_catalog::get_catalog_candidates(
-            pref,
-            &*state.pool,
-        ).await;
-        eprintln!("[SWARM DEBUG] catalog_candidates count={}", catalog_candidates.len());
+        let catalog_candidates =
+            crate::api_catalog::get_catalog_candidates(pref, &*state.pool).await;
+        eprintln!(
+            "[SWARM DEBUG] catalog_candidates count={}",
+            catalog_candidates.len()
+        );
         for c in &catalog_candidates {
-            eprintln!("[SWARM DEBUG]   catalog: {}/{} (tier={} rank={})", c.provider_type, c.model_name, c.cost_tier, c.performance_rank);
+            eprintln!(
+                "[SWARM DEBUG]   catalog: {}/{} (tier={} rank={})",
+                c.provider_type, c.model_name, c.cost_tier, c.performance_rank
+            );
         }
 
         // ── Source 2: OpenRouter / custom_openai from models table ────────────
@@ -533,7 +592,9 @@ pub async fn build_swarm_config(
         //   (b) the user has custom_openai models added via Connect AI with their own key refs.
         // Case (b) catches users who configured OR through Connect AI (UUID-based key ref)
         // rather than via the Catalog sync flow that sets openrouter_api_key.
-        let or_key = crate::key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
+        let or_key = crate::key_store::retrieve_key("openrouter_api_key")
+            .await
+            .unwrap_or_default();
         let or_key_set = !or_key.is_empty();
         eprintln!("[SWARM DEBUG] or_key_set={or_key_set}");
 
@@ -541,22 +602,24 @@ pub async fn build_swarm_config(
         // When OR key is NOT set: only include models with their own key refs (not OR-synced ones).
         let has_openrouter: bool = if or_key_set {
             sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM models WHERE provider_type = 'custom_openai' AND enabled = 1"
+                "SELECT COUNT(*) FROM models WHERE provider_type = 'custom_openai' AND enabled = 1",
             )
             .fetch_one(&*state.pool)
             .await
-            .unwrap_or(0) > 0
+            .unwrap_or(0)
+                > 0
         } else {
             // Look for custom_openai models added directly (not via OR catalog sync)
             sqlx::query_scalar::<_, i64>(
                 "SELECT COUNT(*) FROM model_selection_view
                  WHERE provider_type = 'custom_openai'
                    AND selection_status = 'selectable'
-                   AND api_key_ref NOT IN ('', 'openrouter_api_key')"
+                   AND api_key_ref NOT IN ('', 'openrouter_api_key')",
             )
             .fetch_one(&*state.pool)
             .await
-            .unwrap_or(0) > 0
+            .unwrap_or(0)
+                > 0
         };
 
         let mut openrouter_rows: Vec<(String, String, String)> = Vec::new();
@@ -624,7 +687,13 @@ pub async fn build_swarm_config(
         // Interleave: catalog first (these are curated), then OpenRouter.
         let mut all_rows: Vec<(String, String, String)> = catalog_candidates
             .iter()
-            .map(|c| (c.model_id.clone(), c.model_name.clone(), c.provider_type.clone()))
+            .map(|c| {
+                (
+                    c.model_id.clone(),
+                    c.model_name.clone(),
+                    c.provider_type.clone(),
+                )
+            })
             .collect();
         for row in openrouter_rows {
             all_rows.push(row);
@@ -633,10 +702,8 @@ pub async fn build_swarm_config(
         // Apply exclusion list (backfill loop: skip IDs already health-checked) and
         // strip image-generation-only models — they don't support the chat completions
         // format and will 503/422 when called as chat lanes.
-        let exclude_set: std::collections::HashSet<String> = exclude_model_ids
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let exclude_set: std::collections::HashSet<String> =
+            exclude_model_ids.unwrap_or_default().into_iter().collect();
         let rows: Vec<(String, String, String)> = all_rows
             .into_iter()
             .filter(|(id, name, _)| !exclude_set.contains(id) && !is_image_gen_model(name))
@@ -660,12 +727,18 @@ pub async fn build_swarm_config(
             for (id, model_name, ptype) in &rows {
                 let fam = provider_family(model_name, ptype);
                 let bucket = by_family.entry(fam).or_insert_with(Vec::new);
-                if bucket.is_empty() { family_order.push(fam); }
+                if bucket.is_empty() {
+                    family_order.push(fam);
+                }
                 bucket.push(id.clone());
             }
             // Diversity pass: for "performance" use 1 per provider family; for other
             // modes fill to target. Track selected IDs so the fill pass avoids dupes.
-            let diversity_rounds = if pref == "performance" { 1usize } else { target };
+            let diversity_rounds = if pref == "performance" {
+                1usize
+            } else {
+                target
+            };
             let mut selected: std::collections::HashSet<String> = std::collections::HashSet::new();
             'outer: for round in 0..diversity_rounds {
                 let mut any = false;
@@ -676,18 +749,24 @@ pub async fn build_swarm_config(
                             if selected.insert(id.clone()) {
                                 api_lane_model_ids.push(id);
                                 any = true;
-                                if api_lane_model_ids.len() >= target { break 'outer; }
+                                if api_lane_model_ids.len() >= target {
+                                    break 'outer;
+                                }
                             }
                         }
                     }
                 }
-                if !any { break; }
+                if !any {
+                    break;
+                }
             }
             // Fill remaining slots from the best available models not yet selected.
             // Handles the case where fewer provider families exist than agent_count.
             if api_lane_model_ids.len() < target {
                 for (id, _, _) in &rows {
-                    if api_lane_model_ids.len() >= target { break; }
+                    if api_lane_model_ids.len() >= target {
+                        break;
+                    }
                     if selected.insert(id.clone()) {
                         api_lane_model_ids.push(id.clone());
                     }
@@ -696,7 +775,10 @@ pub async fn build_swarm_config(
         }
     }
 
-    eprintln!("[SWARM DEBUG] api_lane_model_ids BEFORE health check: count={}", api_lane_model_ids.len());
+    eprintln!(
+        "[SWARM DEBUG] api_lane_model_ids BEFORE health check: count={}",
+        api_lane_model_ids.len()
+    );
     for id in &api_lane_model_ids {
         eprintln!("[SWARM DEBUG]   lane_id: {id}");
     }
@@ -715,7 +797,9 @@ pub async fn build_swarm_config(
 
         // Map strength string → (name, directive) using the loaded config.
         let strength_to_role = |strength: &str| -> Option<(String, String)> {
-            topology.strength_roles.iter()
+            topology
+                .strength_roles
+                .iter()
                 .find(|r| r.strength == strength)
                 .map(|r| (r.name.clone(), r.directive.clone()))
         };
@@ -739,7 +823,8 @@ pub async fn build_swarm_config(
             m
         };
 
-        let mut used_role_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut used_role_names: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         // Track how many times each (provider_type, model_name) pair appears so duplicate
         // instances of the same model get different roles.
         let mut instance_index_map: std::collections::HashMap<(String, String), usize> =
@@ -748,10 +833,8 @@ pub async fn build_swarm_config(
         let mut assignments: Vec<SwarmRole> = Vec::new();
 
         for model_id in &api_lane_model_ids {
-            let (model_name, provider_type) = model_info_map
-                .get(model_id)
-                .cloned()
-                .unwrap_or_default();
+            let (model_name, provider_type) =
+                model_info_map.get(model_id).cloned().unwrap_or_default();
 
             // Determine which instance index this is for this (provider_type, model_name) pair
             let key = (provider_type.clone(), model_name.clone());
@@ -778,7 +861,11 @@ pub async fn build_swarm_config(
             };
 
             // Skip `current_inst` roles that were already tried for prior instances of this model
-            let strengths_to_try: Vec<&str> = strengths.iter().map(|s| s.as_str()).skip(current_inst).collect();
+            let strengths_to_try: Vec<&str> = strengths
+                .iter()
+                .map(|s| s.as_str())
+                .skip(current_inst)
+                .collect();
 
             // Find first strength that maps to an unused role
             let assigned = strengths_to_try
@@ -844,10 +931,22 @@ pub async fn build_swarm_config(
         } else {
             3481 // 4096 * 0.85
         };
-        
-        let mode = if eff_tokens > 8000 { "full" } else if eff_tokens > 4000 { "compressed" } else { "utility" };
-        let confidence = if mode == "full" { "high" } else if mode == "compressed" { "medium" } else { "low" };
-        
+
+        let mode = if eff_tokens > 8000 {
+            "full"
+        } else if eff_tokens > 4000 {
+            "compressed"
+        } else {
+            "utility"
+        };
+        let confidence = if mode == "full" {
+            "high"
+        } else if mode == "compressed" {
+            "medium"
+        } else {
+            "low"
+        };
+
         context_metadata.push(LaneContextMetadata {
             model_id: role.model_id.clone(),
             context_mode: mode.to_string(),
@@ -890,18 +989,18 @@ pub async fn activate_easy_swarm(
     workspace: String,
 ) -> Result<(), String> {
     use tauri::Emitter;
-    
+
     let _ = workspace;
 
     let config_id = uuid::Uuid::new_v4().to_string();
     let created_at = chrono::Utc::now().to_rfc3339();
-    
+
     let gpu_lanes_json = serde_json::to_string(&config.gpu_lanes).unwrap();
     let ram_lanes_json = serde_json::to_string(&config.ram_lanes).unwrap();
     let api_lanes_json = serde_json::to_string(&config.api_lane_model_ids).unwrap();
     let vram_budget = config.vram_budget_mb as i64;
     let ram_budget = config.ram_budget_mb as i64;
-    
+
     sqlx::query!(
         r#"
         INSERT INTO swarm_configurations (
@@ -979,8 +1078,11 @@ pub async fn activate_easy_swarm(
             .await;
 
             let _ = crate::commands::bitnet_server::start_bitnet_server(
-                app.clone(), Some(row.model_name), Some(computed_ctx)
-            ).await;
+                app.clone(),
+                Some(row.model_name),
+                Some(computed_ctx),
+            )
+            .await;
         }
     }
 
@@ -990,9 +1092,12 @@ pub async fn activate_easy_swarm(
         if let Err(e) = crate::commands::ollama_server::ensure_ollama_running(&app).await {
             // Non-fatal: log and continue — Ollama may have been manually started or
             // the user may be on a machine without it.
-            let _ = app.emit("ollama:log", serde_json::json!({
-                "line": format!("[More AI] Ollama auto-start warning: {e}")
-            }));
+            let _ = app.emit(
+                "ollama:log",
+                serde_json::json!({
+                    "line": format!("[More AI] Ollama auto-start warning: {e}")
+                }),
+            );
         }
     }
 
@@ -1024,17 +1129,15 @@ pub async fn activate_easy_swarm(
 }
 
 #[tauri::command]
-pub async fn stop_easy_swarm(
-    app: tauri::AppHandle,
-) -> Result<(), String> {
+pub async fn stop_easy_swarm(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Emitter;
     use tauri::Manager;
-    
+
     let guard_state = app.state::<crate::vram_guard::VramGuardState>();
     if let Some(guard) = guard_state.handle.lock().await.take() {
         guard.stop().await;
     }
-    
+
     let _ = app.emit("swarm:stopped", ());
 
     // Clear role assignments
@@ -1047,11 +1150,9 @@ pub async fn stop_easy_swarm(
 }
 
 #[tauri::command]
-pub async fn restore_vram_lane(
-    app: tauri::AppHandle,
-) -> Result<(), String> {
+pub async fn restore_vram_lane(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Emitter;
-    
+
     // In the future this will trigger the coordinator to move a lane back to GPU.
     // For now, we emit a signal that the UI or swarm coordinator can act upon.
     let _ = app.emit("swarm:restore_lane", ());
@@ -1107,24 +1208,24 @@ pub async fn get_last_swarm_config(
                    ELSE 5
                  END,
                  model_name
-               LIMIT 1"#
+               LIMIT 1"#,
         )
         .fetch_all(&*state.pool)
         .await
         .unwrap_or_default();
-        let llama_cpp_lane_model_ids: Vec<String> = llama_cpp_rows.into_iter().map(|(id,)| id).collect();
+        let llama_cpp_lane_model_ids: Vec<String> =
+            llama_cpp_rows.into_iter().map(|(id,)| id).collect();
 
         // Recover the persisted ctx_size (written by activate_easy_swarm when the
         // swarm was originally started).  Falls back to 8192 if never set.
-        let saved_ctx: u32 = sqlx::query!(
-            "SELECT value FROM app_config WHERE key = 'bitnet_ctx_size'"
-        )
-        .fetch_optional(&*state.pool)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|row| row.value.parse::<u32>().ok())
-        .unwrap_or(8192);
+        let saved_ctx: u32 =
+            sqlx::query!("SELECT value FROM app_config WHERE key = 'bitnet_ctx_size'")
+                .fetch_optional(&*state.pool)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|row| row.value.parse::<u32>().ok())
+                .unwrap_or(8192);
 
         Ok(Some(SwarmConfiguration {
             mode: r.mode,
@@ -1148,15 +1249,17 @@ pub async fn get_last_swarm_config(
 
 pub struct SwarmRunState {
     pub run_id: String,
-    pub lane_context_modes: std::collections::HashMap<String, String>,          // model_id → context_mode
-    pub lane_reliability_flags: std::collections::HashMap<String, bool>,        // model_id → is_reliable
-    pub correction_counts: std::collections::HashMap<String, u32>,              // "model_id:turn_id" → count
-    pub active_correction_payloads: std::collections::HashMap<String, String>,  // model_id → correction prompt
+    pub lane_context_modes: std::collections::HashMap<String, String>, // model_id → context_mode
+    pub lane_reliability_flags: std::collections::HashMap<String, bool>, // model_id → is_reliable
+    pub correction_counts: std::collections::HashMap<String, u32>,     // "model_id:turn_id" → count
+    pub active_correction_payloads: std::collections::HashMap<String, String>, // model_id → correction prompt
     pub rolling_summary_token_est: i64,
-    pub excluded_lanes: Vec<String>,                                            // model_ids excluded this run
+    pub excluded_lanes: Vec<String>, // model_ids excluded this run
 }
 
-pub struct SwarmRunStateStore(pub std::sync::Mutex<std::collections::HashMap<String, SwarmRunState>>);
+pub struct SwarmRunStateStore(
+    pub std::sync::Mutex<std::collections::HashMap<String, SwarmRunState>>,
+);
 
 impl SwarmRunStateStore {
     pub fn new() -> Self {
@@ -1178,20 +1281,22 @@ pub async fn evaluate_lane_correction(
 ) -> Result<bool, String> {
     let current_count = {
         let mut store = state.0.lock().unwrap();
-        let entry = store.entry(run_id.clone()).or_insert_with(|| SwarmRunState {
-            run_id: run_id.clone(),
-            lane_context_modes: std::collections::HashMap::new(),
-            lane_reliability_flags: std::collections::HashMap::new(),
-            correction_counts: std::collections::HashMap::new(),
-            active_correction_payloads: std::collections::HashMap::new(),
-            rolling_summary_token_est: 0,
-            excluded_lanes: Vec::new(),
-        });
+        let entry = store
+            .entry(run_id.clone())
+            .or_insert_with(|| SwarmRunState {
+                run_id: run_id.clone(),
+                lane_context_modes: std::collections::HashMap::new(),
+                lane_reliability_flags: std::collections::HashMap::new(),
+                correction_counts: std::collections::HashMap::new(),
+                active_correction_payloads: std::collections::HashMap::new(),
+                rolling_summary_token_est: 0,
+                excluded_lanes: Vec::new(),
+            });
 
         let key = format!("{}:{}", model_id, turn_id);
         let count = entry.correction_counts.entry(key.clone()).or_insert(0);
         *count += 1;
-        
+
         let c = *count;
         if c >= 3 {
             entry.lane_reliability_flags.insert(model_id.clone(), false);
@@ -1211,18 +1316,21 @@ pub async fn evaluate_lane_correction(
         contract_name.as_deref(),
         current_count as i32,
         &context_mode,
-    ).await;
+    )
+    .await;
 
     if current_count >= 3 {
         use tauri::Emitter;
-        let _ = app.emit("lane:excluded", serde_json::json!({
-            "model_id": model_id,
-            "turn_id": turn_id,
-            "reason": "circuit_breaker"
-        }));
+        let _ = app.emit(
+            "lane:excluded",
+            serde_json::json!({
+                "model_id": model_id,
+                "turn_id": turn_id,
+                "reason": "circuit_breaker"
+            }),
+        );
         return Ok(true);
     }
 
     Ok(false)
 }
-

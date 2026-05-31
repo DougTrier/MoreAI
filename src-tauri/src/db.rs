@@ -48,14 +48,13 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
     // busy_timeout=5000ms: prevents SQLITE_BUSY from silently failing writes
     // when swarm tasks (multiple models + receiver loops) concurrently write
     // session_responses / swarm_messages during multi-turn conversations.
-    let connect_options = SqliteConnectOptions::from_str(
-        &format!("sqlite://{}", db_path.display())
-    )
-    .map_err(|e| format!("Invalid SQLite path: {e}"))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .busy_timeout(std::time::Duration::from_millis(5000))
-    .foreign_keys(true);
+    let connect_options =
+        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .map_err(|e| format!("Invalid SQLite path: {e}"))?
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_millis(5000))
+            .foreign_keys(true);
 
     // Build pool — 20 connections for a swarm-heavy desktop app.
     // With 8 models × (adapter + receiver) = 16 concurrent tasks per turn,
@@ -77,11 +76,15 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
         "UPDATE session_responses 
          SET status = 'error', error_message = 'Session terminated unexpectedly' 
          WHERE status = 'streaming'"
-    ).execute(&pool).await;
+    )
+    .execute(&pool)
+    .await;
 
     // Drop and recreate the view every startup so schema changes (e.g. user_deleted filter)
     // are always applied. CREATE VIEW IF NOT EXISTS would silently keep the old definition.
-    let _ = sqlx::query("DROP VIEW IF EXISTS model_selection_view").execute(&pool).await;
+    let _ = sqlx::query("DROP VIEW IF EXISTS model_selection_view")
+        .execute(&pool)
+        .await;
     let _ = sqlx::query(
         "CREATE VIEW model_selection_view AS
          SELECT *,
@@ -115,13 +118,12 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
 
     let keys_path = app_data_dir.join("keys.db");
 
-    let connect_options = SqliteConnectOptions::from_str(
-        &format!("sqlite://{}", keys_path.display())
-    )
-    .map_err(|e| format!("Invalid keys DB path: {e}"))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .foreign_keys(false); // no cross-DB foreign keys
+    let connect_options =
+        SqliteConnectOptions::from_str(&format!("sqlite://{}", keys_path.display()))
+            .map_err(|e| format!("Invalid keys DB path: {e}"))?
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .foreign_keys(false); // no cross-DB foreign keys
 
     let pool = SqlitePoolOptions::new()
         .max_connections(3)
@@ -140,18 +142,16 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
             key_hint      TEXT,
             created_at    TEXT NOT NULL,
             updated_at    TEXT NOT NULL
-        )"
+        )",
     )
     .execute(&pool)
     .await
     .map_err(|e| format!("Failed to create api_keys table: {e}"))?;
 
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_keys_model_id ON api_keys(model_id)"
-    )
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("Failed to create api_keys index: {e}"))?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_keys_model_id ON api_keys(model_id)")
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("Failed to create api_keys index: {e}"))?;
 
     Ok(pool)
 }
@@ -169,13 +169,12 @@ pub async fn init_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String
 
     let db_path = app_data_dir.join("operational_memory.db");
 
-    let connect_options = SqliteConnectOptions::from_str(
-        &format!("sqlite://{}", db_path.display())
-    )
-    .map_err(|e| format!("Invalid memory DB path: {e}"))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .foreign_keys(false);
+    let connect_options =
+        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .map_err(|e| format!("Invalid memory DB path: {e}"))?
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .foreign_keys(false);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(3)

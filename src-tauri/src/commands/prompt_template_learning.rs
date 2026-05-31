@@ -37,24 +37,24 @@ use crate::AppState;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct PromptTemplate {
-    pub id:               String,
-    pub model_bucket:     String,
-    pub task_type:        String,
-    pub template_phrase:  String,
+    pub id: String,
+    pub model_bucket: String,
+    pub task_type: String,
+    pub template_phrase: String,
     pub acceptance_delta: f64,
-    pub run_count_with:   i64,
+    pub run_count_with: i64,
     pub run_count_without: i64,
-    pub enabled:          bool,
-    pub dismissed:        bool,
-    pub created_at:       String,
+    pub enabled: bool,
+    pub dismissed: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct PromptTemplateReport {
-    pub templates_found:  usize,
-    pub templates_new:    usize,
-    pub window_days:      i64,
-    pub groups_analyzed:  usize,
+    pub templates_found: usize,
+    pub templates_new: usize,
+    pub window_days: i64,
+    pub groups_analyzed: usize,
     pub sessions_scanned: usize,
 }
 
@@ -63,12 +63,24 @@ pub struct PromptTemplateReport {
 
 fn model_bucket(model_id: &str) -> &'static str {
     let id = model_id.to_ascii_lowercase();
-    if id.contains("claude")                        { return "anthropic"; }
-    if id.contains("gpt") || id.contains("openai")  { return "openai"; }
-    if id.contains("gemini")                        { return "google"; }
-    if id.contains("qwen")                          { return "qwen"; }
-    if id.contains("llama")                         { return "llama"; }
-    if id.contains("mistral") || id.contains("mixtral") { return "mistral"; }
+    if id.contains("claude") {
+        return "anthropic";
+    }
+    if id.contains("gpt") || id.contains("openai") {
+        return "openai";
+    }
+    if id.contains("gemini") {
+        return "google";
+    }
+    if id.contains("qwen") {
+        return "qwen";
+    }
+    if id.contains("llama") {
+        return "llama";
+    }
+    if id.contains("mistral") || id.contains("mixtral") {
+        return "mistral";
+    }
     "local"
 }
 
@@ -85,7 +97,9 @@ fn extract_phrases(prompt: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for chunk in chunks {
         let trimmed = chunk.trim();
-        if trimmed.len() < 10 || trimmed.len() > 120 { continue; }
+        if trimmed.len() < 10 || trimmed.len() > 120 {
+            continue;
+        }
         // Normalise internal whitespace
         let normalised: String = trimmed
             .split_whitespace()
@@ -95,7 +109,9 @@ fn extract_phrases(prompt: &str) -> Vec<String> {
         if !normalised.is_empty() && !out.contains(&normalised) {
             out.push(normalised);
         }
-        if out.len() >= 30 { break; }
+        if out.len() >= 30 {
+            break;
+        }
     }
     out
 }
@@ -115,10 +131,10 @@ pub async fn analyze_prompt_templates(
     // ── Load all relevant traces with their prompt text ─────────────────────
     #[derive(sqlx::FromRow)]
     struct TraceRow {
-        model_id:        String,
-        task_type:       String,
+        model_id: String,
+        task_type: String,
         output_accepted: i64,
-        prompt:          Option<String>,
+        prompt: Option<String>,
     }
 
     let q = format!(
@@ -158,11 +174,11 @@ pub async fn analyze_prompt_templates(
 
     // ── Score phrases per group ───────────────────────────────────────────────
     struct NewTemplate {
-        model_bucket:     String,
-        task_type:        String,
-        template_phrase:  String,
+        model_bucket: String,
+        task_type: String,
+        template_phrase: String,
         acceptance_delta: f64,
-        run_count_with:   i64,
+        run_count_with: i64,
         run_count_without: i64,
     }
 
@@ -176,7 +192,9 @@ pub async fn analyze_prompt_templates(
 
         let total_accepted = accepted_sets.len();
         let total_rejected = rejected_sets.len();
-        if total_accepted < 3 { continue; }
+        if total_accepted < 3 {
+            continue;
+        }
 
         // Collect all unique phrases seen in accepted runs
         let mut all_phrases: Vec<String> = Vec::new();
@@ -214,11 +232,11 @@ pub async fn analyze_prompt_templates(
                 let run_count_without = (total_accepted as f64 - acc_with) as i64
                     + (total_rejected as f64 - rej_with) as i64;
                 candidates.push(NewTemplate {
-                    model_bucket:     bucket.clone(),
-                    task_type:        task_type.clone(),
-                    template_phrase:  phrase.clone(),
+                    model_bucket: bucket.clone(),
+                    task_type: task_type.clone(),
+                    template_phrase: phrase.clone(),
                     acceptance_delta: delta,
-                    run_count_with:   acc_with as i64,
+                    run_count_with: acc_with as i64,
                     run_count_without,
                 });
             }
@@ -227,7 +245,7 @@ pub async fn analyze_prompt_templates(
 
     // ── Upsert templates ─────────────────────────────────────────────────────
     let mut templates_new = 0usize;
-    let templates_found   = candidates.len();
+    let templates_found = candidates.len();
 
     for c in &candidates {
         let existing: Option<(String,)> = sqlx::query_as(
@@ -297,16 +315,16 @@ pub async fn get_prompt_templates(
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        id:               String,
-        model_bucket:     String,
-        task_type:        String,
-        template_phrase:  String,
+        id: String,
+        model_bucket: String,
+        task_type: String,
+        template_phrase: String,
         acceptance_delta: f64,
-        run_count_with:   i64,
+        run_count_with: i64,
         run_count_without: i64,
-        enabled:          i64,
-        dismissed:        i64,
-        created_at:       String,
+        enabled: i64,
+        dismissed: i64,
+        created_at: String,
     }
 
     let rows = sqlx::query_as::<_, Row>(
@@ -323,16 +341,16 @@ pub async fn get_prompt_templates(
     Ok(rows
         .into_iter()
         .map(|r| PromptTemplate {
-            id:               r.id,
-            model_bucket:     r.model_bucket,
-            task_type:        r.task_type,
-            template_phrase:  r.template_phrase,
+            id: r.id,
+            model_bucket: r.model_bucket,
+            task_type: r.task_type,
+            template_phrase: r.template_phrase,
             acceptance_delta: r.acceptance_delta,
-            run_count_with:   r.run_count_with,
+            run_count_with: r.run_count_with,
             run_count_without: r.run_count_without,
-            enabled:          r.enabled != 0,
-            dismissed:        r.dismissed != 0,
-            created_at:       r.created_at,
+            enabled: r.enabled != 0,
+            dismissed: r.dismissed != 0,
+            created_at: r.created_at,
         })
         .collect())
 }
@@ -350,7 +368,9 @@ pub async fn get_templates_for_run(
     let bucket = model_bucket(&model_id).to_string();
 
     #[derive(sqlx::FromRow)]
-    struct Row { template_phrase: String }
+    struct Row {
+        template_phrase: String,
+    }
 
     let rows = sqlx::query_as::<_, Row>(
         "SELECT template_phrase FROM prompt_templates
@@ -392,10 +412,7 @@ pub async fn toggle_prompt_template(
 
 /// Dismiss a template — it will no longer appear in the active list or be applied.
 #[tauri::command]
-pub async fn dismiss_prompt_template(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn dismiss_prompt_template(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query(
         "UPDATE prompt_templates SET dismissed = 1, enabled = 0, updated_at = datetime('now') WHERE id = ?",
@@ -409,10 +426,7 @@ pub async fn dismiss_prompt_template(
 
 /// Permanently delete a prompt template.
 #[tauri::command]
-pub async fn delete_prompt_template(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn delete_prompt_template(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM prompt_templates WHERE id = ?")
         .bind(&id)

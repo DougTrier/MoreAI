@@ -11,9 +11,7 @@
 //! List     : single curated model `stable-audio-2` (only public option today).
 //! Liveness : reuses /v1/user/account; generation is paid.
 
-use super::{
-    AdapterError, HealthStatus, ModelInfo, ProviderAdapter,
-};
+use super::{AdapterError, HealthStatus, ModelInfo, ProviderAdapter};
 use async_trait::async_trait;
 
 pub const STABILITY_BASE: &str = "https://api.stability.ai";
@@ -24,33 +22,47 @@ fn http_to_health(status: u16) -> HealthStatus {
     match status {
         200 => HealthStatus::Verified,
         401 | 403 => HealthStatus::AccessDenied,
-        402 => HealthStatus::TierRequired { message: "Top up Stability credits".into() },
+        402 => HealthStatus::TierRequired {
+            message: "Top up Stability credits".into(),
+        },
         404 => HealthStatus::Deprecated,
-        429 => HealthStatus::Errored { message: "Rate limited".into() },
-        s => HealthStatus::Errored { message: format!("HTTP {s}") },
+        429 => HealthStatus::Errored {
+            message: "Rate limited".into(),
+        },
+        s => HealthStatus::Errored {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
 #[async_trait]
 impl ProviderAdapter for StabilityAudioAdapter {
-    fn id(&self) -> &'static str { "stability_audio" }
+    fn id(&self) -> &'static str {
+        "stability_audio"
+    }
 
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{STABILITY_BASE}/v1/user/account"))
             .bearer_auth(api_key)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         match resp.status().as_u16() {
             200 => Ok(()),
             401 | 403 => Err(AdapterError::InvalidKey),
             429 => Err(AdapterError::RateLimited),
-            s => Err(AdapterError::Unknown { message: format!("HTTP {s}") }),
+            s => Err(AdapterError::Unknown {
+                message: format!("HTTP {s}"),
+            }),
         }
     }
 
@@ -85,13 +97,17 @@ impl ProviderAdapter for StabilityAudioAdapter {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{STABILITY_BASE}/v1/user/account"))
             .bearer_auth(api_key)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         Ok(http_to_health(resp.status().as_u16()))
     }
 }

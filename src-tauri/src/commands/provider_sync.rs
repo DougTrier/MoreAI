@@ -14,50 +14,50 @@
 //!   google   → GET https://generativelanguage.googleapis.com/v1beta/openai/models (Bearer auth)
 //!   anthropic → curated list (no public models endpoint)
 
+use crate::key_store;
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use crate::AppState;
-use crate::key_store;
 
 // ── Provider endpoint registry ────────────────────────────────────────────────
 
 struct ProviderMeta {
     provider_type: &'static str,
-    models_url:    &'static str,
-    base_url:      &'static str,   // stored as endpoint_url in models table
+    models_url: &'static str,
+    base_url: &'static str, // stored as endpoint_url in models table
 }
 
 const PROVIDERS: &[ProviderMeta] = &[
     ProviderMeta {
         provider_type: "openai",
-        models_url:    "https://api.openai.com/v1/models",
-        base_url:      "https://api.openai.com/v1",
+        models_url: "https://api.openai.com/v1/models",
+        base_url: "https://api.openai.com/v1",
     },
     ProviderMeta {
         provider_type: "deepseek",
-        models_url:    "https://api.deepseek.com/v1/models",
-        base_url:      "https://api.deepseek.com/v1",
+        models_url: "https://api.deepseek.com/v1/models",
+        base_url: "https://api.deepseek.com/v1",
     },
     ProviderMeta {
         provider_type: "xai",
-        models_url:    "https://api.x.ai/v1/models",
-        base_url:      "https://api.x.ai/v1",
+        models_url: "https://api.x.ai/v1/models",
+        base_url: "https://api.x.ai/v1",
     },
     ProviderMeta {
         provider_type: "groq",
-        models_url:    "https://api.groq.com/openai/v1/models",
-        base_url:      "https://api.groq.com/openai/v1",
+        models_url: "https://api.groq.com/openai/v1/models",
+        base_url: "https://api.groq.com/openai/v1",
     },
     ProviderMeta {
         provider_type: "mistral",
-        models_url:    "https://api.mistral.ai/v1/models",
-        base_url:      "https://api.mistral.ai/v1",
+        models_url: "https://api.mistral.ai/v1/models",
+        base_url: "https://api.mistral.ai/v1",
     },
     ProviderMeta {
         provider_type: "google",
         // Google's OpenAI-compatible endpoint accepts Bearer auth
-        models_url:    "https://generativelanguage.googleapis.com/v1beta/openai/models",
-        base_url:      "https://generativelanguage.googleapis.com/v1beta/openai",
+        models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
     },
 ];
 
@@ -78,18 +78,18 @@ struct OaiModel {
 #[derive(Serialize, Clone)]
 pub struct ProviderSyncResult {
     pub provider_type: String,
-    pub display_name:  String,
-    pub status:        String,     // "ok" | "no_key" | "error"
-    pub error:         Option<String>,
-    pub models_found:  usize,
-    pub models_added:  usize,
+    pub display_name: String,
+    pub status: String, // "ok" | "no_key" | "error"
+    pub error: Option<String>,
+    pub models_found: usize,
+    pub models_added: usize,
 }
 
 #[derive(Serialize, Clone)]
 pub struct ProviderKeyHint {
     pub provider_type: String,
-    pub display_name:  String,
-    pub hint:          Option<String>,  // last 4 chars or None if not set
+    pub display_name: String,
+    pub hint: Option<String>, // last 4 chars or None if not set
 }
 
 // ── Core sync logic ───────────────────────────────────────────────────────────
@@ -118,13 +118,14 @@ async fn sync_one(
         return Err(format!("HTTP {status}: {}", &body[..body.len().min(200)]));
     }
 
-    let oai_models = resp.json::<OaiModelsResponse>()
+    let oai_models = resp
+        .json::<OaiModelsResponse>()
         .await
         .map_err(|e| format!("Parse error: {e}"))?
         .data;
 
     let found = oai_models.len();
-    let now   = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
     let stable_key_ref = format!("direct_key_{}", meta.provider_type);
     let mut added = 0usize;
 
@@ -157,15 +158,30 @@ async fn sync_one(
             if let Some(row) = catalog_row {
                 use sqlx::Row;
                 (
-                    row.try_get::<String, _>("display_name").unwrap_or_else(|_| prettify_id(model_id_str)),
-                    row.try_get::<String, _>("cost_tier").unwrap_or_else(|_| "mid".to_string()),
-                    row.try_get::<Option<f64>, _>("input_cost_per_mtok").ok().flatten(),
-                    row.try_get::<Option<f64>, _>("output_cost_per_mtok").ok().flatten(),
-                    row.try_get::<Option<i64>, _>("max_context_tokens").ok().flatten(),
+                    row.try_get::<String, _>("display_name")
+                        .unwrap_or_else(|_| prettify_id(model_id_str)),
+                    row.try_get::<String, _>("cost_tier")
+                        .unwrap_or_else(|_| "mid".to_string()),
+                    row.try_get::<Option<f64>, _>("input_cost_per_mtok")
+                        .ok()
+                        .flatten(),
+                    row.try_get::<Option<f64>, _>("output_cost_per_mtok")
+                        .ok()
+                        .flatten(),
+                    row.try_get::<Option<i64>, _>("max_context_tokens")
+                        .ok()
+                        .flatten(),
                     row.try_get::<i64, _>("supports_vision").unwrap_or(0),
                 )
             } else {
-                (prettify_id(model_id_str), guess_cost_tier(model_id_str), None, None, None, 0i64)
+                (
+                    prettify_id(model_id_str),
+                    guess_cost_tier(model_id_str),
+                    None,
+                    None,
+                    None,
+                    0i64,
+                )
             };
 
         // Check if already exists
@@ -211,10 +227,101 @@ async fn sync_one(
 
         if res.map(|r| r.rows_affected()).unwrap_or(0) > 0 {
             added += 1;
+            // Also ingest into the normalized catalog (model_offerings + model_aliases).
+            // This ensures newly synced models are visible to the gateway and swarm scorer.
+            let _ = ingest_into_normalized_catalog(
+                pool, &new_id, model_id_str, &disp, meta.provider_type, meta.base_url,
+                &stable_key_ref, ctx_tokens, &now,
+            ).await;
         }
     }
 
     Ok((found, added))
+}
+
+/// Insert a freshly-synced model into the normalized catalog tables.
+/// Gets-or-creates the provider_account + route, then upserts model_definition,
+/// model_offering, and model_alias so the gateway can resolve it.
+async fn ingest_into_normalized_catalog(
+    pool: &sqlx::SqlitePool,
+    model_uuid: &str,
+    upstream_model_id: &str,
+    display_name: &str,
+    provider_type: &str,
+    base_url: &str,
+    credential_ref_id: &str,
+    context_tokens: Option<i64>,
+    now: &str,
+) {
+    // 1. Provider account (idempotent)
+    let account_id = format!("acct-{provider_type}-default");
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO provider_accounts (account_id, vendor_id, account_label, account_type, enabled, created_at, updated_at)
+         SELECT ?, v.vendor_id, ?, 'direct_vendor', 1, ?, ? FROM vendors WHERE vendor_slug = ?
+         LIMIT 1"
+    )
+    .bind(&account_id).bind(format!("{} (default)", provider_type))
+    .bind(now).bind(now).bind(provider_type)
+    .execute(pool).await;
+
+    // 2. Route (idempotent)
+    let route_id = format!("route-{provider_type}-default");
+    let transport = match provider_type {
+        "anthropic" => "anthropic_messages",
+        "google"    => "google_generate_content",
+        "ollama"    => "ollama_native",
+        _           => "openai_chat_completions",
+    };
+    let locality = if provider_type == "ollama" { "local" } else { "cloud" };
+    let billing  = if provider_type == "ollama" { "free_local" } else { "vendor_metered" };
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO routes
+         (route_id, provider_account_id, route_kind, transport_adapter, base_url, credential_ref_id, locality, billing_class, enabled, created_at, updated_at)
+         VALUES (?, ?, 'direct_vendor', ?, ?, ?, ?, ?, 1, ?, ?)"
+    )
+    .bind(&route_id).bind(&account_id).bind(transport).bind(base_url)
+    .bind(credential_ref_id).bind(locality).bind(billing).bind(now).bind(now)
+    .execute(pool).await;
+
+    // 3. Model offering (idempotent)
+    let offering_id = format!("off-{provider_type}-{}", upstream_model_id.replace('/', "-").replace(':', "-"));
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO model_offerings
+         (offering_id, route_id, upstream_model_id, display_name, modality_class,
+          enabled, availability_status, first_seen_at, last_seen_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'text', 1, 'available', ?, ?, ?, ?)"
+    )
+    .bind(&offering_id).bind(&route_id).bind(upstream_model_id).bind(display_name)
+    .bind(now).bind(now).bind(now).bind(now)
+    .execute(pool).await;
+
+    // 4. Alias — links the legacy model UUID to the offering
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO model_aliases (alias_id, offering_id, alias_value, alias_source, created_at)
+         VALUES (?, ?, ?, 'provider_sync', ?)"
+    )
+    .bind(format!("alias-{model_uuid}")).bind(&offering_id).bind(model_uuid).bind(now)
+    .execute(pool).await;
+
+    // 5. Alias — links the model_name to the offering for gateway lookup
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO model_aliases (alias_id, offering_id, alias_value, alias_source, created_at)
+         VALUES (?, ?, ?, 'provider_sync', ?)"
+    )
+    .bind(format!("alias-name-{offering_id}")).bind(&offering_id).bind(upstream_model_id).bind(now)
+    .execute(pool).await;
+
+    // 6. Context limit fact if known
+    if let Some(ctx) = context_tokens {
+        let fact_id = format!("fact-ctx-{offering_id}");
+        let _ = sqlx::query(
+            "INSERT OR IGNORE INTO model_limit_facts
+             (fact_id, offering_id, limit_key, limit_value, limit_unit, source_kind, observed_at, confidence, created_at)
+             VALUES (?, ?, 'max_context_tokens', ?, 'tokens', 'provider_api', ?, 'provider_reported', ?)"
+        )
+        .bind(&fact_id).bind(&offering_id).bind(ctx).bind(now).bind(now)
+        .execute(pool).await;
+    }
 }
 
 /// Skip non-chat / internal model IDs that are not useful in chat.
@@ -234,9 +341,8 @@ fn is_internal_model(id: &str, provider: &str) -> bool {
             || lc.starts_with("ada");
     }
     if provider == "google" {
-        return lc.contains("embed")
-            || lc.contains("aqa")
-            || lc.contains("vision"); // old vision-only deprecated models
+        return lc.contains("embed") || lc.contains("aqa") || lc.contains("vision");
+        // old vision-only deprecated models
     }
     false
 }
@@ -260,12 +366,17 @@ fn prettify_id(id: &str) -> String {
 /// Best-effort cost tier guess from model ID keywords.
 fn guess_cost_tier(id: &str) -> String {
     let lc = id.to_lowercase();
-    if lc.contains("free") { return "free".to_string(); }
+    if lc.contains("free") {
+        return "free".to_string();
+    }
     if lc.contains("nano") || lc.contains("mini") || lc.contains("haiku") || lc.contains("flash") {
         return "cheap".to_string();
     }
-    if lc.contains("opus") || lc.contains("o1") || lc.contains("o3")
-        || lc.contains("large") || lc.contains("ultra")
+    if lc.contains("opus")
+        || lc.contains("o1")
+        || lc.contains("o3")
+        || lc.contains("large")
+        || lc.contains("ultra")
     {
         return "premium".to_string();
     }
@@ -281,40 +392,54 @@ pub async fn sync_provider_models(
     state: State<'_, AppState>,
     provider_type: String,
 ) -> Result<ProviderSyncResult, String> {
-    let meta = PROVIDERS.iter().find(|p| p.provider_type == provider_type)
+    let meta = PROVIDERS
+        .iter()
+        .find(|p| p.provider_type == provider_type)
         .ok_or_else(|| format!("Unknown provider: {provider_type}"))?;
 
     let display_name = match provider_type.as_str() {
-        "openai"   => "OpenAI",
+        "openai" => "OpenAI",
         "deepseek" => "DeepSeek",
-        "xai"      => "xAI (Grok)",
-        "groq"     => "Groq",
-        "mistral"  => "Mistral",
-        "google"   => "Google (Gemini)",
-        _          => &provider_type,
-    }.to_string();
+        "xai" => "xAI (Grok)",
+        "groq" => "Groq",
+        "mistral" => "Mistral",
+        "google" => "Google (Gemini)",
+        _ => &provider_type,
+    }
+    .to_string();
 
     let stable_key_ref = format!("direct_key_{}", provider_type);
-    let key = key_store::retrieve_key(&stable_key_ref).await.unwrap_or_default();
+    let key = key_store::retrieve_key(&stable_key_ref)
+        .await
+        .unwrap_or_default();
 
     if key.is_empty() {
         return Ok(ProviderSyncResult {
-            provider_type, display_name,
-            status: "no_key".to_string(), error: None,
-            models_found: 0, models_added: 0,
+            provider_type,
+            display_name,
+            status: "no_key".to_string(),
+            error: None,
+            models_found: 0,
+            models_added: 0,
         });
     }
 
     match sync_one(meta, &key, &*state.pool).await {
         Ok((found, added)) => Ok(ProviderSyncResult {
-            provider_type, display_name,
-            status: "ok".to_string(), error: None,
-            models_found: found, models_added: added,
+            provider_type,
+            display_name,
+            status: "ok".to_string(),
+            error: None,
+            models_found: found,
+            models_added: added,
         }),
         Err(e) => Ok(ProviderSyncResult {
-            provider_type, display_name,
-            status: "error".to_string(), error: Some(e),
-            models_found: 0, models_added: 0,
+            provider_type,
+            display_name,
+            status: "error".to_string(),
+            error: Some(e),
+            models_found: 0,
+            models_added: 0,
         }),
     }
 }
@@ -329,40 +454,49 @@ pub async fn sync_all_provider_models(
 
     for meta in PROVIDERS {
         let stable_key_ref = format!("direct_key_{}", meta.provider_type);
-        let key = key_store::retrieve_key(&stable_key_ref).await.unwrap_or_default();
+        let key = key_store::retrieve_key(&stable_key_ref)
+            .await
+            .unwrap_or_default();
         if key.is_empty() {
             continue; // Skip providers with no key — don't include in results
         }
 
         let display_name = match meta.provider_type {
-            "openai"   => "OpenAI",
+            "openai" => "OpenAI",
             "deepseek" => "DeepSeek",
-            "xai"      => "xAI (Grok)",
-            "groq"     => "Groq",
-            "mistral"  => "Mistral",
-            "google"   => "Google (Gemini)",
-            _          => meta.provider_type,
-        }.to_string();
+            "xai" => "xAI (Grok)",
+            "groq" => "Groq",
+            "mistral" => "Mistral",
+            "google" => "Google (Gemini)",
+            _ => meta.provider_type,
+        }
+        .to_string();
 
         let result = match sync_one(meta, &key, &*state.pool).await {
             Ok((found, added)) => ProviderSyncResult {
                 provider_type: meta.provider_type.to_string(),
                 display_name,
-                status: "ok".to_string(), error: None,
-                models_found: found, models_added: added,
+                status: "ok".to_string(),
+                error: None,
+                models_found: found,
+                models_added: added,
             },
             Err(e) => ProviderSyncResult {
                 provider_type: meta.provider_type.to_string(),
                 display_name,
-                status: "error".to_string(), error: Some(e),
-                models_found: 0, models_added: 0,
+                status: "error".to_string(),
+                error: Some(e),
+                models_found: 0,
+                models_added: 0,
             },
         };
         results.push(result);
     }
 
     // Also handle Anthropic: use curated list since they have no models endpoint
-    let anthropic_key = key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
+    let anthropic_key = key_store::retrieve_key("direct_key_anthropic")
+        .await
+        .unwrap_or_default();
     if !anthropic_key.is_empty() {
         let res = sync_anthropic_curated(&*state.pool).await;
         results.push(res);
@@ -388,7 +522,9 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
         .await
         .unwrap_or(0);
 
-        if exists > 0 { continue; }
+        if exists > 0 {
+            continue;
+        }
 
         let new_id = uuid::Uuid::new_v4().to_string();
         let res = sqlx::query(
@@ -418,7 +554,8 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
     ProviderSyncResult {
         provider_type: "anthropic".to_string(),
         display_name: "Anthropic (Claude)".to_string(),
-        status: "ok".to_string(), error: None,
+        status: "ok".to_string(),
+        error: None,
         models_found: entries.len(),
         models_added: added,
     }
@@ -430,18 +567,24 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
 fn provider_display_name(pt: &str) -> &'static str {
     match pt {
         "anthropic" => "Anthropic (Claude)",
-        "openai"    => "OpenAI",
-        "google"    => "Google (Gemini)",
-        "deepseek"  => "DeepSeek",
-        "xai"       => "xAI (Grok)",
-        "groq"      => "Groq",
-        "mistral"   => "Mistral",
-        _           => "Unknown",
+        "openai" => "OpenAI",
+        "google" => "Google (Gemini)",
+        "deepseek" => "DeepSeek",
+        "xai" => "xAI (Grok)",
+        "groq" => "Groq",
+        "mistral" => "Mistral",
+        _ => "Unknown",
     }
 }
 
 const CATALOG_PROVIDERS: &[&str] = &[
-    "anthropic", "openai", "google", "deepseek", "xai", "groq", "mistral",
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "xai",
+    "groq",
+    "mistral",
 ];
 
 /// Save a direct provider API key using the stable `direct_key_{provider}` ref.
@@ -457,7 +600,8 @@ pub async fn save_direct_provider_key(
         return Err(format!("Unknown provider: {provider_type}"));
     }
     let stable_ref = format!("direct_key_{}", provider_type);
-    key_store::store_key(&stable_ref, &key).await
+    key_store::store_key(&stable_ref, &key)
+        .await
         .map_err(|e| format!("Failed to store key: {e}"))?;
 
     // Immediately populate catalog models so swarm builder finds them
@@ -473,7 +617,8 @@ pub async fn clear_direct_provider_key(
     provider_type: String,
 ) -> Result<(), String> {
     let stable_ref = format!("direct_key_{}", provider_type);
-    key_store::delete_key(&stable_ref).await
+    key_store::delete_key(&stable_ref)
+        .await
         .map_err(|e| format!("Failed to delete key: {e}"))?;
 
     // Disable catalog models for this provider so they don't appear as selectable
@@ -497,7 +642,9 @@ pub async fn get_provider_key_hints(
     let mut hints = Vec::new();
     for &pt in CATALOG_PROVIDERS {
         let stable_ref = format!("direct_key_{}", pt);
-        let key = key_store::retrieve_key(&stable_ref).await.unwrap_or_default();
+        let key = key_store::retrieve_key(&stable_ref)
+            .await
+            .unwrap_or_default();
         let hint = if key.is_empty() {
             None
         } else {

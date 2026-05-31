@@ -1,9 +1,9 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct LogicEntry {
@@ -78,7 +78,10 @@ pub async fn register_logic_id(
         "INSERT INTO logic_registry (logic_id, domain, name, version, status, canonical_ir)
          VALUES (?, ?, ?, 'v1', 'draft', ?)
          ON CONFLICT(logic_id) DO NOTHING",
-        logic_id, domain, name, canonical_ir
+        logic_id,
+        domain,
+        name,
+        canonical_ir
     )
     .execute(&*state.pool)
     .await
@@ -122,7 +125,10 @@ pub async fn approve_logic_id(
     .ok_or_else(|| format!("Logic ID '{}' not found", logic_id))?;
 
     if row.status == "approved" {
-        return Err(format!("'{}' is already approved — it is immutable. Increment to @v2 for changes.", logic_id));
+        return Err(format!(
+            "'{}' is already approved — it is immutable. Increment to @v2 for changes.",
+            logic_id
+        ));
     }
 
     sqlx::query!(
@@ -164,7 +170,8 @@ pub async fn deprecate_logic_id(
 ) -> Result<(), String> {
     sqlx::query!(
         "UPDATE logic_registry SET status = 'deprecated', deprecated_by = ? WHERE logic_id = ?",
-        successor_id, logic_id
+        successor_id,
+        logic_id
     )
     .execute(&*state.pool)
     .await
@@ -267,7 +274,10 @@ pub async fn add_implementation(
            source_code = excluded.source_code,
            hash = excluded.hash,
            created_at = datetime('now')",
-        logic_id, language, source_code, hash
+        logic_id,
+        language,
+        source_code,
+        hash
     )
     .execute(&*state.pool)
     .await
@@ -276,7 +286,8 @@ pub async fn add_implementation(
     let r = sqlx::query!(
         "SELECT id, logic_id, language, source_code, hash, created_at
          FROM language_implementations WHERE logic_id = ? AND language = ?",
-        logic_id, language
+        logic_id,
+        language
     )
     .fetch_one(&*state.pool)
     .await
@@ -332,7 +343,11 @@ pub async fn add_test_case(
         "INSERT INTO logic_test_cases (logic_id, label, input_json, expected_output, language)
          VALUES (?, ?, ?, ?, ?)
          RETURNING id, logic_id, label, input_json, expected_output, language",
-        logic_id, label, input_json, expected_output, language
+        logic_id,
+        label,
+        input_json,
+        expected_output,
+        language
     )
     .fetch_one(&*state.pool)
     .await
@@ -400,7 +415,10 @@ pub async fn check_logic_gate(
         return Ok(GateResult {
             allowed: false,
             logic_id: logic_id.clone(),
-            reason: format!("Logic ID '{}' is '{}', not 'approved'. Only approved IDs may be used.", logic_id, e.status),
+            reason: format!(
+                "Logic ID '{}' is '{}', not 'approved'. Only approved IDs may be used.",
+                logic_id, e.status
+            ),
         });
     }
 
@@ -440,7 +458,10 @@ pub async fn check_logic_gate(
     Ok(GateResult {
         allowed: true,
         logic_id,
-        reason: format!("Gate passed: approved, {} implementation(s), {} test case(s).", impl_count, test_count),
+        reason: format!(
+            "Gate passed: approved, {} implementation(s), {} test case(s).",
+            impl_count, test_count
+        ),
     })
 }
 
@@ -455,7 +476,10 @@ pub async fn record_failure(
     sqlx::query!(
         "INSERT INTO failure_memory (logic_id, language, failure_type, failure_detail)
          VALUES (?, ?, ?, ?)",
-        logic_id, language, failure_type, failure_detail
+        logic_id,
+        language,
+        failure_type,
+        failure_detail
     )
     .execute(&*state.pool)
     .await
@@ -479,14 +503,16 @@ pub async fn get_failure_history(
 
     Ok(rows
         .into_iter()
-        .map(|r| serde_json::json!({
-            "id": r.id,
-            "logic_id": r.logic_id,
-            "language": r.language,
-            "failure_type": r.failure_type,
-            "failure_detail": r.failure_detail,
-            "recorded_at": r.recorded_at,
-        }))
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "logic_id": r.logic_id,
+                "language": r.language,
+                "failure_type": r.failure_type,
+                "failure_detail": r.failure_detail,
+                "recorded_at": r.recorded_at,
+            })
+        })
         .collect())
 }
 
@@ -507,7 +533,10 @@ pub async fn record_validation_run(
 
     sqlx::query!(
         "INSERT INTO validation_runs (logic_id, round, result, notes) VALUES (?, ?, ?, ?)",
-        logic_id, round, result, notes
+        logic_id,
+        round,
+        result,
+        notes
     )
     .execute(&*state.pool)
     .await
@@ -588,11 +617,18 @@ pub async fn run_validation_protocol(
 
     let round1_pass = if let Some(e) = entry {
         let ir_valid = serde_json::from_str::<serde_json::Value>(&e.canonical_ir).is_ok();
-        if !ir_valid { notes.push("Round 1 FAIL: canonical_ir is not valid JSON".to_string()); }
-        if e.status == "deprecated" { notes.push("Round 1 FAIL: logic ID is deprecated".to_string()); }
+        if !ir_valid {
+            notes.push("Round 1 FAIL: canonical_ir is not valid JSON".to_string());
+        }
+        if e.status == "deprecated" {
+            notes.push("Round 1 FAIL: logic ID is deprecated".to_string());
+        }
         ir_valid && e.status != "deprecated"
     } else {
-        notes.push(format!("Round 1 FAIL: '{}' not found in registry", logic_id));
+        notes.push(format!(
+            "Round 1 FAIL: '{}' not found in registry",
+            logic_id
+        ));
         false
     };
 
@@ -601,7 +637,9 @@ pub async fn run_validation_protocol(
     let r1_note = notes.last().cloned();
     sqlx::query!(
         "INSERT INTO validation_runs (logic_id, round, result, notes) VALUES (?, 1, ?, ?)",
-        logic_id, r1_result, r1_note
+        logic_id,
+        r1_result,
+        r1_note
     )
     .execute(pool)
     .await
@@ -640,9 +678,18 @@ pub async fn run_validation_protocol(
             .filter(|r| serde_json::from_str::<serde_json::Value>(&r.input_json).is_err())
             .count();
 
-        if impl_count == 0 { notes.push("Round 2 FAIL: no implementations with hashes".to_string()); }
-        if test_count == 0 { notes.push("Round 2 FAIL: no test cases registered".to_string()); }
-        if bad_json_count > 0 { notes.push(format!("Round 2 FAIL: {} test case(s) have invalid input_json", bad_json_count)); }
+        if impl_count == 0 {
+            notes.push("Round 2 FAIL: no implementations with hashes".to_string());
+        }
+        if test_count == 0 {
+            notes.push("Round 2 FAIL: no test cases registered".to_string());
+        }
+        if bad_json_count > 0 {
+            notes.push(format!(
+                "Round 2 FAIL: {} test case(s) have invalid input_json",
+                bad_json_count
+            ));
+        }
 
         impl_count > 0 && test_count > 0 && bad_json_count == 0
     } else {
@@ -650,11 +697,19 @@ pub async fn run_validation_protocol(
         false
     };
 
-    let r2_result = if round1_pass && round2_pass { "pass" } else if round1_pass { "fail" } else { "pending" };
+    let r2_result = if round1_pass && round2_pass {
+        "pass"
+    } else if round1_pass {
+        "fail"
+    } else {
+        "pending"
+    };
     let r2_note = notes.last().cloned();
     sqlx::query!(
         "INSERT INTO validation_runs (logic_id, round, result, notes) VALUES (?, 2, ?, ?)",
-        logic_id, r2_result, r2_note
+        logic_id,
+        r2_result,
+        r2_note
     )
     .execute(pool)
     .await
@@ -693,7 +748,9 @@ pub async fn run_validation_protocol(
     let r3_note = notes.last().cloned();
     sqlx::query!(
         "INSERT INTO validation_runs (logic_id, round, result, notes) VALUES (?, 3, ?, ?)",
-        logic_id, r3_result, r3_note
+        logic_id,
+        r3_result,
+        r3_note
     )
     .execute(pool)
     .await
@@ -720,9 +777,7 @@ struct SeedEntry {
 }
 
 #[tauri::command]
-pub async fn seed_atomic_logic_ids(
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
+pub async fn seed_atomic_logic_ids(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
     let mut seeded: Vec<String> = Vec::new();
 
@@ -879,7 +934,10 @@ pub async fn seed_atomic_logic_ids(
             "INSERT INTO logic_registry (logic_id, domain, name, version, status, canonical_ir)
              VALUES (?, ?, ?, 'v1', 'draft', ?)
              ON CONFLICT(logic_id) DO NOTHING",
-            logic_id, domain, name, e.canonical_ir
+            logic_id,
+            domain,
+            name,
+            e.canonical_ir
         )
         .execute(pool)
         .await
@@ -894,7 +952,10 @@ pub async fn seed_atomic_logic_ids(
                 "INSERT INTO language_implementations (logic_id, language, source_code, hash)
                  VALUES (?, ?, ?, ?)
                  ON CONFLICT(logic_id, language) DO NOTHING",
-                logic_id, language, source_code, hash
+                logic_id,
+                language,
+                source_code,
+                hash
             )
             .execute(pool)
             .await
@@ -918,7 +979,10 @@ pub async fn seed_atomic_logic_ids(
                 sqlx::query!(
                     "INSERT INTO logic_test_cases (logic_id, label, input_json, expected_output)
                      VALUES (?, ?, ?, ?)",
-                    logic_id, label_s, input_s, expected_s
+                    logic_id,
+                    label_s,
+                    input_s,
+                    expected_s
                 )
                 .execute(pool)
                 .await

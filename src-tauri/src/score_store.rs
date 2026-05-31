@@ -81,14 +81,12 @@ pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String>
 
     let db_path = app_data_dir.join("model_scores.db");
 
-    let connect_options = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}",
-        db_path.display()
-    ))
-    .map_err(|e| format!("Invalid score DB path: {e}"))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .foreign_keys(false);
+    let connect_options =
+        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .map_err(|e| format!("Invalid score DB path: {e}"))?
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .foreign_keys(false);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(3)
@@ -619,7 +617,9 @@ pub async fn update_summary(catalog_id: &str) {
     let rows = match rows {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[More AI] score_store: failed to fetch runs for summary ({catalog_id}): {e}");
+            eprintln!(
+                "[More AI] score_store: failed to fetch runs for summary ({catalog_id}): {e}"
+            );
             return;
         }
     };
@@ -747,15 +747,15 @@ pub async fn update_summary(catalog_id: &str) {
 /// response. UNIQUE(session_id, message_id) means re-rating replaces the old vote.
 #[tauri::command]
 pub async fn rate_agent_response(
-    session_id:     String,
-    message_id:     String,
-    model_name:     String,
-    rating:         i64,           // 1 = thumbs up, -1 = thumbs down
+    session_id: String,
+    message_id: String,
+    model_name: String,
+    rating: i64, // 1 = thumbs up, -1 = thumbs down
     workspace_path: Option<String>,
 ) -> Result<(), String> {
     let pool = get_score_pool();
-    let id   = Uuid::new_v4().to_string();
-    let now  = chrono::Utc::now().to_rfc3339();
+    let id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
 
     sqlx::query(
         "INSERT OR REPLACE INTO agent_response_ratings
@@ -845,23 +845,28 @@ pub async fn get_all_active_summaries() -> Vec<(String, ScoreSummary)> {
     let rows = sqlx::query(
         "SELECT catalog_id, runs_total, success_rate, mean_audit_score,
                 p50_latency_ms, cost_efficiency
-         FROM model_score_summary WHERE runs_total > 0"
+         FROM model_score_summary WHERE runs_total > 0",
     )
     .fetch_all(pool)
     .await
     .unwrap_or_default();
 
-    rows.into_iter().filter_map(|r| {
-        let cid: String = r.try_get("catalog_id").ok()?;
-        Some((cid.clone(), ScoreSummary {
-            catalog_id:       cid,
-            runs_total:       r.try_get("runs_total").unwrap_or(0),
-            success_rate:     r.try_get("success_rate").unwrap_or(0.8),
-            mean_audit_score: r.try_get("mean_audit_score").ok().flatten(),
-            p50_latency_ms:   r.try_get("p50_latency_ms").ok().flatten(),
-            cost_efficiency:  r.try_get("cost_efficiency").ok().flatten(),
-        }))
-    }).collect()
+    rows.into_iter()
+        .filter_map(|r| {
+            let cid: String = r.try_get("catalog_id").ok()?;
+            Some((
+                cid.clone(),
+                ScoreSummary {
+                    catalog_id: cid,
+                    runs_total: r.try_get("runs_total").unwrap_or(0),
+                    success_rate: r.try_get("success_rate").unwrap_or(0.8),
+                    mean_audit_score: r.try_get("mean_audit_score").ok().flatten(),
+                    p50_latency_ms: r.try_get("p50_latency_ms").ok().flatten(),
+                    cost_efficiency: r.try_get("cost_efficiency").ok().flatten(),
+                },
+            ))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -874,7 +879,7 @@ pub struct CalibrationRecommendation {
 #[tauri::command]
 pub async fn get_calibration_recommendations() -> Result<Vec<CalibrationRecommendation>, String> {
     let pool = get_score_pool();
-    
+
     #[derive(sqlx::FromRow)]
     struct RecRow {
         model_id: String,
@@ -890,17 +895,20 @@ pub async fn get_calibration_recommendations() -> Result<Vec<CalibrationRecommen
           AND recorded_at >= datetime('now', '-7 days')
         GROUP BY model_id, failure_category
         HAVING event_count >= 5
-        "#
+        "#,
     )
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| CalibrationRecommendation {
-        model_id: r.model_id,
-        failure_category: r.failure_category,
-        event_count: r.event_count,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| CalibrationRecommendation {
+            model_id: r.model_id,
+            failure_category: r.failure_category,
+            event_count: r.event_count,
+        })
+        .collect())
 }
 
 pub async fn log_lane_unreliable_event(
@@ -923,7 +931,7 @@ pub async fn log_lane_unreliable_event(
             id, model_id, run_id, turn_id, role_category, failure_category,
             contract_name, correction_attempts, context_mode, recorded_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#
+        "#,
     )
     .bind(id)
     .bind(model_id)
@@ -959,7 +967,7 @@ pub async fn rollup_month_for_model(
          FROM session_responses sr
          JOIN sessions s ON sr.session_id = s.id
          WHERE sr.model_id = ?
-           AND strftime('%Y-%m', s.created_at) = ?"
+           AND strftime('%Y-%m', s.created_at) = ?",
     )
     .bind(model_id)
     .bind(month)
@@ -982,10 +990,19 @@ pub async fn rollup_month_for_model(
     .await
     .unwrap_or(None);
 
-    let model_name = model_row.as_ref().map(|r| r.model_name.clone()).unwrap_or_else(|| "unknown".into());
-    let provider_type = model_row.as_ref().map(|r| r.provider_type.clone()).unwrap_or_else(|| "unknown".into());
-    let runtime_source = model_row.as_ref().map(|r| r.source_class.clone()).unwrap_or_else(|| "unknown".into());
-    
+    let model_name = model_row
+        .as_ref()
+        .map(|r| r.model_name.clone())
+        .unwrap_or_else(|| "unknown".into());
+    let provider_type = model_row
+        .as_ref()
+        .map(|r| r.provider_type.clone())
+        .unwrap_or_else(|| "unknown".into());
+    let runtime_source = model_row
+        .as_ref()
+        .map(|r| r.source_class.clone())
+        .unwrap_or_else(|| "unknown".into());
+
     let now = chrono::Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
 
@@ -1002,7 +1019,7 @@ pub async fn rollup_month_for_model(
             correction_count = excluded.correction_count,
             gate_passed_count = excluded.gate_passed_count,
             gate_failed_count = excluded.gate_failed_count,
-            updated_at = excluded.updated_at"
+            updated_at = excluded.updated_at",
     )
     .bind(id)
     .bind(model_id)
@@ -1079,7 +1096,7 @@ pub async fn get_value_ledger_summary(
         .fetch_all(main_pool)
         .await
         .map_err(|e| format!("Failed to read live ledger: {}", e))?;
-        
+
         // Map to standard row format
         for r in live_rows {
             rows.push(r);
@@ -1098,12 +1115,12 @@ pub async fn get_value_ledger_summary(
                 SUM(gate_passed_count) as gates_passed,
                 SUM(gate_failed_count) as gates_failed
              FROM monthly_cost_summary
-             GROUP BY model_id"
+             GROUP BY model_id",
         )
         .fetch_all(pool)
         .await
         .map_err(|e| format!("Failed to read ledger: {}", e))?;
-        
+
         for r in hist_rows {
             rows.push(r);
         }
@@ -1137,7 +1154,11 @@ pub async fn get_value_ledger_summary(
         total_gate_passes += gates_passed;
         total_gate_failures += gates_failed;
 
-        let first_pass_rate = if tasks > 0 { (first_passes as f64 / tasks as f64) * 100.0 } else { 0.0 };
+        let first_pass_rate = if tasks > 0 {
+            (first_passes as f64 / tasks as f64) * 100.0
+        } else {
+            0.0
+        };
 
         models.push(LedgerModelRecord {
             model_id,
@@ -1240,18 +1261,20 @@ pub async fn get_badges_for_model(model_id: &str) -> Vec<EarnedBadge> {
     .await
     .unwrap_or_default();
 
-    rows.iter().map(|r| {
-        let score: f64 = r.get("score");
-        let threshold: f64 = r.get("threshold");
-        EarnedBadge {
-            model_id: r.get("model_id"),
-            role: r.get("role"),
-            score,
-            earned_at: r.get("earned_at"),
-            match_id: r.get("match_id"),
-            active: score >= threshold,
-        }
-    }).collect()
+    rows.iter()
+        .map(|r| {
+            let score: f64 = r.get("score");
+            let threshold: f64 = r.get("threshold");
+            EarnedBadge {
+                model_id: r.get("model_id"),
+                role: r.get("role"),
+                score,
+                earned_at: r.get("earned_at"),
+                match_id: r.get("match_id"),
+                active: score >= threshold,
+            }
+        })
+        .collect()
 }
 
 /// Return a map of model_id → vec of active role names (score ≥ threshold).
@@ -1285,7 +1308,9 @@ pub async fn get_role_thresholds() -> std::collections::HashMap<String, f64> {
         .fetch_all(pool)
         .await
         .unwrap_or_default();
-    rows.iter().map(|r| (r.get::<String, _>("role"), r.get::<f64, _>("min_score"))).collect()
+    rows.iter()
+        .map(|r| (r.get::<String, _>("role"), r.get::<f64, _>("min_score")))
+        .collect()
 }
 
 /// Upsert the pass threshold for a role. Clamped to [0.50, 1.00].
@@ -1309,21 +1334,21 @@ pub async fn set_role_threshold(role: &str, min_score: f64) -> Result<(), String
 /// Log a completed IDE agent session run into model_runs.
 /// Called at agent:done and agent:cancel.  Fire-and-forget via tokio::spawn.
 pub async fn log_agent_session(
-    model_name:        &str,
-    provider_type:     &str,
-    catalog_id:        &str,  // model UUID from the models table
-    domain:            &str,
-    duration_ms:       i64,
-    input_tokens:      i64,
-    output_tokens:     i64,
-    success:           bool,
-    cost_usd:          Option<f64>,
+    model_name: &str,
+    provider_type: &str,
+    catalog_id: &str, // model UUID from the models table
+    domain: &str,
+    duration_ms: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    success: bool,
+    cost_usd: Option<f64>,
     uncertainty_count: u32,
-    sync_score:        u32,
+    sync_score: u32,
 ) {
     let pool = get_score_pool();
-    let id           = Uuid::new_v4().to_string();
-    let started_at   = chrono::Utc::now().to_rfc3339();
+    let id = Uuid::new_v4().to_string();
+    let started_at = chrono::Utc::now().to_rfc3339();
     let success_int: i64 = if success { 1 } else { 0 };
 
     let result = sqlx::query(
@@ -1331,7 +1356,7 @@ pub async fn log_agent_session(
              (id, catalog_id, provider_type, model_name, task_type, started_at,
               duration_ms, input_tokens, output_tokens, success, cost_usd,
               domain, uncertainty_count, sync_score)
-         VALUES (?, ?, ?, ?, 'ide_agent', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, 'ide_agent', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(catalog_id)
@@ -1362,7 +1387,7 @@ pub async fn log_agent_session(
 #[tauri::command]
 pub async fn get_model_domain_profile(
     model_name: String,
-    domain:     String,
+    domain: String,
 ) -> Result<serde_json::Value, String> {
     let pool = get_score_pool();
 
@@ -1377,7 +1402,7 @@ pub async fn get_model_domain_profile(
              ROUND(AVG(CAST(sync_score AS REAL)), 1) AS avg_sync_score
          FROM model_runs
          WHERE model_name = ? AND domain = ? AND task_type = 'ide_agent'
-         GROUP BY model_name, domain"
+         GROUP BY model_name, domain",
     )
     .bind(&model_name)
     .bind(&domain)
@@ -1391,7 +1416,7 @@ pub async fn get_model_domain_profile(
              SUM(CASE WHEN rating =  1 THEN 1 ELSE 0 END) AS thumbs_up,
              SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END) AS thumbs_down
          FROM agent_response_ratings
-         WHERE model_name = ?"
+         WHERE model_name = ?",
     )
     .bind(&model_name)
     .fetch_optional(pool)
@@ -1399,8 +1424,14 @@ pub async fn get_model_domain_profile(
     .ok()
     .flatten();
 
-    let thumbs_up:   i64 = thumbs.as_ref().and_then(|r| r.try_get("thumbs_up").ok()).unwrap_or(0);
-    let thumbs_down: i64 = thumbs.as_ref().and_then(|r| r.try_get("thumbs_down").ok()).unwrap_or(0);
+    let thumbs_up: i64 = thumbs
+        .as_ref()
+        .and_then(|r| r.try_get("thumbs_up").ok())
+        .unwrap_or(0);
+    let thumbs_down: i64 = thumbs
+        .as_ref()
+        .and_then(|r| r.try_get("thumbs_down").ok())
+        .unwrap_or(0);
 
     match row {
         None => Ok(serde_json::json!({
@@ -1437,14 +1468,15 @@ async fn maybe_write_checkpoint() {
         return;
     }
     // Compute checkpoint hash over the last 100 run IDs (deterministic ordering)
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT id FROM model_runs ORDER BY started_at DESC LIMIT 100"
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-    if rows.is_empty() { return; }
-    use sha2::{Sha256, Digest};
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT id FROM model_runs ORDER BY started_at DESC LIMIT 100")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    if rows.is_empty() {
+        return;
+    }
+    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     for (id,) in &rows {
         hasher.update(id.as_bytes());
@@ -1457,7 +1489,7 @@ async fn maybe_write_checkpoint() {
         "INSERT INTO chain_checkpoints
              (id, table_name, pruned_from, pruned_to, records_deleted,
               last_hash, checkpoint_hash, created_at)
-         VALUES (?, 'model_runs', '', '', 0, ?, ?, ?)"
+         VALUES (?, 'model_runs', '', '', 0, ?, ?, ?)",
     )
     .bind(&cp_id)
     .bind(last_hash)
@@ -1465,5 +1497,8 @@ async fn maybe_write_checkpoint() {
     .bind(&now)
     .execute(pool)
     .await;
-    eprintln!("[More AI] score_store: checkpoint written at run_count={count} hash={}", &checkpoint_hash[..12]);
+    eprintln!(
+        "[More AI] score_store: checkpoint written at run_count={count} hash={}",
+        &checkpoint_hash[..12]
+    );
 }

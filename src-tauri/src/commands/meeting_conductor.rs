@@ -24,11 +24,11 @@
 //   meeting_get        — fetch session by ID (including full transcript)
 //   meeting_list       — recent meeting sessions
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use tauri::{command, State};
 use uuid::Uuid;
-use crate::AppState;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,10 +36,10 @@ use crate::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeetingTurn {
-    pub speaker: String,    // "User" | "Claude" | "ChatGPT" | "DugBee" | agent display name
-    pub role: String,       // "moderator" | "architect" | "reviewer" | "challenger" | "scribe"
+    pub speaker: String, // "User" | "Claude" | "ChatGPT" | "DugBee" | agent display name
+    pub role: String,    // "moderator" | "architect" | "reviewer" | "challenger" | "scribe"
     pub content: String,
-    pub ts: String,         // ISO timestamp
+    pub ts: String, // ISO timestamp
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,9 +60,9 @@ pub struct MeetingSession {
 #[derive(Debug, Deserialize)]
 pub struct StartMeetingInput {
     pub objective: String,
-    pub agents: Vec<String>,               // ["claude", "chatgpt"] or ["claude", "ollama:llama3"]
+    pub agents: Vec<String>, // ["claude", "chatgpt"] or ["claude", "ollama:llama3"]
     pub roles: Option<std::collections::HashMap<String, String>>, // agentId → role
-    pub open_apps: Option<Vec<String>>,    // apps to launch before the meeting starts
+    pub open_apps: Option<Vec<String>>, // apps to launch before the meeting starts
 }
 
 fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> MeetingSession {
@@ -85,17 +85,17 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> MeetingSession {
         .unwrap_or_default();
 
     MeetingSession {
-        id:               row.get("id"),
-        objective:        row.get("objective"),
+        id: row.get("id"),
+        objective: row.get("objective"),
         agents,
         roles,
         transcript,
-        status:           row.get("status"),
-        summary:          row.get("summary"),
+        status: row.get("status"),
+        summary: row.get("summary"),
         summary_doc_path: row.get("summary_doc_path"),
-        turn_count:       row.get("turn_count"),
-        created_at:       row.get("created_at"),
-        ended_at:         row.get("ended_at"),
+        turn_count: row.get("turn_count"),
+        created_at: row.get("created_at"),
+        ended_at: row.get("ended_at"),
     }
 }
 
@@ -106,7 +106,7 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> MeetingSession {
 fn agent_label(agent_id: &str) -> &str {
     match agent_id {
         "claude" | "anthropic" => "Claude",
-        "chatgpt" | "openai"  => "ChatGPT",
+        "chatgpt" | "openai" => "ChatGPT",
         _ if agent_id.starts_with("ollama:") => "Local Model",
         _ => agent_id,
     }
@@ -129,7 +129,7 @@ pub async fn meeting_start(
         return Err("Meeting requires at least one agent".to_string());
     }
 
-    let id  = format!("mtg_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
+    let id = format!("mtg_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     // Default roles if not provided
@@ -147,12 +147,12 @@ pub async fn meeting_start(
     });
 
     let agents_json = serde_json::to_string(&input.agents).unwrap_or_default();
-    let roles_json  = serde_json::to_string(&roles).unwrap_or_default();
+    let roles_json = serde_json::to_string(&roles).unwrap_or_default();
 
     sqlx::query(
         "INSERT INTO meeting_sessions
          (id, objective, agents, roles, transcript, status, turn_count, created_at)
-         VALUES (?, ?, ?, ?, '[]', 'active', 0, ?)"
+         VALUES (?, ?, ?, ?, '[]', 'active', 0, ?)",
     )
     .bind(&id)
     .bind(&input.objective)
@@ -183,10 +183,14 @@ pub async fn meeting_start(
     }
 
     // Opening turn from DugBee (moderator intro)
-    let agent_labels: Vec<String> = input.agents.iter().map(|a| agent_label(a).to_string()).collect();
+    let agent_labels: Vec<String> = input
+        .agents
+        .iter()
+        .map(|a| agent_label(a).to_string())
+        .collect();
     let intro_turn = MeetingTurn {
         speaker: "DugBee".to_string(),
-        role:    "moderator".to_string(),
+        role: "moderator".to_string(),
         content: format!(
             "Meeting started. Objective: {}. Participants: {}. \
              Strict turn order is now active. Say 'end meeting' when you're done \
@@ -207,20 +211,26 @@ pub async fn meeting_start(
 
     // Push to briefing bus
     crate::commands::dugbee_briefing_bus::bus_push(
-        "meeting_conductor", "Meeting",
-        &format!("Meeting started: {}. {} agent{} in the room.",
+        "meeting_conductor",
+        "Meeting",
+        &format!(
+            "Meeting started: {}. {} agent{} in the room.",
             input.objective,
             input.agents.len(),
-            if input.agents.len() == 1 { "" } else { "s" }),
-        None, "normal", false,
+            if input.agents.len() == 1 { "" } else { "s" }
+        ),
+        None,
+        "normal",
+        false,
         vec!["End meeting".to_string()],
-    ).await;
+    )
+    .await;
 
     // Return the session
     let row = sqlx::query(
         "SELECT id, objective, agents, roles, transcript, status, summary,
                 summary_doc_path, turn_count, created_at, ended_at
-         FROM meeting_sessions WHERE id=?"
+         FROM meeting_sessions WHERE id=?",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -241,17 +251,15 @@ pub async fn meeting_add_turn(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     // Fetch current transcript
-    let row = sqlx::query(
-        "SELECT transcript FROM meeting_sessions WHERE id=?"
-    )
-    .bind(&session_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("meeting_add_turn fetch: {e}"))?
-    .ok_or_else(|| format!("Meeting '{session_id}' not found"))?;
+    let row = sqlx::query("SELECT transcript FROM meeting_sessions WHERE id=?")
+        .bind(&session_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("meeting_add_turn fetch: {e}"))?
+        .ok_or_else(|| format!("Meeting '{session_id}' not found"))?;
 
     let current_json: Option<String> = row.get("transcript");
     let mut turns: Vec<MeetingTurn> = current_json
@@ -259,18 +267,21 @@ pub async fn meeting_add_turn(
         .and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or_default();
 
-    turns.push(MeetingTurn { speaker, role, content, ts: now });
+    turns.push(MeetingTurn {
+        speaker,
+        role,
+        content,
+        ts: now,
+    });
     let updated_json = serde_json::to_string(&turns).unwrap_or_default();
 
-    sqlx::query(
-        "UPDATE meeting_sessions SET transcript=?, turn_count=? WHERE id=?"
-    )
-    .bind(&updated_json)
-    .bind(turns.len() as i64)
-    .bind(&session_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("meeting_add_turn update: {e}"))?;
+    sqlx::query("UPDATE meeting_sessions SET transcript=?, turn_count=? WHERE id=?")
+        .bind(&updated_json)
+        .bind(turns.len() as i64)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("meeting_add_turn update: {e}"))?;
 
     Ok(())
 }
@@ -288,7 +299,7 @@ pub async fn meeting_end(
     let row = sqlx::query(
         "SELECT id, objective, agents, roles, transcript, status, summary,
                 summary_doc_path, turn_count, created_at, ended_at
-         FROM meeting_sessions WHERE id=?"
+         FROM meeting_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_optional(pool)
@@ -308,17 +319,17 @@ pub async fn meeting_end(
 
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
-    sqlx::query(
-        "UPDATE meeting_sessions SET status='summarizing', ended_at=? WHERE id=?"
-    )
-    .bind(&now)
-    .bind(&session_id)
-    .execute(pool)
-    .await
-    .ok();
+    sqlx::query("UPDATE meeting_sessions SET status='summarizing', ended_at=? WHERE id=?")
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .ok();
 
     // Build transcript text for summarization
-    let transcript_text: String = session.transcript.iter()
+    let transcript_text: String = session
+        .transcript
+        .iter()
         .map(|t| format!("[{}] {}: {}", t.ts, t.speaker, t.content))
         .collect::<Vec<_>>()
         .join("\n");
@@ -360,7 +371,7 @@ pub async fn meeting_end(
 
     sqlx::query(
         "UPDATE meeting_sessions
-         SET status='ended', summary=?, summary_doc_path=? WHERE id=?"
+         SET status='ended', summary=?, summary_doc_path=? WHERE id=?",
     )
     .bind(&summary)
     .bind(&doc_path)
@@ -379,18 +390,21 @@ pub async fn meeting_end(
 
     // Push to briefing bus
     crate::commands::dugbee_briefing_bus::bus_push(
-        "meeting_conductor", "Meeting",
+        "meeting_conductor",
+        "Meeting",
         &format!("Meeting ended. {}.", &summary[..summary.len().min(120)]),
         doc_path.as_deref().map(|p| format!("Summary doc: {p}")),
-        "normal", false,
+        "normal",
+        false,
         vec!["Open summary".to_string()],
-    ).await;
+    )
+    .await;
 
     // Return final session
     let updated_row = sqlx::query(
         "SELECT id, objective, agents, roles, transcript, status, summary,
                 summary_doc_path, turn_count, created_at, ended_at
-         FROM meeting_sessions WHERE id=?"
+         FROM meeting_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -402,13 +416,19 @@ pub async fn meeting_end(
 
 /// Write the meeting summary + transcript to ~/Documents/DugBee_Meetings/
 fn write_meeting_doc(objective: &str, summary: &str, transcript: &str) -> Option<String> {
-    let docs = dirs::document_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))?;
+    let docs = dirs::document_dir().or_else(|| dirs::home_dir().map(|h| h.join("Documents")))?;
     let dir = docs.join("DugBee_Meetings");
     std::fs::create_dir_all(&dir).ok()?;
 
-    let slug: String = objective.chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '_' })
+    let slug: String = objective
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
         .take(40)
         .collect::<String>()
         .trim_matches('_')
@@ -465,7 +485,7 @@ pub async fn meeting_get(
     let row = sqlx::query(
         "SELECT id, objective, agents, roles, transcript, status, summary,
                 summary_doc_path, turn_count, created_at, ended_at
-         FROM meeting_sessions WHERE id=?"
+         FROM meeting_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_optional(pool)
@@ -481,11 +501,11 @@ pub async fn meeting_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<MeetingSession>, String> {
     let pool = &*state.pool;
-    let lim  = limit.unwrap_or(20);
+    let lim = limit.unwrap_or(20);
     let rows = sqlx::query(
         "SELECT id, objective, agents, roles, transcript, status, summary,
                 summary_doc_path, turn_count, created_at, ended_at
-         FROM meeting_sessions ORDER BY created_at DESC LIMIT ?"
+         FROM meeting_sessions ORDER BY created_at DESC LIMIT ?",
     )
     .bind(lim)
     .fetch_all(pool)

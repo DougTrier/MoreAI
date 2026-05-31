@@ -2,8 +2,8 @@
 
 //! presence.rs — Cursor Presence Backend for P2P
 
+use crate::commands::p2p::transport::{send_stream_message, P2PEnvelope, TransportState};
 use crate::AppState;
-use crate::commands::p2p::transport::{P2PEnvelope, TransportState, send_stream_message};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -36,19 +36,19 @@ pub async fn broadcast_cursor_position(
     let peer_id = crate::commands::p2p::identity::get_p2p_peer_id(state.clone()).await?;
 
     // Lookup self peer info for abbrev and color
-    let row = sqlx::query(
-        "SELECT display_abbrev, color FROM p2p_peers WHERE peer_id = ?",
-    )
-    .bind(&peer_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|e| format!("DB Error: {}", e))?;
+    let row = sqlx::query("SELECT display_abbrev, color FROM p2p_peers WHERE peer_id = ?")
+        .bind(&peer_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("DB Error: {}", e))?;
 
     let (peer_abbrev, color) = if let Some(r) = row {
         use sqlx::Row;
         (
-            r.try_get::<String, _>("display_abbrev").unwrap_or_else(|_| "ME".to_string()),
-            r.try_get::<String, _>("color").unwrap_or_else(|_| "#5b6ef5".to_string()),
+            r.try_get::<String, _>("display_abbrev")
+                .unwrap_or_else(|_| "ME".to_string()),
+            r.try_get::<String, _>("color")
+                .unwrap_or_else(|_| "#5b6ef5".to_string()),
         )
     } else {
         ("ME".to_string(), "#5b6ef5".to_string())

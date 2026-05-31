@@ -135,7 +135,7 @@ pub struct AmbientContextPacket {
 async fn load_config(pool: &SqlitePool) -> AmbientConfig {
     let row = sqlx::query(
         "SELECT enabled, inject_screen, inject_meeting, inject_work_assist, inject_briefings
-         FROM ambient_config WHERE id = 1"
+         FROM ambient_config WHERE id = 1",
     )
     .fetch_optional(pool)
     .await;
@@ -144,11 +144,11 @@ async fn load_config(pool: &SqlitePool) -> AmbientConfig {
         Ok(Some(r)) => {
             use sqlx::Row;
             AmbientConfig {
-                enabled:           r.get::<i64, _>("enabled") != 0,
-                inject_screen:     r.get::<i64, _>("inject_screen") != 0,
-                inject_meeting:    r.get::<i64, _>("inject_meeting") != 0,
-                inject_work_assist:r.get::<i64, _>("inject_work_assist") != 0,
-                inject_briefings:  r.get::<i64, _>("inject_briefings") != 0,
+                enabled: r.get::<i64, _>("enabled") != 0,
+                inject_screen: r.get::<i64, _>("inject_screen") != 0,
+                inject_meeting: r.get::<i64, _>("inject_meeting") != 0,
+                inject_work_assist: r.get::<i64, _>("inject_work_assist") != 0,
+                inject_briefings: r.get::<i64, _>("inject_briefings") != 0,
             }
         }
         _ => AmbientConfig::default(),
@@ -161,7 +161,7 @@ async fn get_active_meeting(pool: &SqlitePool) -> Option<MeetingContextSummary> 
     let row = sqlx::query(
         "SELECT id, objective, agents, turn_count, status
          FROM meeting_sessions WHERE status = 'active'
-         ORDER BY created_at DESC LIMIT 1"
+         ORDER BY created_at DESC LIMIT 1",
     )
     .fetch_optional(pool)
     .await
@@ -171,11 +171,11 @@ async fn get_active_meeting(pool: &SqlitePool) -> Option<MeetingContextSummary> 
     let agents: Vec<String> = serde_json::from_str(&agents_json).unwrap_or_default();
 
     Some(MeetingContextSummary {
-        id:         row.get("id"),
-        objective:  row.get("objective"),
+        id: row.get("id"),
+        objective: row.get("objective"),
         agents,
         turn_count: row.get("turn_count"),
-        status:     row.get("status"),
+        status: row.get("status"),
     })
 }
 
@@ -186,22 +186,23 @@ async fn get_recent_work_assist(pool: &SqlitePool) -> Option<WorkAssistContextSu
         "SELECT id, category, status, analysis, repair_success, created_at
          FROM work_assist_sessions
          WHERE created_at >= datetime('now', '-2 hours')
-         ORDER BY created_at DESC LIMIT 1"
+         ORDER BY created_at DESC LIMIT 1",
     )
     .fetch_optional(pool)
     .await
     .ok()??;
 
     Some(WorkAssistContextSummary {
-        id:             row.get("id"),
-        category:       row.get("category"),
-        status:         row.get("status"),
-        analysis:       row.try_get("analysis").ok().flatten(),
-        repair_success: row.try_get::<Option<i64>, _>("repair_success")
-                           .ok()
-                           .flatten()
-                           .map(|v| v != 0),
-        created_at:     row.get("created_at"),
+        id: row.get("id"),
+        category: row.get("category"),
+        status: row.get("status"),
+        analysis: row.try_get("analysis").ok().flatten(),
+        repair_success: row
+            .try_get::<Option<i64>, _>("repair_success")
+            .ok()
+            .flatten()
+            .map(|v| v != 0),
+        created_at: row.get("created_at"),
     })
 }
 
@@ -213,19 +214,21 @@ async fn get_unread_briefings(pool: &SqlitePool) -> Vec<BriefingSummary> {
          FROM briefing_log WHERE spoken_at IS NULL
          ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
                   created_at DESC
-         LIMIT 5"
+         LIMIT 5",
     )
     .fetch_all(pool)
     .await
     .unwrap_or_default();
 
-    rows.iter().map(|r| BriefingSummary {
-        agent_id:      r.get("agent_id"),
-        role:          r.get("role"),
-        summary:       r.get("summary"),
-        priority:      r.get("priority"),
-        action_needed: r.get::<i64, _>("action_needed") != 0,
-    }).collect()
+    rows.iter()
+        .map(|r| BriefingSummary {
+            agent_id: r.get("agent_id"),
+            role: r.get("role"),
+            summary: r.get("summary"),
+            priority: r.get("priority"),
+            action_needed: r.get::<i64, _>("action_needed") != 0,
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -244,9 +247,9 @@ pub async fn gather_context(pool: &SqlitePool) -> AmbientContextPacket {
         // Only include if we recognized an app (not "Unknown application")
         if ctx.playbook_id.is_some() || !ctx.active_window.window_title.is_empty() {
             Some(ScreenContextSummary {
-                app_name:     ctx.app_name,
+                app_name: ctx.app_name,
                 window_title: ctx.active_window.window_title,
-                playbook_id:  ctx.playbook_id,
+                playbook_id: ctx.playbook_id,
                 observe_mode: ctx.observe_mode,
             })
         } else {
@@ -298,7 +301,10 @@ fn build_situation_prompt(packet: &AmbientContextPacket) -> Option<String> {
 
     if let Some(s) = &packet.screen {
         if s.playbook_id.is_some() {
-            parts.push(format!("SCREEN: User is in {} ({})", s.app_name, s.window_title));
+            parts.push(format!(
+                "SCREEN: User is in {} ({})",
+                s.app_name, s.window_title
+            ));
         } else if !s.window_title.is_empty() {
             parts.push(format!("SCREEN: Active window is \"{}\"", s.window_title));
         } else {
@@ -316,12 +322,20 @@ fn build_situation_prompt(packet: &AmbientContextPacket) -> Option<String> {
 
     if let Some(w) = &packet.last_work_assist {
         let outcome = match w.repair_success {
-            Some(true)  => "repair succeeded".to_string(),
+            Some(true) => "repair succeeded".to_string(),
             Some(false) => "repair attempted but failed".to_string(),
-            None        => format!("status: {}", w.status),
+            None => format!("status: {}", w.status),
         };
-        let analysis_snippet = w.analysis.as_deref()
-            .map(|a| if a.len() > 150 { format!("— {}", &a[..150]) } else { format!("— {a}") })
+        let analysis_snippet = w
+            .analysis
+            .as_deref()
+            .map(|a| {
+                if a.len() > 150 {
+                    format!("— {}", &a[..150])
+                } else {
+                    format!("— {a}")
+                }
+            })
             .unwrap_or_default();
         parts.push(format!(
             "RECENT WORK ASSIST ({}): {} diagnostic, {} {}",
@@ -330,9 +344,15 @@ fn build_situation_prompt(packet: &AmbientContextPacket) -> Option<String> {
     }
 
     if !packet.unread_briefings.is_empty() {
-        let summaries: Vec<String> = packet.unread_briefings.iter()
+        let summaries: Vec<String> = packet
+            .unread_briefings
+            .iter()
             .map(|b| {
-                let urgent = if b.action_needed { " [ACTION NEEDED]" } else { "" };
+                let urgent = if b.action_needed {
+                    " [ACTION NEEDED]"
+                } else {
+                    ""
+                };
                 format!("{}{}: {}", b.role, urgent, b.summary)
             })
             .collect();
@@ -373,7 +393,8 @@ pub async fn get_situation_summary_no_state() -> String {
     let packet = gather_context(pool).await;
 
     if !packet.config.enabled {
-        return "Ambient intelligence is currently disabled. Enable it in the DugBee panel.".to_string();
+        return "Ambient intelligence is currently disabled. Enable it in the DugBee panel."
+            .to_string();
     }
 
     match build_situation_prompt(&packet) {
@@ -392,9 +413,7 @@ pub async fn get_situation_summary_no_state() -> String {
 
 /// Read the current ambient config.
 #[command]
-pub async fn ambient_get_config(
-    state: State<'_, AppState>,
-) -> Result<AmbientConfig, String> {
+pub async fn ambient_get_config(state: State<'_, AppState>) -> Result<AmbientConfig, String> {
     Ok(load_config(&*state.pool).await)
 }
 
@@ -407,10 +426,12 @@ pub async fn ambient_update_config(
     let pool = &*state.pool;
     let current = load_config(pool).await;
 
-    let enabled          = input.enabled.unwrap_or(current.enabled) as i64;
-    let inject_screen    = input.inject_screen.unwrap_or(current.inject_screen) as i64;
-    let inject_meeting   = input.inject_meeting.unwrap_or(current.inject_meeting) as i64;
-    let inject_wa        = input.inject_work_assist.unwrap_or(current.inject_work_assist) as i64;
+    let enabled = input.enabled.unwrap_or(current.enabled) as i64;
+    let inject_screen = input.inject_screen.unwrap_or(current.inject_screen) as i64;
+    let inject_meeting = input.inject_meeting.unwrap_or(current.inject_meeting) as i64;
+    let inject_wa = input
+        .inject_work_assist
+        .unwrap_or(current.inject_work_assist) as i64;
     let inject_briefings = input.inject_briefings.unwrap_or(current.inject_briefings) as i64;
 
     sqlx::query(
@@ -448,14 +469,15 @@ pub async fn ambient_get_context_packet(
 /// Gather ambient context and synthesize a spoken situation summary via the brain.
 /// This is the "catch me up" command — async, calls the brain.
 #[command]
-pub async fn ambient_get_situation(
-    state: State<'_, AppState>,
-) -> Result<String, String> {
+pub async fn ambient_get_situation(state: State<'_, AppState>) -> Result<String, String> {
     let pool = &*state.pool;
     let packet = gather_context(pool).await;
 
     if !packet.config.enabled {
-        return Ok("Ambient intelligence is currently disabled. Enable it in the DugBee panel.".to_string());
+        return Ok(
+            "Ambient intelligence is currently disabled. Enable it in the DugBee panel."
+                .to_string(),
+        );
     }
 
     match build_situation_prompt(&packet) {

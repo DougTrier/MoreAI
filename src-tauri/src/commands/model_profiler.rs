@@ -13,9 +13,9 @@ use tauri::State;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ModelCapProfile {
     pub model_id: String,
-    pub kind: String,          // chat / reasoning / embedding / image_gen / audio / moderation
+    pub kind: String, // chat / reasoning / embedding / image_gen / audio / moderation
     pub is_local: bool,
-    pub cost_tier: i64,        // 0=free, 1–5 escalating cost
+    pub cost_tier: i64, // 0=free, 1–5 escalating cost
     pub supports_vision: bool,
     pub supports_tools: bool,
     pub supports_streaming: bool,
@@ -37,22 +37,43 @@ pub struct ModelCapProfile {
 /// Infer cost tier 0–5 from model name (mirrors old inferCost in React).
 fn infer_cost_tier(model_name: &str) -> i64 {
     let m = model_name.to_lowercase();
-    if m.contains("ollama") || m.contains("local") || m.contains("lm-studio") || m.contains("llama.cpp") {
+    if m.contains("ollama")
+        || m.contains("local")
+        || m.contains("lm-studio")
+        || m.contains("llama.cpp")
+    {
         return 0;
     }
-    if m.contains("o1-pro") || m.contains("o3-pro") || (m.contains("claude") && m.contains("opus") && (m.contains("4") || m.contains("5"))) {
+    if m.contains("o1-pro")
+        || m.contains("o3-pro")
+        || (m.contains("claude") && m.contains("opus") && (m.contains("4") || m.contains("5")))
+    {
         return 5;
     }
     if m.contains("o1") || m.contains("o3") || (m.contains("claude") && m.contains("opus")) {
         return 4;
     }
-    if m.contains("gpt-4o") && !m.contains("mini") || m.contains("claude") && m.contains("sonnet") || m.contains("gemini-pro") || m.contains("grok-2") || m.contains("mistral-large") {
+    if m.contains("gpt-4o") && !m.contains("mini")
+        || m.contains("claude") && m.contains("sonnet")
+        || m.contains("gemini-pro")
+        || m.contains("grok-2")
+        || m.contains("mistral-large")
+    {
         return 3;
     }
-    if m.contains("gpt-4o-mini") || m.contains("haiku") || m.contains("gemini-flash") || m.contains("mistral-small") {
+    if m.contains("gpt-4o-mini")
+        || m.contains("haiku")
+        || m.contains("gemini-flash")
+        || m.contains("mistral-small")
+    {
         return 2;
     }
-    if m.contains("groq") || m.contains("deepseek") || m.contains("together") || m.contains("gpt-3.5") || m.contains("mistral-7b") {
+    if m.contains("groq")
+        || m.contains("deepseek")
+        || m.contains("together")
+        || m.contains("gpt-3.5")
+        || m.contains("mistral-7b")
+    {
         return 1;
     }
     0
@@ -61,37 +82,80 @@ fn infer_cost_tier(model_name: &str) -> i64 {
 /// Infer model kind from name.
 fn infer_kind(model_name: &str) -> &'static str {
     let m = model_name.to_lowercase();
-    if m.contains("embed") { return "embedding"; }
-    if m.contains("dall-e") || m.contains("stable-diffusion") || m.contains("imagen") || m.contains("flux") { return "image_gen"; }
-    if m.contains("whisper") || m.contains("tts") || m.contains("audio") { return "audio"; }
-    if m.contains("moderation") { return "moderation"; }
-    if m.contains("o1") || m.contains("o3") || m.contains("reasoning") || m.contains("think") || m.contains("r1") { return "reasoning"; }
+    if m.contains("embed") {
+        return "embedding";
+    }
+    if m.contains("dall-e")
+        || m.contains("stable-diffusion")
+        || m.contains("imagen")
+        || m.contains("flux")
+    {
+        return "image_gen";
+    }
+    if m.contains("whisper") || m.contains("tts") || m.contains("audio") {
+        return "audio";
+    }
+    if m.contains("moderation") {
+        return "moderation";
+    }
+    if m.contains("o1")
+        || m.contains("o3")
+        || m.contains("reasoning")
+        || m.contains("think")
+        || m.contains("r1")
+    {
+        return "reasoning";
+    }
     "chat"
 }
 
 /// Infer vision support from model name.
 fn infer_vision(model_name: &str) -> bool {
     let m = model_name.to_lowercase();
-    m.contains("vision") || m.contains("gpt-4o") || m.contains("claude-3") || m.contains("claude-4") || m.contains("gemini") || m.contains("llava")
+    m.contains("vision")
+        || m.contains("gpt-4o")
+        || m.contains("claude-3")
+        || m.contains("claude-4")
+        || m.contains("gemini")
+        || m.contains("llava")
 }
 
 /// Infer tool support from model name.
 fn infer_tools(model_name: &str) -> bool {
     let m = model_name.to_lowercase();
-    m.contains("gpt-4") || m.contains("claude") || m.contains("gemini") || m.contains("mistral") && !m.contains("7b")
+    m.contains("gpt-4")
+        || m.contains("claude")
+        || m.contains("gemini")
+        || m.contains("mistral") && !m.contains("7b")
 }
 
 /// Infer context window size in K tokens.
 fn infer_context_k(model_name: &str) -> Option<i64> {
     let m = model_name.to_lowercase();
-    if m.contains("128k") { return Some(128); }
-    if m.contains("200k") { return Some(200); }
-    if m.contains("1m") || m.contains("1000k") { return Some(1000); }
-    if m.contains("32k") { return Some(32); }
-    if m.contains("8k") { return Some(8); }
-    if m.contains("gpt-4o") { return Some(128); }
-    if m.contains("claude") { return Some(200); }
-    if m.contains("gemini") { return Some(1000); }
+    if m.contains("128k") {
+        return Some(128);
+    }
+    if m.contains("200k") {
+        return Some(200);
+    }
+    if m.contains("1m") || m.contains("1000k") {
+        return Some(1000);
+    }
+    if m.contains("32k") {
+        return Some(32);
+    }
+    if m.contains("8k") {
+        return Some(8);
+    }
+    if m.contains("gpt-4o") {
+        return Some(128);
+    }
+    if m.contains("claude") {
+        return Some(200);
+    }
+    if m.contains("gemini") {
+        return Some(1000);
+    }
     None
 }
 
@@ -149,13 +213,11 @@ pub async fn get_model_cap_profile(
     }
 
     // Not in DB — build from model name
-    let model_name_row = sqlx::query_scalar!(
-        "SELECT model_name FROM models WHERE id = ?",
-        model_id
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let model_name_row =
+        sqlx::query_scalar!("SELECT model_name FROM models WHERE id = ?", model_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let name = model_name_row.as_deref().unwrap_or(&model_id);
     let profile = build_profile_from_name(&model_id, name);
@@ -184,12 +246,19 @@ pub async fn get_model_cap_profile(
 
 fn build_profile_from_name(model_id: &str, model_name: &str) -> ModelCapProfile {
     let is_local_str = model_name.to_lowercase();
-    let is_local = is_local_str.contains("ollama") || is_local_str.contains("lm-studio") || is_local_str.contains("llama.cpp") || is_local_str.contains("local");
+    let is_local = is_local_str.contains("ollama")
+        || is_local_str.contains("lm-studio")
+        || is_local_str.contains("llama.cpp")
+        || is_local_str.contains("local");
     ModelCapProfile {
         model_id: model_id.to_string(),
         kind: infer_kind(model_name).to_string(),
         is_local,
-        cost_tier: if is_local { 0 } else { infer_cost_tier(model_name) },
+        cost_tier: if is_local {
+            0
+        } else {
+            infer_cost_tier(model_name)
+        },
         supports_vision: infer_vision(model_name),
         supports_tools: infer_tools(model_name),
         supports_streaming: true,
@@ -232,32 +301,38 @@ pub async fn list_model_cap_profiles(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| ModelCapProfile {
-        model_id: r.model_id.unwrap_or_default(),
-        kind: r.model_kind.unwrap_or_else(|| "chat".to_string()),
-        is_local: r.is_local.unwrap_or(0) != 0,
-        cost_tier: r.cost_tier.unwrap_or(0),
-        supports_vision: r.supports_vision.unwrap_or(0) != 0,
-        supports_tools: r.supports_tools.unwrap_or(0) != 0,
-        supports_streaming: r.supports_streaming.unwrap_or(1) != 0,
-        context_k: r.context_k,
-        latency_avg_ms: r.latency_avg_ms.unwrap_or(0.0),
-        latency_p95_ms: r.latency_p95_ms.unwrap_or(0.0),
-        reasoning_quality_score: r.reasoning_quality_score.unwrap_or(0.5),
-        coding_quality_score: r.coding_quality_score.unwrap_or(0.5),
-        hallucination_rate: r.hallucination_rate.unwrap_or(0.1),
-        token_efficiency: r.token_efficiency.unwrap_or(0.5),
-        json_reliability_score: r.json_reliability_score.unwrap_or(0.5),
-        cost_efficiency_score: r.cost_efficiency_score.unwrap_or(0.5),
-        context_handling_score: r.context_handling_score.unwrap_or(0.5),
-        failure_patterns_json: r.failure_patterns.unwrap_or_else(|| "[]".to_string()),
-        acceptance_rate: r.acceptance_rate.unwrap_or(0.5),
-        sample_count: r.sample_count.unwrap_or(0),
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| ModelCapProfile {
+            model_id: r.model_id.unwrap_or_default(),
+            kind: r.model_kind.unwrap_or_else(|| "chat".to_string()),
+            is_local: r.is_local.unwrap_or(0) != 0,
+            cost_tier: r.cost_tier.unwrap_or(0),
+            supports_vision: r.supports_vision.unwrap_or(0) != 0,
+            supports_tools: r.supports_tools.unwrap_or(0) != 0,
+            supports_streaming: r.supports_streaming.unwrap_or(1) != 0,
+            context_k: r.context_k,
+            latency_avg_ms: r.latency_avg_ms.unwrap_or(0.0),
+            latency_p95_ms: r.latency_p95_ms.unwrap_or(0.0),
+            reasoning_quality_score: r.reasoning_quality_score.unwrap_or(0.5),
+            coding_quality_score: r.coding_quality_score.unwrap_or(0.5),
+            hallucination_rate: r.hallucination_rate.unwrap_or(0.1),
+            token_efficiency: r.token_efficiency.unwrap_or(0.5),
+            json_reliability_score: r.json_reliability_score.unwrap_or(0.5),
+            cost_efficiency_score: r.cost_efficiency_score.unwrap_or(0.5),
+            context_handling_score: r.context_handling_score.unwrap_or(0.5),
+            failure_patterns_json: r.failure_patterns.unwrap_or_else(|| "[]".to_string()),
+            acceptance_rate: r.acceptance_rate.unwrap_or(0.5),
+            sample_count: r.sample_count.unwrap_or(0),
+        })
+        .collect())
 }
 
 /// Inner logic for refreshing a single model's performance profile from execution history.
-async fn refresh_model_profile_inner(model_id: &str, pool: &sqlx::SqlitePool) -> Result<(), String> {
+async fn refresh_model_profile_inner(
+    model_id: &str,
+    pool: &sqlx::SqlitePool,
+) -> Result<(), String> {
     let stats = sqlx::query!(
         r#"SELECT COUNT(*) as cnt,
                   CAST(AVG(latency_ms) AS REAL) as avg_lat,
@@ -293,12 +368,11 @@ async fn refresh_model_profile_inner(model_id: &str, pool: &sqlx::SqlitePool) ->
         latencies[idx.min(latencies.len() - 1)]
     };
 
-    let model_name: Option<String> = sqlx::query_scalar!(
-        "SELECT model_name FROM models WHERE id = ?", model_id
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let model_name: Option<String> =
+        sqlx::query_scalar!("SELECT model_name FROM models WHERE id = ?", model_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let name_ref = model_name.as_deref().unwrap_or(model_id);
     let cost_tier = infer_cost_tier(name_ref);
@@ -343,9 +417,7 @@ pub async fn refresh_model_profile(
 
 /// Refresh profiles for all models that have execution data.
 #[tauri::command]
-pub async fn refresh_all_model_profiles(
-    state: State<'_, AppState>,
-) -> Result<usize, String> {
+pub async fn refresh_all_model_profiles(state: State<'_, AppState>) -> Result<usize, String> {
     let pool = &*state.pool;
 
     let model_ids: Vec<String> = sqlx::query_scalar!(
@@ -372,16 +444,14 @@ pub async fn list_model_profiles_by_capability(
     state: State<'_, AppState>,
 ) -> Result<Vec<ModelCapProfile>, String> {
     let mut profiles = list_model_cap_profiles(state.clone()).await?;
-    profiles.retain(|p| {
-        match capability_tag.as_str() {
-            "reasoning" => p.reasoning_quality_score >= min_score,
-            "coding" => p.coding_quality_score >= min_score,
-            "json" => p.json_reliability_score >= min_score,
-            "context" => p.context_handling_score >= min_score,
-            "vision" => p.supports_vision,
-            "tools" => p.supports_tools,
-            _ => true,
-        }
+    profiles.retain(|p| match capability_tag.as_str() {
+        "reasoning" => p.reasoning_quality_score >= min_score,
+        "coding" => p.coding_quality_score >= min_score,
+        "json" => p.json_reliability_score >= min_score,
+        "context" => p.context_handling_score >= min_score,
+        "vision" => p.supports_vision,
+        "tools" => p.supports_tools,
+        _ => true,
     });
     Ok(profiles)
 }
@@ -396,10 +466,12 @@ pub async fn recommend_model_for_task(
     let mut profiles = list_model_cap_profiles(state.clone()).await?;
 
     // Basic filtering from constraints_json (e.g. { "local_only": true })
-    if constraints_json.contains("\"local_only\":true") || constraints_json.contains("\"local_only\": true") {
+    if constraints_json.contains("\"local_only\":true")
+        || constraints_json.contains("\"local_only\": true")
+    {
         profiles.retain(|p| p.is_local);
     }
-    
+
     if profiles.is_empty() {
         return Ok(None);
     }
@@ -410,7 +482,9 @@ pub async fn recommend_model_for_task(
         let score_a = calculate_composite_score(a, &task_type);
         let score_b = calculate_composite_score(b, &task_type);
         // sort descending
-        score_b.partial_cmp(&score_a).unwrap_or(std::cmp::Ordering::Equal)
+        score_b
+            .partial_cmp(&score_a)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     Ok(Some(profiles[0].model_id.clone()))
@@ -420,18 +494,33 @@ fn calculate_composite_score(profile: &ModelCapProfile, task_type: &str) -> f64 
     let mut q_weight = 1.0;
     let c_weight = 1.0;
     let l_weight = 0.001; // Latency penalty
-    
+
     let quality = match task_type {
-        "Coding" => { q_weight = 2.0; profile.coding_quality_score },
-        "Reasoning" | "Orchestration" => { q_weight = 2.0; profile.reasoning_quality_score },
-        "Debugging" => { q_weight = 1.5; profile.coding_quality_score },
-        "Research" => { q_weight = 1.5; profile.context_handling_score },
-        "PipelineBuilding" => { q_weight = 1.5; profile.json_reliability_score },
+        "Coding" => {
+            q_weight = 2.0;
+            profile.coding_quality_score
+        }
+        "Reasoning" | "Orchestration" => {
+            q_weight = 2.0;
+            profile.reasoning_quality_score
+        }
+        "Debugging" => {
+            q_weight = 1.5;
+            profile.coding_quality_score
+        }
+        "Research" => {
+            q_weight = 1.5;
+            profile.context_handling_score
+        }
+        "PipelineBuilding" => {
+            q_weight = 1.5;
+            profile.json_reliability_score
+        }
         _ => profile.acceptance_rate,
     };
-    
+
     let base_score = (quality * q_weight) + (profile.cost_efficiency_score * c_weight);
     let penalty = profile.latency_avg_ms * l_weight;
-    
+
     base_score - penalty
 }

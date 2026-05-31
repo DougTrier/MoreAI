@@ -11,7 +11,7 @@ import {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function sanitizeFilename(s: string): string {
-  return s.replace(/[^a-z0-9_\-]/gi, '_').toLowerCase().substring(0, 40);
+  return s.replace(/[^a-z0-9_-]/gi, '_').toLowerCase().substring(0, 40);
 }
 
 function defaultPath(modelName: string, ext: string): string {
@@ -286,4 +286,3 @@ function buildDocx(text: string, title: string): Document {
     sections: [{ children: paragraphs }],
   });
 }
-

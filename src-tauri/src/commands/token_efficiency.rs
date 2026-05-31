@@ -37,37 +37,37 @@ use crate::AppState;
 
 #[derive(Serialize, Clone)]
 pub struct TokenEfficiencyStats {
-    pub window_days:           i64,
-    pub total_runs:            i64,
-    pub avg_tokens_in:         f64,
-    pub median_tokens_in:      f64,
-    pub p75_tokens_in:         f64,
-    pub p95_tokens_in:         f64,
+    pub window_days: i64,
+    pub total_runs: i64,
+    pub avg_tokens_in: f64,
+    pub median_tokens_in: f64,
+    pub p75_tokens_in: f64,
+    pub p95_tokens_in: f64,
     pub estimated_optimal_avg: f64,
-    pub waste_pct:             f64,
+    pub waste_pct: f64,
     pub estimated_monthly_saving_usd: f64,
     pub total_tokens_analyzed: i64,
 }
 
 #[derive(Serialize, Clone)]
 pub struct TokenEfficiencyRule {
-    pub id:                    String,
-    pub title:                 String,
-    pub description:           String,
-    pub rule_type:             String,
-    pub rule_data:             String,
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub rule_type: String,
+    pub rule_data: String,
     pub tokens_saved_estimate: i64,
-    pub run_count:             i64,
-    pub applied:               bool,
-    pub dismissed:             bool,
-    pub created_at:            String,
+    pub run_count: i64,
+    pub applied: bool,
+    pub dismissed: bool,
+    pub created_at: String,
 }
 
 #[derive(Serialize)]
 pub struct AnalysisReport {
-    pub stats:        TokenEfficiencyStats,
-    pub rules_found:  i64,
-    pub rules_new:    i64,
+    pub stats: TokenEfficiencyStats,
+    pub rules_found: i64,
+    pub rules_new: i64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -113,7 +113,11 @@ pub async fn run_token_efficiency_analysis(
             estimated_monthly_saving_usd: 0.0,
             total_tokens_analyzed: 0,
         };
-        return Ok(AnalysisReport { stats: empty_stats, rules_found: 0, rules_new: 0 });
+        return Ok(AnalysisReport {
+            stats: empty_stats,
+            rules_found: 0,
+            rules_new: 0,
+        });
     }
 
     // Extract token counts sorted ascending (already sorted in query)
@@ -170,32 +174,49 @@ pub async fn run_token_efficiency_analysis(
                 "Median prompt is {:.0} tokens but p75 is {:.0} tokens ({:.0}× larger). \
                  The largest 25% of prompts use disproportionately more tokens. \
                  Review large context attachments — many may not be needed for every run.",
-                median_tokens_in, p75, p75 / median_tokens_in.max(1.0)
+                median_tokens_in,
+                p75,
+                p75 / median_tokens_in.max(1.0)
             ),
             rule_type: "distribution".to_string(),
             rule_data: serde_json::json!({
                 "median": median_tokens_in,
                 "p75": p75,
                 "p25": p25,
-            }).to_string(),
-            tokens_saved_estimate: ((p75 - median_tokens_in) * 0.25 * n as f64) as i64 / n.max(1) as i64,
+            })
+            .to_string(),
+            tokens_saved_estimate: ((p75 - median_tokens_in) * 0.25 * n as f64) as i64
+                / n.max(1) as i64,
             run_count: n as i64,
         });
     }
 
     // Pattern B — context file frequency (files in >70% of sessions may be over-included)
-    let mut file_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut file_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     let sessions_with_files = trace_rows
         .iter()
-        .filter_map(|r| r.try_get::<Option<String>, _>("context_files").ok().flatten())
+        .filter_map(|r| {
+            r.try_get::<Option<String>, _>("context_files")
+                .ok()
+                .flatten()
+        })
         .count();
 
     for row in &trace_rows {
-        let cf_json = row.try_get::<Option<String>, _>("context_files").ok().flatten().unwrap_or_default();
+        let cf_json = row
+            .try_get::<Option<String>, _>("context_files")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         if let Ok(files) = serde_json::from_str::<serde_json::Value>(&cf_json) {
             if let Some(arr) = files.as_array() {
                 for f in arr {
-                    let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let name = f
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     if !name.is_empty() {
                         *file_counts.entry(name).or_insert(0) += 1;
                     }
@@ -282,9 +303,14 @@ pub async fn run_token_efficiency_analysis(
     }
 
     // Pattern D — redundant prompts (same prompt prefix appears in 3+ sessions)
-    let mut prefix_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut prefix_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for row in &trace_rows {
-        let prompt = row.try_get::<Option<String>, _>("prompt").ok().flatten().unwrap_or_default();
+        let prompt = row
+            .try_get::<Option<String>, _>("prompt")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         if prompt.len() > 20 {
             let prefix: String = prompt.chars().take(120).collect();
             *prefix_counts.entry(prefix).or_insert(0) += 1;
@@ -295,7 +321,10 @@ pub async fn run_token_efficiency_analysis(
 
     if redundant_unique > 0 {
         new_rules.push(NewRule {
-            title: format!("{} prompt patterns run 3+ times — candidates for caching or templates", redundant_unique),
+            title: format!(
+                "{} prompt patterns run 3+ times — candidates for caching or templates",
+                redundant_unique
+            ),
             description: format!(
                 "{} runs ({} unique prompt patterns) appear to repeat the same task. \
                  Consider using Skill Builder to encode these as a reusable skill, \
@@ -306,8 +335,10 @@ pub async fn run_token_efficiency_analysis(
             rule_data: serde_json::json!({
                 "redundant_run_count": redundant_count,
                 "unique_patterns": redundant_unique,
-            }).to_string(),
-            tokens_saved_estimate: (avg_tokens_in * redundant_count as f64 * 0.8) as i64 / redundant_count.max(1) as i64,
+            })
+            .to_string(),
+            tokens_saved_estimate: (avg_tokens_in * redundant_count as f64 * 0.8) as i64
+                / redundant_count.max(1) as i64,
             run_count: redundant_count as i64,
         });
     }
@@ -317,13 +348,12 @@ pub async fn run_token_efficiency_analysis(
     let total_found = new_rules.len() as i64;
 
     for rule in new_rules {
-        let existing: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM token_efficiency_rules WHERE title = ?",
-        )
-        .bind(&rule.title)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        let existing: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM token_efficiency_rules WHERE title = ?")
+                .bind(&rule.title)
+                .fetch_one(pool)
+                .await
+                .unwrap_or(0);
 
         if existing == 0 {
             let id = Uuid::new_v4().to_string();
@@ -412,7 +442,11 @@ pub async fn get_token_efficiency_stats(
     let p95 = percentile(&tokens_sorted, 95);
     let total: i64 = tokens_sorted.iter().sum();
     let optimal = p25.max(100.0);
-    let waste_pct = if avg > optimal { ((avg - optimal) / avg) * 100.0 } else { 0.0 };
+    let waste_pct = if avg > optimal {
+        ((avg - optimal) / avg) * 100.0
+    } else {
+        0.0
+    };
     let monthly_saving = {
         let daily_runs = n as f64 / window as f64;
         let wasted = (avg - optimal).max(0.0);
@@ -454,25 +488,22 @@ pub async fn get_token_efficiency_rules(
     Ok(rows
         .iter()
         .map(|r| TokenEfficiencyRule {
-            id:                    r.try_get("id").unwrap_or_default(),
-            title:                 r.try_get("title").unwrap_or_default(),
-            description:           r.try_get("description").unwrap_or_default(),
-            rule_type:             r.try_get("rule_type").unwrap_or_default(),
-            rule_data:             r.try_get("rule_data").unwrap_or_default(),
+            id: r.try_get("id").unwrap_or_default(),
+            title: r.try_get("title").unwrap_or_default(),
+            description: r.try_get("description").unwrap_or_default(),
+            rule_type: r.try_get("rule_type").unwrap_or_default(),
+            rule_data: r.try_get("rule_data").unwrap_or_default(),
             tokens_saved_estimate: r.try_get("tokens_saved_estimate").unwrap_or(0),
-            run_count:             r.try_get("run_count").unwrap_or(0),
-            applied:               r.try_get::<i64, _>("applied").unwrap_or(0) != 0,
-            dismissed:             r.try_get::<i64, _>("dismissed").unwrap_or(0) != 0,
-            created_at:            r.try_get("created_at").unwrap_or_default(),
+            run_count: r.try_get("run_count").unwrap_or(0),
+            applied: r.try_get::<i64, _>("applied").unwrap_or(0) != 0,
+            dismissed: r.try_get::<i64, _>("dismissed").unwrap_or(0) != 0,
+            created_at: r.try_get("created_at").unwrap_or_default(),
         })
         .collect())
 }
 
 #[tauri::command]
-pub async fn apply_efficiency_rule(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn apply_efficiency_rule(state: State<'_, AppState>, id: String) -> Result<(), String> {
     sqlx::query(
         "UPDATE token_efficiency_rules SET applied = 1, updated_at = datetime('now') WHERE id = ?",
     )
@@ -484,10 +515,7 @@ pub async fn apply_efficiency_rule(
 }
 
 #[tauri::command]
-pub async fn dismiss_efficiency_rule(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn dismiss_efficiency_rule(state: State<'_, AppState>, id: String) -> Result<(), String> {
     sqlx::query(
         "UPDATE token_efficiency_rules SET dismissed = 1, updated_at = datetime('now') WHERE id = ?",
     )
@@ -499,10 +527,7 @@ pub async fn dismiss_efficiency_rule(
 }
 
 #[tauri::command]
-pub async fn delete_efficiency_rule(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn delete_efficiency_rule(state: State<'_, AppState>, id: String) -> Result<(), String> {
     sqlx::query("DELETE FROM token_efficiency_rules WHERE id = ?")
         .bind(&id)
         .execute(&*state.pool)
@@ -517,19 +542,25 @@ pub async fn delete_efficiency_rule(
 
 /// Internal struct for building rules before DB insertion
 struct NewRule {
-    title:                 String,
-    description:           String,
-    rule_type:             String,
-    rule_data:             String,
+    title: String,
+    description: String,
+    rule_type: String,
+    rule_data: String,
     tokens_saved_estimate: i64,
-    run_count:             i64,
+    run_count: i64,
 }
 
 /// Compute a percentile from a sorted slice.
 fn percentile(sorted: &[i64], pct: usize) -> f64 {
-    if sorted.is_empty() { return 0.0; }
-    if pct == 0 { return sorted[0] as f64; }
-    if pct >= 100 { return *sorted.last().unwrap() as f64; }
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    if pct == 0 {
+        return sorted[0] as f64;
+    }
+    if pct >= 100 {
+        return *sorted.last().unwrap() as f64;
+    }
     let idx_f = (pct as f64 / 100.0) * (sorted.len() - 1) as f64;
     let lo = idx_f.floor() as usize;
     let hi = idx_f.ceil() as usize;

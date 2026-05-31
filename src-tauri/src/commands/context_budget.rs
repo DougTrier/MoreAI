@@ -42,48 +42,48 @@ const DEFAULT_WINDOW: i64 = 128_000;
 
 #[derive(Debug, Serialize, Clone, sqlx::FromRow)]
 pub struct ContextBudgetSnapshot {
-    pub id:               String,
-    pub session_id:       String,
-    pub model_id:         String,
-    pub window_limit:     i64,
-    pub tokens_used:      i64,
-    pub pressure_pct:     f64,
-    pub tier_system:      i64,
-    pub tier_task:        i64,
-    pub tier_history:     i64,
-    pub tier_files:       i64,
+    pub id: String,
+    pub session_id: String,
+    pub model_id: String,
+    pub window_limit: i64,
+    pub tokens_used: i64,
+    pub pressure_pct: f64,
+    pub tier_system: i64,
+    pub tier_task: i64,
+    pub tier_history: i64,
+    pub tier_files: i64,
     pub tier_speculative: i64,
-    pub pressure_event:   Option<String>,
-    pub created_at:       String,
+    pub pressure_event: Option<String>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ContextBudgetReport {
     pub snapshots_created: usize,
-    pub sessions_scanned:  usize,
-    pub high_pressure:     usize,   // snapshots with pressure_pct ≥ 70
-    pub avg_pressure_pct:  f64,
+    pub sessions_scanned: usize,
+    pub high_pressure: usize, // snapshots with pressure_pct ≥ 70
+    pub avg_pressure_pct: f64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct BudgetStats {
-    pub total_snapshots:   i64,
-    pub avg_pressure_pct:  f64,
-    pub high_pressure_count: i64,  // pressure_pct ≥ 70
-    pub event_distill_history:  i64,
+    pub total_snapshots: i64,
+    pub avg_pressure_pct: f64,
+    pub high_pressure_count: i64, // pressure_pct ≥ 70
+    pub event_distill_history: i64,
     pub event_evict_speculative: i64,
-    pub event_distill_files:     i64,
+    pub event_distill_files: i64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct HighPressureSession {
-    pub session_id:     String,
-    pub model_id:       String,
-    pub pressure_pct:   f64,
-    pub tokens_used:    i64,
-    pub window_limit:   i64,
+    pub session_id: String,
+    pub model_id: String,
+    pub pressure_pct: f64,
+    pub tokens_used: i64,
+    pub window_limit: i64,
     pub pressure_event: Option<String>,
-    pub created_at:     String,
+    pub created_at: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -118,8 +118,8 @@ pub async fn analyze_context_budgets(
     #[derive(sqlx::FromRow)]
     struct TraceRow {
         session_id: String,
-        model_id:   String,
-        tokens_in:  i64,
+        model_id: String,
+        tokens_in: i64,
     }
 
     let traces = sqlx::query_as::<_, TraceRow>(
@@ -139,25 +139,23 @@ pub async fn analyze_context_budgets(
     if sessions_scanned == 0 {
         return Ok(ContextBudgetReport {
             snapshots_created: 0,
-            sessions_scanned:  0,
-            high_pressure:     0,
-            avg_pressure_pct:  0.0,
+            sessions_scanned: 0,
+            high_pressure: 0,
+            avg_pressure_pct: 0.0,
         });
     }
 
     // ── 2. Pre-fetch window limits from models table ──────────────────────────
     #[derive(sqlx::FromRow)]
     struct ModelRow {
-        id:                 String,
+        id: String,
         max_context_tokens: Option<i64>,
     }
 
-    let models = sqlx::query_as::<_, ModelRow>(
-        "SELECT id, max_context_tokens FROM models",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("DB error reading models: {e}"))?;
+    let models = sqlx::query_as::<_, ModelRow>("SELECT id, max_context_tokens FROM models")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("DB error reading models: {e}"))?;
 
     let model_limits: std::collections::HashMap<String, i64> = models
         .into_iter()
@@ -166,19 +164,17 @@ pub async fn analyze_context_budgets(
 
     // ── 3. For each (session, model) compute tier breakdown and upsert ────────
     let mut snapshots_created = 0usize;
-    let mut total_pressure    = 0.0f64;
-    let mut high_pressure     = 0usize;
+    let mut total_pressure = 0.0f64;
+    let mut high_pressure = 0usize;
 
     for trace in &traces {
-        let window_limit = *model_limits
-            .get(&trace.model_id)
-            .unwrap_or(&DEFAULT_WINDOW);
+        let window_limit = *model_limits.get(&trace.model_id).unwrap_or(&DEFAULT_WINDOW);
 
         let tokens_in = trace.tokens_in;
 
         // Tier estimation
         let tier_system: i64 = (2_000).min((tokens_in as f64 * 0.15) as i64);
-        let tier_task:   i64 = (800).min((tokens_in as f64 * 0.10) as i64);
+        let tier_task: i64 = (800).min((tokens_in as f64 * 0.10) as i64);
 
         // Real conversation history token estimate from swarm_messages
         let history_sum: i64 = sqlx::query_scalar(
@@ -192,9 +188,9 @@ pub async fn analyze_context_budgets(
         .await
         .unwrap_or(0);
 
-        let tier_history: i64     = history_sum.min(tokens_in);
-        let remainder: i64        = (tokens_in - tier_system - tier_task - tier_history).max(0);
-        let tier_files: i64       = remainder;
+        let tier_history: i64 = history_sum.min(tokens_in);
+        let remainder: i64 = (tokens_in - tier_system - tier_task - tier_history).max(0);
+        let tier_files: i64 = remainder;
         let tier_speculative: i64 = 0;
 
         let pressure_pct = if window_limit > 0 {
@@ -298,12 +294,12 @@ pub async fn get_budget_stats(
 
     #[derive(sqlx::FromRow)]
     struct StatsRow {
-        total_snapshots:         i64,
-        avg_pressure_pct:        f64,
-        high_pressure_count:     i64,
-        event_distill_history:   i64,
+        total_snapshots: i64,
+        avg_pressure_pct: f64,
+        high_pressure_count: i64,
+        event_distill_history: i64,
         event_evict_speculative: i64,
-        event_distill_files:     i64,
+        event_distill_files: i64,
     }
 
     let row = sqlx::query_as::<_, StatsRow>(
@@ -323,12 +319,12 @@ pub async fn get_budget_stats(
     .map_err(|e| format!("DB error: {e}"))?;
 
     Ok(BudgetStats {
-        total_snapshots:         row.total_snapshots,
-        avg_pressure_pct:        row.avg_pressure_pct,
-        high_pressure_count:     row.high_pressure_count,
-        event_distill_history:   row.event_distill_history,
+        total_snapshots: row.total_snapshots,
+        avg_pressure_pct: row.avg_pressure_pct,
+        high_pressure_count: row.high_pressure_count,
+        event_distill_history: row.event_distill_history,
         event_evict_speculative: row.event_evict_speculative,
-        event_distill_files:     row.event_distill_files,
+        event_distill_files: row.event_distill_files,
     })
 }
 
@@ -337,22 +333,22 @@ pub async fn get_budget_stats(
 #[tauri::command]
 pub async fn list_high_pressure_sessions(
     state: State<'_, AppState>,
-    days:      Option<i64>,
+    days: Option<i64>,
     threshold: Option<f64>,
 ) -> Result<Vec<HighPressureSession>, String> {
-    let pool      = &*state.pool;
-    let days      = days.unwrap_or(30).max(1);
+    let pool = &*state.pool;
+    let days = days.unwrap_or(30).max(1);
     let threshold = threshold.unwrap_or(0.0).clamp(0.0, 100.0);
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        session_id:     String,
-        model_id:       String,
-        pressure_pct:   f64,
-        tokens_used:    i64,
-        window_limit:   i64,
+        session_id: String,
+        model_id: String,
+        pressure_pct: f64,
+        tokens_used: i64,
+        window_limit: i64,
         pressure_event: Option<String>,
-        created_at:     String,
+        created_at: String,
     }
 
     let rows = sqlx::query_as::<_, Row>(
@@ -373,13 +369,13 @@ pub async fn list_high_pressure_sessions(
     Ok(rows
         .into_iter()
         .map(|r| HighPressureSession {
-            session_id:     r.session_id,
-            model_id:       r.model_id,
-            pressure_pct:   r.pressure_pct,
-            tokens_used:    r.tokens_used,
-            window_limit:   r.window_limit,
+            session_id: r.session_id,
+            model_id: r.model_id,
+            pressure_pct: r.pressure_pct,
+            tokens_used: r.tokens_used,
+            window_limit: r.window_limit,
             pressure_event: r.pressure_event,
-            created_at:     r.created_at,
+            created_at: r.created_at,
         })
         .collect())
 }

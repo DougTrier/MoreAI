@@ -1,4 +1,6 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — Phase 12.1
+// Returns simulated placeholder workflow output. No app route.
 
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';

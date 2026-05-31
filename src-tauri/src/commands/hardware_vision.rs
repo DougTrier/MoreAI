@@ -102,10 +102,18 @@ fn parse_vlm_json(raw: &str) -> serde_json::Value {
     // Strip markdown code fences
     let inner = if let Some(start) = trimmed.find("```json") {
         let after = &trimmed[start + 7..];
-        if let Some(end) = after.rfind("```") { after[..end].trim() } else { trimmed }
+        if let Some(end) = after.rfind("```") {
+            after[..end].trim()
+        } else {
+            trimmed
+        }
     } else if let Some(start) = trimmed.find("```") {
         let after = &trimmed[start + 3..];
-        if let Some(end) = after.rfind("```") { after[..end].trim() } else { trimmed }
+        if let Some(end) = after.rfind("```") {
+            after[..end].trim()
+        } else {
+            trimmed
+        }
     } else {
         // Try to extract first {...} block
         if let (Some(s), Some(e)) = (trimmed.find('{'), trimmed.rfind('}')) {
@@ -127,7 +135,11 @@ fn str_opt(v: &serde_json::Value, key: &str) -> Option<String> {
 fn json_arr_to_vec(v: &serde_json::Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(|a| a.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -137,17 +149,29 @@ fn get_f64(v: &serde_json::Value, key: &str) -> f64 {
 
 fn map_part(row: &sqlx::sqlite::SqliteRow) -> HardwarePart {
     let connectors: Vec<String> = serde_json::from_str(
-        row.try_get::<String, _>("connector_types").as_deref().unwrap_or("[]")
-    ).unwrap_or_default();
+        row.try_get::<String, _>("connector_types")
+            .as_deref()
+            .unwrap_or("[]"),
+    )
+    .unwrap_or_default();
     let clues: Vec<String> = serde_json::from_str(
-        row.try_get::<String, _>("protocol_clues").as_deref().unwrap_or("[]")
-    ).unwrap_or_default();
+        row.try_get::<String, _>("protocol_clues")
+            .as_deref()
+            .unwrap_or("[]"),
+    )
+    .unwrap_or_default();
     let ratings: serde_json::Value = serde_json::from_str(
-        row.try_get::<String, _>("electrical_ratings").as_deref().unwrap_or("{}")
-    ).unwrap_or(serde_json::Value::Object(Default::default()));
+        row.try_get::<String, _>("electrical_ratings")
+            .as_deref()
+            .unwrap_or("{}"),
+    )
+    .unwrap_or(serde_json::Value::Object(Default::default()));
     let conf_fields: serde_json::Value = serde_json::from_str(
-        row.try_get::<String, _>("confidence_fields").as_deref().unwrap_or("{}")
-    ).unwrap_or(serde_json::Value::Object(Default::default()));
+        row.try_get::<String, _>("confidence_fields")
+            .as_deref()
+            .unwrap_or("{}"),
+    )
+    .unwrap_or(serde_json::Value::Object(Default::default()));
 
     HardwarePart {
         id: row.get("id"),
@@ -187,14 +211,12 @@ pub async fn analyze_hardware_photo(
     let pool = &*state.pool;
 
     // 1. Resolve model endpoint + name from registry
-    let row = sqlx::query(
-        "SELECT endpoint_url, model_name, display_name FROM models WHERE id = ?"
-    )
-    .bind(&vlm_model_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?
-    .ok_or_else(|| format!("Model '{vlm_model_id}' not found in registry"))?;
+    let row = sqlx::query("SELECT endpoint_url, model_name, display_name FROM models WHERE id = ?")
+        .bind(&vlm_model_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Model '{vlm_model_id}' not found in registry"))?;
 
     let endpoint_url: String = row.get("endpoint_url");
     let model_name: String = row.get("model_name");
@@ -270,19 +292,35 @@ pub async fn analyze_hardware_photo(
     let connector_types = json_arr_to_vec(&parsed, "connector_types");
     let protocol_clues = json_arr_to_vec(&parsed, "protocol_clues");
 
-    let ratings = parsed.get("electrical_ratings").cloned()
+    let ratings = parsed
+        .get("electrical_ratings")
+        .cloned()
         .unwrap_or(serde_json::Value::Object(Default::default()));
 
-    let confidence_node = parsed.get("confidence").cloned()
+    let confidence_node = parsed
+        .get("confidence")
+        .cloned()
         .unwrap_or(serde_json::Value::Object(Default::default()));
     let confidence_overall = get_f64(&confidence_node, "overall");
 
     let mut conf_fields = serde_json::Map::new();
-    for key in &["manufacturer", "model_number", "part_number", "serial_number"] {
-        conf_fields.insert(key.to_string(), serde_json::json!(get_f64(&confidence_node, key)));
+    for key in &[
+        "manufacturer",
+        "model_number",
+        "part_number",
+        "serial_number",
+    ] {
+        conf_fields.insert(
+            key.to_string(),
+            serde_json::json!(get_f64(&confidence_node, key)),
+        );
     }
 
-    let status = if confidence_overall < 0.5 { "needs_review" } else { "identified" };
+    let status = if confidence_overall < 0.5 {
+        "needs_review"
+    } else {
+        "identified"
+    };
 
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -296,7 +334,7 @@ pub async fn analyze_hardware_photo(
           connector_types, protocol_clues, electrical_ratings,
           confidence_overall, confidence_fields,
           raw_vlm_response, injected_to_ide, status, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
     )
     .bind(&id)
     .bind(&display_name)
@@ -322,13 +360,11 @@ pub async fn analyze_hardware_photo(
     .map_err(|e| format!("Failed to save hardware part: {e}"))?;
 
     // 6. Return the new record
-    let row = sqlx::query(
-        "SELECT * FROM hardware_parts WHERE id = ?"
-    )
-    .bind(&id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("Failed to retrieve saved part: {e}"))?;
+    let row = sqlx::query("SELECT * FROM hardware_parts WHERE id = ?")
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Failed to retrieve saved part: {e}"))?;
 
     Ok(map_part(&row))
 }
@@ -344,12 +380,14 @@ pub async fn list_hardware_parts(
     let lim = limit.unwrap_or(100);
 
     let rows = if let Some(ref sf) = status_filter {
-        sqlx::query("SELECT * FROM hardware_parts WHERE status = ? ORDER BY created_at DESC LIMIT ?")
-            .bind(sf)
-            .bind(lim)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error: {e}"))?
+        sqlx::query(
+            "SELECT * FROM hardware_parts WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(sf)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
     } else {
         sqlx::query("SELECT * FROM hardware_parts ORDER BY created_at DESC LIMIT ?")
             .bind(lim)
@@ -447,10 +485,14 @@ pub async fn inject_part_into_ide_context(
     .flatten()
     .collect::<Vec<_>>()
     .join(" / ");
-    let name = if name.is_empty() { "Unknown Hardware".to_string() } else { name };
+    let name = if name.is_empty() {
+        "Unknown Hardware".to_string()
+    } else {
+        name
+    };
 
-    let data_json = serde_json::to_string_pretty(&part)
-        .map_err(|e| format!("Serialization error: {e}"))?;
+    let data_json =
+        serde_json::to_string_pretty(&part).map_err(|e| format!("Serialization error: {e}"))?;
 
     let ctx_id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -458,7 +500,7 @@ pub async fn inject_part_into_ide_context(
     sqlx::query(
         "INSERT INTO context_registry
          (context_id, context_type, name, data_json, session_id, created_at)
-         VALUES (?, 'hardware_part', ?, ?, NULL, ?)"
+         VALUES (?, 'hardware_part', ?, ?, NULL, ?)",
     )
     .bind(&ctx_id)
     .bind(&name)

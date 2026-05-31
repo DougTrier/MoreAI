@@ -1,7 +1,7 @@
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-use crate::AppState;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExtractedPattern {
@@ -24,10 +24,10 @@ fn current_timestamp() -> String {
 #[tauri::command]
 pub async fn extract_patterns(state: tauri::State<'_, AppState>) -> Result<usize, String> {
     // Stub for pattern extraction engine logic.
-    // In production, this would query personal_workflow_memory for raw events, 
+    // In production, this would query personal_workflow_memory for raw events,
     // identify naming conventions, routing preferences, etc.
     let pool = &*state.memory_pool;
-    
+
     // Example: Simulated extraction logic
     // Let's pretend we found a new naming convention pattern
     let id = Uuid::new_v4().to_string();
@@ -54,7 +54,10 @@ pub async fn extract_patterns(state: tauri::State<'_, AppState>) -> Result<usize
 }
 
 #[tauri::command]
-pub async fn list_extracted_patterns(state: tauri::State<'_, AppState>, include_rejected: bool) -> Result<Vec<ExtractedPattern>, String> {
+pub async fn list_extracted_patterns(
+    state: tauri::State<'_, AppState>,
+    include_rejected: bool,
+) -> Result<Vec<ExtractedPattern>, String> {
     let pool = &*state.memory_pool;
     let query = if include_rejected {
         "SELECT id, pattern_type, description, confidence, trigger_events, acknowledged, rejected, created_at, updated_at FROM extracted_patterns ORDER BY confidence DESC"
@@ -62,37 +65,58 @@ pub async fn list_extracted_patterns(state: tauri::State<'_, AppState>, include_
         "SELECT id, pattern_type, description, confidence, trigger_events, acknowledged, rejected, created_at, updated_at FROM extracted_patterns WHERE rejected = 0 ORDER BY confidence DESC"
     };
 
-    let rows = sqlx::query_as::<_, (String, String, String, f64, String, bool, bool, String, String)>(query)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("Fetch failed: {}", e))?;
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            f64,
+            String,
+            bool,
+            bool,
+            String,
+            String,
+        ),
+    >(query)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Fetch failed: {}", e))?;
 
-    let patterns = rows.into_iter().map(|row| ExtractedPattern {
-        id: row.0,
-        pattern_type: row.1,
-        description: row.2,
-        confidence: row.3,
-        trigger_events: row.4,
-        acknowledged: row.5,
-        rejected: row.6,
-        created_at: row.7,
-        updated_at: row.8,
-    }).collect();
+    let patterns = rows
+        .into_iter()
+        .map(|row| ExtractedPattern {
+            id: row.0,
+            pattern_type: row.1,
+            description: row.2,
+            confidence: row.3,
+            trigger_events: row.4,
+            acknowledged: row.5,
+            rejected: row.6,
+            created_at: row.7,
+            updated_at: row.8,
+        })
+        .collect();
 
     Ok(patterns)
 }
 
 #[tauri::command]
-pub async fn acknowledge_pattern(state: tauri::State<'_, AppState>, pattern_id: String) -> Result<(), String> {
+pub async fn acknowledge_pattern(
+    state: tauri::State<'_, AppState>,
+    pattern_id: String,
+) -> Result<(), String> {
     let pool = &*state.memory_pool;
     let ts = current_timestamp();
-    
-    let row = sqlx::query_as::<_, (String, f64)>("SELECT description, confidence FROM extracted_patterns WHERE id = ?")
-        .bind(&pattern_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("Pattern not found")?;
+
+    let row = sqlx::query_as::<_, (String, f64)>(
+        "SELECT description, confidence FROM extracted_patterns WHERE id = ?",
+    )
+    .bind(&pattern_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .ok_or("Pattern not found")?;
 
     sqlx::query("UPDATE extracted_patterns SET acknowledged = 1, updated_at = ? WHERE id = ?")
         .bind(&ts)
@@ -124,15 +148,27 @@ pub async fn acknowledge_pattern(state: tauri::State<'_, AppState>, pattern_id: 
     .await
     .map_err(|e| e.to_string())?;
 
-    super::log_audit(pool, "acknowledge", "extracted_patterns", &pattern_id, "user", None, None).await?;
+    super::log_audit(
+        pool,
+        "acknowledge",
+        "extracted_patterns",
+        &pattern_id,
+        "user",
+        None,
+        None,
+    )
+    .await?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn reject_pattern(state: tauri::State<'_, AppState>, pattern_id: String) -> Result<(), String> {
+pub async fn reject_pattern(
+    state: tauri::State<'_, AppState>,
+    pattern_id: String,
+) -> Result<(), String> {
     let pool = &*state.memory_pool;
     let ts = current_timestamp();
-    
+
     // User correction (reject pattern) immediately lowers confidence and logs a rejection event
     sqlx::query("UPDATE extracted_patterns SET rejected = 1, confidence = confidence - 0.1, updated_at = ? WHERE id = ?")
         .bind(&ts)
@@ -141,6 +177,15 @@ pub async fn reject_pattern(state: tauri::State<'_, AppState>, pattern_id: Strin
         .await
         .map_err(|e| e.to_string())?;
 
-    super::log_audit(pool, "reject", "extracted_patterns", &pattern_id, "user", None, None).await?;
+    super::log_audit(
+        pool,
+        "reject",
+        "extracted_patterns",
+        &pattern_id,
+        "user",
+        None,
+        None,
+    )
+    .await?;
     Ok(())
 }

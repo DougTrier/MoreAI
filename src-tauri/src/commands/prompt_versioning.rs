@@ -29,6 +29,6 @@ pub fn get_prompt_history(session_id: String) -> Result<Vec<PromptVersion>, Stri
             prompt_text: "Refactor this code to be faster. Also add logging.".to_string(),
             created_at: "2026-05-03T10:05:00Z".to_string(),
             model_id: "local-llama3-8b".to_string(),
-        }
+        },
     ])
 }

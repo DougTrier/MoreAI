@@ -134,6 +134,7 @@ export default function OrchestraModeWorkspace() {
     const orderedRoles = ['researcher', 'writer', 'critic', 'publisher'];
     let context = `## Goal\n${goal.trim()}\n`;
 
+    let runFailed = false;
     for (let i = 0; i < orderedRoles.length; i++) {
       const roleName = orderedRoles[i];
       const roleRow  = roles.find(r => r.role === roleName);
@@ -146,7 +147,12 @@ export default function OrchestraModeWorkspace() {
       try {
         output = await runModelStreaming(sessionId, model.id, context, getRolePrompt(roleName));
       } catch (e: any) {
-        output = `[Error in ${roleName}: ${String(e)}]`;
+        // AUD-HIGH-003: stage error must stop the pipeline and mark the run failed.
+        // Do NOT feed error text into the next role or mark the run complete.
+        runFailed = true;
+        setError(`Orchestra run failed at ${ROLE_LABELS[roleName]}: ${String(e)}`);
+        await invoke('complete_orchestra_run', { runId, status: 'failed' });
+        break;
       }
 
       const summary = output.slice(0, 500) + (output.length > 500 ? '…' : '');
@@ -154,7 +160,9 @@ export default function OrchestraModeWorkspace() {
       context += `\n## ${ROLE_LABELS[roleName]} Output\n${output}\n`;
     }
 
-    await invoke('complete_orchestra_run', { runId, status: 'complete' });
+    if (!runFailed) {
+      await invoke('complete_orchestra_run', { runId, status: 'complete' });
+    }
     const s = await invoke<OrchestraStep[]>('get_orchestra_steps', { runId });
     setSteps(s); setActiveRun(runId);
     await load();

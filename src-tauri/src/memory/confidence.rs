@@ -21,11 +21,11 @@ impl Default for ConfidenceWeights {
 }
 
 pub enum ConfidenceBand {
-    High,       // >= 0.85
-    Medium,     // 0.60 - 0.84
-    Low,        // 0.30 - 0.59
-    VeryLow,    // 0.10 - 0.29
-    Archive,    // < 0.10
+    High,    // >= 0.85
+    Medium,  // 0.60 - 0.84
+    Low,     // 0.30 - 0.59
+    VeryLow, // 0.10 - 0.29
+    Archive, // < 0.10
 }
 
 impl ConfidenceBand {
@@ -77,12 +77,12 @@ impl ConfidenceEngine {
     ) -> f64 {
         let max_total_uses = if total_uses == 0 { 1 } else { total_uses };
         let success_ratio = (success_count as f64) / (max_total_uses as f64);
-        
-        let score = (weights.freq * frequency_normalized) +
-                    (weights.recency * recency_factor) +
-                    (weights.success * success_ratio) +
-                    (weights.gov_alignment * governance_alignment);
-        
+
+        let score = (weights.freq * frequency_normalized)
+            + (weights.recency * recency_factor)
+            + (weights.success * success_ratio)
+            + (weights.gov_alignment * governance_alignment);
+
         score.clamp(0.0, 1.0)
     }
 

@@ -28,12 +28,12 @@
 //   work_assist_get       — fetch a session by ID
 //   work_assist_list      — recent sessions
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use std::sync::OnceLock;
 use tauri::{command, State};
 use uuid::Uuid;
-use crate::AppState;
 
 // ---------------------------------------------------------------------------
 // Module-level pool for pool-free helpers (used by bee.rs / voice intents)
@@ -55,12 +55,12 @@ fn module_pool() -> Option<&'static SqlitePool> {
 pub async fn work_assist_start_no_state(category: &str) -> Result<WorkAssistSession, String> {
     let pool = module_pool().ok_or_else(|| "Work Assist pool not ready".to_string())?;
 
-    let id  = format!("wa_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
+    let id = format!("wa_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     sqlx::query(
         "INSERT INTO work_assist_sessions (id, category, status, gather_skills, created_at)
-         VALUES (?, ?, 'gathering', '[]', ?)"
+         VALUES (?, ?, 'gathering', '[]', ?)",
     )
     .bind(&id)
     .bind(category)
@@ -75,7 +75,7 @@ pub async fn work_assist_start_no_state(category: &str) -> Result<WorkAssistSess
 
     sqlx::query(
         "UPDATE work_assist_sessions
-         SET status='analyzing', gather_skills=?, gather_output=? WHERE id=?"
+         SET status='analyzing', gather_skills=?, gather_output=? WHERE id=?",
     )
     .bind(&skills_json)
     .bind(&gather_output)
@@ -86,17 +86,26 @@ pub async fn work_assist_start_no_state(category: &str) -> Result<WorkAssistSess
 
     let analysis = analyze_with_brain(prompt_hint, &gather_output).await;
     let repair_skill = pick_repair_skill(&analysis, repair_candidates);
-    let reasoning   = repair_skill.as_deref()
+    let reasoning = repair_skill
+        .as_deref()
         .map(|s| repair_reasoning(s, &analysis))
         .unwrap_or_default();
 
-    let status = if repair_skill.is_some() { "repair_proposed" } else { "done" };
-    let completed_at: Option<String> = if status == "done" { Some(now.clone()) } else { None };
+    let status = if repair_skill.is_some() {
+        "repair_proposed"
+    } else {
+        "done"
+    };
+    let completed_at: Option<String> = if status == "done" {
+        Some(now.clone())
+    } else {
+        None
+    };
 
     sqlx::query(
         "UPDATE work_assist_sessions
          SET status=?, analysis=?, repair_skill_id=?, repair_reasoning=?, completed_at=?
-         WHERE id=?"
+         WHERE id=?",
     )
     .bind(status)
     .bind(&analysis)
@@ -111,12 +120,12 @@ pub async fn work_assist_start_no_state(category: &str) -> Result<WorkAssistSess
     let briefing_summary = match &repair_skill {
         Some(skill) => format!(
             "Diagnostic complete. {}. I can run {} to fix it — say 'yes' to approve.",
-            &analysis[..analysis.len().min(100)],
+            crate::text_utils::truncate_bytes(&analysis, 100),
             skill
         ),
         None => format!(
             "Diagnostic complete. {}",
-            &analysis[..analysis.len().min(120)]
+            crate::text_utils::truncate_bytes(&analysis, 120)
         ),
     };
 
@@ -127,16 +136,18 @@ pub async fn work_assist_start_no_state(category: &str) -> Result<WorkAssistSess
         Some(analysis.clone()),
         "normal",
         repair_skill.is_some(),
-        repair_skill.as_ref()
+        repair_skill
+            .as_ref()
             .map(|s| vec![format!("run {s}"), "dismiss".to_string()])
             .unwrap_or_default(),
-    ).await;
+    )
+    .await;
 
     let row = sqlx::query(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
-         FROM work_assist_sessions WHERE id=?"
+         FROM work_assist_sessions WHERE id=?",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -175,18 +186,18 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> WorkAssistSession {
     let repair_success_i: Option<i64> = row.get("repair_success");
 
     WorkAssistSession {
-        id:               row.get("id"),
-        category:         row.get("category"),
-        status:           row.get("status"),
+        id: row.get("id"),
+        category: row.get("category"),
+        status: row.get("status"),
         gather_skills,
-        gather_output:    row.get("gather_output"),
-        analysis:         row.get("analysis"),
-        repair_skill_id:  row.get("repair_skill_id"),
+        gather_output: row.get("gather_output"),
+        analysis: row.get("analysis"),
+        repair_skill_id: row.get("repair_skill_id"),
         repair_reasoning: row.get("repair_reasoning"),
-        repair_result:    row.get("repair_result"),
-        repair_success:   repair_success_i.map(|v| v != 0),
-        created_at:       row.get("created_at"),
-        completed_at:     row.get("completed_at"),
+        repair_result: row.get("repair_result"),
+        repair_success: repair_success_i.map(|v| v != 0),
+        created_at: row.get("created_at"),
+        completed_at: row.get("completed_at"),
     }
 }
 
@@ -195,7 +206,13 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> WorkAssistSession {
 // ---------------------------------------------------------------------------
 
 /// Returns (gather_skill_ids, analysis_prompt_hint, repair_skill_candidates)
-fn diagnostic_plan(category: &str) -> (&'static [&'static str], &'static str, &'static [&'static str]) {
+fn diagnostic_plan(
+    category: &str,
+) -> (
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+) {
     match category {
         "dns" => (
             &["nslookup_test", "get_dns_servers", "ping_google_dns"],
@@ -250,10 +267,7 @@ fn diagnostic_plan(category: &str) -> (&'static [&'static str], &'static str, &'
 // ---------------------------------------------------------------------------
 
 /// Run all gather-phase skills for the category and collect combined output.
-async fn run_gather_phase(
-    skill_ids: &[&str],
-    pool: &SqlitePool,
-) -> (Vec<String>, String) {
+async fn run_gather_phase(skill_ids: &[&str], pool: &SqlitePool) -> (Vec<String>, String) {
     let mut ran_skills: Vec<String> = Vec::new();
     let mut combined = String::new();
 
@@ -272,9 +286,9 @@ async fn run_gather_phase(
         let _ = pool; // suppress unused warning
     }
 
-    // Truncate to 8KB for brain analysis
+    // Truncate to 8KB for brain analysis — byte-safe.
     if combined.len() > 8192 {
-        combined.truncate(8192);
+        combined = crate::text_utils::truncate_bytes_owned(&combined, 8192);
         combined.push_str("\n[...output truncated...]");
     }
 
@@ -283,10 +297,7 @@ async fn run_gather_phase(
 
 /// Send gather output to the brain for analysis.
 async fn analyze_with_brain(prompt_hint: &str, gather_output: &str) -> String {
-    let full_prompt = format!(
-        "{}\n\nDiagnostic output:\n{}",
-        prompt_hint, gather_output
-    );
+    let full_prompt = format!("{}\n\nDiagnostic output:\n{}", prompt_hint, gather_output);
 
     // Use the brain's escalation ladder (BitNet → Ollama → API)
     let brain = crate::commands::dugbee_brain::select_brain_for_input(&full_prompt);
@@ -304,15 +315,18 @@ fn basic_analysis(output: &str) -> String {
     let lower = output.to_lowercase();
     if lower.contains("non-authoritative answer") && lower.contains("reply from") {
         "DNS and internet connectivity look normal. No issues detected.".to_string()
-    } else if lower.contains("request timed out") || lower.contains("destination host unreachable") {
+    } else if lower.contains("request timed out") || lower.contains("destination host unreachable")
+    {
         "Internet connectivity appears to be failing. Check your router or modem.".to_string()
     } else if lower.contains("169.254") {
         "Your IP address is an APIPA address (169.x.x.x), which means DHCP failed. \
-         Releasing and renewing the IP may help.".to_string()
+         Releasing and renewing the IP may help."
+            .to_string()
     } else if lower.contains("spooler") && !lower.contains("running") {
         "The Print Spooler service does not appear to be running. Restarting it should fix most printer issues.".to_string()
     } else {
-        "I've collected the diagnostic data. Everything appears to be within normal parameters.".to_string()
+        "I've collected the diagnostic data. Everything appears to be within normal parameters."
+            .to_string()
     }
 }
 
@@ -324,19 +338,23 @@ fn pick_repair_skill(analysis: &str, candidates: &[&str]) -> Option<String> {
     let lower = analysis.to_lowercase();
     for &candidate in candidates {
         let keyword = match candidate {
-            "flush_dns"           => "flush",
-            "release_renew_ip"    => "renew",
-            "restart_spooler"     => "restart_spooler",
-            "clear_print_queue"   => "clear",
+            "flush_dns" => "flush",
+            "release_renew_ip" => "renew",
+            "restart_spooler" => "restart_spooler",
+            "clear_print_queue" => "clear",
             "restart_service_by_name" => "restart",
-            _                     => candidate,
+            _ => candidate,
         };
         if lower.contains(keyword) {
             return Some(candidate.to_string());
         }
     }
     // If analysis doesn't match any keyword, use the first candidate if it says something actionable
-    if lower.contains("recommend") || lower.contains("suggest") || lower.contains("should") || lower.contains("try") {
+    if lower.contains("recommend")
+        || lower.contains("suggest")
+        || lower.contains("should")
+        || lower.contains("try")
+    {
         return Some(candidates[0].to_string());
     }
     None
@@ -344,8 +362,12 @@ fn pick_repair_skill(analysis: &str, candidates: &[&str]) -> Option<String> {
 
 /// Human-readable reasoning for why a repair skill was selected.
 fn repair_reasoning(skill_id: &str, analysis: &str) -> String {
-    let summary = if analysis.len() > 120 { &analysis[..120] } else { analysis };
-    format!("Based on the analysis — {} — I recommend running {}.", summary.trim(), skill_id)
+    let summary = crate::text_utils::truncate_bytes(analysis, 120);
+    format!(
+        "Based on the analysis — {} — I recommend running {}.",
+        summary.trim(),
+        skill_id
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -360,14 +382,14 @@ pub async fn work_assist_start(
     category: String,
     state: State<'_, AppState>,
 ) -> Result<WorkAssistSession, String> {
-    let pool  = &*state.pool;
-    let id    = format!("wa_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
-    let now   = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let pool = &*state.pool;
+    let id = format!("wa_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     // Create session in DB
     sqlx::query(
         "INSERT INTO work_assist_sessions (id, category, status, gather_skills, created_at)
-         VALUES (?, ?, 'gathering', '[]', ?)"
+         VALUES (?, ?, 'gathering', '[]', ?)",
     )
     .bind(&id)
     .bind(&category)
@@ -383,7 +405,7 @@ pub async fn work_assist_start(
 
     sqlx::query(
         "UPDATE work_assist_sessions
-         SET status='analyzing', gather_skills=?, gather_output=? WHERE id=?"
+         SET status='analyzing', gather_skills=?, gather_output=? WHERE id=?",
     )
     .bind(&skills_json)
     .bind(&gather_output)
@@ -397,7 +419,8 @@ pub async fn work_assist_start(
 
     // Determine repair
     let repair_skill = pick_repair_skill(&analysis, repair_candidates);
-    let reasoning    = repair_skill.as_deref()
+    let reasoning = repair_skill
+        .as_deref()
         .map(|s| repair_reasoning(s, &analysis))
         .unwrap_or_default();
 
@@ -407,12 +430,16 @@ pub async fn work_assist_start(
         "done"
     };
 
-    let completed_at: Option<String> = if status == "done" { Some(now.clone()) } else { None };
+    let completed_at: Option<String> = if status == "done" {
+        Some(now.clone())
+    } else {
+        None
+    };
 
     sqlx::query(
         "UPDATE work_assist_sessions
          SET status=?, analysis=?, repair_skill_id=?, repair_reasoning=?, completed_at=?
-         WHERE id=?"
+         WHERE id=?",
     )
     .bind(status)
     .bind(&analysis)
@@ -428,12 +455,12 @@ pub async fn work_assist_start(
     let briefing_summary = match (&repair_skill, status) {
         (Some(skill), _) => format!(
             "Diagnostic complete. {}. I can run {} to fix it — say 'yes' to approve.",
-            &analysis[..analysis.len().min(100)],
+            crate::text_utils::truncate_bytes(&analysis, 100),
             skill
         ),
         (None, _) => format!(
             "Diagnostic complete. {}",
-            &analysis[..analysis.len().min(120)]
+            crate::text_utils::truncate_bytes(&analysis, 120)
         ),
     };
 
@@ -444,15 +471,19 @@ pub async fn work_assist_start(
         Some(analysis.clone()),
         "normal",
         repair_skill.is_some(),
-        repair_skill.as_ref().map(|s| vec![format!("run {s}"), "dismiss".to_string()]).unwrap_or_default(),
-    ).await;
+        repair_skill
+            .as_ref()
+            .map(|s| vec![format!("run {s}"), "dismiss".to_string()])
+            .unwrap_or_default(),
+    )
+    .await;
 
     // Return the updated session
     let row = sqlx::query(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
-         FROM work_assist_sessions WHERE id=?"
+         FROM work_assist_sessions WHERE id=?",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -475,7 +506,7 @@ pub async fn work_assist_approve(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
-         FROM work_assist_sessions WHERE id=?"
+         FROM work_assist_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_optional(pool)
@@ -485,11 +516,15 @@ pub async fn work_assist_approve(
 
     let session = row_to_session(&row);
 
-    let repair_skill_id = session.repair_skill_id
+    let repair_skill_id = session
+        .repair_skill_id
         .ok_or_else(|| "No repair proposed for this session".to_string())?;
 
     if session.status != "repair_proposed" {
-        return Err(format!("Session is in '{}' state — cannot approve", session.status));
+        return Err(format!(
+            "Session is in '{}' state — cannot approve",
+            session.status
+        ));
     }
 
     // Mark as repairing
@@ -500,19 +535,20 @@ pub async fn work_assist_approve(
         .ok();
 
     // Execute the repair skill (approved=true)
-    let (result_text, success) = match crate::commands::shell_skill_registry::invoke_skill_no_state(
-        &repair_skill_id, true
-    ).await {
-        Ok(result) => (result.spoken_summary, result.success),
-        Err(e)     => (format!("Repair failed: {e}"), false),
-    };
+    let (result_text, success) =
+        match crate::commands::shell_skill_registry::invoke_skill_no_state(&repair_skill_id, true)
+            .await
+        {
+            Ok(result) => (result.spoken_summary, result.success),
+            Err(e) => (format!("Repair failed: {e}"), false),
+        };
 
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let success_i = success as i64;
 
     sqlx::query(
         "UPDATE work_assist_sessions
-         SET status='done', repair_result=?, repair_success=?, completed_at=? WHERE id=?"
+         SET status='done', repair_result=?, repair_success=?, completed_at=? WHERE id=?",
     )
     .bind(&result_text)
     .bind(success_i)
@@ -532,14 +568,15 @@ pub async fn work_assist_approve(
         priority,
         false,
         vec![],
-    ).await;
+    )
+    .await;
 
     // Return updated session
     let updated_row = sqlx::query(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
-         FROM work_assist_sessions WHERE id=?"
+         FROM work_assist_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -556,15 +593,13 @@ pub async fn work_assist_dismiss(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    sqlx::query(
-        "UPDATE work_assist_sessions SET status='done', completed_at=? WHERE id=?"
-    )
-    .bind(&now)
-    .bind(&session_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("work_assist_dismiss: {e}"))?;
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    sqlx::query("UPDATE work_assist_sessions SET status='done', completed_at=? WHERE id=?")
+        .bind(&now)
+        .bind(&session_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("work_assist_dismiss: {e}"))?;
     Ok(())
 }
 
@@ -579,7 +614,7 @@ pub async fn work_assist_get(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
-         FROM work_assist_sessions WHERE id=?"
+         FROM work_assist_sessions WHERE id=?",
     )
     .bind(&session_id)
     .fetch_optional(pool)
@@ -595,13 +630,13 @@ pub async fn work_assist_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<WorkAssistSession>, String> {
     let pool = &*state.pool;
-    let lim  = limit.unwrap_or(20);
+    let lim = limit.unwrap_or(20);
     let rows = sqlx::query(
         "SELECT id, category, status, gather_skills, gather_output, analysis,
                 repair_skill_id, repair_reasoning, repair_result, repair_success,
                 created_at, completed_at
          FROM work_assist_sessions
-         ORDER BY created_at DESC LIMIT ?"
+         ORDER BY created_at DESC LIMIT ?",
     )
     .bind(lim)
     .fetch_all(pool)

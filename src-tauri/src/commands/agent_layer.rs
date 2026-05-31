@@ -10,25 +10,25 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::AppState;
 use crate::key_store;
+use crate::AppState;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AgentTokenRow {
-    pub id:         String,
-    pub label:      String,
-    pub hint:       String,
-    pub scopes:     String,
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    pub scopes: String,
     pub created_at: String,
-    pub last_used:  Option<String>,
+    pub last_used: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct GeneratedToken {
-    pub meta:  AgentTokenRow,
-    pub token: String,  // full token — only returned at generation time
+    pub meta: AgentTokenRow,
+    pub token: String, // full token — only returned at generation time
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -44,8 +44,11 @@ fn generate_raw_token() -> String {
 }
 
 fn make_hint(token: &str) -> String {
-    if token.len() > 8 { format!("mat_…{}", &token[token.len()-4..]) }
-    else { "mat_****".to_string() }
+    if token.len() > 8 {
+        format!("mat_…{}", &token[token.len() - 4..])
+    } else {
+        "mat_****".to_string()
+    }
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -60,17 +63,20 @@ pub async fn list_agent_tokens(
     )
     .fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| {
-        use sqlx::Row;
-        AgentTokenRow {
-            id:         r.get("id"),
-            label:      r.get("label"),
-            hint:       r.get("hint"),
-            scopes:     r.get("scopes"),
-            created_at: r.get("created_at"),
-            last_used:  r.get("last_used"),
-        }
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| {
+            use sqlx::Row;
+            AgentTokenRow {
+                id: r.get("id"),
+                label: r.get("label"),
+                hint: r.get("hint"),
+                scopes: r.get("scopes"),
+                created_at: r.get("created_at"),
+                last_used: r.get("last_used"),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -79,28 +85,47 @@ pub async fn generate_agent_token(
     label: String,
     scopes: String,
 ) -> Result<GeneratedToken, String> {
-    let pool  = &*state.pool;
-    let id    = uuid::Uuid::new_v4().to_string();
-    let now   = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let pool = &*state.pool;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let token = generate_raw_token();
-    let hint  = make_hint(&token);
+    let hint = make_hint(&token);
 
     // Store metadata in main DB
     sqlx::query(
-        "INSERT INTO agent_tokens (id, label, hint, scopes, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO agent_tokens (id, label, hint, scopes, created_at) VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(&id).bind(&label).bind(&hint).bind(&scopes).bind(&now)
-    .execute(pool).await.map_err(|e| {
-        if e.to_string().contains("UNIQUE") { "A token with that label already exists".to_string() }
-        else { e.to_string() }
+    .bind(&id)
+    .bind(&label)
+    .bind(&hint)
+    .bind(&scopes)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(|e| {
+        if e.to_string().contains("UNIQUE") {
+            "A token with that label already exists".to_string()
+        } else {
+            e.to_string()
+        }
     })?;
 
     // Store actual token value in keys.db
-    key_store::store_key(&token_service(&id), &token).await
+    key_store::store_key(&token_service(&id), &token)
+        .await
         .map_err(|e| format!("Failed to store token: {e}"))?;
 
     Ok(GeneratedToken {
-        meta: AgentTokenRow { id, label, hint, scopes, created_at: now, last_used: None },
+        meta: AgentTokenRow {
+            id,
+            label,
+            hint,
+            scopes,
+            created_at: now,
+            last_used: None,
+        },
         token,
     })
 }
@@ -116,7 +141,9 @@ pub async fn revoke_agent_token(
     // Remove metadata
     sqlx::query("DELETE FROM agent_tokens WHERE id = ?")
         .bind(&id)
-        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -131,11 +158,19 @@ pub async fn validate_agent_token(
         if let Ok(stored) = key_store::retrieve_key(&token_service(&row.id)).await {
             if stored == token {
                 // Update last_used
-                let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+                let now = chrono::Utc::now()
+                    .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                    .to_string();
                 if let Err(e) = sqlx::query("UPDATE agent_tokens SET last_used = ? WHERE id = ?")
-                    .bind(&now).bind(&row.id)
-                    .execute(&*state.pool).await {
-                    eprintln!("[agent_layer] Failed to update last_used for token {}: {e}", row.id);
+                    .bind(&now)
+                    .bind(&row.id)
+                    .execute(&*state.pool)
+                    .await
+                {
+                    eprintln!(
+                        "[agent_layer] Failed to update last_used for token {}: {e}",
+                        row.id
+                    );
                 }
                 return Ok(Some(row.clone()));
             }

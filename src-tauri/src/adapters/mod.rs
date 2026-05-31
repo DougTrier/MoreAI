@@ -6,9 +6,6 @@
 //! Ensures every provider (OpenAI, Anthropic, Bridge, Test)
 //! can be driven by the identical execution engine.
 
-pub mod test_adapter;
-pub mod openai_adapter;
-pub mod windows_copilot_adapter;
 pub mod akool;
 pub mod d_id;
 pub mod elevenlabs;
@@ -16,6 +13,7 @@ pub mod heygen;
 pub mod ideogram;
 pub mod leonardo;
 pub mod meshy;
+pub mod openai_adapter;
 pub mod openai_tts;
 pub mod playht;
 pub mod recraft;
@@ -24,7 +22,9 @@ pub mod scenario;
 pub mod stability;
 pub mod stability_audio;
 pub mod synthesia;
+pub mod test_adapter;
 pub mod tripo;
+pub mod windows_copilot_adapter;
 
 use async_trait::async_trait;
 
@@ -55,7 +55,10 @@ pub struct StreamErrorPayload {
 #[derive(Debug)]
 pub enum AdapterEvent {
     Chunk(String),
-    Usage { input_tokens: u32, output_tokens: u32 },
+    Usage {
+        input_tokens: u32,
+        output_tokens: u32,
+    },
     Done,
     Error(String),
     CacheHit(String),
@@ -64,7 +67,7 @@ pub enum AdapterEvent {
 /// An image attachment to include in a multimodal message.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ImageAttachment {
-    pub media_type: String, // e.g. "image/png"
+    pub media_type: String,  // e.g. "image/png"
     pub base64_data: String, // raw base64, no data: URL prefix
 }
 
@@ -115,10 +118,16 @@ pub fn status_to_health(status: u16, _body: &str) -> HealthStatus {
     match status {
         200..=299 => HealthStatus::Verified,
         401 | 403 => HealthStatus::AccessDenied,
-        402 => HealthStatus::TierRequired { message: "Plan upgrade required".to_string() },
+        402 => HealthStatus::TierRequired {
+            message: "Plan upgrade required".to_string(),
+        },
         404 => HealthStatus::Deprecated,
-        429 => HealthStatus::Errored { message: "Rate limited".to_string() },
-        s => HealthStatus::Errored { message: format!("HTTP {s}") },
+        429 => HealthStatus::Errored {
+            message: "Rate limited".to_string(),
+        },
+        s => HealthStatus::Errored {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
@@ -141,7 +150,11 @@ pub trait ProviderAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError>;
     async fn list_models(&self, api_key: &str) -> Result<Vec<ModelInfo>, AdapterError>;
-    async fn liveness_ping(&self, api_key: &str, model_id: &str) -> Result<HealthStatus, AdapterError>;
+    async fn liveness_ping(
+        &self,
+        api_key: &str,
+        model_id: &str,
+    ) -> Result<HealthStatus, AdapterError>;
 }
 
 // ── Streaming adapter trait (used by the engine) ───────────────────────────

@@ -43,7 +43,9 @@ pub fn get_git_status(repo_path: String) -> Result<GitStatus, String> {
         .output()
         .map_err(|e| e.to_string())?;
 
-    let branch = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
+    let branch = String::from_utf8_lossy(&branch_output.stdout)
+        .trim()
+        .to_string();
     let uncommitted_changes = !status_output.stdout.is_empty();
 
     Ok(GitStatus {
@@ -54,7 +56,11 @@ pub fn get_git_status(repo_path: String) -> Result<GitStatus, String> {
 }
 
 #[tauri::command]
-pub fn commit_ai_changes(repo_path: String, message: String, session_id: String) -> Result<String, String> {
+pub fn commit_ai_changes(
+    repo_path: String,
+    message: String,
+    session_id: String,
+) -> Result<String, String> {
     let canonical = std::fs::canonicalize(&repo_path)
         .map_err(|_| format!("Path does not exist or is inaccessible: {}", repo_path))?;
     let full_message = format!("{}\n\n[AI Session: {}]", message, session_id);
@@ -85,7 +91,9 @@ pub fn commit_ai_changes(repo_path: String, message: String, session_id: String)
             .arg("HEAD")
             .output()
             .unwrap();
-        Ok(String::from_utf8_lossy(&hash_output.stdout).trim().to_string())
+        Ok(String::from_utf8_lossy(&hash_output.stdout)
+            .trim()
+            .to_string())
     } else {
         Err(String::from_utf8_lossy(&commit_output.stderr).to_string())
     }

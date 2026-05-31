@@ -26,71 +26,91 @@
 //!   "agent:done"        { session_id, tool_calls_made }
 //!   "agent:error"       { session_id, message }
 
+use eventsource_stream::Eventsource;
+use futures_util::StreamExt;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
-use regex::Regex;
-use eventsource_stream::Eventsource;
-use futures_util::StreamExt;
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::AppState;
-use crate::commands::audit_chain::{append_internal, AppendEntryInput};
-use crate::commands::ai_webview;
-use crate::key_store::retrieve_key;
 use crate::agent_memory;
+use crate::commands::ai_webview;
+use crate::commands::audit_chain::{append_internal, AppendEntryInput};
+use crate::key_store::retrieve_key;
+use crate::AppState;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const MAX_FILE_READ:       usize = 50_000;   // 50 KB per read_file call
-const MAX_GREP_RESULTS:    usize = 50;       // grep result ceiling
-const MAX_CMD_OUTPUT:      usize = 50_000;   // 50 KB terminal output cap
-const MAX_GREP_LINE_LEN:   usize = 300;      // truncate long matched lines
-const RESULT_PREVIEW:      usize = 2_000;    // chars sent in tool_result event
-const DEFAULT_MAX_TURNS:   u32   = 500;      // default budget per loop run
-const HARD_MAX_TURNS:      u32   = 5_000;    // absolute ceiling — prevents infinite loops
-const MAX_DIFF_OUTPUT:     usize = 30_000;   // 30 KB cap for git diff output
-const MAX_DIAG_OUTPUT:     usize = 20_000;   // 20 KB cap for compiler diagnostics
-const DIAG_TIMEOUT_SECS:   u64   = 90;       // max seconds for cargo check / tsc
-const MAX_AGENT_NOTES:     usize = 50;       // max session notes via agent_note
+const MAX_FILE_READ: usize = 50_000; // 50 KB per read_file call
+const MAX_GREP_RESULTS: usize = 50; // grep result ceiling
+const MAX_CMD_OUTPUT: usize = 50_000; // 50 KB terminal output cap
+const MAX_GREP_LINE_LEN: usize = 300; // truncate long matched lines
+const RESULT_PREVIEW: usize = 2_000; // chars sent in tool_result event
+const DEFAULT_MAX_TURNS: u32 = 500; // default budget per loop run
+const HARD_MAX_TURNS: u32 = 5_000; // absolute ceiling — prevents infinite loops
+const MAX_DIFF_OUTPUT: usize = 30_000; // 30 KB cap for git diff output
+const MAX_DIAG_OUTPUT: usize = 20_000; // 20 KB cap for compiler diagnostics
+const DIAG_TIMEOUT_SECS: u64 = 90; // max seconds for cargo check / tsc
+const MAX_AGENT_NOTES: usize = 50; // max session notes via agent_note
 
 /// Tools that are safe to run in parallel — pure reads with no shared-state mutation.
 /// These never touch `agent_notes`, `file_cache`, or the filesystem writes.
 const PARALLEL_SAFE_TOOLS: &[&str] = &[
-    "outline_file", "grep", "git_status", "git_diff", "get_diagnostics", "list_dir",
+    "outline_file",
+    "grep",
+    "git_status",
+    "git_diff",
+    "get_diagnostics",
+    "list_dir",
     "search_index", // C1-3: reads workspace_index.json — pure read, no shared state
 ];
 
 // Context management — prevents token explosion on long audit runs
 /// If total serialized message chars exceed this, prune old tool results.
 /// ~200 K chars ≈ ~50 K tokens — well inside every major provider's window.
-const MAX_CONTEXT_CHARS:   usize = 200_000;
+const MAX_CONTEXT_CHARS: usize = 200_000;
 /// After pruning, old tool results are replaced with this many chars of preview.
-const PRUNED_RESULT_KEEP:  usize = 500;
+const PRUNED_RESULT_KEEP: usize = 500;
 /// Never prune the most-recent N messages (keep fresh context intact).
-const KEEP_RECENT_MSGS:    usize = 10;
+const KEEP_RECENT_MSGS: usize = 10;
 
 const GREP_SKIP: &[&str] = &[
-    "node_modules", "target", ".git", "dist", "__pycache__", ".next",
-    "build", "_archive", "archive", ".cache", "vendor", "venv", ".venv",
-    "test-results", "playwright-report", "screenshots", "gen", "dist-tauri",
+    "node_modules",
+    "target",
+    ".git",
+    "dist",
+    "__pycache__",
+    ".next",
+    "build",
+    "_archive",
+    "archive",
+    ".cache",
+    "vendor",
+    "venv",
+    ".venv",
+    "test-results",
+    "playwright-report",
+    "screenshots",
+    "gen",
+    "dist-tauri",
 ];
 
 // C1-1: Workspace index — file extensions to outline + cache
 const INDEXABLE_EXTS: &[&str] = &[
-    "rs", "ts", "tsx", "js", "jsx", "py", "go",
-    "toml", "json", "md", "css", "html", "yaml", "yml", "sql",
+    "rs", "ts", "tsx", "js", "jsx", "py", "go", "toml", "json", "md", "css", "html", "yaml", "yml",
+    "sql",
 ];
 const MAX_INDEX_FILE_BYTES: u64 = 1_000_000; // skip files > 1 MB
 
 #[derive(Serialize, Deserialize)]
 struct WorkspaceIndexEntry {
-    mtime:   u64,
+    mtime: u64,
     outline: String,
-    size:    u64,
+    size: u64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -105,23 +125,28 @@ static INDEX_CACHE: Mutex<Option<(String, u64, WorkspaceIndex)>> = Mutex::new(No
 
 /// Load the workspace index from cache if the file on disk has the same size as
 /// the cached version; otherwise parse from disk and update the cache.
-fn load_index_cached(index_path: &std::path::Path) -> Result<std::sync::MutexGuard<'static, Option<(String, u64, WorkspaceIndex)>>, String> {
+fn load_index_cached(
+    index_path: &std::path::Path,
+) -> Result<std::sync::MutexGuard<'static, Option<(String, u64, WorkspaceIndex)>>, String> {
     // We return the guard so the caller holds the data; it is released when the
     // guard is dropped at end of the calling scope.  This avoids cloning 23 MB.
     let path_str = index_path.to_string_lossy().to_string();
-    let disk_size = std::fs::metadata(index_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let disk_size = std::fs::metadata(index_path).map(|m| m.len()).unwrap_or(0);
 
-    let mut guard = INDEX_CACHE.lock().map_err(|_| "index cache lock poisoned".to_string())?;
-    let stale = guard.as_ref().map_or(true, |(p, sz, _)| p != &path_str || *sz != disk_size);
+    let mut guard = INDEX_CACHE
+        .lock()
+        .map_err(|_| "index cache lock poisoned".to_string())?;
+    let stale = guard
+        .as_ref()
+        .map_or(true, |(p, sz, _)| p != &path_str || *sz != disk_size);
     if stale {
         let raw = std::fs::read_to_string(index_path).map_err(|_| {
             "Workspace index not found. The IDE will build it automatically on the next open, \
-             or you can call index_workspace manually.".to_string()
+             or you can call index_workspace manually."
+                .to_string()
         })?;
-        let parsed: WorkspaceIndex = serde_json::from_str(&raw)
-            .map_err(|e| format!("Index parse error: {e}"))?;
+        let parsed: WorkspaceIndex =
+            serde_json::from_str(&raw).map_err(|e| format!("Index parse error: {e}"))?;
         *guard = Some((path_str, disk_size, parsed));
     }
     Ok(guard)
@@ -129,7 +154,7 @@ fn load_index_cached(index_path: &std::path::Path) -> Result<std::sync::MutexGua
 
 #[derive(Serialize)]
 pub struct IndexWorkspaceResult {
-    pub total:   u32,
+    pub total: u32,
     pub indexed: u32,
     pub skipped: u32,
 }
@@ -139,22 +164,46 @@ pub struct IndexWorkspaceResult {
 // GCAT-8: Expanded write denylist — includes secrets, CI/CD, Tauri config, package credentials
 const WRITE_DENYLIST: &[&str] = &[
     // Environment / secrets
-    ".env", ".env.local", ".env.production", ".env.development", ".env.staging",
-    ".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", ".netrc",
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".env.development",
+    ".env.staging",
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+    ".pypirc",
+    ".netrc",
     // Package manager credentials
-    ".cargo/credentials", ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
     // SSH / cloud credentials
-    ".ssh/", ".aws/credentials", ".azure/", ".gcloud/",
+    ".ssh/",
+    ".aws/credentials",
+    ".azure/",
+    ".gcloud/",
     // Governance and audit
-    "governance/hashes.json", "governance/determinism.md", "governance/",
+    "governance/hashes.json",
+    "governance/determinism.md",
+    "governance/",
     // Databases
-    "keys.db", "more_ai.db", "model_scores.db", "provenance.db", "memory.db",
+    "keys.db",
+    "more_ai.db",
+    "model_scores.db",
+    "provenance.db",
+    "memory.db",
     // Tauri security config — changes here affect app sandbox
-    "src-tauri/capabilities/", "src-tauri/tauri.conf.json",
+    "src-tauri/capabilities/",
+    "src-tauri/tauri.conf.json",
     // CI/CD pipelines — changes here could inject malicious build steps
-    ".github/", ".gitlab-ci.yml", ".circleci/",
+    ".github/",
+    ".gitlab-ci.yml",
+    ".circleci/",
     // Package manifests — dependency injection risk
-    "package.json", "Cargo.toml", "pyproject.toml", "requirements.txt",
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "requirements.txt",
 ];
 
 // ── Per-session message injection queue ──────────────────────────────────────
@@ -167,15 +216,16 @@ const WRITE_DENYLIST: &[&str] = &[
 /// COE is active to inject current human focus into the effective system prompt.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceContextSnapshot {
-    pub active_file:  Option<String>,
-    pub active_line:  Option<u32>,
+    pub active_file: Option<String>,
+    pub active_line: Option<u32>,
     pub webview2_url: Option<String>,
-    pub updated_at:   String,
+    pub updated_at: String,
 }
 
 /// Managed state: per-session ambient workspace context.
 pub struct WorkspaceContextStore {
-    pub contexts: Arc<tokio::sync::Mutex<std::collections::HashMap<String, WorkspaceContextSnapshot>>>,
+    pub contexts:
+        Arc<tokio::sync::Mutex<std::collections::HashMap<String, WorkspaceContextSnapshot>>>,
 }
 
 impl WorkspaceContextStore {
@@ -190,20 +240,23 @@ impl WorkspaceContextStore {
 /// URL changes — keeps the agent's situational awareness current.
 #[tauri::command]
 pub async fn update_workspace_context(
-    ctx_store:   tauri::State<'_, WorkspaceContextStore>,
-    session_id:  String,
+    ctx_store: tauri::State<'_, WorkspaceContextStore>,
+    session_id: String,
     active_file: Option<String>,
     active_line: Option<u32>,
     webview2_url: Option<String>,
 ) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut map = ctx_store.contexts.lock().await;
-    map.insert(session_id, WorkspaceContextSnapshot {
-        active_file,
-        active_line,
-        webview2_url,
-        updated_at: now,
-    });
+    map.insert(
+        session_id,
+        WorkspaceContextSnapshot {
+            active_file,
+            active_line,
+            webview2_url,
+            updated_at: now,
+        },
+    );
     Ok(())
 }
 
@@ -230,7 +283,8 @@ impl AgentInjectState {
 /// which sets the flag to true.  The running loop checks it at the start
 /// of every iteration and exits cleanly (emitting a snapshot first).
 pub struct AgentCancelState {
-    pub flags: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    pub flags:
+        std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl AgentCancelState {
@@ -247,23 +301,26 @@ impl AgentCancelState {
 /// Executes as a shell command when called.
 #[derive(Clone)]
 pub struct SessionToolDef {
-    pub name:        String,
+    pub name: String,
     pub description: String,
-    pub script:      String,  // shell command; may reference tool arguments via {{arg}}
+    pub script: String, // shell command; may reference tool arguments via {{arg}}
 }
 
 /// Managed state for J1 dynamic tool authoring.
 /// `tools`   — per-session tool registry (session_id → Vec<SessionToolDef>)
 /// `pending` — oneshot approval channels (key = "session_id:request_id")
 pub struct SessionToolState {
-    pub tools:   std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Vec<SessionToolDef>>>>,
-    pub pending: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+    pub tools:
+        std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Vec<SessionToolDef>>>>,
+    pub pending: std::sync::Arc<
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    >,
 }
 
 impl SessionToolState {
     pub fn new() -> Self {
         SessionToolState {
-            tools:   std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            tools: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             pending: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
@@ -276,7 +333,7 @@ pub async fn respond_to_tool_approval(
     tool_state: State<'_, SessionToolState>,
     session_id: String,
     request_id: String,
-    approved:   bool,
+    approved: bool,
 ) -> Result<(), String> {
     let key = format!("{session_id}:{request_id}");
     let mut pending = tool_state.pending.lock().await;
@@ -299,7 +356,6 @@ pub async fn cancel_agent_loop(
     }
     Ok(())
 }
-
 
 // ── Event payloads ────────────────────────────────────────────────────────────
 
@@ -328,23 +384,23 @@ struct EvTextChunk {
 
 #[derive(Serialize, Clone)]
 struct EvDone {
-    session_id:          String,
-    tool_calls_made:     u32,
-    turns_made:          u32,
-    total_input_tokens:  u64,
+    session_id: String,
+    tool_calls_made: u32,
+    turns_made: u32,
+    total_input_tokens: u64,
     total_output_tokens: u64,
 }
 
 /// Emitted after each model API round-trip so the frontend can update a live token counter.
 #[derive(Serialize, Clone)]
 struct EvTurnStats {
-    session_id:    String,
-    turn:          u32,
-    input_tokens:  u64,
+    session_id: String,
+    turn: u32,
+    input_tokens: u64,
     output_tokens: u64,
     /// Total cumulative tokens across all turns so far
-    total_input:   u64,
-    total_output:  u64,
+    total_input: u64,
+    total_output: u64,
 }
 
 #[derive(Serialize, Clone)]
@@ -364,7 +420,7 @@ struct EvInjectedMessage {
 /// message array and pass it back on the next run for seamless continuation.
 #[derive(Serialize, Clone)]
 struct EvMessagesSnapshot {
-    session_id:    String,
+    session_id: String,
     /// JSON-serialized Vec<serde_json::Value> — the complete messages array.
     messages_json: String,
 }
@@ -375,10 +431,10 @@ struct EvMessagesSnapshot {
 /// For now this fires and the command is blocked — approval gate is surfaced as UI feedback.
 #[derive(Serialize, Clone)]
 struct EvCmdApprovalRequired {
-    session_id:      String,
-    command:         String,
-    reason:          String,
-    approval_token:  String,
+    session_id: String,
+    command: String,
+    reason: String,
+    approval_token: String,
 }
 
 // ── Sprint 8: Collaboration Intelligence events ──────────────────────────────
@@ -388,7 +444,7 @@ struct EvCmdApprovalRequired {
 #[derive(Serialize, Clone)]
 struct EvBacktrack {
     session_id: String,
-    file:       String,
+    file: String,
     read_count: u32,
 }
 
@@ -396,10 +452,10 @@ struct EvBacktrack {
 /// from the human's active file (different top-level directories).
 #[derive(Serialize, Clone)]
 struct EvDivergence {
-    session_id:  String,
-    human_file:  String,
+    session_id: String,
+    human_file: String,
     agent_files: Vec<String>,
-    turns:       u32,
+    turns: u32,
 }
 
 // ── ARCH-001: DB-backed agent command policy engine ───────────────────────────
@@ -407,7 +463,7 @@ struct EvDivergence {
 /// Decision returned by `evaluate_command_policy`.
 pub enum PolicyDecision {
     Allow,
-    Deny   { reason: String },
+    Deny { reason: String },
     RequireApproval { token: String, reason: String },
 }
 
@@ -420,10 +476,7 @@ pub enum PolicyDecision {
 ///        - Global wildcard `*` → score 1 (least specific / default)
 ///   3. Among all matching rows, the highest-score row wins (ties: first inserted).
 ///   4. If no row matches at all → default Deny (fail-safe).
-async fn evaluate_command_policy(
-    pool:    &sqlx::SqlitePool,
-    command: &str,
-) -> PolicyDecision {
+async fn evaluate_command_policy(pool: &sqlx::SqlitePool, command: &str) -> PolicyDecision {
     let cmd_lower = command.trim().to_lowercase();
 
     let rows = sqlx::query!(
@@ -436,7 +489,9 @@ async fn evaluate_command_policy(
         Ok(r) => r,
         Err(e) => {
             eprintln!("[AGENT-POLICY] DB error reading policies — defaulting to Deny: {e}");
-            return PolicyDecision::Deny { reason: "Policy DB unavailable — deny by default".to_string() };
+            return PolicyDecision::Deny {
+                reason: "Policy DB unavailable — deny by default".to_string(),
+            };
         }
     };
 
@@ -461,10 +516,18 @@ async fn evaluate_command_policy(
         } else if pattern.ends_with('*') && !pattern.contains(' ') {
             // Bare wildcard suffix: "cat*" — prefix without space
             let prefix = pattern.trim_end_matches('*');
-            if cmd_lower.starts_with(prefix) { 2 } else { continue; }
+            if cmd_lower.starts_with(prefix) {
+                2
+            } else {
+                continue;
+            }
         } else {
             // Exact match
-            if cmd_lower == pattern { 3 } else { continue; }
+            if cmd_lower == pattern {
+                3
+            } else {
+                continue;
+            }
         };
 
         if score > best_score {
@@ -482,12 +545,14 @@ async fn evaluate_command_policy(
     }
 
     match best_action.as_str() {
-        "allow"            => PolicyDecision::Allow,
+        "allow" => PolicyDecision::Allow,
         "require_approval" => PolicyDecision::RequireApproval {
-            token:  uuid::Uuid::new_v4().to_string(),
+            token: uuid::Uuid::new_v4().to_string(),
             reason: best_reason,
         },
-        _                  => PolicyDecision::Deny { reason: best_reason },
+        _ => PolicyDecision::Deny {
+            reason: best_reason,
+        },
     }
 }
 
@@ -495,22 +560,22 @@ async fn evaluate_command_policy(
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GrepMatch {
-    pub file_path:   String,
+    pub file_path: String,
     pub line_number: usize,
-    pub line_text:   String,
+    pub line_text: String,
 }
 
 #[derive(Deserialize)]
 pub struct AgentLoopInput {
-    pub workspace_path:        String,
-    pub prompt:                String,
-    pub model_id:              String,
-    pub session_id:            String,
-    pub system_prompt:         Option<String>,
-    pub history:               Option<Vec<HistoryMsg>>,
-    pub allow_write:           Option<bool>,
-    pub allow_terminal:        Option<bool>,
-    pub max_tool_calls:        Option<u32>,
+    pub workspace_path: String,
+    pub prompt: String,
+    pub model_id: String,
+    pub session_id: String,
+    pub system_prompt: Option<String>,
+    pub history: Option<Vec<HistoryMsg>>,
+    pub allow_write: Option<bool>,
+    pub allow_terminal: Option<bool>,
+    pub max_tool_calls: Option<u32>,
     /// Full message array from a prior run — enables Stop → continue without losing context.
     /// When supplied, the loop seeds from this instead of building fresh from `history`.
     /// The new `prompt` is appended as the next user turn on top of it.
@@ -530,11 +595,14 @@ pub struct AgentLoopInput {
     /// Example: "[Trust: 89% success on rust across 23 sessions — lean on experience]"
     /// Injected once at session start into the base system prompt.
     pub domain_trust_hint: Option<String>,
+    /// 2-D: When true, agent emits `agent:write_confirm` before each file write
+    /// and blocks until the frontend responds with approve/reject.
+    pub per_file_confirm: Option<bool>,
 }
 
 #[derive(Deserialize, Clone)]
 pub struct HistoryMsg {
-    pub role:    String,
+    pub role: String,
     pub content: String,
 }
 
@@ -543,14 +611,13 @@ pub struct HistoryMsg {
 #[tauri::command]
 pub async fn grep_workspace(
     workspace_path: String,
-    pattern:        String,
-    glob_filter:    Option<String>,
-    max_results:    Option<usize>,
+    pattern: String,
+    glob_filter: Option<String>,
+    max_results: Option<usize>,
 ) -> Result<Vec<GrepMatch>, String> {
-    let re    = Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
+    let re = Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
     let limit = max_results.unwrap_or(MAX_GREP_RESULTS).min(500);
-    let ext_filter: Option<String> = glob_filter
-        .map(|g| g.trim_start_matches("*.").to_lowercase());
+    let ext_filter: Option<String> = glob_filter.map(|g| g.trim_start_matches("*.").to_lowercase());
 
     let ws = std::path::Path::new(&workspace_path);
     if !ws.is_dir() {
@@ -573,16 +640,23 @@ pub async fn grep_workspace(
         });
 
     for entry in walker.filter_map(|e| e.ok()) {
-        if matches.len() >= limit { break; }
+        if matches.len() >= limit {
+            break;
+        }
         let path = entry.path();
-        if !path.is_file() { continue; }
+        if !path.is_file() {
+            continue;
+        }
 
         if let Some(ref ext) = ext_filter {
-            let file_ext = path.extension()
+            let file_ext = path
+                .extension()
                 .and_then(|e| e.to_str())
                 .map(|e| e.to_lowercase())
                 .unwrap_or_default();
-            if &file_ext != ext { continue; }
+            if &file_ext != ext {
+                continue;
+            }
         }
 
         let content = match std::fs::read_to_string(path) {
@@ -591,17 +665,27 @@ pub async fn grep_workspace(
         };
 
         for (i, line) in content.lines().enumerate() {
-            if matches.len() >= limit { break; }
+            if matches.len() >= limit {
+                break;
+            }
             if re.is_match(line) {
                 let line_text = if line.len() > MAX_GREP_LINE_LEN {
-                    format!("{}…", &line[..MAX_GREP_LINE_LEN])
+                    format!(
+                        "{}…",
+                        crate::text_utils::truncate_bytes(line, MAX_GREP_LINE_LEN)
+                    )
                 } else {
                     line.to_string()
                 };
-                let rel = path.strip_prefix(ws)
+                let rel = path
+                    .strip_prefix(ws)
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_else(|_| path.to_string_lossy().to_string());
-                matches.push(GrepMatch { file_path: rel, line_number: i + 1, line_text });
+                matches.push(GrepMatch {
+                    file_path: rel,
+                    line_number: i + 1,
+                    line_text,
+                });
             }
         }
     }
@@ -613,7 +697,7 @@ pub async fn grep_workspace(
 
 #[tauri::command]
 pub async fn index_workspace(
-    app:            tauri::AppHandle,
+    app: tauri::AppHandle,
     workspace_path: String,
 ) -> Result<IndexWorkspaceResult, String> {
     let ws = std::path::Path::new(&workspace_path);
@@ -646,54 +730,84 @@ pub async fn index_workspace(
         });
     for entry in walker.filter_map(|e| e.ok()) {
         let path = entry.path().to_path_buf();
-        if !path.is_file() { continue; }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        if !INDEXABLE_EXTS.contains(&ext.as_str()) { continue; }
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !INDEXABLE_EXTS.contains(&ext.as_str()) {
+            continue;
+        }
         if let Ok(meta) = path.metadata() {
-            if meta.len() > MAX_INDEX_FILE_BYTES { continue; }
+            if meta.len() > MAX_INDEX_FILE_BYTES {
+                continue;
+            }
         }
         all_files.push(path);
     }
 
-    let total   = all_files.len() as u32;
+    let total = all_files.len() as u32;
     let mut indexed: u32 = 0;
     let mut skipped: u32 = 0;
 
     for (i, path) in all_files.iter().enumerate() {
         // Relative path (forward slashes for cross-platform consistency)
-        let rel = path.strip_prefix(ws)
+        let rel = path
+            .strip_prefix(ws)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|_| path.to_string_lossy().to_string());
 
         // Emit progress event
-        let _ = app.emit("workspace:index_progress", serde_json::json!({
-            "done": i as u32, "total": total, "current_file": &rel
-        }));
+        let _ = app.emit(
+            "workspace:index_progress",
+            serde_json::json!({
+                "done": i as u32, "total": total, "current_file": &rel
+            }),
+        );
 
         // Check mtime — skip if unchanged
-        let mtime = path.metadata().ok()
+        let mtime = path
+            .metadata()
+            .ok()
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
         if let Some(cached) = index.entries.get(&rel) {
-            if cached.mtime == mtime { skipped += 1; continue; }
+            if cached.mtime == mtime {
+                skipped += 1;
+                continue;
+            }
         }
 
         // Re-outline this file
         let content = match std::fs::read_to_string(path) {
             Ok(s) => s,
-            Err(_) => { skipped += 1; continue; }
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
         };
-        let size    = content.len() as u64;
+        let size = content.len() as u64;
         let outline = extract_outline(&content, &rel);
-        index.entries.insert(rel, WorkspaceIndexEntry { mtime, outline, size });
+        index.entries.insert(
+            rel,
+            WorkspaceIndexEntry {
+                mtime,
+                outline,
+                size,
+            },
+        );
         indexed += 1;
     }
 
     // Prune entries for files that no longer exist
-    let existing: std::collections::HashSet<String> = all_files.iter()
+    let existing: std::collections::HashSet<String> = all_files
+        .iter()
         .filter_map(|p| p.strip_prefix(ws).ok())
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
@@ -706,14 +820,23 @@ pub async fn index_workspace(
     let json = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(&index_path, &json).map_err(|e| format!("Cannot write index: {e}"))?;
     // CAT-10-004: Invalidate search_index cache after writing new index
-    if let Ok(mut g) = INDEX_CACHE.lock() { *g = None; }
+    if let Ok(mut g) = INDEX_CACHE.lock() {
+        *g = None;
+    }
 
     // Final progress signal (done == total, current_file empty)
-    let _ = app.emit("workspace:index_progress", serde_json::json!({
-        "done": total, "total": total, "current_file": ""
-    }));
+    let _ = app.emit(
+        "workspace:index_progress",
+        serde_json::json!({
+            "done": total, "total": total, "current_file": ""
+        }),
+    );
 
-    Ok(IndexWorkspaceResult { total, indexed, skipped })
+    Ok(IndexWorkspaceResult {
+        total,
+        indexed,
+        skipped,
+    })
 }
 
 // ── Context management helpers ────────────────────────────────────────────────
@@ -728,11 +851,17 @@ fn estimate_context_chars(messages: &[serde_json::Value]) -> usize {
 /// Handles both OpenAI-compat (`role:"tool"`) and Anthropic (`type:"tool_result"`).
 fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: usize) {
     let len = messages.len();
-    if len <= keep_recent + 1 { return; }
+    if len <= keep_recent + 1 {
+        return;
+    }
     let prune_until = len.saturating_sub(keep_recent);
 
     for msg in messages[1..prune_until].iter_mut() {
-        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+        let role = msg
+            .get("role")
+            .and_then(|r| r.as_str())
+            .unwrap_or("")
+            .to_string();
 
         // OpenAI-compat tool result message
         if role == "tool" {
@@ -754,7 +883,9 @@ fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: us
         if role == "user" {
             if let Some(arr) = msg.get_mut("content").and_then(|c| c.as_array_mut()) {
                 for item in arr.iter_mut() {
-                    if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") { continue; }
+                    if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+                        continue;
+                    }
                     if let Some(c) = item.get("content").and_then(|c| c.as_str()) {
                         if c.len() > PRUNED_RESULT_KEEP && !c.starts_with("[context-pruned") {
                             let preview: String = c.chars().take(PRUNED_RESULT_KEEP).collect();
@@ -779,8 +910,10 @@ fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: us
 fn model_max_output_tokens(model_name: &str) -> u32 {
     let n = model_name.to_lowercase();
     // Claude 4 family and Claude 3.7 support 64 K output
-    if n.contains("claude-sonnet-4") || n.contains("claude-opus-4")
-       || n.contains("claude-haiku-4") || n.contains("claude-3-7")
+    if n.contains("claude-sonnet-4")
+        || n.contains("claude-opus-4")
+        || n.contains("claude-haiku-4")
+        || n.contains("claude-3-7")
     {
         64_000
     // Claude 3.5 / older: 8 K
@@ -826,18 +959,27 @@ fn load_workspace_summary(workspace_path: &str) -> String {
         *dir_counts.entry(dir).or_insert(0) += 1;
     }
 
-    let dir_summary = dir_counts.iter()
+    let dir_summary = dir_counts
+        .iter()
         .map(|(d, c)| format!("{d}/ ({c})"))
         .collect::<Vec<_>>()
         .join(", ");
 
     // Well-known entry points
     let entry_candidates = [
-        "src/main.tsx", "src/main.ts", "src/App.tsx", "src/App.ts",
-        "src-tauri/src/lib.rs", "src-tauri/src/main.rs",
-        "main.py", "main.go", "index.ts", "index.js",
+        "src/main.tsx",
+        "src/main.ts",
+        "src/App.tsx",
+        "src/App.ts",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/main.rs",
+        "main.py",
+        "main.go",
+        "index.ts",
+        "index.js",
     ];
-    let entry_points: Vec<&str> = entry_candidates.iter()
+    let entry_points: Vec<&str> = entry_candidates
+        .iter()
         .filter(|ep| index.entries.contains_key(**ep))
         .copied()
         .collect();
@@ -866,13 +1008,13 @@ fn load_workspace_summary(workspace_path: &str) -> String {
 
 #[tauri::command]
 pub async fn execute_agent_loop(
-    app:            AppHandle,
-    state:          State<'_, AppState>,
-    inject_state:   State<'_, AgentInjectState>,
-    cancel_state:   State<'_, AgentCancelState>,
-    ctx_store:      State<'_, WorkspaceContextStore>,
-    tool_state:     State<'_, SessionToolState>,
-    input:          AgentLoopInput,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    inject_state: State<'_, AgentInjectState>,
+    cancel_state: State<'_, AgentCancelState>,
+    ctx_store: State<'_, WorkspaceContextStore>,
+    tool_state: State<'_, SessionToolState>,
+    input: AgentLoopInput,
 ) -> Result<(), String> {
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
     // Queries the same governance_state table that verify_governance_internal writes to.
@@ -897,19 +1039,24 @@ pub async fn execute_agent_loop(
         ));
     }
 
-    let sid   = input.session_id.clone();
-    let ws    = input.workspace_path.clone();
-    let allow_write    = input.allow_write.unwrap_or(false);
+    let sid = input.session_id.clone();
+    let ws = input.workspace_path.clone();
+    let allow_write = input.allow_write.unwrap_or(false);
     let allow_terminal = input.allow_terminal.unwrap_or(false);
-    let coe_active     = input.coe_active.unwrap_or(false);
+    let per_file_confirm = input.per_file_confirm.unwrap_or(false);
+    let coe_active = input.coe_active.unwrap_or(false);
     // 0 means "unlimited" from the frontend — clamp to HARD_MAX_TURNS.
     let raw_budget = input.max_tool_calls.unwrap_or(DEFAULT_MAX_TURNS);
-    let budget = if raw_budget == 0 { HARD_MAX_TURNS } else { raw_budget.min(HARD_MAX_TURNS) };
+    let budget = if raw_budget == 0 {
+        HARD_MAX_TURNS
+    } else {
+        raw_budget.min(HARD_MAX_TURNS)
+    };
 
     // ── Load model row ──────────────────────────────────────────────────────
     let row = sqlx::query(
         "SELECT provider_type, endpoint_url, api_key_ref, model_name
-         FROM models WHERE id = ?"
+         FROM models WHERE id = ?",
     )
     .bind(&input.model_id)
     .fetch_optional(&*state.pool)
@@ -918,15 +1065,32 @@ pub async fn execute_agent_loop(
     .ok_or_else(|| format!("Model not found: {}", input.model_id))?;
 
     let provider_type: String = row.try_get("provider_type").unwrap_or_default();
-    let endpoint_url:  String = row.try_get("endpoint_url").unwrap_or_default();
-    let api_key_ref:   String = row.try_get("api_key_ref").unwrap_or_default();
-    let model_name:    String = row.try_get("model_name").unwrap_or_default();
+    let endpoint_url: String = row.try_get("endpoint_url").unwrap_or_default();
+    let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
+    let model_name: String = row.try_get("model_name").unwrap_or_default();
 
-    // ── Resolve API key ─────────────────────────────────────────────────────
-    let key_ref = if !api_key_ref.is_empty() { &api_key_ref } else { &input.model_id };
-    let api_key = match retrieve_key(key_ref).await {
-        Ok(k) => k,
-        Err(_) => String::new(), // local models need no key
+    // ── Resolve API key via credential resolver (falls back to direct lookup) ──
+    let key_ref = if !api_key_ref.is_empty() {
+        api_key_ref.as_str()
+    } else {
+        input.model_id.as_str()
+    };
+    let api_key = {
+        // Try the credential resolver first — it handles canonical refs and
+        // legacy aliases (direct_key_*, openrouter_key, etc.) correctly.
+        let cred = crate::phase2_credential_resolver::CredentialResolver::resolve(
+            &*state.pool,
+            key_ref,
+        )
+        .await;
+        match cred {
+            Ok(c) if !c.secret.is_empty() => c.secret,
+            _ => {
+                // Resolver returned empty or failed — direct fallback for
+                // models not yet in the normalized catalog.
+                retrieve_key(key_ref).await.unwrap_or_default()
+            }
+        }
     };
 
     // ── Determine provider family ───────────────────────────────────────────
@@ -986,9 +1150,20 @@ pub async fn execute_agent_loop(
     // ── Smart system prompt — audit-aware ──────────────────────────────────
     // Detect audit/review tasks and inject a structured efficiency protocol.
     let prompt_lower = input.prompt.to_lowercase();
-    let is_audit_task = ["audit", "review", "check for", "analyze", "scan", "inspect",
-                          "what's wrong", "find bugs", "find issues", "what problems"]
-        .iter().any(|kw| prompt_lower.contains(kw));
+    let is_audit_task = [
+        "audit",
+        "review",
+        "check for",
+        "analyze",
+        "scan",
+        "inspect",
+        "what's wrong",
+        "find bugs",
+        "find issues",
+        "what problems",
+    ]
+    .iter()
+    .any(|kw| prompt_lower.contains(kw));
 
     let plan_first = input.plan_first.unwrap_or(false);
 
@@ -1024,8 +1199,9 @@ pub async fn execute_agent_loop(
                 4. search_index(keyword) — find relevant files instantly, no I/O cost\n\
                 5. outline_file — scan structure first, read_file only for bodies you must inspect\n\
                 6. agent_note(finding) — save each finding immediately; notes survive context pruning\n\
-                7. STOP after 20 file reads and report. Do not attempt to read every file.\n\
-                8. Produce your report when done in EXACTLY this format:\n\n\
+                7. STOP after 20 file reads and write your report.\n\
+                8. To save the report use write_file — NEVER use run_command or mkdir to create files.\n\
+                9. Produce your report in EXACTLY this format:\n\n\
                 ## 🔴 Errors\n\
                 (each: `🔴 file:line — description`)\n\
                 ## 🟡 Warnings\n\
@@ -1097,9 +1273,7 @@ pub async fn execute_agent_loop(
             if hint.is_empty() {
                 String::new()
             } else {
-                format!(
-                    "\n\n---\n## 🧩 Project Temperament: {t}\n{hint}\n---"
-                )
+                format!("\n\n---\n## 🧩 Project Temperament: {t}\n{hint}\n---")
             }
         } else {
             String::new()
@@ -1110,12 +1284,35 @@ pub async fn execute_agent_loop(
 
     // Q1-4: Evidence-weighted trust profile — injected once at session start.
     // The frontend pre-fetches historical domain success rates and supplies a one-line hint.
-    let trust_block = input.domain_trust_hint.as_deref()
+    let trust_block = input
+        .domain_trust_hint
+        .as_deref()
         .map(|h| format!("\n\n{h}"))
         .unwrap_or_default();
 
-    // Append memory context + peer messages + workspace map + temperament + trust to the system prompt
-    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}{temperament_block}{trust_block}");
+    // Read DIRECTIVES.md from workspace root and enforce its contents.
+    // The file lets project owners declare hard rules the agent must follow.
+    let directives_block = {
+        let directives_path = std::path::Path::new(&ws).join("DIRECTIVES.md");
+        if directives_path.exists() {
+            match std::fs::read_to_string(&directives_path) {
+                Ok(content) if !content.trim().is_empty() => {
+                    let trimmed = crate::text_utils::truncate_bytes(content.trim(), 4_000);
+                    format!(
+                        "\n\n---\n## 📋 Project Directives (DIRECTIVES.md)\n\
+                         These rules are MANDATORY. Follow them in addition to your base instructions.\n\n\
+                         {trimmed}\n---"
+                    )
+                }
+                _ => String::new(),
+            }
+        } else {
+            String::new()
+        }
+    };
+
+    // Append memory context + peer messages + workspace map + temperament + trust + directives
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}{temperament_block}{trust_block}{directives_block}");
 
     // G3-0: Log SESSION_START to the UUID ledger
     let session_start_uuid = agent_memory::append_ledger_event(
@@ -1125,25 +1322,25 @@ pub async fn execute_agent_loop(
             "task":  input.prompt,
             "model": model_name,
         })),
-    ).await;
+    )
+    .await;
     let _ = session_start_uuid; // stored in ledger; not used in loop itself
 
     // ── Agent loop ─────────────────────────────────────────────────────────
     let mut tool_calls_made: u32 = 0;
-    let mut turns_made:      u32 = 0;
-    let mut total_input:     u64 = 0;
-    let mut total_output:    u64 = 0;
+    let mut turns_made: u32 = 0;
+    let mut total_input: u64 = 0;
+    let mut total_output: u64 = 0;
     // File-read deduplication: path → (content, turn_first_read)
-    let mut file_cache: std::collections::HashMap<String, (String, u32)> = std::collections::HashMap::new();
-    // FAIL-13: Session-level cache for get_notes_for_file — lessons don't change mid-session
-    // Avoids N DB LIKE queries for N file reads (especially under parallel tool execution)
-    let mut notes_for_file_cache: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut file_cache: std::collections::HashMap<String, (String, u32)> =
+        std::collections::HashMap::new();
     // ROOT-3: In-memory loop detection — track (tool_name + key_arg) fingerprints
     // consecutive_same_call counts consecutive identical tool calls; reset on any different call
     let mut last_tool_fingerprint: Option<String> = None;
     let mut consecutive_same_call: u32 = 0;
     // ROOT-6: Files-read counter for audit loop guard
-    let mut distinct_files_read: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut distinct_files_read: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     // Session working memory — survives context pruning; injected into sys prompt each turn
     let mut agent_notes: Vec<String> = Vec::new();
     // G1-2 / C3-1: Track files modified during this session for the session summary
@@ -1155,11 +1352,13 @@ pub async fn execute_agent_loop(
     // M1-2: Backtrack events — file re-read > 3× in same session
     let mut backtrack_count: u32 = 0;
     // M1-2: Per-file read counts (separate from file_cache — tracks total reads, not caches)
-    let mut file_read_counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut file_read_counts: std::collections::HashMap<String, u32> =
+        std::collections::HashMap::new();
     // N1-1: Consecutive turns where agent's recently-touched dirs diverge from human's active dir
     let mut consecutive_divergence_turns: u32 = 0;
     // N1-1: Agent's most recently accessed file paths (sliding window of last 5)
-    let mut agent_recent_files: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut agent_recent_files: std::collections::VecDeque<String> =
+        std::collections::VecDeque::new();
     // N1-2: Emit divergence event at most once every 5 turns to avoid spam
     let mut last_divergence_emit_turn: u32 = 0;
 
@@ -1182,7 +1381,7 @@ pub async fn execute_agent_loop(
     let mut momentum_forward: u32 = 0; // new file reads, writes, notes
     let mut momentum_friction: u32 = 0; // cache hits, repeated cmds, clarifications
     let mut last_run_command: Option<String> = None; // detect duplicate commands
-    // 1-D: Audit quality — which quality tools were used during this session
+                                                     // 1-D: Audit quality — which quality tools were used during this session
     let mut audit_tools_used: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     loop {
@@ -1217,19 +1416,23 @@ pub async fn execute_agent_loop(
                                 Some(&sid),
                                 "CLARIFICATION_EVENT",
                                 Some(serde_json::json!({ "message": &msg_text })),
-                            ).await;
+                            )
+                            .await;
                         }
                     }
-                    let _ = app.emit("agent:injected_message", EvInjectedMessage {
-                        session_id: sid.clone(),
-                        message: msg_text.clone(),
-                    });
+                    let _ = app.emit(
+                        "agent:injected_message",
+                        EvInjectedMessage {
+                            session_id: sid.clone(),
+                            message: msg_text.clone(),
+                        },
+                    );
                     // Splice into messages as a user turn.
                     // For Anthropic: if last message is a user turn (tool results), merge into it.
                     // For OpenAI: just append a new user message.
                     if is_anthropic {
-                        let should_merge = messages.last()
-                            .and_then(|m| m["role"].as_str()) == Some("user");
+                        let should_merge =
+                            messages.last().and_then(|m| m["role"].as_str()) == Some("user");
                         if should_merge {
                             if let Some(last) = messages.last_mut() {
                                 match last["content"].as_array_mut() {
@@ -1258,33 +1461,44 @@ pub async fn execute_agent_loop(
         // run can continue from exactly where we left off.
         if cancel_flag.load(Ordering::Relaxed) {
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
-            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
+            let _ = app.emit(
+                "agent:messages_snapshot",
+                EvMessagesSnapshot {
+                    session_id: sid.clone(),
+                    messages_json: snapshot,
+                },
+            );
             // Save partial session summary + log run + compute temperament (fire-and-forget)
             {
-                let sync   = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
                 let domain = detect_run_domain(&input.prompt, &files_modified_this_session);
                 let duration_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
-                    .as_millis() as i64 - session_start_ms;
+                    .as_millis() as i64
+                    - session_start_ms;
                 let momentum = compute_momentum_score(momentum_forward, momentum_friction);
-                let audit_q  = if is_audit_task { compute_audit_quality(&audit_tools_used, agent_notes.len() as u32) } else { 0 };
+                let audit_q = if is_audit_task {
+                    compute_audit_quality(&audit_tools_used, agent_notes.len() as u32)
+                } else {
+                    0
+                };
                 let summary_input = agent_memory::SessionSummaryInput {
-                    session_id:          sid.clone(),
-                    task:                format!("[Stopped] {}", input.prompt),
-                    model:               model_name.clone(),
-                    files_modified:      files_modified_this_session.clone(),
-                    key_findings:        agent_notes.clone(),
-                    turn_count:          turns_made,
-                    tool_call_count:     tool_calls_made,
-                    workspace_path:      ws.clone(),
-                    sync_score:          sync,
+                    session_id: sid.clone(),
+                    task: format!("[Stopped] {}", input.prompt),
+                    model: model_name.clone(),
+                    files_modified: files_modified_this_session.clone(),
+                    key_findings: agent_notes.clone(),
+                    turn_count: turns_made,
+                    tool_call_count: tool_calls_made,
+                    workspace_path: ws.clone(),
+                    sync_score: sync,
                     clarification_count,
                     backtrack_count,
-                    momentum_score:      momentum,
+                    momentum_score: momentum,
                     reorientation_count,
-                    audit_quality:       audit_q,
-                    messages_json:       Some(serde_json::to_string(&messages).unwrap_or_default()),
+                    audit_quality: audit_q,
+                    messages_json: Some(serde_json::to_string(&messages).unwrap_or_default()),
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
                 // Q1-1: Log to model_scores.db
@@ -1295,9 +1509,19 @@ pub async fn execute_agent_loop(
                 let unc = uncertainty_count;
                 tokio::spawn(async move {
                     crate::score_store::log_agent_session(
-                        &mn, &pt, &mid, &dom,
-                        duration_ms, 0, 0, false, None, unc, sync,
-                    ).await;
+                        &mn,
+                        &pt,
+                        &mid,
+                        &dom,
+                        duration_ms,
+                        0,
+                        0,
+                        false,
+                        None,
+                        unc,
+                        sync,
+                    )
+                    .await;
                 });
                 // P1-1: Recompute project temperament
                 let ws_c = ws.clone();
@@ -1320,8 +1544,20 @@ pub async fn execute_agent_loop(
                 "Tool call budget ({budget}) reached. Stopping to prevent runaway execution."
             );
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
-            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
-            let _ = app.emit("agent:error", EvError { session_id: sid.clone(), message: msg });
+            let _ = app.emit(
+                "agent:messages_snapshot",
+                EvMessagesSnapshot {
+                    session_id: sid.clone(),
+                    messages_json: snapshot,
+                },
+            );
+            let _ = app.emit(
+                "agent:error",
+                EvError {
+                    session_id: sid.clone(),
+                    message: msg,
+                },
+            );
             return Ok(());
         }
 
@@ -1335,13 +1571,21 @@ pub async fn execute_agent_loop(
             // FAIL-08: Cap notes block at 8,000 chars — 50 notes × 500 chars = 25K uncapped.
             // Keep most recent notes (highest index) if truncating.
             const MAX_NOTES_BLOCK: usize = 8_000;
-            let full_block = agent_notes.iter().enumerate()
+            let full_block = agent_notes
+                .iter()
+                .enumerate()
                 .map(|(i, n)| format!("{}. {n}", i + 1))
                 .collect::<Vec<_>>()
                 .join("\n");
             let notes_content = if full_block.len() > MAX_NOTES_BLOCK {
-                let trimmed: String = full_block.chars().rev().take(MAX_NOTES_BLOCK).collect::<String>()
-                    .chars().rev().collect();
+                let trimmed: String = full_block
+                    .chars()
+                    .rev()
+                    .take(MAX_NOTES_BLOCK)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
                 format!("[…older notes truncated…]\n{trimmed}")
             } else {
                 full_block
@@ -1370,8 +1614,10 @@ pub async fn execute_agent_loop(
                 if parts.is_empty() {
                     String::new()
                 } else {
-                    format!("\n\n---\n## 🔴 COE — Human Current Focus (live, recency wins)\n{}\n---",
-                        parts.join("\n"))
+                    format!(
+                        "\n\n---\n## 🔴 COE — Human Current Focus (live, recency wins)\n{}\n---",
+                        parts.join("\n")
+                    )
                 }
             } else {
                 String::new()
@@ -1382,10 +1628,10 @@ pub async fn execute_agent_loop(
 
         // C4-1: Context budget hint — FAIL-09 fix: include system prompt size in estimate.
         // The sys prompt can be 40K+ chars and was previously excluded, causing severe underreporting.
-        let sys_chars   = sys.len();  // base sys (pre-notes; full effective_sys computed below)
-        let msg_chars   = estimate_context_chars(&messages);
-        let ctx_chars   = msg_chars + sys_chars;
-        let ctx_pct     = ((ctx_chars as f64 / MAX_CONTEXT_CHARS as f64) * 100.0).round() as u32;
+        let sys_chars = sys.len(); // base sys (pre-notes; full effective_sys computed below)
+        let msg_chars = estimate_context_chars(&messages);
+        let ctx_chars = msg_chars + sys_chars;
+        let ctx_pct = ((ctx_chars as f64 / MAX_CONTEXT_CHARS as f64) * 100.0).round() as u32;
         let budget_hint = format!(
             "\n\n[Context budget: ~{}K / {}K chars used ({ctx_pct}%) — sys:{}K msgs:{}K — pruning at 100%]",
             ctx_chars / 1000, MAX_CONTEXT_CHARS / 1000,
@@ -1454,10 +1700,10 @@ pub async fn execute_agent_loop(
         const MAX_SYS_CHARS: usize = 20_000;
         if effective_sys.len() > MAX_SYS_CHARS {
             // Rebuild without optional components until under limit
-            for stripped in [
-                &load_hint as &str, &divergence_hint, &momentum_hint,
-            ] {
-                if effective_sys.len() <= MAX_SYS_CHARS { break; }
+            for stripped in [&load_hint as &str, &divergence_hint, &momentum_hint] {
+                if effective_sys.len() <= MAX_SYS_CHARS {
+                    break;
+                }
                 effective_sys = effective_sys.replacen(stripped, "", 1);
             }
             // If still over, hard-truncate with a note
@@ -1478,20 +1724,24 @@ pub async fn execute_agent_loop(
             if let Some(session_tools) = st.get(&sid) {
                 for def in session_tools {
                     if is_anthropic {
-                        base.as_array_mut().map(|a| a.push(json!({
+                        base.as_array_mut().map(|a| {
+                            a.push(json!({
                             "name": def.name,
                             "description": format!("⚡ Session tool: {}", def.description),
                             "input_schema": { "type": "object", "properties": {}, "required": [] }
-                        })));
+                        }))
+                        });
                     } else {
-                        base.as_array_mut().map(|a| a.push(json!({
+                        base.as_array_mut().map(|a| {
+                            a.push(json!({
                             "type": "function",
                             "function": {
                                 "name": def.name,
                                 "description": format!("⚡ Session tool: {}", def.description),
                                 "parameters": { "type": "object", "properties": {}, "required": [] }
                             }
-                        })));
+                        }))
+                        });
                     }
                 }
             }
@@ -1503,46 +1753,137 @@ pub async fn execute_agent_loop(
         // StreamResult carries the accumulated text + tool calls + token counts.
         // E2-3: Retry on transient 5xx / connection-reset (max 2 retries, exponential backoff).
         let mut stream_result = if is_anthropic {
-            call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
+            call_anthropic_stream(
+                &app,
+                &sid,
+                &client,
+                &base_url,
+                &api_key,
+                &model_name,
+                &effective_sys,
+                &messages,
+                &turn_tools,
+                max_tokens,
+                &cancel_flag,
+            )
+            .await
         } else {
-            call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
+            call_openai_stream(
+                &app,
+                &sid,
+                &client,
+                &base_url,
+                &api_key,
+                &model_name,
+                &effective_sys,
+                &messages,
+                &turn_tools,
+                max_tokens,
+                &cancel_flag,
+            )
+            .await
         };
         for retry_num in 1u32..=2 {
             let is_transient = match &stream_result {
                 Ok(_) => false,
-                Err(e) => e.contains("connection reset") || e.contains(" 503") || e.contains(" 502")
-                       || e.contains("524") || e.contains("timed out") || e.contains("timeout"),
+                Err(e) => {
+                    e.contains("connection reset")
+                        || e.contains(" 503")
+                        || e.contains(" 502")
+                        || e.contains("524")
+                        || e.contains("timed out")
+                        || e.contains("timeout")
+                }
             };
-            if !is_transient { break; }
+            if !is_transient {
+                break;
+            }
             let retry_msg = format!("Network hiccup \u{2014} retrying ({retry_num}/2)\u{2026}");
-            let _ = app.emit("agent:status", json!({ "session_id": &sid, "message": retry_msg }));
+            let _ = app.emit(
+                "agent:status",
+                json!({ "session_id": &sid, "message": retry_msg }),
+            );
             let delay_secs = if retry_num == 1 { 1u64 } else { 4 };
             tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
             stream_result = if is_anthropic {
-                call_anthropic_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
+                call_anthropic_stream(
+                    &app,
+                    &sid,
+                    &client,
+                    &base_url,
+                    &api_key,
+                    &model_name,
+                    &effective_sys,
+                    &messages,
+                    &turn_tools,
+                    max_tokens,
+                    &cancel_flag,
+                )
+                .await
             } else {
-                call_openai_stream(&app, &sid, &client, &base_url, &api_key, &model_name, &effective_sys, &messages, &turn_tools, max_tokens, &cancel_flag).await
+                call_openai_stream(
+                    &app,
+                    &sid,
+                    &client,
+                    &base_url,
+                    &api_key,
+                    &model_name,
+                    &effective_sys,
+                    &messages,
+                    &turn_tools,
+                    max_tokens,
+                    &cancel_flag,
+                )
+                .await
             };
         }
 
-        let StreamResult { text_parts, tool_uses, input_tokens: turn_in, output_tokens: turn_out, reasoning_content } = match stream_result {
+        let StreamResult {
+            text_parts,
+            tool_uses,
+            input_tokens: turn_in,
+            output_tokens: turn_out,
+            reasoning_content,
+        } = match stream_result {
             Ok(r) => r,
             Err(e) if e == "__CANCELLED__" => {
                 // FAIL-02: Mid-stream cancel — emit snapshot and exit cleanly (same as turn-boundary cancel)
                 let snapshot = serde_json::to_string(&messages).unwrap_or_default();
-                let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
-                let _ = app.emit("agent:done", EvDone {
-                    session_id: sid.clone(),
-                    tool_calls_made, turns_made,
-                    total_input_tokens: total_input,
-                    total_output_tokens: total_output,
-                });
+                let _ = app.emit(
+                    "agent:messages_snapshot",
+                    EvMessagesSnapshot {
+                        session_id: sid.clone(),
+                        messages_json: snapshot,
+                    },
+                );
+                let _ = app.emit(
+                    "agent:done",
+                    EvDone {
+                        session_id: sid.clone(),
+                        tool_calls_made,
+                        turns_made,
+                        total_input_tokens: total_input,
+                        total_output_tokens: total_output,
+                    },
+                );
                 return Ok(());
             }
             Err(e) => {
                 let snapshot = serde_json::to_string(&messages).unwrap_or_default();
-                let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot { session_id: sid.clone(), messages_json: snapshot });
-                let _ = app.emit("agent:error", EvError { session_id: sid.clone(), message: e });
+                let _ = app.emit(
+                    "agent:messages_snapshot",
+                    EvMessagesSnapshot {
+                        session_id: sid.clone(),
+                        messages_json: snapshot,
+                    },
+                );
+                let _ = app.emit(
+                    "agent:error",
+                    EvError {
+                        session_id: sid.clone(),
+                        message: e,
+                    },
+                );
                 return Ok(());
             }
         };
@@ -1559,16 +1900,19 @@ pub async fn execute_agent_loop(
         // ── Token accounting ─────────────────────────────────────────────
         // (text was already emitted token-by-token during streaming above)
         turns_made += 1;
-        total_input  += turn_in;
+        total_input += turn_in;
         total_output += turn_out;
-        let _ = app.emit("agent:turn_stats", EvTurnStats {
-            session_id:   sid.clone(),
-            turn:         turns_made,
-            input_tokens: turn_in,
-            output_tokens:turn_out,
-            total_input,
-            total_output,
-        });
+        let _ = app.emit(
+            "agent:turn_stats",
+            EvTurnStats {
+                session_id: sid.clone(),
+                turn: turns_made,
+                input_tokens: turn_in,
+                output_tokens: turn_out,
+                total_input,
+                total_output,
+            },
+        );
 
         // E2-2: Crash checkpoint — persist full messages snapshot every 10 turns.
         // Lets the next session detect an interrupted run and offer to resume.
@@ -1576,7 +1920,9 @@ pub async fn execute_agent_loop(
             let snap_json = serde_json::to_string(&messages).unwrap_or_default();
             let ws_clone = ws.clone();
             tokio::spawn(async move {
-                let cp = std::path::PathBuf::from(&ws_clone).join(".more_ai").join("checkpoint.json");
+                let cp = std::path::PathBuf::from(&ws_clone)
+                    .join(".more_ai")
+                    .join("checkpoint.json");
                 if let Some(parent) = cp.parent() {
                     let _ = tokio::fs::create_dir_all(parent).await;
                 }
@@ -1606,54 +1952,73 @@ pub async fn execute_agent_loop(
 
             // Emit the full message array so the frontend can resume from here
             let snapshot = serde_json::to_string(&messages).unwrap_or_default();
-            let _ = app.emit("agent:messages_snapshot", EvMessagesSnapshot {
-                session_id: sid.clone(), messages_json: snapshot,
-            });
+            let _ = app.emit(
+                "agent:messages_snapshot",
+                EvMessagesSnapshot {
+                    session_id: sid.clone(),
+                    messages_json: snapshot,
+                },
+            );
 
             // G1-2 / C3-1: Write session summary + log run + compute temperament (fire-and-forget)
             {
-                let sync   = compute_sync_score(clarification_count, backtrack_count, turns_made);
+                let sync = compute_sync_score(clarification_count, backtrack_count, turns_made);
                 let domain = detect_run_domain(&input.prompt, &files_modified_this_session);
                 let duration_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
-                    .as_millis() as i64 - session_start_ms;
+                    .as_millis() as i64
+                    - session_start_ms;
                 // Estimate cost for log_agent_session
                 let cost_usd: Option<f64> = None; // frontend has this; we approximate None here
                 let momentum = compute_momentum_score(momentum_forward, momentum_friction);
-                let audit_q  = if is_audit_task { compute_audit_quality(&audit_tools_used, agent_notes.len() as u32) } else { 0 };
+                let audit_q = if is_audit_task {
+                    compute_audit_quality(&audit_tools_used, agent_notes.len() as u32)
+                } else {
+                    0
+                };
                 let snap_json = serde_json::to_string(&messages).unwrap_or_default();
                 let summary_input = agent_memory::SessionSummaryInput {
-                    session_id:          sid.clone(),
-                    task:                input.prompt.clone(),
-                    model:               model_name.clone(),
-                    files_modified:      files_modified_this_session.clone(),
-                    key_findings:        agent_notes.clone(),
-                    turn_count:          turns_made,
-                    tool_call_count:     tool_calls_made,
-                    workspace_path:      ws.clone(),
-                    sync_score:          sync,
+                    session_id: sid.clone(),
+                    task: input.prompt.clone(),
+                    model: model_name.clone(),
+                    files_modified: files_modified_this_session.clone(),
+                    key_findings: agent_notes.clone(),
+                    turn_count: turns_made,
+                    tool_call_count: tool_calls_made,
+                    workspace_path: ws.clone(),
+                    sync_score: sync,
                     clarification_count,
                     backtrack_count,
-                    momentum_score:      momentum,
+                    momentum_score: momentum,
                     reorientation_count,
-                    audit_quality:       audit_q,
-                    messages_json:       Some(snap_json),
+                    audit_quality: audit_q,
+                    messages_json: Some(snap_json),
                 };
                 tokio::spawn(agent_memory::write_session_summary(summary_input));
                 // Q1-1: Log IDE session to model_scores.db for domain reliability tracking
-                let mn  = model_name.clone();
-                let pt  = provider_type.clone();
+                let mn = model_name.clone();
+                let pt = provider_type.clone();
                 let mid = input.model_id.clone();
                 let dom = domain.clone();
                 let unc = uncertainty_count;
-                let ti  = total_input as i64;
+                let ti = total_input as i64;
                 let to_ = total_output as i64;
                 tokio::spawn(async move {
                     crate::score_store::log_agent_session(
-                        &mn, &pt, &mid, &dom,
-                        duration_ms, ti, to_, true, cost_usd, unc, sync,
-                    ).await;
+                        &mn,
+                        &pt,
+                        &mid,
+                        &dom,
+                        duration_ms,
+                        ti,
+                        to_,
+                        true,
+                        cost_usd,
+                        unc,
+                        sync,
+                    )
+                    .await;
                 });
                 // P1-1: Recompute project temperament from updated sessions
                 let ws_c = ws.clone();
@@ -1662,13 +2027,16 @@ pub async fn execute_agent_loop(
                 });
             }
 
-            let _ = app.emit("agent:done", EvDone {
-                session_id:          sid.clone(),
-                tool_calls_made,
-                turns_made,
-                total_input_tokens:  total_input,
-                total_output_tokens: total_output,
-            });
+            let _ = app.emit(
+                "agent:done",
+                EvDone {
+                    session_id: sid.clone(),
+                    tool_calls_made,
+                    turns_made,
+                    total_input_tokens: total_input,
+                    total_output_tokens: total_output,
+                },
+            );
             // Clean up cancel flag
             {
                 let mut flags = cancel_state.flags.lock().await;
@@ -1683,16 +2051,19 @@ pub async fn execute_agent_loop(
             let content = build_anthropic_assistant_content(&text_parts, &tool_uses);
             messages.push(json!({ "role": "assistant", "content": content }));
         } else {
-            let oai_calls: Vec<serde_json::Value> = tool_uses.iter().map(|(id, name, inp)| {
-                json!({
-                    "id": id,
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": inp.to_string()
-                    }
+            let oai_calls: Vec<serde_json::Value> = tool_uses
+                .iter()
+                .map(|(id, name, inp)| {
+                    json!({
+                        "id": id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": inp.to_string()
+                        }
+                    })
                 })
-            }).collect();
+                .collect();
             let mut asst_msg = json!({
                 "role": "assistant",
                 "content": text_parts.join("\n\n"),
@@ -1716,49 +2087,70 @@ pub async fn execute_agent_loop(
         // writes, no notes), run them concurrently via join_all for 3–5× speedup.
         // Sequential path handles read_file (cache), write_file, run_command, agent_note.
         let all_parallel_safe = tool_uses.len() > 1
-            && tool_uses.iter().all(|(_, name, _)| PARALLEL_SAFE_TOOLS.contains(&name.as_str()));
+            && tool_uses
+                .iter()
+                .all(|(_, name, _)| PARALLEL_SAFE_TOOLS.contains(&name.as_str()));
 
         if all_parallel_safe {
             // Emit all tool_call events first to keep UI ordering correct
             for (call_id, tool_name, tool_input) in &tool_uses {
                 tool_calls_made += 1;
-                let _ = app.emit("agent:tool_call", EvToolCall {
-                    session_id: sid.clone(),
-                    call_id: call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    tool_input_json: tool_input.to_string(),
-                });
+                let _ = app.emit(
+                    "agent:tool_call",
+                    EvToolCall {
+                        session_id: sid.clone(),
+                        call_id: call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        tool_input_json: tool_input.to_string(),
+                    },
+                );
             }
 
             // Clone shared data for the async move blocks
-            let pool_clone      = (*state.pool).clone();
-            let app_clone       = app.clone();
-            let tools_arc       = tool_state.tools.clone();
-            let pending_arc     = tool_state.pending.clone();
-            let futs: Vec<_> = tool_uses.iter().map(|(_, tool_name, tool_input)| {
-                let pool       = pool_clone.clone();
-                let app        = app_clone.clone();
-                let ws         = ws.clone();
-                let sid        = sid.clone();
-                let tool_name  = tool_name.clone();
-                let tool_input = tool_input.clone();
-                let par_tool_state = SessionToolState {
-                    tools:   tools_arc.clone(),
-                    pending: pending_arc.clone(),
-                };
-                async move {
-                    let mut dummy_notes: Vec<String> = Vec::new();
-                    execute_tool(&tool_name, &tool_input, &ws, allow_write, allow_terminal,
-                                 &pool, &sid, &app, &mut dummy_notes, &par_tool_state).await
-                }
-            }).collect();
+            let pool_clone = (*state.pool).clone();
+            let app_clone = app.clone();
+            let tools_arc = tool_state.tools.clone();
+            let pending_arc = tool_state.pending.clone();
+            let futs: Vec<_> = tool_uses
+                .iter()
+                .map(|(_, tool_name, tool_input)| {
+                    let pool = pool_clone.clone();
+                    let app = app_clone.clone();
+                    let ws = ws.clone();
+                    let sid = sid.clone();
+                    let tool_name = tool_name.clone();
+                    let tool_input = tool_input.clone();
+                    let par_tool_state = SessionToolState {
+                        tools: tools_arc.clone(),
+                        pending: pending_arc.clone(),
+                    };
+                    async move {
+                        let mut dummy_notes: Vec<String> = Vec::new();
+                        execute_tool(
+                            &tool_name,
+                            &tool_input,
+                            &ws,
+                            allow_write,
+                            allow_terminal,
+                            &pool,
+                            &sid,
+                            &app,
+                            &mut dummy_notes,
+                            &par_tool_state,
+                        )
+                        .await
+                    }
+                })
+                .collect();
 
             let par_results: Vec<Result<String, String>> = futures::future::join_all(futs).await;
 
             // Emit results and build messages in the original call order
-            for ((call_id, tool_name, tool_input), result) in tool_uses.iter().zip(par_results.into_iter()) {
+            for ((call_id, tool_name, tool_input), result) in
+                tool_uses.iter().zip(par_results.into_iter())
+            {
                 let (result_text, is_error) = match result {
-                    Ok(s)  => (s, false),
+                    Ok(s) => (s, false),
                     Err(e) => (e, true),
                 };
 
@@ -1766,7 +2158,9 @@ pub async fn execute_agent_loop(
                 // (sequential path does this post-execute; parallel used dummy_notes and discarded)
                 if !is_error {
                     let key_arg = match tool_name.as_str() {
-                        "read_file" | "outline_file" => tool_input["path"].as_str().unwrap_or("").to_string(),
+                        "read_file" | "outline_file" => {
+                            tool_input["path"].as_str().unwrap_or("").to_string()
+                        }
                         "search_index" => tool_input["query"].as_str().unwrap_or("").to_string(),
                         _ => String::new(),
                     };
@@ -1787,7 +2181,9 @@ pub async fn execute_agent_loop(
                     }
                     if tool_name == "read_file" || tool_name == "outline_file" {
                         let rel = tool_input["path"].as_str().unwrap_or("").to_string();
-                        if !rel.is_empty() { distinct_files_read.insert(rel); }
+                        if !rel.is_empty() {
+                            distinct_files_read.insert(rel);
+                        }
                         if distinct_files_read.len() == 20 {
                             agent_notes.push("\n\n⚠ [AUDIT LIMIT] 20 distinct files read. Produce your final report now. Do not read more files.".to_string());
                         }
@@ -1796,17 +2192,23 @@ pub async fn execute_agent_loop(
 
                 let truncated = result_text.len() > RESULT_PREVIEW;
                 let preview = if truncated {
-                    format!("{}…", &result_text[..RESULT_PREVIEW])
+                    format!(
+                        "{}…",
+                        crate::text_utils::truncate_bytes(&result_text, RESULT_PREVIEW)
+                    )
                 } else {
                     result_text.clone()
                 };
-                let _ = app.emit("agent:tool_result", EvToolResult {
-                    session_id: sid.clone(),
-                    call_id: call_id.clone(),
-                    result_preview: preview,
-                    truncated,
-                    is_error,
-                });
+                let _ = app.emit(
+                    "agent:tool_result",
+                    EvToolResult {
+                        session_id: sid.clone(),
+                        call_id: call_id.clone(),
+                        result_preview: preview,
+                        truncated,
+                        is_error,
+                    },
+                );
                 if is_anthropic {
                     anthropic_results.push(json!({
                         "type": "tool_result",
@@ -1826,12 +2228,15 @@ pub async fn execute_agent_loop(
             for (call_id, tool_name, tool_input) in &tool_uses {
                 tool_calls_made += 1;
 
-                let _ = app.emit("agent:tool_call", EvToolCall {
-                    session_id: sid.clone(),
-                    call_id: call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    tool_input_json: tool_input.to_string(),
-                });
+                let _ = app.emit(
+                    "agent:tool_call",
+                    EvToolCall {
+                        session_id: sid.clone(),
+                        call_id: call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        tool_input_json: tool_input.to_string(),
+                    },
+                );
 
                 // Execute — with file-read deduplication for read_file
                 let result = if tool_name == "read_file" || tool_name == "outline_file" {
@@ -1846,11 +2251,14 @@ pub async fn execute_agent_loop(
                         // M1-2: Emit backtrack event when file is re-read > 3 times
                         if read_count == 4 {
                             backtrack_count += 1;
-                            let _ = app.emit("workspace:backtrack", EvBacktrack {
-                                session_id: sid.clone(),
-                                file: rel_path.clone(),
-                                read_count,
-                            });
+                            let _ = app.emit(
+                                "workspace:backtrack",
+                                EvBacktrack {
+                                    session_id: sid.clone(),
+                                    file: rel_path.clone(),
+                                    read_count,
+                                },
+                            );
                         }
 
                         // N1-1: Track agent's recently accessed files (sliding window of 5)
@@ -1871,12 +2279,23 @@ pub async fn execute_agent_loop(
                                  Summary of first 500 chars:\n{preview}{ellipsis}\n\
                                  Use read_file with offset=N for a specific section if you need more.]",
                                 total_chars = cached_content.len(),
-                                preview     = &cached_content[..cap],
+                                preview     = crate::text_utils::truncate_bytes(&cached_content, cap),
                                 ellipsis    = if truncated_flag { "\n…[truncated]" } else { "" },
                             ))
                         } else {
-                            let res = execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                                   &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await;
+                            let res = execute_tool(
+                                tool_name,
+                                tool_input,
+                                &ws,
+                                allow_write,
+                                allow_terminal,
+                                &*state.pool,
+                                &sid,
+                                &app,
+                                &mut agent_notes,
+                                &tool_state,
+                            )
+                            .await;
                             if let Ok(ref content) = res {
                                 file_cache.insert(rel_path, (content.clone(), turns_made));
                             }
@@ -1884,16 +2303,83 @@ pub async fn execute_agent_loop(
                         }
                     } else {
                         // outline_file — run normally (not cached)
-                        execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                     &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await
+                        execute_tool(
+                            tool_name,
+                            tool_input,
+                            &ws,
+                            allow_write,
+                            allow_terminal,
+                            &*state.pool,
+                            &sid,
+                            &app,
+                            &mut agent_notes,
+                            &tool_state,
+                        )
+                        .await
                     }
                 } else {
-                    execute_tool(tool_name, tool_input, &ws, allow_write, allow_terminal,
-                                 &*state.pool, &sid, &app, &mut agent_notes, &tool_state).await
+                    // 2-D: Per-file write confirmation gate.
+                    // When enabled, emit agent:write_confirm and block until approved/rejected.
+                    if tool_name == "write_file" && per_file_confirm {
+                        let path = tool_input["path"].as_str().unwrap_or("unknown file");
+                        let new_content = tool_input["content"].as_str().unwrap_or("").to_string();
+                        let old_content = std::fs::read_to_string(
+                            std::path::Path::new(&ws).join(path)
+                        ).unwrap_or_default();
+                        let request_id = uuid::Uuid::new_v4().to_string();
+                        let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                        {
+                            let confirm_state = app.state::<WriteConfirmState>();
+                            let mut pending = confirm_state.pending.lock().await;
+                            pending.insert(request_id.clone(), tx);
+                        }
+                        let _ = app.emit("agent:write_confirm", serde_json::json!({
+                            "session_id": sid,
+                            "request_id": request_id,
+                            "path": path,
+                            "old_content": crate::text_utils::truncate_chars(&old_content, 4000),
+                            "new_content": crate::text_utils::truncate_chars(&new_content, 4000),
+                        }));
+                        let approved = tokio::time::timeout(
+                            std::time::Duration::from_secs(120),
+                            rx,
+                        ).await.unwrap_or(Ok(false)).unwrap_or(false);
+                        if !approved {
+                            agent_notes.push(format!("⛔ User rejected write to '{path}' — skipped."));
+                            Ok(format!("write_file skipped: user rejected confirmation for '{path}'."))
+                        } else {
+                            execute_tool(
+                                tool_name,
+                                tool_input,
+                                &ws,
+                                allow_write,
+                                allow_terminal,
+                                &*state.pool,
+                                &sid,
+                                &app,
+                                &mut agent_notes,
+                                &tool_state,
+                            ).await
+                        }
+                    } else {
+                        execute_tool(
+                            tool_name,
+                            tool_input,
+                            &ws,
+                            allow_write,
+                            allow_terminal,
+                            &*state.pool,
+                            &sid,
+                            &app,
+                            &mut agent_notes,
+                            &tool_state,
+                        )
+                        .await
+                    }
                 };
 
                 let (result_text, is_error) = match result {
-                    Ok(s)  => (s, false),
+                    Ok(s) => (s, false),
                     Err(e) => (e, true),
                 };
 
@@ -1910,19 +2396,24 @@ pub async fn execute_agent_loop(
                                 Some(&sid_c),
                                 agent_memory::EV_FILE_MODIFIED,
                                 Some(json!({ "file": file_c })),
-                            ).await;
+                            )
+                            .await;
                         });
                     }
                 }
 
                 // G1-1 / H1-2: Persist agent_note to working_memory (with typed tag)
                 if tool_name == "agent_note" && !is_error {
-                    let note      = tool_input["note"].as_str().unwrap_or("").to_string();
-                    let note_type = tool_input["note_type"].as_str().unwrap_or("note").to_string();
+                    let note = tool_input["note"].as_str().unwrap_or("").to_string();
+                    let note_type = tool_input["note_type"]
+                        .as_str()
+                        .unwrap_or("note")
+                        .to_string();
                     if !note.is_empty() {
                         let sid_c = sid.clone();
                         tokio::spawn(async move {
-                            agent_memory::store_working_memory_typed(&sid_c, &note, &note_type).await;
+                            agent_memory::store_working_memory_typed(&sid_c, &note, &note_type)
+                                .await;
                         });
                     }
                 }
@@ -1932,14 +2423,25 @@ pub async fn execute_agent_loop(
                     "read_file" if !is_error => {
                         let rel = tool_input["path"].as_str().unwrap_or("");
                         let in_cache = file_cache.contains_key(rel);
-                        if in_cache { momentum_friction += 1; } else { momentum_forward += 1; }
+                        if in_cache {
+                            momentum_friction += 1;
+                        } else {
+                            momentum_forward += 1;
+                        }
                     }
-                    "write_file" if !is_error => { momentum_forward += 2; }
-                    "agent_note" if !is_error => { momentum_forward += 1; }
+                    "write_file" if !is_error => {
+                        momentum_forward += 2;
+                    }
+                    "agent_note" if !is_error => {
+                        momentum_forward += 1;
+                    }
                     "run_command" if !is_error => {
                         let cmd = tool_input["command"].as_str().unwrap_or("").to_string();
-                        if last_run_command.as_deref() == Some(&cmd) { momentum_friction += 1; }
-                        else { last_run_command = Some(cmd); }
+                        if last_run_command.as_deref() == Some(&cmd) {
+                            momentum_friction += 1;
+                        } else {
+                            last_run_command = Some(cmd);
+                        }
                     }
                     _ => {}
                 }
@@ -1957,23 +2459,27 @@ pub async fn execute_agent_loop(
                 // ── 1-B: Reorientation detection ──────────────────────────
                 // When agent uses search_index or git_diff after > 10 calls deep in the
                 // same file cluster, it means it abandoned that direction and is pivoting.
-                if (tool_name.as_str() == "search_index" || tool_name.as_str() == "git_diff") && !is_error {
+                if (tool_name.as_str() == "search_index" || tool_name.as_str() == "git_diff")
+                    && !is_error
+                {
                     if calls_in_current_cluster > 10 {
                         reorientation_count += 1;
                         let sid_c = sid.clone();
-                        let tn_c  = tool_name.clone();
+                        let tn_c = tool_name.clone();
                         tokio::spawn(async move {
                             agent_memory::append_ledger_event(
                                 Some(&sid_c),
                                 "REORIENTATION_EVENT",
                                 Some(serde_json::json!({ "tool": tn_c })),
-                            ).await;
+                            )
+                            .await;
                         });
                     }
                     // Reset cluster tracking after a pivot
                     current_file_cluster = None;
                     calls_in_current_cluster = 0;
-                } else if tool_name.as_str() == "read_file" || tool_name.as_str() == "outline_file" {
+                } else if tool_name.as_str() == "read_file" || tool_name.as_str() == "outline_file"
+                {
                     // Track which directory the agent is currently exploring
                     let rel = tool_input["path"].as_str().unwrap_or("");
                     if let Some(parent_dir) = std::path::Path::new(rel).parent() {
@@ -1995,9 +2501,11 @@ pub async fn execute_agent_loop(
                 // ROOT-3: In-memory loop detection
                 {
                     let key_arg = match tool_name.as_str() {
-                        "read_file" | "outline_file" => tool_input["path"].as_str().unwrap_or("").to_string(),
+                        "read_file" | "outline_file" => {
+                            tool_input["path"].as_str().unwrap_or("").to_string()
+                        }
                         "search_index" => tool_input["query"].as_str().unwrap_or("").to_string(),
-                        "run_command"  => tool_input["command"].as_str().unwrap_or("").to_string(),
+                        "run_command" => tool_input["command"].as_str().unwrap_or("").to_string(),
                         _ => String::new(),
                     };
                     let fingerprint = format!("{}:{}", tool_name, key_arg);
@@ -2022,7 +2530,9 @@ pub async fn execute_agent_loop(
                 // ROOT-6: Files-read cap for audit sessions
                 if tool_name == "read_file" || tool_name == "outline_file" {
                     let rel = tool_input["path"].as_str().unwrap_or("").to_string();
-                    if !rel.is_empty() { distinct_files_read.insert(rel); }
+                    if !rel.is_empty() {
+                        distinct_files_read.insert(rel);
+                    }
                     let n = distinct_files_read.len();
                     if n == 20 {
                         agent_notes.push(format!(
@@ -2037,7 +2547,7 @@ pub async fn execute_agent_loop(
 
                 // H2-1: Persist message_next_agent call to peer_messages
                 if tool_name == "message_next_agent" && !is_error {
-                    let msg  = tool_input["message"].as_str().unwrap_or("").to_string();
+                    let msg = tool_input["message"].as_str().unwrap_or("").to_string();
                     let sid_c = sid.clone();
                     if !msg.is_empty() {
                         tokio::spawn(async move {
@@ -2049,13 +2559,24 @@ pub async fn execute_agent_loop(
                 // ── 2-B: Smart truncation for large tool results (> 10 KB) ──
                 // Prevents a single large file from consuming 25% of context budget.
                 const LARGE_RESULT_THRESHOLD: usize = 10_240; // 10 KB
-                const LARGE_RESULT_HEAD:      usize = 8_000;
-                const LARGE_RESULT_TAIL:      usize = 500;
+                const LARGE_RESULT_HEAD: usize = 8_000;
+                const LARGE_RESULT_TAIL: usize = 500;
                 let result_text = if !is_error && result_text.len() > LARGE_RESULT_THRESHOLD {
                     let total_len = result_text.len();
-                    let head = &result_text[..LARGE_RESULT_HEAD.min(total_len)];
+                    let head = crate::text_utils::truncate_bytes(
+                        &result_text,
+                        LARGE_RESULT_HEAD.min(total_len),
+                    );
                     let tail_start = total_len.saturating_sub(LARGE_RESULT_TAIL);
-                    let tail = if tail_start > LARGE_RESULT_HEAD { &result_text[tail_start..] } else { "" };
+                    // tail_start is guaranteed a valid char boundary after we search forward:
+                    let tail_start_safe = (tail_start..=total_len)
+                        .find(|&i| result_text.is_char_boundary(i))
+                        .unwrap_or(total_len);
+                    let tail = if tail_start_safe > LARGE_RESULT_HEAD {
+                        &result_text[tail_start_safe..]
+                    } else {
+                        ""
+                    };
                     let omitted = total_len - LARGE_RESULT_HEAD - tail.len();
                     if omitted > 0 {
                         format!(
@@ -2073,18 +2594,24 @@ pub async fn execute_agent_loop(
 
                 let truncated = result_text.len() > RESULT_PREVIEW;
                 let preview = if truncated {
-                    format!("{}…", &result_text[..RESULT_PREVIEW])
+                    format!(
+                        "{}…",
+                        crate::text_utils::truncate_bytes(&result_text, RESULT_PREVIEW)
+                    )
                 } else {
                     result_text.clone()
                 };
 
-                let _ = app.emit("agent:tool_result", EvToolResult {
-                    session_id: sid.clone(),
-                    call_id: call_id.clone(),
-                    result_preview: preview,
-                    truncated,
-                    is_error,
-                });
+                let _ = app.emit(
+                    "agent:tool_result",
+                    EvToolResult {
+                        session_id: sid.clone(),
+                        call_id: call_id.clone(),
+                        result_preview: preview,
+                        truncated,
+                        is_error,
+                    },
+                );
 
                 if is_anthropic {
                     anthropic_results.push(json!({
@@ -2124,7 +2651,8 @@ pub async fn execute_agent_loop(
                     .unwrap_or_default();
 
                 // Get dominant agent dir from the sliding window
-                let agent_dirs: Vec<String> = agent_recent_files.iter()
+                let agent_dirs: Vec<String> = agent_recent_files
+                    .iter()
                     .filter_map(|f| {
                         std::path::Path::new(f)
                             .components()
@@ -2134,9 +2662,15 @@ pub async fn execute_agent_loop(
                     .collect();
 
                 let agent_dominant_dir = {
-                    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-                    for d in &agent_dirs { *counts.entry(d.as_str()).or_insert(0) += 1; }
-                    counts.into_iter().max_by_key(|(_, c)| *c).map(|(d, _)| d.to_string())
+                    let mut counts: std::collections::HashMap<&str, usize> =
+                        std::collections::HashMap::new();
+                    for d in &agent_dirs {
+                        *counts.entry(d.as_str()).or_insert(0) += 1;
+                    }
+                    counts
+                        .into_iter()
+                        .max_by_key(|(_, c)| *c)
+                        .map(|(d, _)| d.to_string())
                 };
 
                 let is_divergent = agent_dominant_dir
@@ -2153,13 +2687,17 @@ pub async fn execute_agent_loop(
                             && turns_made >= last_divergence_emit_turn + 5)
                     {
                         last_divergence_emit_turn = turns_made;
-                        let agent_files_vec: Vec<String> = agent_recent_files.iter().cloned().collect();
-                        let _ = app.emit("agent:divergence", EvDivergence {
-                            session_id:  sid.clone(),
-                            human_file:  human_file.clone(),
-                            agent_files: agent_files_vec,
-                            turns:       consecutive_divergence_turns,
-                        });
+                        let agent_files_vec: Vec<String> =
+                            agent_recent_files.iter().cloned().collect();
+                        let _ = app.emit(
+                            "agent:divergence",
+                            EvDivergence {
+                                session_id: sid.clone(),
+                                human_file: human_file.clone(),
+                                agent_files: agent_files_vec,
+                                turns: consecutive_divergence_turns,
+                            },
+                        );
                     }
                 } else {
                     // Reset on any turn where dirs align again
@@ -2173,22 +2711,29 @@ pub async fn execute_agent_loop(
         // Pass 2: if still over limit, aggressively cap recent messages too (> 10KB → 10KB).
         // This prevents context overflow when 10 × 50KB file reads sit in the recent window.
         const RECENT_CAP: usize = 10_000; // 10KB per recent message when emergency-pruning
-        // FAIL-09: Include effective system prompt size when deciding to prune
+                                          // FAIL-09: Include effective system prompt size when deciding to prune
         let ctx_now = estimate_context_chars(&messages) + effective_sys.len();
         if ctx_now > MAX_CONTEXT_CHARS {
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
         }
-        if (estimate_context_chars(&messages) + effective_sys.len()) > (MAX_CONTEXT_CHARS * 9 / 10) {
+        if (estimate_context_chars(&messages) + effective_sys.len()) > (MAX_CONTEXT_CHARS * 9 / 10)
+        {
             let len = messages.len();
             for msg in messages.iter_mut() {
-                let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+                let role = msg
+                    .get("role")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if role == "tool" {
                     if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
                         if content.len() > RECENT_CAP && !content.starts_with("[context-pruned") {
                             let preview: String = content.chars().take(RECENT_CAP).collect();
                             msg["content"] = serde_json::json!(format!(
                                 "[context-emergency-pruned — {} chars → {}]\n{}…",
-                                content.len(), RECENT_CAP, preview
+                                content.len(),
+                                RECENT_CAP,
+                                preview
                             ));
                         }
                     }
@@ -2197,13 +2742,17 @@ pub async fn execute_agent_loop(
                 if role == "user" {
                     if let Some(arr) = msg.get_mut("content").and_then(|c| c.as_array_mut()) {
                         for item in arr.iter_mut() {
-                            if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") { continue; }
+                            if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+                                continue;
+                            }
                             if let Some(c) = item.get("content").and_then(|c| c.as_str()) {
                                 if c.len() > RECENT_CAP && !c.starts_with("[context-pruned") {
                                     let preview: String = c.chars().take(RECENT_CAP).collect();
                                     item["content"] = serde_json::json!(format!(
                                         "[context-emergency-pruned — {} chars → {}]\n{}…",
-                                        c.len(), RECENT_CAP, preview
+                                        c.len(),
+                                        RECENT_CAP,
+                                        preview
                                     ));
                                 }
                             }
@@ -2231,29 +2780,51 @@ fn detect_run_domain(prompt: &str, files_modified: &[String]) -> String {
             .and_then(|e| e.to_str())
             .unwrap_or("");
         match ext {
-            "rs"   => *ext_counts.entry("rust").or_default() += 1,
+            "rs" => *ext_counts.entry("rust").or_default() += 1,
             "ts" | "tsx" | "js" | "jsx" => *ext_counts.entry("typescript").or_default() += 1,
             "css" | "scss" | "sass" => *ext_counts.entry("css").or_default() += 1,
-            "sql"  => *ext_counts.entry("sql").or_default() += 1,
-            "py"   => *ext_counts.entry("python").or_default() += 1,
-            "go"   => *ext_counts.entry("go").or_default() += 1,
-            "md"   => *ext_counts.entry("documentation").or_default() += 1,
+            "sql" => *ext_counts.entry("sql").or_default() += 1,
+            "py" => *ext_counts.entry("python").or_default() += 1,
+            "go" => *ext_counts.entry("go").or_default() += 1,
+            "md" => *ext_counts.entry("documentation").or_default() += 1,
             "toml" | "yaml" | "yml" | "json" => *ext_counts.entry("config").or_default() += 1,
             _ => {}
         }
     }
 
     // Prompt keyword overrides (security/architecture are task-based, not file-based)
-    if ["security", "vulnerabilit", "injection", "exploit", "auth", "jwt", "secret", "password"]
-        .iter().any(|kw| prompt_lower.contains(kw)) {
+    if [
+        "security",
+        "vulnerabilit",
+        "injection",
+        "exploit",
+        "auth",
+        "jwt",
+        "secret",
+        "password",
+    ]
+    .iter()
+    .any(|kw| prompt_lower.contains(kw))
+    {
         return "security".to_string();
     }
-    if ["architect", "refactor", "restructure", "redesign", "pattern", "abstraction"]
-        .iter().any(|kw| prompt_lower.contains(kw)) {
+    if [
+        "architect",
+        "refactor",
+        "restructure",
+        "redesign",
+        "pattern",
+        "abstraction",
+    ]
+    .iter()
+    .any(|kw| prompt_lower.contains(kw))
+    {
         return "architecture".to_string();
     }
     if ["document", "readme", "changelog", "docstring", "comment"]
-        .iter().any(|kw| prompt_lower.contains(kw)) {
+        .iter()
+        .any(|kw| prompt_lower.contains(kw))
+    {
         return "documentation".to_string();
     }
 
@@ -2263,14 +2834,25 @@ fn detect_run_domain(prompt: &str, files_modified: &[String]) -> String {
     }
 
     // Prompt keyword fallback
-    if prompt_lower.contains("rust")       { return "rust".to_string(); }
+    if prompt_lower.contains("rust") {
+        return "rust".to_string();
+    }
     if prompt_lower.contains("typescript") || prompt_lower.contains("react") {
         return "typescript".to_string();
     }
-    if prompt_lower.contains("css")        { return "css".to_string(); }
-    if prompt_lower.contains("sql") || prompt_lower.contains("database") { return "sql".to_string(); }
-    if prompt_lower.contains("python")     { return "python".to_string(); }
-    if prompt_lower.contains("debug") || prompt_lower.contains("fix") || prompt_lower.contains("bug") {
+    if prompt_lower.contains("css") {
+        return "css".to_string();
+    }
+    if prompt_lower.contains("sql") || prompt_lower.contains("database") {
+        return "sql".to_string();
+    }
+    if prompt_lower.contains("python") {
+        return "python".to_string();
+    }
+    if prompt_lower.contains("debug")
+        || prompt_lower.contains("fix")
+        || prompt_lower.contains("bug")
+    {
         return "debugging".to_string();
     }
 
@@ -2288,7 +2870,9 @@ fn detect_run_domain(prompt: &str, files_modified: &[String]) -> String {
 ///   Minimum: 0.
 ///   If turns < 2, return 50 (insufficient data).
 fn compute_sync_score(clarification_count: u32, backtrack_count: u32, turns_made: u32) -> u32 {
-    if turns_made < 2 { return 50; }
+    if turns_made < 2 {
+        return 50;
+    }
     let penalty = (clarification_count * 15) + (backtrack_count * 10);
     100u32.saturating_sub(penalty)
 }
@@ -2299,7 +2883,9 @@ fn compute_sync_score(clarification_count: u32, backtrack_count: u32, turns_made
 /// forward_signals: new file reads, write_file calls, agent notes posted.
 /// friction_signals: cache hits on re-reads, clarification events, repeated commands.
 fn compute_momentum_score(forward: u32, friction: u32) -> u32 {
-    if forward == 0 && friction == 0 { return 50; }
+    if forward == 0 && friction == 0 {
+        return 50;
+    }
     let raw = 50i32 + (forward as i32 * 4) - (friction as i32 * 8);
     raw.clamp(0, 100) as u32
 }
@@ -2310,11 +2896,21 @@ fn compute_momentum_score(forward: u32, friction: u32) -> u32 {
 /// Max possible: 8 (structured report detection deferred to frontend).
 fn compute_audit_quality(tools_used: &std::collections::HashSet<String>, notes_count: u32) -> u32 {
     let mut score = 0u32;
-    if tools_used.contains("get_diagnostics") { score += 2; }
-    if tools_used.contains("git_diff")        { score += 2; }
-    if tools_used.contains("search_index")    { score += 1; }
-    if tools_used.contains("outline_file")    { score += 1; }
-    if notes_count > 0                        { score += 2; }
+    if tools_used.contains("get_diagnostics") {
+        score += 2;
+    }
+    if tools_used.contains("git_diff") {
+        score += 2;
+    }
+    if tools_used.contains("search_index") {
+        score += 1;
+    }
+    if tools_used.contains("outline_file") {
+        score += 1;
+    }
+    if notes_count > 0 {
+        score += 2;
+    }
     score.min(10)
 }
 
@@ -2324,20 +2920,20 @@ fn compute_audit_quality(tools_used: &std::collections::HashSet<String>, notes_c
 /// Called fire-and-forget from the frontend after agent:done.
 #[tauri::command]
 pub async fn run_session_retrospective(
-    app:            AppHandle,
-    state:          State<'_, AppState>,
+    app: AppHandle,
+    state: State<'_, AppState>,
     workspace_path: String,
-    session_id:     String,
-    task:           String,
-    tool_count:     u32,
-    turn_count:     u32,
-    key_findings:   Vec<String>,
-    model_id:       String,
+    session_id: String,
+    task: String,
+    tool_count: u32,
+    turn_count: u32,
+    key_findings: Vec<String>,
+    model_id: String,
 ) -> Result<String, String> {
     // Find API key for the model
     let catalog_row = sqlx::query(
-        "SELECT provider_type, base_url, model_name, api_key_ref
-         FROM api_catalog WHERE id = ? LIMIT 1"
+        "SELECT provider_type, endpoint_url, model_name, api_key_ref
+         FROM api_catalog WHERE id = ? LIMIT 1",
     )
     .bind(&model_id)
     .fetch_optional(&*state.pool)
@@ -2346,13 +2942,26 @@ pub async fn run_session_retrospective(
 
     // Fall back to Anthropic if model not in catalog
     let (provider_type, base_url, model_name, key_ref) = if let Some(row) = catalog_row {
-        let pt: String = row.try_get("provider_type").unwrap_or_else(|_| "anthropic".into());
-        let bu: String = row.try_get("base_url").unwrap_or_else(|_| "https://api.anthropic.com".into());
-        let mn: String = row.try_get("model_name").unwrap_or_else(|_| "claude-haiku-4-5-20251001".into());
-        let kr: String = row.try_get("api_key_ref").unwrap_or_else(|_| "direct_key_anthropic".into());
+        let pt: String = row
+            .try_get("provider_type")
+            .unwrap_or_else(|_| "anthropic".into());
+        let bu: String = row
+            .try_get("endpoint_url")
+            .unwrap_or_else(|_| "https://api.anthropic.com".into());
+        let mn: String = row
+            .try_get("model_name")
+            .unwrap_or_else(|_| "claude-haiku-4-5-20251001".into());
+        let kr: String = row
+            .try_get("api_key_ref")
+            .unwrap_or_else(|_| "direct_key_anthropic".into());
         (pt, bu, mn, kr)
     } else {
-        ("anthropic".into(), "https://api.anthropic.com".into(), "claude-haiku-4-5-20251001".into(), "direct_key_anthropic".into())
+        (
+            "anthropic".into(),
+            "https://api.anthropic.com".into(),
+            "claude-haiku-4-5-20251001".into(),
+            "direct_key_anthropic".into(),
+        )
     };
 
     let api_key = crate::key_store::retrieve_key(&key_ref)
@@ -2362,7 +2971,12 @@ pub async fn run_session_retrospective(
     let findings_text = if key_findings.is_empty() {
         "(no notes recorded)".to_string()
     } else {
-        key_findings.iter().enumerate().map(|(i, f)| format!("{}. {f}", i+1)).collect::<Vec<_>>().join("\n")
+        key_findings
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("{}. {f}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
 
     let retro_prompt = format!(
@@ -2390,25 +3004,40 @@ pub async fn run_session_retrospective(
             "max_tokens": 1024,
             "messages": [{ "role": "user", "content": retro_prompt }]
         });
-        let resp = client.post(format!("{}/v1/messages", base_url.trim_end_matches('/')))
+        let resp = client
+            .post(format!("{}/v1/messages", base_url.trim_end_matches('/')))
             .header("x-api-key", &api_key)
             .header("anthropic-version", "2023-06-01")
             .json(&body)
-            .send().await.map_err(|e| e.to_string())?;
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         let resp_json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        resp_json["content"][0]["text"].as_str().unwrap_or("").to_string()
+        resp_json["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
     } else {
         let body = serde_json::json!({
             "model": model_name,
             "max_tokens": 1024,
             "messages": [{ "role": "user", "content": retro_prompt }]
         });
-        let resp = client.post(format!("{}/v1/chat/completions", base_url.trim_end_matches('/')))
+        let resp = client
+            .post(format!(
+                "{}/v1/chat/completions",
+                base_url.trim_end_matches('/')
+            ))
             .header("Authorization", format!("Bearer {api_key}"))
             .json(&body)
-            .send().await.map_err(|e| e.to_string())?;
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         let resp_json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        resp_json["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string()
+        resp_json["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
     };
 
     if retro_text.is_empty() {
@@ -2424,19 +3053,53 @@ pub async fn run_session_retrospective(
     let result = agent_memory::save_retrospective(&workspace_path, &full_text).await?;
 
     // Emit event so frontend can update the Notes panel
-    let _ = app.emit("agent:retrospective_ready", serde_json::json!({
-        "session_id": session_id,
-        "text": full_text,
-        "file_path": result.file_path,
-    }));
+    let _ = app.emit(
+        "agent:retrospective_ready",
+        serde_json::json!({
+            "session_id": session_id,
+            "text": full_text,
+            "file_path": result.file_path,
+        }),
+    );
 
     Ok(full_text)
 }
 
 // ── 2-D: Per-file write confirmation state ────────────────────────────────────
 
+/// Pending approval requests for run_command — keyed by approval_token.
+pub struct CmdApprovalState {
+    pub pending: std::sync::Arc<
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    >,
+}
+
+impl CmdApprovalState {
+    pub fn new() -> Self {
+        CmdApprovalState {
+            pending: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+/// Frontend calls this to approve or reject a pending command approval request.
+#[tauri::command]
+pub async fn respond_to_cmd_approval(
+    approval_state: State<'_, CmdApprovalState>,
+    token: String,
+    approved: bool,
+) -> Result<(), String> {
+    let mut pending = approval_state.pending.lock().await;
+    if let Some(tx) = pending.remove(&token) {
+        let _ = tx.send(approved);
+    }
+    Ok(())
+}
+
 pub struct WriteConfirmState {
-    pub pending: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+    pub pending: std::sync::Arc<
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    >,
 }
 
 impl WriteConfirmState {
@@ -2451,8 +3114,8 @@ impl WriteConfirmState {
 #[tauri::command]
 pub async fn respond_to_write_confirm(
     confirm_state: State<'_, WriteConfirmState>,
-    request_id:    String,
-    approved:      bool,
+    request_id: String,
+    approved: bool,
 ) -> Result<(), String> {
     let mut pending = confirm_state.pending.lock().await;
     if let Some(tx) = pending.remove(&request_id) {
@@ -2464,28 +3127,31 @@ pub async fn respond_to_write_confirm(
 // ── Tool execution ────────────────────────────────────────────────────────────
 
 async fn execute_tool(
-    tool_name:       &str,
-    tool_input:      &serde_json::Value,
-    workspace_path:  &str,
-    allow_write:     bool,
-    allow_terminal:  bool,
-    pool:            &sqlx::SqlitePool,
-    session_id:      &str,
-    app:             &AppHandle,
-    notes:           &mut Vec<String>,
-    tool_state:      &SessionToolState,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+    workspace_path: &str,
+    allow_write: bool,
+    allow_terminal: bool,
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    app: &AppHandle,
+    notes: &mut Vec<String>,
+    tool_state: &SessionToolState,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
-            let rel = tool_input["path"].as_str()
+            let rel = tool_input["path"]
+                .as_str()
                 .ok_or_else(|| "read_file: 'path' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
-            let raw = std::fs::read_to_string(&full)
-                .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+            let raw =
+                std::fs::read_to_string(&full).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
             let body = if raw.len() > MAX_FILE_READ {
                 format!(
                     "{}\n\n[FILE TRUNCATED — {} bytes total, showing first {}]",
-                    &raw[..MAX_FILE_READ], raw.len(), MAX_FILE_READ
+                    crate::text_utils::truncate_bytes(&raw, MAX_FILE_READ),
+                    raw.len(),
+                    MAX_FILE_READ
                 )
             } else {
                 raw
@@ -2495,7 +3161,9 @@ async fn execute_tool(
             if lessons.is_empty() {
                 Ok(body)
             } else {
-                let lesson_block = lessons.iter().enumerate()
+                let lesson_block = lessons
+                    .iter()
+                    .enumerate()
                     .map(|(i, l)| format!("{}. {l}", i + 1))
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -2509,8 +3177,8 @@ async fn execute_tool(
             let rel = tool_input["path"].as_str().unwrap_or(".");
             let full = resolve_path(workspace_path, rel)?;
             let mut lines: Vec<String> = Vec::new();
-            let entries = std::fs::read_dir(&full)
-                .map_err(|e| format!("Cannot list '{rel}': {e}"))?;
+            let entries =
+                std::fs::read_dir(&full).map_err(|e| format!("Cannot list '{rel}': {e}"))?;
             let mut items: Vec<_> = entries.filter_map(|e| e.ok()).collect();
             items.sort_by_key(|e| {
                 let is_file = e.file_type().map(|t| !t.is_dir()).unwrap_or(true);
@@ -2519,7 +3187,7 @@ async fn execute_tool(
             for entry in &items {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                let size  = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 if is_dir {
                     lines.push(format!("  {name}/"));
                 } else {
@@ -2534,17 +3202,18 @@ async fn execute_tool(
         }
 
         "grep" => {
-            let pattern = tool_input["pattern"].as_str()
+            let pattern = tool_input["pattern"]
+                .as_str()
                 .ok_or_else(|| "grep: 'pattern' required".to_string())?;
             let search_dir = tool_input["path"].as_str().unwrap_or(".");
-            let glob       = tool_input["glob"].as_str().map(|s| s.to_string());
-            let max        = tool_input["max_results"].as_u64().unwrap_or(30) as usize;
-            let full_dir   = resolve_path(workspace_path, search_dir)?;
+            let glob = tool_input["glob"].as_str().map(|s| s.to_string());
+            let max = tool_input["max_results"].as_u64().unwrap_or(30) as usize;
+            let full_dir = resolve_path(workspace_path, search_dir)?;
 
             let re = Regex::new(pattern).map_err(|e| format!("Invalid regex: {e}"))?;
             let limit = max.min(100);
-            let ext_filter: Option<String> = glob
-                .map(|g| g.trim_start_matches("*.").to_lowercase());
+            let ext_filter: Option<String> =
+                glob.map(|g| g.trim_start_matches("*.").to_lowercase());
 
             let mut matches: Vec<String> = Vec::new();
 
@@ -2564,16 +3233,23 @@ async fn execute_tool(
             let ws_root = std::path::Path::new(workspace_path);
 
             'files: for entry in walker.filter_map(|e| e.ok()) {
-                if matches.len() >= limit { break; }
+                if matches.len() >= limit {
+                    break;
+                }
                 let path = entry.path();
-                if !path.is_file() { continue; }
+                if !path.is_file() {
+                    continue;
+                }
 
                 if let Some(ref ext) = ext_filter {
-                    let file_ext = path.extension()
+                    let file_ext = path
+                        .extension()
                         .and_then(|e| e.to_str())
                         .map(|e| e.to_lowercase())
                         .unwrap_or_default();
-                    if &file_ext != ext { continue; }
+                    if &file_ext != ext {
+                        continue;
+                    }
                 }
 
                 let content = match std::fs::read_to_string(path) {
@@ -2581,15 +3257,21 @@ async fn execute_tool(
                     Err(_) => continue,
                 };
 
-                let rel = path.strip_prefix(ws_root)
+                let rel = path
+                    .strip_prefix(ws_root)
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_else(|_| path.to_string_lossy().to_string());
 
                 for (i, line) in content.lines().enumerate() {
-                    if matches.len() >= limit { break 'files; }
+                    if matches.len() >= limit {
+                        break 'files;
+                    }
                     if re.is_match(line) {
                         let text = if line.len() > MAX_GREP_LINE_LEN {
-                            format!("{}…", &line[..MAX_GREP_LINE_LEN])
+                            format!(
+                                "{}…",
+                                crate::text_utils::truncate_bytes(line, MAX_GREP_LINE_LEN)
+                            )
                         } else {
                             line.to_string()
                         };
@@ -2613,12 +3295,16 @@ async fn execute_tool(
                         .to_string(),
                 );
             }
-            let rel = tool_input["path"].as_str()
+            let rel = tool_input["path"]
+                .as_str()
                 .ok_or_else(|| "write_file: 'path' required".to_string())?;
             // Governance denylist — agent cannot overwrite secrets, databases, or governance files
             let rel_lower = rel.to_lowercase().replace('\\', "/");
             for denied in WRITE_DENYLIST {
-                if rel_lower == *denied || rel_lower.ends_with(&format!("/{denied}")) || rel_lower.starts_with(denied) {
+                if rel_lower == *denied
+                    || rel_lower.ends_with(&format!("/{denied}"))
+                    || rel_lower.starts_with(denied)
+                {
                     return Err(format!(
                         "write_file blocked by governance policy: '{}' is a protected path (secrets/database/governance). \
                          This restriction protects API keys, audit logs, and governance integrity.",
@@ -2626,40 +3312,51 @@ async fn execute_tool(
                     ));
                 }
             }
-            let content = tool_input["content"].as_str()
+            let content = tool_input["content"]
+                .as_str()
                 .ok_or_else(|| "write_file: 'content' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
 
-            // AUDIT-MED-007: Append audit chain entry before the write so an app crash
-            // between the entry and the write leaves evidence of the intended mutation.
+            // AUDIT-MED-007 + AUD-CRIT-008: Append audit chain entry before the write.
             let prev_hash = std::fs::read_to_string(&full)
                 .map(|existing| {
-                    use sha2::{Sha256, Digest};
+                    use sha2::{Digest, Sha256};
                     hex::encode(Sha256::digest(existing.as_bytes()))
                 })
                 .unwrap_or_else(|_| "00000000".to_string());
-            let _ = append_internal(pool, AppendEntryInput {
-                session_id: session_id.to_string(),
-                entry_type: "agent_write_file".to_string(),
-                payload: format!("path={rel} bytes={} prev_hash={}", content.len(), &prev_hash[..8]),
-                payload_ref: rel.to_string(),
-                payload_preview: Some(content.chars().take(200).collect()),
-                actor: "ide-agent".to_string(),
-                governance_hash: String::new(),
-            }).await;
+            let gov_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
+            if let Err(e) = append_internal(
+                pool,
+                AppendEntryInput {
+                    session_id: session_id.to_string(),
+                    entry_type: "agent_write_file".to_string(),
+                    payload: format!(
+                        "path={rel} bytes={} prev_hash={}",
+                        content.len(),
+                        &prev_hash[..8]
+                    ),
+                    payload_ref: rel.to_string(),
+                    payload_preview: Some(content.chars().take(200).collect()),
+                    actor: "ide-agent".to_string(),
+                    governance_hash: gov_hash,
+                },
+            )
+            .await
+            {
+                eprintln!("[agent_tools] write_file audit failed: {e}");
+            }
 
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Cannot create parent dirs for '{rel}': {e}"))?;
             }
-            std::fs::write(&full, content)
-                .map_err(|e| format!("Cannot write '{rel}': {e}"))?;
+            std::fs::write(&full, content).map_err(|e| format!("Cannot write '{rel}': {e}"))?;
 
             // CAT-10-002: Automatic provenance recording for every agent write_file
             tokio::spawn({
-                let session_owned  = session_id.to_string();
-                let rel_owned      = rel.to_string();
-                let content_owned  = content.to_string();
+                let session_owned = session_id.to_string();
+                let rel_owned = rel.to_string();
+                let content_owned = content.to_string();
                 async move {
                     let line_count = content_owned.lines().count() as i64;
                     let _ = crate::provenance_store::record_code_block(
@@ -2670,7 +3367,8 @@ async fn execute_tool(
                         line_count,
                         &session_owned,
                         &rel_owned,
-                    ).await;
+                    )
+                    .await;
                 }
             });
 
@@ -2684,7 +3382,8 @@ async fn execute_tool(
                         .to_string(),
                 );
             }
-            let command = tool_input["command"].as_str()
+            let command = tool_input["command"]
+                .as_str()
                 .ok_or_else(|| "run_command: 'command' required".to_string())?;
 
             // ARCH-001: DB-backed deny-by-default policy engine.
@@ -2697,16 +3396,28 @@ async fn execute_tool(
                         "[AGENT-POLICY] run_command denied — policy=deny reason='{}' cmd={}",
                         reason, command
                     );
-                    // ARCH-001-D: audit chain entry for denied command
-                    let _ = append_internal(pool, AppendEntryInput {
-                        session_id:       session_id.to_string(),
-                        entry_type:       "agent_cmd_deny".to_string(),
-                        payload:          format!("cmd={} reason={}", command, reason),
-                        payload_ref:      command.to_string(),
-                        payload_preview:  Some(format!("DENIED: {}", &command.chars().take(150).collect::<String>())),
-                        actor:            "ide-agent".to_string(),
-                        governance_hash:  String::new(),
-                    }).await;
+                    // ARCH-001-D + AUD-CRIT-008: audit chain entry for denied command.
+                    let gov_hash =
+                        crate::commands::audit_chain::resolve_governance_hash(pool).await;
+                    if let Err(e) = append_internal(
+                        pool,
+                        AppendEntryInput {
+                            session_id: session_id.to_string(),
+                            entry_type: "agent_cmd_deny".to_string(),
+                            payload: format!("cmd={} reason={}", command, reason),
+                            payload_ref: command.to_string(),
+                            payload_preview: Some(format!(
+                                "DENIED: {}",
+                                &command.chars().take(150).collect::<String>()
+                            )),
+                            actor: "ide-agent".to_string(),
+                            governance_hash: gov_hash,
+                        },
+                    )
+                    .await
+                    {
+                        eprintln!("[agent_tools] cmd_deny audit failed: {e}");
+                    }
                     return Err(format!(
                         "run_command denied by security policy: {reason}. \
                          To allow this command add an allow policy in Settings → IDE → Agent Policies."
@@ -2717,39 +3428,83 @@ async fn execute_tool(
                         "[AGENT-POLICY] run_command approval-required — token={} reason='{}' cmd={}",
                         token, reason, command
                     );
-                    // ARCH-001-D: audit chain entry for approval-gated command
-                    let _ = append_internal(pool, AppendEntryInput {
-                        session_id:       session_id.to_string(),
-                        entry_type:       "agent_cmd_approval_required".to_string(),
-                        payload:          format!("cmd={} token={} reason={}", command, token, reason),
-                        payload_ref:      command.to_string(),
-                        payload_preview:  Some(format!("APPROVAL_REQUIRED({}): {}", token, &command.chars().take(120).collect::<String>())),
-                        actor:            "ide-agent".to_string(),
-                        governance_hash:  String::new(),
-                    }).await;
-                    // Emit approval-required event so the IDE can surface a confirmation dialog
-                    let _ = app.emit("agent:cmd_approval_required", EvCmdApprovalRequired {
-                        session_id:     session_id.to_string(),
-                        command:        command.to_string(),
-                        reason:         reason.clone(),
-                        approval_token: token.clone(),
-                    });
-                    return Err(format!(
-                        "run_command requires user approval (token={token}): {reason}. \
-                         Approve or deny in the IDE toolbar."
-                    ));
+                    // ARCH-001-D + AUD-CRIT-008: audit chain entry for approval-gated command.
+                    let gov_hash =
+                        crate::commands::audit_chain::resolve_governance_hash(pool).await;
+                    if let Err(e) = append_internal(
+                        pool,
+                        AppendEntryInput {
+                            session_id: session_id.to_string(),
+                            entry_type: "agent_cmd_approval_required".to_string(),
+                            payload: format!("cmd={} token={} reason={}", command, token, reason),
+                            payload_ref: command.to_string(),
+                            payload_preview: Some(format!(
+                                "APPROVAL_REQUIRED({}): {}",
+                                token,
+                                &command.chars().take(120).collect::<String>()
+                            )),
+                            actor: "ide-agent".to_string(),
+                            governance_hash: gov_hash,
+                        },
+                    )
+                    .await
+                    {
+                        eprintln!("[agent_tools] cmd_approval audit failed: {e}");
+                    }
+                    // Emit approval-required event and BLOCK until user responds.
+                    // Uses the same oneshot-channel pattern as per-file write confirmation.
+                    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                    {
+                        let approval_state = app.state::<CmdApprovalState>();
+                        let mut pending = approval_state.pending.lock().await;
+                        pending.insert(token.clone(), tx);
+                    }
+                    let _ = app.emit(
+                        "agent:cmd_approval_required",
+                        EvCmdApprovalRequired {
+                            session_id: session_id.to_string(),
+                            command: command.to_string(),
+                            reason: reason.clone(),
+                            approval_token: token.clone(),
+                        },
+                    );
+                    // Wait up to 5 minutes for user response.
+                    let approved = tokio::time::timeout(
+                        std::time::Duration::from_secs(300),
+                        rx,
+                    ).await.unwrap_or(Ok(false)).unwrap_or(false);
+                    if !approved {
+                        return Err(format!(
+                            "run_command rejected by user (token={token}): {reason}"
+                        ));
+                    }
+                    // User approved — fall through to Allow path below.
+                    eprintln!("[AGENT-POLICY] run_command approved by user — token={token} cmd={command}");
                 }
                 PolicyDecision::Allow => {
                     // ARCH-001-D: audit chain entry for allowed command (silent — no eprintln spam)
-                    let _ = append_internal(pool, AppendEntryInput {
-                        session_id:       session_id.to_string(),
-                        entry_type:       "agent_cmd_allow".to_string(),
-                        payload:          format!("cmd={}", command),
-                        payload_ref:      command.to_string(),
-                        payload_preview:  Some(format!("ALLOWED: {}", &command.chars().take(150).collect::<String>())),
-                        actor:            "ide-agent".to_string(),
-                        governance_hash:  String::new(),
-                    }).await;
+                    // AUD-CRIT-008: resolve governance hash before allowed-command audit entry.
+                    let gov_hash =
+                        crate::commands::audit_chain::resolve_governance_hash(pool).await;
+                    if let Err(e) = append_internal(
+                        pool,
+                        AppendEntryInput {
+                            session_id: session_id.to_string(),
+                            entry_type: "agent_cmd_allow".to_string(),
+                            payload: format!("cmd={}", command),
+                            payload_ref: command.to_string(),
+                            payload_preview: Some(format!(
+                                "ALLOWED: {}",
+                                &command.chars().take(150).collect::<String>()
+                            )),
+                            actor: "ide-agent".to_string(),
+                            governance_hash: gov_hash,
+                        },
+                    )
+                    .await
+                    {
+                        eprintln!("[agent_tools] cmd_allow audit failed: {e}");
+                    }
                     // Fall through to command execution
                 }
             }
@@ -2760,20 +3515,33 @@ async fn execute_tool(
             // AUDIT-CRIT-001: Log every agent-executed shell command to stderr for audit visibility.
             eprintln!(
                 "[AGENT-AUDIT] run_command: cwd={} cmd={}",
-                full_wd.display(), command
+                full_wd.display(),
+                command
             );
 
             // AUDIT-MED-007: Append audit chain entry before execution so an app crash
-            // between the entry and the command leaves evidence of the intended execution.
-            let _ = append_internal(pool, AppendEntryInput {
-                session_id: session_id.to_string(),
-                entry_type: "agent_run_command".to_string(),
-                payload: format!("cwd={} cmd={}", full_wd.display(), command),
-                payload_ref: command.to_string(),
-                payload_preview: Some(format!("cwd={} cmd={}", full_wd.display(), &command.chars().take(150).collect::<String>())),
-                actor: "ide-agent".to_string(),
-                governance_hash: String::new(),
-            }).await;
+            // AUD-CRIT-008: resolve governance hash before command execution audit entry.
+            let gov_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
+            if let Err(e) = append_internal(
+                pool,
+                AppendEntryInput {
+                    session_id: session_id.to_string(),
+                    entry_type: "agent_run_command".to_string(),
+                    payload: format!("cwd={} cmd={}", full_wd.display(), command),
+                    payload_ref: command.to_string(),
+                    payload_preview: Some(format!(
+                        "cwd={} cmd={}",
+                        full_wd.display(),
+                        &command.chars().take(150).collect::<String>()
+                    )),
+                    actor: "ide-agent".to_string(),
+                    governance_hash: gov_hash,
+                },
+            )
+            .await
+            {
+                eprintln!("[agent_tools] run_command audit failed: {e}");
+            }
 
             // AUDIT-CRIT-001: Timeout on agent shell commands.
             // FAIL-14: Accept optional timeout_secs (default 30, max 300) so agents can run
@@ -2781,57 +3549,89 @@ async fn execute_tool(
             let cmd_timeout = (tool_input["timeout_secs"].as_u64().unwrap_or(30)).min(300);
             let cmd_str = command.to_string();
             let full_wd_str = full_wd.to_string_lossy().to_string();
-            let result_str = tokio::time::timeout(
-                std::time::Duration::from_secs(cmd_timeout),
-                tokio::task::spawn_blocking(move || -> Result<String, String> {
-                    let out = if cfg!(target_os = "windows") {
-                        std::process::Command::new("cmd")
-                            .args(["/C", &cmd_str])
-                            .current_dir(&full_wd_str)
-                            .output()
-                    } else {
-                        std::process::Command::new("sh")
-                            .args(["-c", &cmd_str])
-                            .current_dir(&full_wd_str)
-                            .output()
-                    }.map_err(|e| format!("Cannot run command: {e}"))?;
 
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    let mut result = stdout.to_string();
-                    if !stderr.is_empty() {
-                        if !result.is_empty() { result.push('\n'); }
-                        result.push_str("[stderr]\n");
-                        result.push_str(&stderr);
+            // Use tokio::process::Command::spawn() so the child process can be killed
+            // when the cancellation flag fires — the blocking output() call cannot be interrupted.
+            let mut child = if cfg!(target_os = "windows") {
+                tokio::process::Command::new("cmd")
+                    .args(["/C", &cmd_str])
+                    .current_dir(&full_wd_str)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+            } else {
+                tokio::process::Command::new("sh")
+                    .args(["-c", &cmd_str])
+                    .current_dir(&full_wd_str)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+            }.map_err(|e| format!("Cannot spawn command: {e}"))?;
+
+            // Race: either the child completes, the timeout fires, or cancel fires.
+            let cancel_clone = cancel_flag.clone();
+            let result_str = tokio::select! {
+                // Child completed within timeout
+                out = tokio::time::timeout(
+                    std::time::Duration::from_secs(cmd_timeout),
+                    child.wait_with_output()
+                ) => {
+                    match out {
+                        Err(_) => {
+                            let _ = child.kill().await;
+                            return Err(format!("run_command timed out after {cmd_timeout}s."));
+                        }
+                        Ok(Err(e)) => return Err(format!("run_command error: {e}")),
+                        Ok(Ok(output)) => {
+                            let stdout = String::from_utf8_lossy(&output.stdout);
+                            let stderr = String::from_utf8_lossy(&output.stderr);
+                            let mut result = stdout.to_string();
+                            if !stderr.is_empty() {
+                                if !result.is_empty() { result.push('\n'); }
+                                result.push_str("[stderr]\n");
+                                result.push_str(&stderr);
+                            }
+                            if result.is_empty() { result = "(no output)".to_string(); }
+                            if result.len() > MAX_CMD_OUTPUT {
+                                result = format!("{}…[truncated at {MAX_CMD_OUTPUT} bytes]",
+                                    crate::text_utils::truncate_bytes(&result, MAX_CMD_OUTPUT));
+                            }
+                            result
+                        }
                     }
-                    if result.is_empty() { result = "(no output)".to_string(); }
-                    if result.len() > MAX_CMD_OUTPUT {
-                        result = format!("{}…[truncated at {MAX_CMD_OUTPUT} bytes]", &result[..MAX_CMD_OUTPUT]);
+                }
+                // Cancellation tree: kill child process when agent is stopped
+                _ = async {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        if cancel_clone.load(std::sync::atomic::Ordering::Relaxed) { break; }
                     }
-                    Ok(result)
-                })
-            )
-            .await
-            .map_err(|_| format!("run_command timed out after {cmd_timeout}s. Use timeout_secs parameter (max 300) for long-running commands."))?
-            .map_err(|e| format!("run_command task panicked: {e}"))?;
+                } => {
+                    let _ = child.kill().await;
+                    return Err("__CANCELLED__".to_string());
+                }
+            };
 
             result_str
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
         "outline_file" => {
-            let rel = tool_input["path"].as_str()
+            let rel = tool_input["path"]
+                .as_str()
                 .ok_or_else(|| "outline_file: 'path' required".to_string())?;
             let full = resolve_path(workspace_path, rel)?;
-            let content = std::fs::read_to_string(&full)
-                .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+            let content =
+                std::fs::read_to_string(&full).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
             let outline = extract_outline(&content, rel);
             // H1-3: Prepend relevant lessons so the agent sees them before diving in
             let lessons = agent_memory::get_notes_for_file(rel).await;
             if lessons.is_empty() {
                 Ok(outline)
             } else {
-                let lesson_block = lessons.iter().enumerate()
+                let lesson_block = lessons
+                    .iter()
+                    .enumerate()
                     .map(|(i, l)| format!("{}. {l}", i + 1))
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -2876,7 +3676,10 @@ async fn execute_tool(
 
             // Full diff — capped at MAX_DIFF_OUTPUT
             let mut diff_args = vec!["diff".to_string(), base.to_string()];
-            if let Some(p) = path_filter { diff_args.push("--".to_string()); diff_args.push(p.to_string()); }
+            if let Some(p) = path_filter {
+                diff_args.push("--".to_string());
+                diff_args.push(p.to_string());
+            }
             let diff_out = std::process::Command::new("git")
                 .args(&diff_args)
                 .current_dir(workspace_path)
@@ -2910,34 +3713,39 @@ async fn execute_tool(
             let tool_hint = tool_input["tool"].as_str();
             let cargo_toml = std::path::Path::new(workspace_path).join("Cargo.toml");
             // ROOT-1b: Also detect Rust when Cargo.toml is one level down (e.g. src-tauri/)
-            let cargo_toml_sub = std::path::Path::new(workspace_path).join("src-tauri").join("Cargo.toml");
-            let tsconfig   = std::path::Path::new(workspace_path).join("tsconfig.json");
-            let pkg_json   = std::path::Path::new(workspace_path).join("package.json");
+            let cargo_toml_sub = std::path::Path::new(workspace_path)
+                .join("src-tauri")
+                .join("Cargo.toml");
+            let tsconfig = std::path::Path::new(workspace_path).join("tsconfig.json");
+            let pkg_json = std::path::Path::new(workspace_path).join("package.json");
 
             let use_rust = tool_hint == Some("rust")
                 || (tool_hint.is_none() && (cargo_toml.exists() || cargo_toml_sub.exists()));
-            let use_ts   = tool_hint == Some("typescript")
+            let use_ts = tool_hint == Some("typescript")
                 || (tool_hint.is_none() && !use_rust && (tsconfig.exists() || pkg_json.exists()));
 
             // For a workspace that has BOTH (Tauri app), prefer TypeScript first since
             // cargo check takes far longer and tsc results are more immediately actionable.
             // User can override with tool='rust'.
             let use_rust = use_rust && tool_hint == Some("rust");
-            let use_ts   = use_ts || (tool_hint.is_none() && (tsconfig.exists() || pkg_json.exists()));
+            let use_ts =
+                use_ts || (tool_hint.is_none() && (tsconfig.exists() || pkg_json.exists()));
 
             if !use_rust && !use_ts {
-                return Err(
-                    "Cannot auto-detect project type. \
+                return Err("Cannot auto-detect project type. \
                      Specify tool='rust' or tool='typescript'."
-                        .to_string(),
-                );
+                    .to_string());
             }
 
             // ROOT-1a: Emit progress heartbeats so the UI doesn't appear frozen
             // during the 60-90 second compile.
             let heartbeat_app = app.clone();
             let heartbeat_sid = session_id.to_string();
-            let diag_kind_label = if use_rust { "cargo check" } else { "tsc --noEmit" };
+            let diag_kind_label = if use_rust {
+                "cargo check"
+            } else {
+                "tsc --noEmit"
+            };
             let _ = heartbeat_app.emit("agent:tool_call", serde_json::json!({
                 "session_id": heartbeat_sid,
                 "call_id": "diag-start",
@@ -2967,15 +3775,21 @@ async fn execute_tool(
             });
 
             // ROOT-7: Return cached result if < 5 minutes old (avoids repeated 90s waits)
-            static DIAG_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> =
-                std::sync::OnceLock::new();
-            let cache = DIAG_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+            static DIAG_CACHE: std::sync::OnceLock<
+                std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>,
+            > = std::sync::OnceLock::new();
+            let cache =
+                DIAG_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
             let cache_key = format!("{workspace_path}:{}", if use_rust { "rust" } else { "ts" });
             // Extract cached value without holding the mutex across an await point
             let cached_result: Option<String> = cache.lock().ok().and_then(|guard| {
                 guard.get(&cache_key).and_then(|(ts, cached)| {
                     if ts.elapsed().as_secs() < 300 {
-                        Some(format!("[Cached diagnostics from {}s ago]\n{}", ts.elapsed().as_secs(), cached))
+                        Some(format!(
+                            "[Cached diagnostics from {}s ago]\n{}",
+                            ts.elapsed().as_secs(),
+                            cached
+                        ))
                     } else {
                         None
                     }
@@ -2988,8 +3802,11 @@ async fn execute_tool(
 
             let ws = workspace_path.to_string();
             // ROOT-1b: Run cargo from src-tauri/ if that's where Cargo.toml lives
-            let rust_dir = if cargo_toml.exists() { ws.clone() }
-                           else { format!("{ws}/src-tauri") };
+            let rust_dir = if cargo_toml.exists() {
+                ws.clone()
+            } else {
+                format!("{ws}/src-tauri")
+            };
             let kind = if use_rust { "rust" } else { "typescript" }.to_string();
             let raw = tokio::time::timeout(
                 std::time::Duration::from_secs(DIAG_TIMEOUT_SECS),
@@ -3000,15 +3817,25 @@ async fn execute_tool(
                             .args(["check", "--message-format", "short"])
                             .current_dir(&rust_dir)
                             .output()
-                            .map_err(|e| format!("cargo check failed to start: {e}. Is Rust/Cargo installed?"))?
+                            .map_err(|e| {
+                                format!(
+                                    "cargo check failed to start: {e}. Is Rust/Cargo installed?"
+                                )
+                            })?
                     } else {
                         // Windows: npx.cmd; Unix: npx
-                        let npx = if cfg!(target_os = "windows") { "npx.cmd" } else { "npx" };
+                        let npx = if cfg!(target_os = "windows") {
+                            "npx.cmd"
+                        } else {
+                            "npx"
+                        };
                         std::process::Command::new(npx)
                             .args(["tsc", "--noEmit", "--pretty", "false"])
                             .current_dir(&ws)
                             .output()
-                            .map_err(|e| format!("tsc failed to start: {e}. Is Node.js installed?"))?
+                            .map_err(|e| {
+                                format!("tsc failed to start: {e}. Is Node.js installed?")
+                            })?
                     };
                     let combined = format!(
                         "{}{}",
@@ -3044,7 +3871,7 @@ async fn execute_tool(
                      FROM lsp_diagnostics \
                      WHERE severity <= 2 \
                      ORDER BY severity ASC, file_path ASC, start_line ASC \
-                     LIMIT 100"
+                     LIMIT 100",
                 )
                 .fetch_all(pool)
                 .await
@@ -3056,14 +3883,18 @@ async fn execute_tool(
                     use sqlx::Row;
                     let mut buf = String::from("\n\n── LSP live diagnostics ──\n");
                     for row in &lsp_rows {
-                        let fp: String  = row.try_get("file_path").unwrap_or_default();
-                        let ln: i64     = row.try_get("start_line").unwrap_or(0);
-                        let ch: i64     = row.try_get("start_char").unwrap_or(0);
-                        let sev: i64    = row.try_get("severity").unwrap_or(2);
+                        let fp: String = row.try_get("file_path").unwrap_or_default();
+                        let ln: i64 = row.try_get("start_line").unwrap_or(0);
+                        let ch: i64 = row.try_get("start_char").unwrap_or(0);
+                        let sev: i64 = row.try_get("severity").unwrap_or(2);
                         let msg: String = row.try_get("message").unwrap_or_default();
                         let src: String = row.try_get("source").unwrap_or_default();
                         let label = if sev == 1 { "error" } else { "warning" };
-                        let src_tag = if src.is_empty() { String::new() } else { format!("[{src}] ") };
+                        let src_tag = if src.is_empty() {
+                            String::new()
+                        } else {
+                            format!("[{src}] ")
+                        };
                         buf.push_str(&format!("{fp}:{ln}:{ch}: {label}: {src_tag}{msg}\n"));
                     }
                     buf
@@ -3073,10 +3904,16 @@ async fn execute_tool(
             let full_output = format!("{combined}{lsp_section}");
             let truncated = full_output.len() > MAX_DIAG_OUTPUT;
             let preview: String = full_output.chars().take(MAX_DIAG_OUTPUT).collect();
-            let suffix = if truncated { "\n[OUTPUT TRUNCATED]" } else { "" };
+            let suffix = if truncated {
+                "\n[OUTPUT TRUNCATED]"
+            } else {
+                ""
+            };
 
             if ok && lsp_section.is_empty() {
-                Ok(format!("✅ Diagnostics passed — no errors.\n{preview}{suffix}"))
+                Ok(format!(
+                    "✅ Diagnostics passed — no errors.\n{preview}{suffix}"
+                ))
             } else {
                 Ok(format!("❌ Diagnostics found issues:\n{preview}{suffix}"))
             }
@@ -3084,12 +3921,24 @@ async fn execute_tool(
 
         // ── agent_note — working memory that survives context pruning ─────
         "agent_note" => {
-            let note = tool_input["note"].as_str()
+            let note = tool_input["note"]
+                .as_str()
                 .ok_or_else(|| "agent_note: 'note' required".to_string())?;
             // H1-2: Optional structured note type (default: "note")
             let note_type = tool_input["note_type"].as_str().unwrap_or("note");
-            let valid_types = ["note", "warning", "lesson", "discovery", "reminder", "confirmed"];
-            let safe_type = if valid_types.contains(&note_type) { note_type } else { "note" };
+            let valid_types = [
+                "note",
+                "warning",
+                "lesson",
+                "discovery",
+                "reminder",
+                "confirmed",
+            ];
+            let safe_type = if valid_types.contains(&note_type) {
+                note_type
+            } else {
+                "note"
+            };
 
             if notes.len() >= MAX_AGENT_NOTES {
                 return Err(format!(
@@ -3099,34 +3948,43 @@ async fn execute_tool(
             }
             // Prefix the note with the type emoji for visibility in the sys prompt
             let emoji = match safe_type {
-                "warning"   => "⚠",
-                "lesson"    => "💡",
+                "warning" => "⚠",
+                "lesson" => "💡",
                 "discovery" => "🔍",
-                "reminder"  => "📌",
+                "reminder" => "📌",
                 "confirmed" => "✅",
-                _           => "📝",
+                _ => "📝",
             };
             let tagged = format!("{emoji} [{safe_type}] {note}");
             notes.push(tagged.clone());
-            Ok(format!("{emoji} Note saved ({}/{MAX_AGENT_NOTES} total): {note}", notes.len()))
+            Ok(format!(
+                "{emoji} Note saved ({}/{MAX_AGENT_NOTES} total): {note}",
+                notes.len()
+            ))
         }
 
         // ── post_agent_note — permanent long-term memory (H1-4) ──────────────
         // Unlike agent_note (session-only), this writes directly to long_term_lessons
         // in agent_memory.db and is recalled in ALL future agent sessions.
         "post_agent_note" => {
-            let note = tool_input["note"].as_str()
+            let note = tool_input["note"]
+                .as_str()
                 .ok_or_else(|| "post_agent_note: 'note' required".to_string())?;
             if note.trim().is_empty() {
                 return Err("post_agent_note: 'note' cannot be empty".to_string());
             }
             let note_type = tool_input["note_type"].as_str().unwrap_or("lesson");
             let valid_types = ["lesson", "warning", "discovery", "scar"];
-            let safe_type = if valid_types.contains(&note_type) { note_type } else { "lesson" };
-            let files_val = tool_input["files"].as_array()
+            let safe_type = if valid_types.contains(&note_type) {
+                note_type
+            } else {
+                "lesson"
+            };
+            let files_val = tool_input["files"]
+                .as_array()
                 .map(|arr| serde_json::to_string(arr).unwrap_or_default());
 
-            let id  = uuid::Uuid::new_v4().to_string();
+            let id = uuid::Uuid::new_v4().to_string();
             let now = chrono::Utc::now().to_rfc3339();
             let pool = agent_memory::get_memory_pool();
             let lesson_text = format!("[{safe_type}] {note}");
@@ -3156,22 +4014,20 @@ async fn execute_tool(
 
         // ── WebView2 — shared browser tools (C3) ──────────────────────────────────
         "webview_navigate" => {
-            let url = tool_input["url"].as_str()
+            let url = tool_input["url"]
+                .as_str()
                 .ok_or_else(|| "webview_navigate: 'url' required".to_string())?;
             ai_webview::agent_webview_navigate(app, url).await
         }
 
-        "webview_get_content" => {
-            ai_webview::agent_webview_get_content(app).await
-        }
+        "webview_get_content" => ai_webview::agent_webview_get_content(app).await,
 
-        "webview_get_url" => {
-            Ok(ai_webview::agent_webview_get_url(app))
-        }
+        "webview_get_url" => Ok(ai_webview::agent_webview_get_url(app)),
 
         // ── message_next_agent — leave a note for the next agent session (H2-1) ──
         "message_next_agent" => {
-            let message = tool_input["message"].as_str()
+            let message = tool_input["message"]
+                .as_str()
                 .ok_or_else(|| "message_next_agent: 'message' required".to_string())?;
             if message.trim().is_empty() {
                 return Err("message_next_agent: 'message' cannot be empty".to_string());
@@ -3186,54 +4042,69 @@ async fn execute_tool(
 
         // ── query_ledger — consequence visibility across sessions (G3-1) ───
         "query_ledger" => {
-            let from_uuid  = tool_input["from_uuid"].as_str().map(String::from);
-            let to_uuid    = tool_input["to_uuid"].as_str().map(String::from);
+            let from_uuid = tool_input["from_uuid"].as_str().map(String::from);
+            let to_uuid = tool_input["to_uuid"].as_str().map(String::from);
             let event_type = tool_input["event_type"].as_str().map(String::from);
-            let limit      = tool_input["limit"].as_i64().unwrap_or(50).min(200);
+            let limit = tool_input["limit"].as_i64().unwrap_or(50).min(200);
 
             let events = agent_memory::query_ledger(
                 from_uuid.as_deref(),
                 to_uuid.as_deref(),
                 event_type.as_deref(),
                 limit,
-            ).await;
+            )
+            .await;
 
             if events.is_empty() {
                 return Ok("No events found in the requested range.".to_string());
             }
 
-            let lines: Vec<String> = events.iter().map(|ev| {
-                let payload = ev.payload.as_deref().unwrap_or("{}");
-                format!("[{}] {} | session:{} | {}",
-                    &ev.id[..8], ev.created_at, ev.session_id.as_deref().unwrap_or("-"), payload)
-            }).collect();
+            let lines: Vec<String> = events
+                .iter()
+                .map(|ev| {
+                    let payload = ev.payload.as_deref().unwrap_or("{}");
+                    format!(
+                        "[{}] {} | session:{} | {}",
+                        &ev.id[..8],
+                        ev.created_at,
+                        ev.session_id.as_deref().unwrap_or("-"),
+                        payload
+                    )
+                })
+                .collect();
 
             Ok(format!("{} events:\n{}", events.len(), lines.join("\n")))
         }
 
         // ── search_index — keyword search across workspace outline cache (C1-3) ──
         "search_index" => {
-            let query       = tool_input["query"].as_str()
+            let query = tool_input["query"]
+                .as_str()
                 .ok_or_else(|| "search_index: 'query' required".to_string())?;
             let max_results = tool_input["max_results"].as_u64().unwrap_or(10).min(30) as usize;
 
             let index_path = std::path::Path::new(workspace_path)
-                .join(".more_ai").join("workspace_index.json");
+                .join(".more_ai")
+                .join("workspace_index.json");
 
             // CAT-10-004: Use cached index — avoids 23 MB read+parse on every call
             let cache_guard = load_index_cached(&index_path)?;
-            let index = cache_guard.as_ref()
+            let index = cache_guard
+                .as_ref()
                 .map(|(_, _, idx)| idx)
                 .ok_or("Index cache unexpectedly empty")?;
 
-            let keywords: Vec<String> = query.split_whitespace()
-                .map(|s| s.to_lowercase())
-                .collect();
+            let keywords: Vec<String> =
+                query.split_whitespace().map(|s| s.to_lowercase()).collect();
 
-            let mut scored: Vec<(String, u32, String)> = index.entries.iter()
+            let mut scored: Vec<(String, u32, String)> = index
+                .entries
+                .iter()
                 .filter_map(|(path, entry)| {
-                    let haystack = format!("{} {}", path.to_lowercase(), entry.outline.to_lowercase());
-                    let score: u32 = keywords.iter()
+                    let haystack =
+                        format!("{} {}", path.to_lowercase(), entry.outline.to_lowercase());
+                    let score: u32 = keywords
+                        .iter()
                         .map(|kw| haystack.matches(kw.as_str()).count() as u32)
                         .sum();
                     if score > 0 {
@@ -3248,11 +4119,14 @@ async fn execute_tool(
             scored.truncate(max_results);
 
             if scored.is_empty() {
-                return Ok(format!("No indexed declarations match '{query}'. \
-                    Try outline_file or grep for broader search."));
+                return Ok(format!(
+                    "No indexed declarations match '{query}'. \
+                    Try outline_file or grep for broader search."
+                ));
             }
 
-            let results = scored.iter()
+            let results = scored
+                .iter()
                 .map(|(path, score, outline)| {
                     let preview = &outline[..outline.len().min(400)];
                     format!("### {path} (relevance: {score})\n{preview}")
@@ -3260,13 +4134,16 @@ async fn execute_tool(
                 .collect::<Vec<_>>()
                 .join("\n\n");
 
-            Ok(format!("search_index results for '{query}' ({} matches):\n\n{results}",
-                       scored.len()))
+            Ok(format!(
+                "search_index results for '{query}' ({} matches):\n\n{results}",
+                scored.len()
+            ))
         }
 
         // ── update_project_memory — agent rewrites .more_ai/project_memory.md (C3-3) ──
         "update_project_memory" => {
-            let content = tool_input["content"].as_str()
+            let content = tool_input["content"]
+                .as_str()
                 .ok_or_else(|| "update_project_memory: 'content' required".to_string())?;
 
             // Write to the agent's dedicated memory file (not a workspace source file)
@@ -3291,19 +4168,24 @@ async fn execute_tool(
 
         // ── D2-3: Hybrid concept search — TF-scored multi-keyword grep ───────────
         "search_concepts" => {
-            let query = tool_input["query"].as_str()
+            let query = tool_input["query"]
+                .as_str()
                 .ok_or_else(|| "search_concepts: 'query' required".to_string())?;
             let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
 
             // Split query into meaningful keywords (strip stop-words)
             let stop_words: &[&str] = &[
-                "the", "a", "an", "and", "or", "in", "on", "at", "to", "of", "is", "are",
-                "was", "be", "for", "with", "that", "this", "it", "as", "by", "do", "does",
-                "has", "have", "not", "but", "from", "we", "i", "you", "all", "any",
+                "the", "a", "an", "and", "or", "in", "on", "at", "to", "of", "is", "are", "was",
+                "be", "for", "with", "that", "this", "it", "as", "by", "do", "does", "has", "have",
+                "not", "but", "from", "we", "i", "you", "all", "any",
             ];
             let keywords: Vec<String> = query
                 .split_whitespace()
-                .map(|w| w.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+                .map(|w| {
+                    w.to_lowercase()
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_string()
+                })
                 .filter(|w| w.len() >= 2 && !stop_words.contains(&w.as_str()))
                 .collect();
 
@@ -3326,28 +4208,44 @@ async fn execute_tool(
                 let mut scored: Vec<(String, usize, Vec<String>)> = Vec::new();
 
                 for entry in WalkDir::new(&ws_owned).into_iter().filter_map(|e| e.ok()) {
-                    if entry.file_type().is_dir() { continue; }
-                    if entry.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE_SIZE { continue; }
+                    if entry.file_type().is_dir() {
+                        continue;
+                    }
+                    if entry.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE_SIZE {
+                        continue;
+                    }
 
                     let path = entry.path();
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                    if !TEXT_EXTS.contains(&ext.as_str()) { continue; }
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if !TEXT_EXTS.contains(&ext.as_str()) {
+                        continue;
+                    }
 
-                    let rel = path.strip_prefix(&ws_owned)
+                    let rel = path
+                        .strip_prefix(&ws_owned)
                         .map(|p| p.to_string_lossy().replace('\\', "/"))
                         .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
 
-                    if GREP_SKIP.iter().any(|skip| rel.contains(skip)) { continue; }
+                    if GREP_SKIP.iter().any(|skip| rel.contains(skip)) {
+                        continue;
+                    }
 
                     let content = match std::fs::read_to_string(path) {
                         Ok(c) => c,
                         Err(_) => continue,
                     };
                     let content_lower = content.to_lowercase();
-                    let score: usize = kw_owned.iter()
+                    let score: usize = kw_owned
+                        .iter()
                         .map(|kw| content_lower.matches(kw.as_str()).count())
                         .sum();
-                    if score == 0 { continue; }
+                    if score == 0 {
+                        continue;
+                    }
 
                     let snippets: Vec<String> = content
                         .lines()
@@ -3369,7 +4267,8 @@ async fn execute_tool(
             if scored.is_empty() {
                 return Ok(format!(
                     "No files matched concept query: '{}'\nKeywords searched: {}",
-                    query, keywords.join(", ")
+                    query,
+                    keywords.join(", ")
                 ));
             }
 
@@ -3379,7 +4278,9 @@ async fn execute_tool(
 
             let mut out = format!(
                 "Concept search: \"{}\"\nKeywords: {}\n\nTop {} results:\n",
-                query, keywords.join(", "), scored.len()
+                query,
+                keywords.join(", "),
+                scored.len()
             );
             for (path, score, snippets) in &scored {
                 out.push_str(&format!("\n📄 {} (relevance: {})\n", path, score));
@@ -3392,13 +4293,16 @@ async fn execute_tool(
 
         // ── J1: define_session_tool — dynamic tool authoring ─────────────────
         "define_session_tool" => {
-            let name = tool_input["name"].as_str()
+            let name = tool_input["name"]
+                .as_str()
                 .ok_or_else(|| "define_session_tool: 'name' required".to_string())?
                 .to_string();
-            let description = tool_input["description"].as_str()
+            let description = tool_input["description"]
+                .as_str()
                 .ok_or_else(|| "define_session_tool: 'description' required".to_string())?
                 .to_string();
-            let script = tool_input["script"].as_str()
+            let script = tool_input["script"]
+                .as_str()
                 .ok_or_else(|| "define_session_tool: 'script' required".to_string())?
                 .to_string();
 
@@ -3430,19 +4334,20 @@ async fn execute_tool(
             }
 
             // Ask the human for approval
-            let _ = app.emit("agent:tool_approval_request", serde_json::json!({
-                "session_id":  session_id,
-                "request_id":  req_id,
-                "name":        name,
-                "description": description,
-                "script":      script,
-            }));
+            let _ = app.emit(
+                "agent:tool_approval_request",
+                serde_json::json!({
+                    "session_id":  session_id,
+                    "request_id":  req_id,
+                    "name":        name,
+                    "description": description,
+                    "script":      script,
+                }),
+            );
 
             // Wait up to 60 seconds for the human's response
-            let approved = match tokio::time::timeout(
-                std::time::Duration::from_secs(60),
-                rx
-            ).await {
+            let approved = match tokio::time::timeout(std::time::Duration::from_secs(60), rx).await
+            {
                 Ok(Ok(v)) => v,
                 _ => false, // timeout or channel dropped = deny
             };
@@ -3457,11 +4362,14 @@ async fn execute_tool(
             // Register the tool for this session
             {
                 let mut tools = tool_state.tools.lock().await;
-                tools.entry(session_id.to_string()).or_default().push(SessionToolDef {
-                    name: name.clone(),
-                    description: description.clone(),
-                    script: script.clone(),
-                });
+                tools
+                    .entry(session_id.to_string())
+                    .or_default()
+                    .push(SessionToolDef {
+                        name: name.clone(),
+                        description: description.clone(),
+                        script: script.clone(),
+                    });
             }
 
             Ok(format!(
@@ -3483,15 +4391,21 @@ async fn execute_tool(
 
         // ── 4-A: LSP tools — find_definition, find_references, get_hover ─────
         "find_definition" | "find_references" | "get_hover" => {
-            let file   = tool_input["file"].as_str()
+            let file = tool_input["file"]
+                .as_str()
                 .ok_or_else(|| format!("{tool_name}: 'file' required"))?;
             let line_0 = tool_input["line"].as_u64().unwrap_or(1).saturating_sub(1) as u32; // UI is 1-based
-            let col_0  = tool_input["column"].as_u64().unwrap_or(1).saturating_sub(1) as u32;
+            let col_0 = tool_input["column"].as_u64().unwrap_or(1).saturating_sub(1) as u32;
             let full_path = resolve_path(workspace_path, file)?
-                .to_string_lossy().replace('\\', "/").to_string();
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_string();
 
             // Auto-detect language from workspace
-            let lang = if std::path::Path::new(workspace_path).join("Cargo.toml").exists() {
+            let lang = if std::path::Path::new(workspace_path)
+                .join("Cargo.toml")
+                .exists()
+            {
                 "rust".to_string()
             } else {
                 "typescript".to_string()
@@ -3500,24 +4414,30 @@ async fn execute_tool(
             // Access managed LSP state via Manager trait
             let lsp_state_opt = app.try_state::<crate::commands::lsp_client::LspClientState>();
             let Some(lsp_state) = lsp_state_opt else {
-                return Ok("ℹ️ LSP state not initialized. Restart the app to enable LSP tools.".to_string());
+                return Ok(
+                    "ℹ️ LSP state not initialized. Restart the app to enable LSP tools."
+                        .to_string(),
+                );
             };
 
             match tool_name {
                 "find_definition" => {
                     crate::commands::lsp_client::find_definition_internal(
                         &lsp_state, lang, full_path, line_0, col_0,
-                    ).await
+                    )
+                    .await
                 }
                 "find_references" => {
                     crate::commands::lsp_client::find_references_internal(
                         &lsp_state, lang, full_path, line_0, col_0,
-                    ).await
+                    )
+                    .await
                 }
                 "get_hover" => {
                     crate::commands::lsp_client::get_hover_internal(
                         &lsp_state, lang, full_path, line_0, col_0,
-                    ).await
+                    )
+                    .await
                 }
                 _ => unreachable!(),
             }
@@ -3525,7 +4445,8 @@ async fn execute_tool(
 
         // ── 4-B: semantic_search — embedding-based code search ────────────────
         "semantic_search" => {
-            let query = tool_input["query"].as_str()
+            let query = tool_input["query"]
+                .as_str()
                 .ok_or_else(|| "semantic_search: 'query' required".to_string())?;
             let top_k = (tool_input["top_k"].as_u64().unwrap_or(5) as usize).min(20);
 
@@ -3546,12 +4467,24 @@ async fn execute_tool(
                     let fallback_input = serde_json::json!({ "query": query, "top_k": top_k });
                     // recursive dispatch
                     Box::pin(execute_tool(
-                        "search_concepts", &fallback_input, workspace_path,
-                        allow_write, allow_terminal, pool, session_id, app, notes, tool_state,
-                    )).await.map(|r| format!(
-                        "⚠️ Embedding index not built yet — using keyword fallback.\n\
-                         Run build_embedding_index to enable true semantic search.\n\n{r}"
+                        "search_concepts",
+                        &fallback_input,
+                        workspace_path,
+                        allow_write,
+                        allow_terminal,
+                        pool,
+                        session_id,
+                        app,
+                        notes,
+                        tool_state,
                     ))
+                    .await
+                    .map(|r| {
+                        format!(
+                            "⚠️ Embedding index not built yet — using keyword fallback.\n\
+                         Run build_embedding_index to enable true semantic search.\n\n{r}"
+                        )
+                    })
                 };
             }
 
@@ -3572,16 +4505,30 @@ async fn execute_tool(
                     let results = body.get("results").and_then(|r| r.as_array());
                     match results {
                         Some(arr) if !arr.is_empty() => {
-                            let mut out = format!("Semantic search for '{query}' — top {} results:\n\n", arr.len());
+                            let mut out = format!(
+                                "Semantic search for '{query}' — top {} results:\n\n",
+                                arr.len()
+                            );
                             for (i, item) in arr.iter().enumerate() {
-                                let path  = item["path"].as_str().unwrap_or("?");
+                                let path = item["path"].as_str().unwrap_or("?");
                                 let score = item["score"].as_f64().unwrap_or(0.0);
-                                let chunk = item["chunk"].as_str().unwrap_or("").chars().take(200).collect::<String>();
-                                out.push_str(&format!("{}. {path} (score: {:.3})\n   {chunk}\n\n", i + 1, score));
+                                let chunk = item["chunk"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .chars()
+                                    .take(200)
+                                    .collect::<String>();
+                                out.push_str(&format!(
+                                    "{}. {path} (score: {:.3})\n   {chunk}\n\n",
+                                    i + 1,
+                                    score
+                                ));
                             }
                             Ok(out)
                         }
-                        _ => Ok(format!("No results found for '{query}' in embedding index.")),
+                        _ => Ok(format!(
+                            "No results found for '{query}' in embedding index."
+                        )),
                     }
                 }
                 Ok(r) => Err(format!("Embedding server error: HTTP {}", r.status())),
@@ -3589,12 +4536,24 @@ async fn execute_tool(
                     // Server not running — fall back
                     let fallback_input = serde_json::json!({ "query": query, "top_k": top_k });
                     Box::pin(execute_tool(
-                        "search_concepts", &fallback_input, workspace_path,
-                        allow_write, allow_terminal, pool, session_id, app, notes, tool_state,
-                    )).await.map(|r| format!(
-                        "⚠️ Embedding server not running — using keyword fallback.\n\
-                         Start the embedding server or run build_embedding_index.\n\n{r}"
+                        "search_concepts",
+                        &fallback_input,
+                        workspace_path,
+                        allow_write,
+                        allow_terminal,
+                        pool,
+                        session_id,
+                        app,
+                        notes,
+                        tool_state,
                     ))
+                    .await
+                    .map(|r| {
+                        format!(
+                            "⚠️ Embedding server not running — using keyword fallback.\n\
+                         Start the embedding server or run build_embedding_index.\n\n{r}"
+                        )
+                    })
                 }
             }
         }
@@ -3604,7 +4563,9 @@ async fn execute_tool(
             // Check if it's a registered session tool for this session
             let session_tool = {
                 let tools = tool_state.tools.lock().await;
-                tools.get(session_id).and_then(|v| v.iter().find(|t| t.name == other).cloned())
+                tools
+                    .get(session_id)
+                    .and_then(|v| v.iter().find(|t| t.name == other).cloned())
             };
 
             if let Some(st) = session_tool {
@@ -3620,7 +4581,11 @@ async fn execute_tool(
 
                 let ws = std::path::Path::new(workspace_path);
                 let output = tokio::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
-                    .args(if cfg!(windows) { vec!["/C", &cmd] } else { vec!["-c", &cmd] })
+                    .args(if cfg!(windows) {
+                        vec!["/C", &cmd]
+                    } else {
+                        vec!["-c", &cmd]
+                    })
                     .current_dir(ws)
                     .output()
                     .await
@@ -3637,7 +4602,10 @@ async fn execute_tool(
                 };
 
                 let capped = if combined.len() > MAX_CMD_OUTPUT {
-                    format!("{}…\n[truncated]", &combined[..MAX_CMD_OUTPUT])
+                    format!(
+                        "{}…\n[truncated]",
+                        crate::text_utils::truncate_bytes(&combined, MAX_CMD_OUTPUT)
+                    )
                 } else {
                     combined
                 };
@@ -3645,7 +4613,10 @@ async fn execute_tool(
                 if output.status.success() {
                     Ok(capped)
                 } else {
-                    Err(format!("Session tool '{}' exited with error:\n{}", st.name, capped))
+                    Err(format!(
+                        "Session tool '{}' exited with error:\n{}",
+                        st.name, capped
+                    ))
                 }
             } else {
                 Err(format!("Unknown tool: '{other}'"))
@@ -3670,14 +4641,21 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
     // GCAT-7: Reject paths with parent traversal components before canonicalization
     // to block tricks like "../outside.txt" even for non-existent files.
     let rel_lower = rel.replace('\\', "/");
-    if rel_lower.contains("/../") || rel_lower.starts_with("../") || rel_lower.ends_with("/..") || rel_lower == ".." {
-        return Err(format!("Path '{rel}' contains illegal parent traversal component"));
+    if rel_lower.contains("/../")
+        || rel_lower.starts_with("../")
+        || rel_lower.ends_with("/..")
+        || rel_lower == ".."
+    {
+        return Err(format!(
+            "Path '{rel}' contains illegal parent traversal component"
+        ));
     }
 
     // For existing paths canonicalize; for new files canonicalize the nearest existing
     // parent to prevent symlink/junction traversal tricks (AUDIT-MED-010).
     let resolved = if candidate.exists() {
-        candidate.canonicalize()
+        candidate
+            .canonicalize()
             .map_err(|e| format!("Cannot resolve path '{rel}': {e}"))?
     } else {
         // Walk up to the nearest existing ancestor, canonicalize it, then append the rest
@@ -3689,8 +4667,7 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
             }
             existing_base = existing_base.parent().unwrap().to_path_buf();
         }
-        let mut canon_base = existing_base.canonicalize()
-            .unwrap_or(existing_base);
+        let mut canon_base = existing_base.canonicalize().unwrap_or(existing_base);
         for part in tail_parts.into_iter().rev() {
             canon_base = canon_base.join(part);
         }
@@ -3710,19 +4687,16 @@ fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> String {
         return endpoint_url.trim_end_matches('/').to_string();
     }
     match provider_type {
-        "anthropic"   => "https://api.anthropic.com".to_string(),
-        "openai"      => "https://api.openai.com".to_string(),
-        "openrouter"  => "https://openrouter.ai/api".to_string(),
-        "groq"        => "https://api.groq.com/openai".to_string(),
-        "deepseek"    => "https://api.deepseek.com".to_string(),
-        "together"    => "https://api.together.xyz".to_string(),
-        "mistral"     => "https://api.mistral.ai".to_string(),
-        "xai"         => "https://api.x.ai".to_string(),
-        "ollama"
-        | "llama_cpp"
-        | "lm_studio"
-        | "vllm"      => "http://localhost:11434".to_string(),
-        _             => "https://api.openai.com".to_string(),
+        "anthropic" => "https://api.anthropic.com".to_string(),
+        "openai" => "https://api.openai.com".to_string(),
+        "openrouter" => "https://openrouter.ai/api".to_string(),
+        "groq" => "https://api.groq.com/openai".to_string(),
+        "deepseek" => "https://api.deepseek.com".to_string(),
+        "together" => "https://api.together.xyz".to_string(),
+        "mistral" => "https://api.mistral.ai".to_string(),
+        "xai" => "https://api.x.ai".to_string(),
+        "ollama" | "llama_cpp" | "lm_studio" | "vllm" => "http://localhost:11434".to_string(),
+        _ => "https://api.openai.com".to_string(),
     }
 }
 
@@ -3757,18 +4731,28 @@ fn extract_outline(content: &str, path: &str) -> String {
         "rs" => {
             for line in content.lines() {
                 let t = line.trim();
-                if t.starts_with("//") { continue; }
-                let is_decl =
-                    t.starts_with("pub fn ")          || t.starts_with("pub async fn ")  ||
-                    t.starts_with("pub(crate) fn ")   || t.starts_with("async fn ")      ||
-                    t.starts_with("fn ")              || t.starts_with("pub struct ")     ||
-                    t.starts_with("struct ")          || t.starts_with("pub enum ")      ||
-                    t.starts_with("enum ")            || t.starts_with("pub trait ")     ||
-                    t.starts_with("trait ")           || t.starts_with("impl ")          ||
-                    t.starts_with("pub impl ")        || t.starts_with("pub mod ")       ||
-                    t.starts_with("mod ")             || t.starts_with("pub const ")     ||
-                    t.starts_with("pub static ")      || t.starts_with("pub type ")      ||
-                    t.starts_with("type ");
+                if t.starts_with("//") {
+                    continue;
+                }
+                let is_decl = t.starts_with("pub fn ")
+                    || t.starts_with("pub async fn ")
+                    || t.starts_with("pub(crate) fn ")
+                    || t.starts_with("async fn ")
+                    || t.starts_with("fn ")
+                    || t.starts_with("pub struct ")
+                    || t.starts_with("struct ")
+                    || t.starts_with("pub enum ")
+                    || t.starts_with("enum ")
+                    || t.starts_with("pub trait ")
+                    || t.starts_with("trait ")
+                    || t.starts_with("impl ")
+                    || t.starts_with("pub impl ")
+                    || t.starts_with("pub mod ")
+                    || t.starts_with("mod ")
+                    || t.starts_with("pub const ")
+                    || t.starts_with("pub static ")
+                    || t.starts_with("pub type ")
+                    || t.starts_with("type ");
                 if is_decl {
                     // Trim to just the signature — stop at opening brace or semicolon
                     let sig = if let Some(b) = t.find('{') {
@@ -3778,7 +4762,7 @@ fn extract_outline(content: &str, path: &str) -> String {
                     } else {
                         t
                     };
-                    let sig = if sig.len() > 140 { &sig[..140] } else { sig };
+                    let sig = crate::text_utils::truncate_bytes(sig, 140);
                     out.push(format!("  {sig}"));
                 }
             }
@@ -3786,9 +4770,10 @@ fn extract_outline(content: &str, path: &str) -> String {
         "ts" | "tsx" | "js" | "jsx" => {
             for line in content.lines() {
                 let t = line.trim();
-                if t.starts_with("//") || t.starts_with('*') { continue; }
-                let is_decl =
-                    t.starts_with("export function ")         || t.starts_with("export async function ") ||
+                if t.starts_with("//") || t.starts_with('*') {
+                    continue;
+                }
+                let is_decl = t.starts_with("export function ")         || t.starts_with("export async function ") ||
                     t.starts_with("export default function ")  || t.starts_with("function ")              ||
                     t.starts_with("async function ")           || t.starts_with("export class ")          ||
                     t.starts_with("class ")                    || t.starts_with("export interface ")      ||
@@ -3804,7 +4789,7 @@ fn extract_outline(content: &str, path: &str) -> String {
                     } else {
                         t
                     };
-                    let sig = if sig.len() > 140 { &sig[..140] } else { sig };
+                    let sig = crate::text_utils::truncate_bytes(sig, 140);
                     out.push(format!("  {sig}"));
                 }
             }
@@ -3813,10 +4798,16 @@ fn extract_outline(content: &str, path: &str) -> String {
             let mut depth = 0usize;
             for line in content.lines() {
                 let t = line.trim();
-                if t.is_empty() || t.starts_with('#') { continue; }
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
                 let indent = line.len() - line.trim_start().len();
                 if t.starts_with("def ") || t.starts_with("async def ") || t.starts_with("class ") {
-                    let sig = if let Some(c) = t.find(':') { &t[..c] } else { t };
+                    let sig = if let Some(c) = t.find(':') {
+                        &t[..c]
+                    } else {
+                        t
+                    };
                     let prefix = "  ".repeat(indent / 4);
                     out.push(format!("{prefix}{sig}"));
                     depth = indent;
@@ -3827,9 +4818,15 @@ fn extract_outline(content: &str, path: &str) -> String {
         "go" => {
             for line in content.lines() {
                 let t = line.trim();
-                if t.starts_with("//") { continue; }
+                if t.starts_with("//") {
+                    continue;
+                }
                 if t.starts_with("func ") || t.starts_with("type ") || t.starts_with("var ") {
-                    let sig = if let Some(b) = t.find('{') { t[..b].trim_end() } else { t };
+                    let sig = if let Some(b) = t.find('{') {
+                        t[..b].trim_end()
+                    } else {
+                        t
+                    };
                     out.push(format!("  {sig}"));
                 }
             }
@@ -4373,16 +5370,19 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
 fn build_tools_openai(allow_write: bool, allow_terminal: bool) -> serde_json::Value {
     let anthropic = build_tools_anthropic(allow_write, allow_terminal);
     let arr = anthropic.as_array().cloned().unwrap_or_default();
-    let openai: Vec<serde_json::Value> = arr.into_iter().map(|t| {
-        json!({
-            "type": "function",
-            "function": {
-                "name": t["name"],
-                "description": t["description"],
-                "parameters": t["input_schema"]
-            }
+    let openai: Vec<serde_json::Value> = arr
+        .into_iter()
+        .map(|t| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["input_schema"]
+                }
+            })
         })
-    }).collect();
+        .collect();
     json!(openai)
 }
 
@@ -4391,11 +5391,11 @@ fn build_tools_openai(allow_write: bool, allow_terminal: bool) -> serde_json::Va
 /// Result returned by both streaming call helpers.
 struct StreamResult {
     /// Accumulated assistant text (may be empty if the model went straight to tools).
-    text_parts:        Vec<String>,
+    text_parts: Vec<String>,
     /// Tool calls extracted from the stream: (call_id, tool_name, tool_input_json).
-    tool_uses:         Vec<(String, String, serde_json::Value)>,
-    input_tokens:      u64,
-    output_tokens:     u64,
+    tool_uses: Vec<(String, String, serde_json::Value)>,
+    input_tokens: u64,
+    output_tokens: u64,
     /// Reasoning/thinking tokens from DeepSeek-R1 and similar reasoning models.
     /// The DeepSeek API returns this as `delta.reasoning_content` in the SSE stream
     /// and requires it passed back verbatim in the assistant message on every
@@ -4408,16 +5408,16 @@ struct StreamResult {
 /// Call the Anthropic Messages API in streaming (SSE) mode.
 /// Emits `agent:text_chunk` events in real-time as the model generates text.
 async fn call_anthropic_stream(
-    app:         &AppHandle,
-    sid:         &str,
-    client:      &reqwest::Client,
-    base_url:    &str,
-    api_key:     &str,
-    model_name:  &str,
-    system:      &str,
-    messages:    &[serde_json::Value],
-    tools:       &serde_json::Value,
-    max_tokens:  u32,
+    app: &AppHandle,
+    sid: &str,
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    model_name: &str,
+    system: &str,
+    messages: &[serde_json::Value],
+    tools: &serde_json::Value,
+    max_tokens: u32,
     cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>, // FAIL-02
 ) -> Result<StreamResult, String> {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
@@ -4448,7 +5448,7 @@ async fn call_anthropic_stream(
 
     let mut stream = resp.bytes_stream().eventsource();
 
-    let mut input_tokens:  u64 = 0;
+    let mut input_tokens: u64 = 0;
     let mut output_tokens: u64 = 0;
     let mut text_buf = String::new();
     // per-block-index: (id, name, partial_json)
@@ -4461,17 +5461,14 @@ async fn call_anthropic_stream(
     // Return a recoverable error so the loop emits agent:error and the user
     // can retry — rather than hanging silently until the app is restarted.
     loop {
-        let maybe = tokio::time::timeout(
-            std::time::Duration::from_secs(120),
-            stream.next(),
-        ).await;
+        let maybe = tokio::time::timeout(std::time::Duration::from_secs(120), stream.next()).await;
 
         let event_result = match maybe {
-            Err(_) => return Err(
-                "Anthropic stream timed out — no data received for 120 s. \
+            Err(_) => {
+                return Err("Anthropic stream timed out — no data received for 120 s. \
                  Check your network connection or API provider status, then retry."
-                    .to_string()
-            ),
+                    .to_string())
+            }
             Ok(None) => break, // stream ended cleanly
             Ok(Some(r)) => r,
         };
@@ -4481,7 +5478,9 @@ async fn call_anthropic_stream(
         }
         let event = event_result.map_err(|e| format!("Anthropic SSE error: {e}"))?;
         let ev_type = event.event.as_str();
-        if ev_type == "message_stop" || event.data == "[DONE]" { break; }
+        if ev_type == "message_stop" || event.data == "[DONE]" {
+            break;
+        }
 
         let data: serde_json::Value = match serde_json::from_str(&event.data) {
             Ok(v) => v,
@@ -4490,27 +5489,38 @@ async fn call_anthropic_stream(
 
         match ev_type {
             "message_start" => {
-                input_tokens = data["message"]["usage"]["input_tokens"].as_u64().unwrap_or(0);
+                input_tokens = data["message"]["usage"]["input_tokens"]
+                    .as_u64()
+                    .unwrap_or(0);
             }
             "content_block_start" => {
                 let idx = data["index"].as_u64().unwrap_or(0) as usize;
                 if data["content_block"]["type"].as_str() == Some("tool_use") {
-                    let id   = data["content_block"]["id"].as_str().unwrap_or("").to_string();
-                    let name = data["content_block"]["name"].as_str().unwrap_or("").to_string();
+                    let id = data["content_block"]["id"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    let name = data["content_block"]["name"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
                     tool_blocks.insert(idx, (id, name, String::new()));
                 }
             }
             "content_block_delta" => {
-                let idx        = data["index"].as_u64().unwrap_or(0) as usize;
+                let idx = data["index"].as_u64().unwrap_or(0) as usize;
                 let delta_type = data["delta"]["type"].as_str().unwrap_or("");
                 match delta_type {
                     "text_delta" => {
                         let chunk = data["delta"]["text"].as_str().unwrap_or("");
                         if !chunk.is_empty() {
-                            let _ = app.emit("agent:text_chunk", EvTextChunk {
-                                session_id: sid.to_string(),
-                                text: chunk.to_string(),
-                            });
+                            let _ = app.emit(
+                                "agent:text_chunk",
+                                EvTextChunk {
+                                    session_id: sid.to_string(),
+                                    text: chunk.to_string(),
+                                },
+                            );
                             text_buf.push_str(chunk);
                         }
                     }
@@ -4539,38 +5549,47 @@ async fn call_anthropic_stream(
         }
     }
 
-    let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
-    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens, reasoning_content: None })
+    let text_parts = if text_buf.trim().is_empty() {
+        vec![]
+    } else {
+        vec![text_buf]
+    };
+    Ok(StreamResult {
+        text_parts,
+        tool_uses,
+        input_tokens,
+        output_tokens,
+        reasoning_content: None,
+    })
 }
 
 /// Call any OpenAI-compatible API in streaming (SSE) mode.
 /// Handles OpenAI, OpenRouter, Groq, DeepSeek, Ollama, etc.
 /// Emits `agent:text_chunk` events in real-time as the model generates text.
 async fn call_openai_stream(
-    app:         &AppHandle,
-    sid:         &str,
-    client:      &reqwest::Client,
-    base_url:    &str,
-    api_key:     &str,
-    model_name:  &str,
-    system:      &str,
-    messages:    &[serde_json::Value],
-    tools:       &serde_json::Value,
-    max_tokens:  u32,
+    app: &AppHandle,
+    sid: &str,
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    model_name: &str,
+    system: &str,
+    messages: &[serde_json::Value],
+    tools: &serde_json::Value,
+    max_tokens: u32,
     cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>, // FAIL-02
 ) -> Result<StreamResult, String> {
     let url = openai_chat_url(base_url);
 
-    let mut full_messages: Vec<serde_json::Value> = vec![
-        json!({ "role": "system", "content": system })
-    ];
+    let mut full_messages: Vec<serde_json::Value> =
+        vec![json!({ "role": "system", "content": system })];
     full_messages.extend_from_slice(messages);
 
     // Native OpenAI / Azure endpoints require `max_completion_tokens`; all other
     // OAI-compatible hosts (Ollama, DeepSeek, OpenRouter, Groq, custom) use `max_tokens`.
     // Newer OpenAI models (gpt-4.1+, gpt-5-series, o1/o3/o4) return HTTP 400 on `max_tokens`.
-    let is_openai_native = base_url.contains("api.openai.com")
-        || base_url.contains("openai.azure.com");
+    let is_openai_native =
+        base_url.contains("api.openai.com") || base_url.contains("openai.azure.com");
 
     let mut body = json!({
         "model": model_name,
@@ -4592,7 +5611,10 @@ async fn call_openai_stream(
     if !api_key.is_empty() {
         req = req.bearer_auth(api_key);
     }
-    let resp = req.json(&body).send().await
+    let resp = req
+        .json(&body)
+        .send()
+        .await
         .map_err(|e| format!("API request failed: {e}"))?;
 
     if !resp.status().is_success() {
@@ -4603,11 +5625,11 @@ async fn call_openai_stream(
 
     let mut stream = resp.bytes_stream().eventsource();
 
-    let mut text_buf       = String::new();
+    let mut text_buf = String::new();
     // Accumulated reasoning/thinking tokens (DeepSeek-R1, etc.)
     // Must be passed back verbatim in the assistant message on the next turn.
-    let mut reasoning_buf  = String::new();
-    let mut input_tokens:  u64 = 0;
+    let mut reasoning_buf = String::new();
+    let mut input_tokens: u64 = 0;
     let mut output_tokens: u64 = 0;
     // index → (id, name, args_accumulated)
     let mut tool_map: std::collections::HashMap<usize, (String, String, String)> =
@@ -4616,17 +5638,14 @@ async fn call_openai_stream(
     // Per-chunk inactivity timeout: if no SSE bytes arrive for 120 seconds,
     // the provider has gone silent. Return a recoverable error.
     loop {
-        let maybe = tokio::time::timeout(
-            std::time::Duration::from_secs(120),
-            stream.next(),
-        ).await;
+        let maybe = tokio::time::timeout(std::time::Duration::from_secs(120), stream.next()).await;
 
         let event_result = match maybe {
-            Err(_) => return Err(
-                "API stream timed out — no data received for 120 s. \
+            Err(_) => {
+                return Err("API stream timed out — no data received for 120 s. \
                  Check your network connection or API provider status, then retry."
-                    .to_string()
-            ),
+                    .to_string())
+            }
             Ok(None) => break, // stream ended cleanly
             Ok(Some(r)) => r,
         };
@@ -4635,7 +5654,9 @@ async fn call_openai_stream(
             return Err("__CANCELLED__".to_string());
         }
         let event = event_result.map_err(|e| format!("OpenAI SSE error: {e}"))?;
-        if event.data == "[DONE]" { break; }
+        if event.data == "[DONE]" {
+            break;
+        }
 
         let data: serde_json::Value = match serde_json::from_str(&event.data) {
             Ok(v) => v,
@@ -4644,8 +5665,12 @@ async fn call_openai_stream(
 
         // Usage (sent in final chunk by OpenAI/OpenRouter when stream_options.include_usage=true)
         if let Some(usage) = data.get("usage") {
-            if let Some(v) = usage["prompt_tokens"].as_u64()     { input_tokens  = v; }
-            if let Some(v) = usage["completion_tokens"].as_u64() { output_tokens = v; }
+            if let Some(v) = usage["prompt_tokens"].as_u64() {
+                input_tokens = v;
+            }
+            if let Some(v) = usage["completion_tokens"].as_u64() {
+                output_tokens = v;
+            }
         }
 
         let choices = match data["choices"].as_array() {
@@ -4657,10 +5682,13 @@ async fn call_openai_stream(
         // Text tokens
         if let Some(chunk) = delta["content"].as_str() {
             if !chunk.is_empty() {
-                let _ = app.emit("agent:text_chunk", EvTextChunk {
-                    session_id: sid.to_string(),
-                    text: chunk.to_string(),
-                });
+                let _ = app.emit(
+                    "agent:text_chunk",
+                    EvTextChunk {
+                        session_id: sid.to_string(),
+                        text: chunk.to_string(),
+                    },
+                );
                 text_buf.push_str(chunk);
             }
         }
@@ -4678,10 +5706,18 @@ async fn call_openai_stream(
         if let Some(tcs) = delta["tool_calls"].as_array() {
             for tc in tcs {
                 let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-                let entry = tool_map.entry(idx).or_insert_with(|| (String::new(), String::new(), String::new()));
-                if let Some(id)   = tc["id"].as_str()                     { entry.0 = id.to_string(); }
-                if let Some(name) = tc["function"]["name"].as_str()        { entry.1 = name.to_string(); }
-                if let Some(args) = tc["function"]["arguments"].as_str()   { entry.2.push_str(args); }
+                let entry = tool_map
+                    .entry(idx)
+                    .or_insert_with(|| (String::new(), String::new(), String::new()));
+                if let Some(id) = tc["id"].as_str() {
+                    entry.0 = id.to_string();
+                }
+                if let Some(name) = tc["function"]["name"].as_str() {
+                    entry.1 = name.to_string();
+                }
+                if let Some(args) = tc["function"]["arguments"].as_str() {
+                    entry.2.push_str(args);
+                }
             }
         }
     }
@@ -4692,21 +5728,37 @@ async fn call_openai_stream(
     let tool_uses: Vec<(String, String, serde_json::Value)> = sorted
         .into_iter()
         .filter_map(|(_, (id, name, args))| {
-            if name.is_empty() { return None; }
+            if name.is_empty() {
+                return None;
+            }
             let inp = serde_json::from_str(&args).unwrap_or(json!({}));
             Some((id, name, inp))
         })
         .collect();
 
-    let text_parts = if text_buf.trim().is_empty() { vec![] } else { vec![text_buf] };
-    let reasoning_content = if reasoning_buf.is_empty() { None } else { Some(reasoning_buf) };
-    Ok(StreamResult { text_parts, tool_uses, input_tokens, output_tokens, reasoning_content })
+    let text_parts = if text_buf.trim().is_empty() {
+        vec![]
+    } else {
+        vec![text_buf]
+    };
+    let reasoning_content = if reasoning_buf.is_empty() {
+        None
+    } else {
+        Some(reasoning_buf)
+    };
+    Ok(StreamResult {
+        text_parts,
+        tool_uses,
+        input_tokens,
+        output_tokens,
+        reasoning_content,
+    })
 }
 
 /// Build the Anthropic-format assistant content block for a turn that included tool calls.
 fn build_anthropic_assistant_content(
     text_parts: &[String],
-    tool_uses:  &[(String, String, serde_json::Value)],
+    tool_uses: &[(String, String, serde_json::Value)],
 ) -> serde_json::Value {
     let mut content: Vec<serde_json::Value> = Vec::new();
     for t in text_parts {
@@ -4732,13 +5784,16 @@ fn build_anthropic_assistant_content(
 #[tauri::command]
 pub async fn inject_agent_message(
     inject_state: State<'_, AgentInjectState>,
-    session_id:   String,
-    message:      String,
+    session_id: String,
+    message: String,
 ) -> Result<(), String> {
     if message.trim().is_empty() {
         return Err("inject_agent_message: message is empty".to_string());
     }
     let mut queues = inject_state.queues.lock().await;
-    queues.entry(session_id).or_insert_with(Vec::new).push(message);
+    queues
+        .entry(session_id)
+        .or_insert_with(Vec::new)
+        .push(message);
     Ok(())
 }

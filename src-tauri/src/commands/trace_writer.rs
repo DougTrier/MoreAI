@@ -5,12 +5,12 @@
 //! Hooks into model adapter completion, pipeline executor, and swarm coordinator
 //! to write trace rows automatically on every run.
 
+use crate::AppState;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
 use uuid::Uuid;
-use chrono::Utc;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, sqlx::FromRow)]
 pub struct ExecutionTrace {
@@ -141,48 +141,76 @@ pub async fn write_agent_trace(pool: &SqlitePool, trace: AgentTrace) -> Result<(
 // ------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn get_execution_traces(_filters_json: String, limit: i64, state: State<'_, AppState>) -> Result<Vec<ExecutionTrace>, String> {
+pub async fn get_execution_traces(
+    _filters_json: String,
+    limit: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<ExecutionTrace>, String> {
     // For simplicity, ignores filters_json right now
-    let rows = sqlx::query_as::<_, ExecutionTrace>("SELECT * FROM execution_traces ORDER BY created_at DESC LIMIT ?")
-        .bind(limit)
-        .fetch_all(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let rows = sqlx::query_as::<_, ExecutionTrace>(
+        "SELECT * FROM execution_traces ORDER BY created_at DESC LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub async fn get_pipeline_traces(pipeline_id: String, limit: i64, state: State<'_, AppState>) -> Result<Vec<PipelineTrace>, String> {
-    let rows = sqlx::query_as::<_, PipelineTrace>("SELECT * FROM pipeline_traces WHERE pipeline_id = ? ORDER BY created_at DESC LIMIT ?")
-        .bind(pipeline_id).bind(limit)
-        .fetch_all(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn get_pipeline_traces(
+    pipeline_id: String,
+    limit: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<PipelineTrace>, String> {
+    let rows = sqlx::query_as::<_, PipelineTrace>(
+        "SELECT * FROM pipeline_traces WHERE pipeline_id = ? ORDER BY created_at DESC LIMIT ?",
+    )
+    .bind(pipeline_id)
+    .bind(limit)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub async fn get_swarm_traces(swarm_id: String, state: State<'_, AppState>) -> Result<Vec<SwarmTrace>, String> {
-    let rows = sqlx::query_as::<_, SwarmTrace>("SELECT * FROM swarm_traces WHERE swarm_id = ? ORDER BY created_at DESC")
-        .bind(swarm_id)
-        .fetch_all(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn get_swarm_traces(
+    swarm_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<SwarmTrace>, String> {
+    let rows = sqlx::query_as::<_, SwarmTrace>(
+        "SELECT * FROM swarm_traces WHERE swarm_id = ? ORDER BY created_at DESC",
+    )
+    .bind(swarm_id)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub async fn get_agent_traces(agent_id: String, limit: i64, state: State<'_, AppState>) -> Result<Vec<AgentTrace>, String> {
-    let rows = sqlx::query_as::<_, AgentTrace>("SELECT * FROM agent_traces WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?")
-        .bind(agent_id).bind(limit)
-        .fetch_all(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn get_agent_traces(
+    agent_id: String,
+    limit: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<AgentTrace>, String> {
+    let rows = sqlx::query_as::<_, AgentTrace>(
+        "SELECT * FROM agent_traces WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?",
+    )
+    .bind(agent_id)
+    .bind(limit)
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub async fn replay_execution(trace_id: String, state: State<'_, AppState>) -> Result<String, String> {
+pub async fn replay_execution(
+    trace_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     // Reconstruct and re-run a captured execution from its trace record
     let trace = sqlx::query_as::<_, ExecutionTrace>("SELECT * FROM execution_traces WHERE id = ?")
         .bind(&trace_id)
@@ -190,10 +218,10 @@ pub async fn replay_execution(trace_id: String, state: State<'_, AppState>) -> R
         .await
         .map_err(|_| "Execution trace not found".to_string())?;
 
-    // In a full implementation, we would extract the session logic, original prompt, 
+    // In a full implementation, we would extract the session logic, original prompt,
     // constraints, etc., and trigger the adapter. For now, simulate replay trigger.
     let replay_id = Uuid::new_v4().to_string();
-    
+
     // Create new trace row manually for the replay
     let new_trace = ExecutionTrace {
         id: replay_id.clone(),
@@ -211,7 +239,7 @@ pub async fn replay_execution(trace_id: String, state: State<'_, AppState>) -> R
         created_at: Utc::now().to_rfc3339(),
         context_tokens_saved: trace.context_tokens_saved,
     };
-    
+
     write_execution_trace(&*state.pool, new_trace).await?;
 
     Ok(replay_id)

@@ -116,8 +116,8 @@ fn bundle_governance_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 fn read_hashes_json(dir: &std::path::Path) -> Result<HashesJson, String> {
     let path = dir.join("HASHES.json");
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("HASHES.json not readable: {e}"))?;
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("HASHES.json not readable: {e}"))?;
     serde_json::from_str(&content).map_err(|e| format!("HASHES.json malformed: {e}"))
 }
 
@@ -151,7 +151,9 @@ fn compute_posture(files: &[FileStatus]) -> &'static str {
     }
 }
 
-pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<GovernanceStatus, String> {
+pub async fn verify_governance_internal(
+    app: &tauri::AppHandle,
+) -> Result<GovernanceStatus, String> {
     let state = app.state::<AppState>();
     let pool = &*state.pool;
     let dir = governance_dir(app);
@@ -161,7 +163,7 @@ pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<Govern
     // ~/.more_ai/HASHES.json to cover up modified pack files — return "compromised".
     let user_hashes_raw = std::fs::read(dir.join("HASHES.json")).unwrap_or_default();
     let bundle_hash = sha256_hex(BUNDLE_HASHES_JSON);
-    let user_hash   = sha256_hex(&user_hashes_raw);
+    let user_hash = sha256_hex(&user_hashes_raw);
     let hashes_json_tampered = bundle_hash != user_hash;
     if hashes_json_tampered {
         eprintln!(
@@ -193,15 +195,14 @@ pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<Govern
         let path = dir.join(fname);
 
         // Check user opt-out
-        let opted_out: i64 = sqlx::query_scalar(
-            "SELECT user_opted_out FROM governance_state WHERE file_name = ?",
-        )
-        .bind(fname)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(0);
+        let opted_out: i64 =
+            sqlx::query_scalar("SELECT user_opted_out FROM governance_state WHERE file_name = ?")
+                .bind(fname)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(0);
 
         let (status_str, actual_hash): (&str, Option<String>) = if opted_out == 1 {
             ("opted_out", None)
@@ -222,14 +223,13 @@ pub async fn verify_governance_internal(app: &tauri::AppHandle) -> Result<Govern
         };
 
         // Fetch previous status for audit-trail comparison
-        let prev_status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM governance_state WHERE file_name = ?",
-        )
-        .bind(fname)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+        let prev_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM governance_state WHERE file_name = ?")
+                .bind(fname)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
 
         // Upsert state
         let _ = sqlx::query(
@@ -325,7 +325,9 @@ pub async fn get_trust_posture(
         .into_iter()
         .map(|r| FileStatus {
             file_name: String::new(),
-            status: r.try_get::<String, _>("status").unwrap_or_else(|_| "unknown".into()),
+            status: r
+                .try_get::<String, _>("status")
+                .unwrap_or_else(|_| "unknown".into()),
             user_opted_out: r.try_get::<i64, _>("user_opted_out").unwrap_or(0) == 1,
             expected_hash: String::new(),
             actual_hash: None,
@@ -615,8 +617,7 @@ pub async fn restore_governance_to_default(
         .map(|h| h.join(".more_ai"))
         .ok_or_else(|| "Cannot resolve home directory".to_string())?;
 
-    std::fs::create_dir_all(&dest_dir)
-        .map_err(|e| format!("Failed to create ~/.more_ai: {e}"))?;
+    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create ~/.more_ai: {e}"))?;
 
     let src_dir = bundle_governance_dir(&app);
 

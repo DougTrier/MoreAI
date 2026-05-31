@@ -12,9 +12,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore, OwnedSemaphorePermit};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
-use crate::commands::p2p::transport::{TransportState, P2PEnvelope, send_control_message};
+use crate::commands::p2p::transport::{send_control_message, P2PEnvelope, TransportState};
 
 // AUDIT-HIGH-033: Gate P2P audio sessions to prevent fixed blocking-thread-pool saturation.
 // Tokio's blocking thread pool has a finite ceiling; each `spawn_blocking` audio capture task
@@ -66,7 +66,10 @@ pub async fn p2p_get_audio_devices() -> Result<Vec<AudioDevice>, String> {
     let mut list = Vec::new();
     for (idx, device) in devices.enumerate() {
         if let Ok(desc) = device.description() {
-            list.push(AudioDevice { id: idx.to_string(), name: desc.to_string() });
+            list.push(AudioDevice {
+                id: idx.to_string(),
+                name: desc.to_string(),
+            });
         }
     }
     Ok(list)
@@ -77,7 +80,9 @@ pub async fn set_audio_device(
     audio: State<'_, Arc<AsyncMutex<AudioState>>>,
     device_id: String,
 ) -> Result<(), String> {
-    let idx: usize = device_id.parse().map_err(|_| "Invalid device id".to_string())?;
+    let idx: usize = device_id
+        .parse()
+        .map_err(|_| "Invalid device id".to_string())?;
     let mut a = audio.lock().await;
     a.device_idx = idx;
     Ok(())
@@ -98,14 +103,13 @@ pub async fn enable_ptt_audio(
 
     // AUDIT-HIGH-033: Acquire a semaphore slot before allocating a blocking thread.
     // `try_acquire_owned` is non-blocking — fails immediately if all 4 slots are taken.
-    let permit = audio_semaphore()
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| format!(
+    let permit = audio_semaphore().clone().try_acquire_owned().map_err(|_| {
+        format!(
             "Too many simultaneous P2P audio sessions (max {}). \
              Stop an existing session before starting a new one.",
             MAX_AUDIO_SESSIONS
-        ))?;
+        )
+    })?;
 
     let host = cpal::default_host();
     let device = host
@@ -149,7 +153,8 @@ pub async fn enable_ptt_audio(
                                 let frame_start = (idx / input_channels) * input_channels;
                                 (0..input_channels.min(data.len() - frame_start))
                                     .map(|c| data[frame_start + c])
-                                    .sum::<f32>() / input_channels as f32
+                                    .sum::<f32>()
+                                    / input_channels as f32
                             } else {
                                 data[idx]
                             };
@@ -174,7 +179,8 @@ pub async fn enable_ptt_audio(
                             let frame_start = (idx / input_channels) * input_channels;
                             let mono: f32 = (0..input_channels.min(data.len() - frame_start))
                                 .map(|c| data[frame_start + c] as f32 / 32768.0)
-                                .sum::<f32>() / input_channels as f32;
+                                .sum::<f32>()
+                                / input_channels as f32;
                             buf.push(mono);
                             i += step * input_channels as f64;
                         }
@@ -188,7 +194,10 @@ pub async fn enable_ptt_audio(
 
         let stream = match stream {
             Ok(s) => s,
-            Err(e) => { eprintln!("Failed to build cpal stream: {}", e); return; }
+            Err(e) => {
+                eprintln!("Failed to build cpal stream: {}", e);
+                return;
+            }
         };
         let _ = stream.play();
 
@@ -241,14 +250,21 @@ pub async fn enable_ptt_audio(
     // AUDIT-HIGH-033: Store permit so it lives for the duration of the session.
     // Dropping AudioState.semaphore_permit (via disable_ptt_audio) releases the slot.
     a.semaphore_permit = Some(permit);
-    let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": true, "mode": a.mode}));
+    let _ = app.emit(
+        "p2p:audio_state_changed",
+        serde_json::json!({"active": true, "mode": a.mode}),
+    );
     // Notify connected peer of our mute state
     let ts_notify = Arc::clone(&*ts);
     tauri::async_runtime::spawn(async move {
-        let _ = send_control_message(&ts_notify, &P2PEnvelope {
-            msg_type: "audio_state".to_string(),
-            payload: serde_json::json!({"active": true}).to_string(),
-        }).await;
+        let _ = send_control_message(
+            &ts_notify,
+            &P2PEnvelope {
+                msg_type: "audio_state".to_string(),
+                payload: serde_json::json!({"active": true}).to_string(),
+            },
+        )
+        .await;
     });
     Ok(())
 }
@@ -266,14 +282,21 @@ pub async fn disable_ptt_audio(
     a.ptt_active = false;
     // AUDIT-HIGH-033: Drop the semaphore permit — releases the slot for the next session.
     drop(a.semaphore_permit.take());
-    let _ = app.emit("p2p:audio_state_changed", serde_json::json!({"active": false, "mode": a.mode}));
+    let _ = app.emit(
+        "p2p:audio_state_changed",
+        serde_json::json!({"active": false, "mode": a.mode}),
+    );
     // Notify connected peer of our mute state
     let ts_notify = Arc::clone(&*ts);
     tauri::async_runtime::spawn(async move {
-        let _ = send_control_message(&ts_notify, &P2PEnvelope {
-            msg_type: "audio_state".to_string(),
-            payload: serde_json::json!({"active": false}).to_string(),
-        }).await;
+        let _ = send_control_message(
+            &ts_notify,
+            &P2PEnvelope {
+                msg_type: "audio_state".to_string(),
+                payload: serde_json::json!({"active": false}).to_string(),
+            },
+        )
+        .await;
     });
     Ok(())
 }

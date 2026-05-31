@@ -39,77 +39,77 @@ use crate::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SubtaskDef {
-    pub id:               String,
-    pub label:            String,
-    pub prompt_template:  String,  // contains {user_prompt} placeholder
-    pub preferred_skill:  String,  // maps to task_type in execution_traces
-    pub max_tokens:       i64,
+    pub id: String,
+    pub label: String,
+    pub prompt_template: String, // contains {user_prompt} placeholder
+    pub preferred_skill: String, // maps to task_type in execution_traces
+    pub max_tokens: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CatalogEntry {
-    pub id:                  String,
-    pub intent_type:         String,
-    pub label:               String,
-    pub description:         String,
-    pub subtasks:            Vec<SubtaskDef>,
-    pub merger_type:         String,
-    pub fallback_type:       String,
-    pub min_context_tokens:  i64,
-    pub enabled:             bool,
-    pub created_at:          String,
-    pub updated_at:          String,
+    pub id: String,
+    pub intent_type: String,
+    pub label: String,
+    pub description: String,
+    pub subtasks: Vec<SubtaskDef>,
+    pub merger_type: String,
+    pub fallback_type: String,
+    pub min_context_tokens: i64,
+    pub enabled: bool,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SubtaskAssignment {
-    pub subtask_id:      String,
-    pub subtask_label:   String,
-    pub prompt:          String,    // filled-in template
+    pub subtask_id: String,
+    pub subtask_label: String,
+    pub prompt: String, // filled-in template
     pub preferred_skill: String,
-    pub assigned_model:  Option<String>,
+    pub assigned_model: Option<String>,
     pub model_acceptance: Option<f64>,
     pub model_run_count: Option<i64>,
-    pub routing_reason:  String,
-    pub max_tokens:      i64,
+    pub routing_reason: String,
+    pub max_tokens: i64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct DecompositionResult {
-    pub run_id:          String,
-    pub intent_type:     String,
-    pub assignments:     Vec<SubtaskAssignment>,
-    pub merger_type:     String,
+    pub run_id: String,
+    pub intent_type: String,
+    pub assignments: Vec<SubtaskAssignment>,
+    pub merger_type: String,
     pub original_tokens: usize,
-    pub subtask_count:   usize,
+    pub subtask_count: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub struct DecompositionStats {
-    pub total_runs:       i64,
-    pub unique_intents:   i64,
-    pub avg_subtasks:     f64,
-    pub top_intent:       Option<String>,
-    pub model_diversity:  f64,   // avg unique models per run
+    pub total_runs: i64,
+    pub unique_intents: i64,
+    pub avg_subtasks: f64,
+    pub top_intent: Option<String>,
+    pub model_diversity: f64, // avg unique models per run
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Catalog seed data
 
 struct SubtaskSeed {
-    id:              &'static str,
-    label:           &'static str,
+    id: &'static str,
+    label: &'static str,
     prompt_template: &'static str,
     preferred_skill: &'static str,
-    max_tokens:      i64,
+    max_tokens: i64,
 }
 
 struct CatalogSeed {
-    intent_type:        &'static str,
-    label:              &'static str,
-    description:        &'static str,
-    subtasks:           &'static [SubtaskSeed],
-    merger_type:        &'static str,
+    intent_type: &'static str,
+    label: &'static str,
+    description: &'static str,
+    subtasks: &'static [SubtaskSeed],
+    merger_type: &'static str,
     min_context_tokens: i64,
 }
 
@@ -199,7 +199,8 @@ const DEBUGGING_SUBTASKS: &[SubtaskSeed] = &[
     SubtaskSeed {
         id: "root_cause",
         label: "Root Cause",
-        prompt_template: "Identify the most likely ROOT CAUSE of this bug ONLY. Do not propose fixes yet.\n\
+        prompt_template:
+            "Identify the most likely ROOT CAUSE of this bug ONLY. Do not propose fixes yet.\n\
 Reason step by step. What specific condition causes this failure? \
 Cite the relevant code path.\n\n\
 {user_prompt}",
@@ -209,7 +210,8 @@ Cite the relevant code path.\n\n\
     SubtaskSeed {
         id: "reproduction",
         label: "Reproduction Steps",
-        prompt_template: "Describe the MINIMAL REPRODUCTION STEPS for this bug ONLY. Do not address the fix.\n\
+        prompt_template:
+            "Describe the MINIMAL REPRODUCTION STEPS for this bug ONLY. Do not address the fix.\n\
 What exact inputs, state, or sequence of operations triggers this bug? \
 What environment conditions are required?\n\n\
 {user_prompt}",
@@ -219,7 +221,8 @@ What environment conditions are required?\n\n\
     SubtaskSeed {
         id: "fix",
         label: "Proposed Fix",
-        prompt_template: "Propose the SPECIFIC CODE FIX for this bug ONLY. Show the exact change needed.\n\
+        prompt_template:
+            "Propose the SPECIFIC CODE FIX for this bug ONLY. Show the exact change needed.\n\
 Provide the corrected code, explain why this fix addresses the root cause, \
 and note any edge cases the fix must handle.\n\n\
 {user_prompt}",
@@ -358,30 +361,39 @@ fn serialize_subtasks(subtasks: &[SubtaskDef]) -> String {
 }
 
 fn subtask_seeds_to_defs(seeds: &[SubtaskSeed]) -> Vec<SubtaskDef> {
-    seeds.iter().map(|s| SubtaskDef {
-        id:              s.id.to_string(),
-        label:           s.label.to_string(),
-        prompt_template: s.prompt_template.to_string(),
-        preferred_skill: s.preferred_skill.to_string(),
-        max_tokens:      s.max_tokens,
-    }).collect()
+    seeds
+        .iter()
+        .map(|s| SubtaskDef {
+            id: s.id.to_string(),
+            label: s.label.to_string(),
+            prompt_template: s.prompt_template.to_string(),
+            preferred_skill: s.preferred_skill.to_string(),
+            max_tokens: s.max_tokens,
+        })
+        .collect()
 }
 
 fn row_to_entry(row: &sqlx::sqlite::SqliteRow) -> CatalogEntry {
     use sqlx::Row as _;
-    let subtasks_json: String = row.try_get("subtasks_json").unwrap_or_else(|_| "[]".to_string());
+    let subtasks_json: String = row
+        .try_get("subtasks_json")
+        .unwrap_or_else(|_| "[]".to_string());
     CatalogEntry {
-        id:                 row.try_get("id").unwrap_or_default(),
-        intent_type:        row.try_get("intent_type").unwrap_or_default(),
-        label:              row.try_get("label").unwrap_or_default(),
-        description:        row.try_get("description").unwrap_or_default(),
-        subtasks:           parse_subtasks(&subtasks_json),
-        merger_type:        row.try_get("merger_type").unwrap_or_else(|_| "structured-synthesis".to_string()),
-        fallback_type:      row.try_get("fallback_type").unwrap_or_else(|_| "single-model-full".to_string()),
+        id: row.try_get("id").unwrap_or_default(),
+        intent_type: row.try_get("intent_type").unwrap_or_default(),
+        label: row.try_get("label").unwrap_or_default(),
+        description: row.try_get("description").unwrap_or_default(),
+        subtasks: parse_subtasks(&subtasks_json),
+        merger_type: row
+            .try_get("merger_type")
+            .unwrap_or_else(|_| "structured-synthesis".to_string()),
+        fallback_type: row
+            .try_get("fallback_type")
+            .unwrap_or_else(|_| "single-model-full".to_string()),
         min_context_tokens: row.try_get("min_context_tokens").unwrap_or(500),
-        enabled:            row.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
-        created_at:         row.try_get("created_at").unwrap_or_default(),
-        updated_at:         row.try_get("updated_at").unwrap_or_default(),
+        enabled: row.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
+        created_at: row.try_get("created_at").unwrap_or_default(),
+        updated_at: row.try_get("updated_at").unwrap_or_default(),
     }
 }
 
@@ -398,7 +410,7 @@ pub async fn seed_decomposition_catalog(pool: &sqlx::SqlitePool) -> Result<(), s
             r#"INSERT OR IGNORE INTO intent_decomposition_catalog
                (id, intent_type, label, description, subtasks_json, merger_type,
                 fallback_type, min_context_tokens, enabled, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, 'single-model-full', ?, 1, ?, ?)"#
+               VALUES (?, ?, ?, ?, ?, ?, 'single-model-full', ?, 1, ?, ?)"#,
         )
         .bind(&id)
         .bind(seed.intent_type)
@@ -420,15 +432,12 @@ pub async fn seed_decomposition_catalog(pool: &sqlx::SqlitePool) -> Result<(), s
 
 /// Find the best model for a given task type using real execution_traces data.
 /// Returns (model_id, acceptance_rate, run_count) or None if insufficient data.
-async fn best_model_for_skill(
-    pool:  &sqlx::SqlitePool,
-    skill: &str,
-) -> Option<(String, f64, i64)> {
+async fn best_model_for_skill(pool: &sqlx::SqlitePool, skill: &str) -> Option<(String, f64, i64)> {
     #[derive(sqlx::FromRow)]
     struct ModelRow {
-        model_id:        String,
+        model_id: String,
         acceptance_rate: f64,
-        run_count:       i64,
+        run_count: i64,
     }
 
     let q = "SELECT model_id,
@@ -455,7 +464,9 @@ async fn best_model_for_skill(
 /// Find the best overall model regardless of skill.
 async fn best_overall_model(pool: &sqlx::SqlitePool) -> Option<String> {
     #[derive(sqlx::FromRow)]
-    struct ModelRow { model_id: String }
+    struct ModelRow {
+        model_id: String,
+    }
 
     sqlx::query_as::<_, ModelRow>(
         "SELECT model_id
@@ -464,7 +475,7 @@ async fn best_overall_model(pool: &sqlx::SqlitePool) -> Option<String> {
          GROUP BY model_id
          HAVING COUNT(*) >= 3
          ORDER BY (AVG(CAST(output_accepted AS REAL)) * (COUNT(*) + 1)) DESC
-         LIMIT 1"
+         LIMIT 1",
     )
     .fetch_optional(pool)
     .await
@@ -487,7 +498,7 @@ pub async fn get_decomposition_catalog(
         "SELECT id, intent_type, label, description, subtasks_json, merger_type,
                 fallback_type, min_context_tokens, enabled, created_at, updated_at
          FROM intent_decomposition_catalog
-         ORDER BY intent_type"
+         ORDER BY intent_type",
     )
     .fetch_all(pool)
     .await
@@ -499,7 +510,7 @@ pub async fn get_decomposition_catalog(
 /// Fetch a single catalog entry by intent_type.
 #[tauri::command]
 pub async fn get_decomposition_entry(
-    state:       State<'_, AppState>,
+    state: State<'_, AppState>,
     intent_type: String,
 ) -> Result<Option<CatalogEntry>, String> {
     let pool = &*state.pool;
@@ -508,7 +519,7 @@ pub async fn get_decomposition_entry(
         "SELECT id, intent_type, label, description, subtasks_json, merger_type,
                 fallback_type, min_context_tokens, enabled, created_at, updated_at
          FROM intent_decomposition_catalog
-         WHERE intent_type = ?"
+         WHERE intent_type = ?",
     )
     .bind(&intent_type)
     .fetch_optional(pool)
@@ -521,30 +532,32 @@ pub async fn get_decomposition_entry(
 /// Create or replace a catalog entry. Matches on intent_type (UNIQUE).
 #[tauri::command]
 pub async fn upsert_decomposition_entry(
-    state:       State<'_, AppState>,
-    entry:       CatalogEntry,
+    state: State<'_, AppState>,
+    entry: CatalogEntry,
 ) -> Result<(), String> {
-    let pool   = &*state.pool;
-    let now    = now_utc();
+    let pool = &*state.pool;
+    let now = now_utc();
     let s_json = serialize_subtasks(&entry.subtasks);
-    let en     = entry.enabled as i64;
+    let en = entry.enabled as i64;
 
     // Check if exists
-    let existing_id: Option<String> = sqlx::query(
-        "SELECT id FROM intent_decomposition_catalog WHERE intent_type = ?"
-    )
-    .bind(&entry.intent_type)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .map(|r| { use sqlx::Row as _; r.try_get("id").unwrap_or_default() });
+    let existing_id: Option<String> =
+        sqlx::query("SELECT id FROM intent_decomposition_catalog WHERE intent_type = ?")
+            .bind(&entry.intent_type)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r| {
+                use sqlx::Row as _;
+                r.try_get("id").unwrap_or_default()
+            });
 
     if let Some(eid) = existing_id {
         sqlx::query(
             "UPDATE intent_decomposition_catalog
              SET label = ?, description = ?, subtasks_json = ?, merger_type = ?,
                  fallback_type = ?, min_context_tokens = ?, enabled = ?, updated_at = ?
-             WHERE id = ?"
+             WHERE id = ?",
         )
         .bind(&entry.label)
         .bind(&entry.description)
@@ -564,7 +577,7 @@ pub async fn upsert_decomposition_entry(
             "INSERT INTO intent_decomposition_catalog
                  (id, intent_type, label, description, subtasks_json, merger_type,
                   fallback_type, min_context_tokens, enabled, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new_id)
         .bind(&entry.intent_type)
@@ -591,10 +604,10 @@ pub async fn upsert_decomposition_entry(
 /// Stores a run record in decomposition_runs.
 #[tauri::command]
 pub async fn decompose_intent(
-    state:       State<'_, AppState>,
+    state: State<'_, AppState>,
     intent_type: String,
     user_prompt: String,
-    session_id:  Option<String>,
+    session_id: Option<String>,
 ) -> Result<DecompositionResult, String> {
     let pool = &*state.pool;
 
@@ -603,7 +616,7 @@ pub async fn decompose_intent(
         "SELECT id, intent_type, label, description, subtasks_json, merger_type,
                 fallback_type, min_context_tokens, enabled, created_at, updated_at
          FROM intent_decomposition_catalog
-         WHERE intent_type = ? AND enabled = 1"
+         WHERE intent_type = ? AND enabled = 1",
     )
     .bind(&intent_type)
     .fetch_optional(pool)
@@ -612,7 +625,11 @@ pub async fn decompose_intent(
 
     let entry = match row.as_ref().map(row_to_entry) {
         Some(e) => e,
-        None => return Err(format!("No enabled catalog entry for intent_type '{intent_type}'")),
+        None => {
+            return Err(format!(
+                "No enabled catalog entry for intent_type '{intent_type}'"
+            ))
+        }
     };
 
     let original_tokens = estimate_tokens(&user_prompt);
@@ -620,7 +637,8 @@ pub async fn decompose_intent(
     // Route each subtask
     let fallback_model = best_overall_model(pool).await;
     let mut assignments: Vec<SubtaskAssignment> = Vec::new();
-    let mut model_assignment_map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    let mut model_assignment_map: serde_json::Map<String, serde_json::Value> =
+        serde_json::Map::new();
 
     for sub in &entry.subtasks {
         // Fill in the prompt template
@@ -641,9 +659,15 @@ pub async fn decompose_intent(
                 None => {
                     // Fall back to overall best
                     let reason = if fallback_model.is_some() {
-                        format!("No skill-specific data for '{}' — using overall best model", sub.preferred_skill)
+                        format!(
+                            "No skill-specific data for '{}' — using overall best model",
+                            sub.preferred_skill
+                        )
                     } else {
-                        format!("No model data available for '{}' skill yet", sub.preferred_skill)
+                        format!(
+                            "No model data available for '{}' skill yet",
+                            sub.preferred_skill
+                        )
                     };
                     (fallback_model.clone(), None, None, reason)
                 }
@@ -654,28 +678,29 @@ pub async fn decompose_intent(
         }
 
         assignments.push(SubtaskAssignment {
-            subtask_id:       sub.id.clone(),
-            subtask_label:    sub.label.clone(),
+            subtask_id: sub.id.clone(),
+            subtask_label: sub.label.clone(),
             prompt,
-            preferred_skill:  sub.preferred_skill.clone(),
+            preferred_skill: sub.preferred_skill.clone(),
             assigned_model,
             model_acceptance,
             model_run_count,
             routing_reason,
-            max_tokens:       sub.max_tokens,
+            max_tokens: sub.max_tokens,
         });
     }
 
     let subtask_count = assignments.len();
-    let run_id        = Uuid::new_v4().to_string();
-    let now           = now_utc();
-    let assign_json   = serde_json::to_string(&model_assignment_map).unwrap_or_else(|_| "{}".to_string());
+    let run_id = Uuid::new_v4().to_string();
+    let now = now_utc();
+    let assign_json =
+        serde_json::to_string(&model_assignment_map).unwrap_or_else(|_| "{}".to_string());
 
     sqlx::query(
         "INSERT INTO decomposition_runs
              (id, session_id, intent_type, original_tokens, subtask_count,
               model_assignments_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&run_id)
     .bind(&session_id)
@@ -702,9 +727,9 @@ pub async fn decompose_intent(
 #[tauri::command]
 pub async fn get_decomposition_stats(
     state: State<'_, AppState>,
-    days:  Option<i64>,
+    days: Option<i64>,
 ) -> Result<DecompositionStats, String> {
-    let pool   = &*state.pool;
+    let pool = &*state.pool;
     let window = days.unwrap_or(30).max(1);
 
     let q = format!(
@@ -717,9 +742,9 @@ pub async fn get_decomposition_stats(
 
     #[derive(sqlx::FromRow)]
     struct StatsRow {
-        total_runs:     i64,
+        total_runs: i64,
         unique_intents: i64,
-        avg_subtasks:   Option<f64>,
+        avg_subtasks: Option<f64>,
     }
 
     let row = sqlx::query_as::<_, StatsRow>(&q)
@@ -738,7 +763,9 @@ pub async fn get_decomposition_stats(
     );
 
     #[derive(sqlx::FromRow)]
-    struct TopRow { intent_type: String }
+    struct TopRow {
+        intent_type: String,
+    }
 
     let top_intent = sqlx::query_as::<_, TopRow>(&top_q)
         .fetch_optional(pool)
@@ -757,7 +784,9 @@ pub async fn get_decomposition_stats(
     );
 
     #[derive(sqlx::FromRow)]
-    struct DivRow { avg_st: Option<f64> }
+    struct DivRow {
+        avg_st: Option<f64>,
+    }
 
     let div = sqlx::query_as::<_, DivRow>(&diversity_q)
         .fetch_one(pool)
@@ -767,9 +796,9 @@ pub async fn get_decomposition_stats(
         .unwrap_or(0.0);
 
     Ok(DecompositionStats {
-        total_runs:     row.total_runs,
+        total_runs: row.total_runs,
         unique_intents: row.unique_intents,
-        avg_subtasks:   row.avg_subtasks.unwrap_or(0.0),
+        avg_subtasks: row.avg_subtasks.unwrap_or(0.0),
         top_intent,
         model_diversity: div,
     })
@@ -781,9 +810,7 @@ pub async fn get_decomposition_stats(
 /// To reset a single entry entirely, the user can delete it from the UI
 /// and then call this command to reseed it.
 #[tauri::command]
-pub async fn reset_decomposition_catalog(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_decomposition_catalog(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
     // Delete all existing entries and re-seed
     sqlx::query("DELETE FROM intent_decomposition_catalog")

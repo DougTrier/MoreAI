@@ -63,32 +63,39 @@ pub async fn get_session_execution_summary(
     .await
     .map_err(|e| e.to_string())?;
 
-    let total_latency: i64 = rows.iter()
+    let total_latency: i64 = rows
+        .iter()
         .filter_map(|r| r.try_get::<i64, _>("latency_ms").ok())
         .max()
         .unwrap_or(0);
-    let tokens_in: i64 = rows.iter()
+    let tokens_in: i64 = rows
+        .iter()
         .filter_map(|r| r.try_get::<i64, _>("tokens_in").ok())
         .sum();
-    let tokens_out: i64 = rows.iter()
+    let tokens_out: i64 = rows
+        .iter()
         .filter_map(|r| r.try_get::<i64, _>("tokens_out").ok())
         .sum();
 
-    let bottleneck = rows.first()
+    let bottleneck = rows
+        .first()
         .and_then(|r| r.try_get::<String, _>("model_id").ok());
 
-    let models_used: Vec<ModelUsageSummary> = rows.iter().filter_map(|r| {
-        let model_id: String = r.try_get("model_id").ok()?;
-        Some(ModelUsageSummary {
-            model_id,
-            display_name: r.try_get::<String, _>("display_name").unwrap_or_default(),
-            latency_ms: r.try_get::<i64, _>("latency_ms").unwrap_or(0),
-            tokens_in: r.try_get::<i64, _>("tokens_in").unwrap_or(0),
-            tokens_out: r.try_get::<i64, _>("tokens_out").unwrap_or(0),
-            status: r.try_get::<String, _>("status").unwrap_or_default(),
-            cache_hit: r.try_get::<i64, _>("retries").unwrap_or(0) == 0,
+    let models_used: Vec<ModelUsageSummary> = rows
+        .iter()
+        .filter_map(|r| {
+            let model_id: String = r.try_get("model_id").ok()?;
+            Some(ModelUsageSummary {
+                model_id,
+                display_name: r.try_get::<String, _>("display_name").unwrap_or_default(),
+                latency_ms: r.try_get::<i64, _>("latency_ms").unwrap_or(0),
+                tokens_in: r.try_get::<i64, _>("tokens_in").unwrap_or(0),
+                tokens_out: r.try_get::<i64, _>("tokens_out").unwrap_or(0),
+                status: r.try_get::<String, _>("status").unwrap_or_default(),
+                cache_hit: r.try_get::<i64, _>("retries").unwrap_or(0) == 0,
+            })
         })
-    }).collect();
+        .collect();
 
     // Swarm branch count
     let like_pattern = format!("%{}%", session_id);
@@ -96,7 +103,8 @@ pub async fn get_session_execution_summary(
         r#"SELECT COUNT(*) FROM swarm_branches sb
            JOIN swarm_runs sr ON sr.id = sb.run_id
            WHERE sr.goal LIKE ? OR sb.task LIKE ?"#,
-        like_pattern, like_pattern
+        like_pattern,
+        like_pattern
     )
     .fetch_one(pool)
     .await
@@ -114,20 +122,19 @@ pub async fn get_session_execution_summary(
 
     // Average confidence score — AVG() returns NULL in SQLite when there are no rows,
     // so we use query() (no compile-time check) and manually extract as Option<f64>.
-    let confidence: f64 = sqlx::query(
-        "SELECT AVG(final_score) FROM confidence_scores WHERE run_id = ?"
-    )
-    .bind(&session_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .and_then(|r| r.try_get::<Option<f64>, _>(0).ok().flatten())
-    .unwrap_or(0.0);
+    let confidence: f64 =
+        sqlx::query("SELECT AVG(final_score) FROM confidence_scores WHERE run_id = ?")
+            .bind(&session_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| r.try_get::<Option<f64>, _>(0).ok().flatten())
+            .unwrap_or(0.0);
 
     // Get tokens saved from execution_traces
     let tokens_saved: i64 = sqlx::query_scalar(
-        "SELECT SUM(context_tokens_saved) FROM execution_traces WHERE session_id = ?"
+        "SELECT SUM(context_tokens_saved) FROM execution_traces WHERE session_id = ?",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -144,15 +151,20 @@ pub async fn get_session_execution_summary(
     .unwrap_or(None);
 
     let routing_mode = if let Some(json_str) = routing_mode_str {
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap_or(serde_json::json!({}));
-        parsed.get("mode").and_then(|m| m.as_str()).map(|s| s.to_string()).unwrap_or_else(|| "Balanced".to_string())
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json_str).unwrap_or(serde_json::json!({}));
+        parsed
+            .get("mode")
+            .and_then(|m| m.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "Balanced".to_string())
     } else {
         "Balanced".to_string()
     };
 
     // Count cache hits from execution_traces
     let cache_hits: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM execution_traces WHERE session_id = ? AND cache_hit = 1"
+        "SELECT COUNT(*) FROM execution_traces WHERE session_id = ? AND cache_hit = 1",
     )
     .bind(&session_id)
     .fetch_one(pool)

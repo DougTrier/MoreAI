@@ -43,10 +43,14 @@
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "@typescript-eslint/eslint-plugin": "^8.60.0",
+    "@typescript-eslint/parser": "^8.60.0",
     "@vitejs/plugin-react": "^4.6.0",
+    "eslint": "^8.57.1",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "google-translate-api-x": "^10.7.2",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
   },
-  "description": "The all-in-one governed AI execution platform — 28 workspaces, local-first, multi-model orchestration"
+  "description": "A governed AI execution platform — local-first, multi-model parallel execution, staged Conductor orchestration, and self-auditing IDE"
 }

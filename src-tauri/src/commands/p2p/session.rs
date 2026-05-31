@@ -6,13 +6,13 @@ use crate::AppState;
 use chrono::{Duration, Utc};
 use rand::{distributions::Alphanumeric, Rng};
 use sqlx::Row;
-use tauri::{State, Emitter};
+use tauri::{Emitter, State};
 use uuid::Uuid;
 
 #[tauri::command]
 pub async fn generate_invite_code(state: State<'_, AppState>) -> Result<String, String> {
     let pool = (*state.inner().pool).clone();
-    
+
     // Generate 6-char alphanumeric code
     let code: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
@@ -24,7 +24,7 @@ pub async fn generate_invite_code(state: State<'_, AppState>) -> Result<String, 
     let session_id = Uuid::new_v4().to_string();
     let now = Utc::now();
     let expires = now + Duration::minutes(10);
-    
+
     // Get own peer_id
     let host_peer_id = crate::commands::p2p::identity::get_p2p_peer_id(state.clone()).await?;
 
@@ -90,7 +90,7 @@ pub async fn decode_invite_code(
             .fetch_optional(&pool)
             .await
             .map_err(|e| format!("DB Error: {}", e))?;
-            
+
         if let Some(p) = pk_row {
             let pub_key: String = p.try_get("public_key").unwrap_or_default();
             return Ok(DecodedInvite {

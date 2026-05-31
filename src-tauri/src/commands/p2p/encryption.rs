@@ -17,7 +17,8 @@ impl SessionCrypto {
         let hk = Hkdf::<Sha256>::new(None, shared_secret);
         let mut okm = [0u8; 32];
         // Binding string ensures keys are domain-separated
-        hk.expand(b"more-ai-p2p-session-key", &mut okm).expect("HKDF expand failed");
+        hk.expand(b"more-ai-p2p-session-key", &mut okm)
+            .expect("HKDF expand failed");
         Self {
             aes_key: *Key::<Aes256Gcm>::from_slice(&okm),
         }
@@ -28,9 +29,11 @@ impl SessionCrypto {
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
-        
-        let ciphertext = cipher.encrypt(nonce, plaintext).map_err(|e| format!("Encryption failed: {}", e))?;
-        
+
+        let ciphertext = cipher
+            .encrypt(nonce, plaintext)
+            .map_err(|e| format!("Encryption failed: {}", e))?;
+
         let mut combined = nonce_bytes.to_vec();
         combined.extend_from_slice(&ciphertext);
         Ok(combined)
@@ -43,7 +46,9 @@ impl SessionCrypto {
         let cipher = Aes256Gcm::new(&self.aes_key);
         let (nonce_bytes, payload) = ciphertext.split_at(12);
         let nonce = Nonce::from_slice(nonce_bytes);
-        
-        cipher.decrypt(nonce, payload).map_err(|e| format!("Decryption failed: {}", e))
+
+        cipher
+            .decrypt(nonce, payload)
+            .map_err(|e| format!("Decryption failed: {}", e))
     }
 }

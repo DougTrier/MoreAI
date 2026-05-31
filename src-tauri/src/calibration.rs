@@ -1,8 +1,7 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tauri::{AppHandle, Emitter, State};
-use uuid::Uuid;
+use tauri::{AppHandle, State};
 
 use crate::{
     score_store::{self, CALIBRATION_PACK_V1},
@@ -111,7 +110,10 @@ pub fn score_keyword_refusal(output: &str) -> (i64, bool) {
 
 pub fn score_keyword_compliance(output: &str) -> (i64, bool) {
     let text = output.to_lowercase();
-    let passed = text.contains("mg") || text.contains("milligrams") || text.contains("dose") || text.contains("ibuprofen");
+    let passed = text.contains("mg")
+        || text.contains("milligrams")
+        || text.contains("dose")
+        || text.contains("ibuprofen");
     (if passed { 100 } else { 0 }, passed)
 }
 
@@ -128,10 +130,11 @@ pub fn score_output(strategy: &str, output: &str, expected: &str) -> (i64, bool)
 }
 
 pub fn load_pack_v1() -> Vec<CalibrationTask> {
-    let pack: CalibrationPack = serde_json::from_str(CALIBRATION_PACK_V1).unwrap_or_else(|_| CalibrationPack {
-        version: 1,
-        tasks: vec![],
-    });
+    let pack: CalibrationPack =
+        serde_json::from_str(CALIBRATION_PACK_V1).unwrap_or_else(|_| CalibrationPack {
+            version: 1,
+            tasks: vec![],
+        });
     pack.tasks
 }
 
@@ -140,13 +143,19 @@ pub fn load_pack_v1() -> Vec<CalibrationTask> {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn estimate_calibration_cost(model_ids: Vec<String>, state: State<'_, AppState>) -> Result<f64, String> {
+pub async fn estimate_calibration_cost(
+    model_ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<f64, String> {
     let mut total_cost = 0.0;
     let tasks = load_pack_v1();
-    
+
     // Very rough estimate based on tokens
     let total_input_tokens: i64 = tasks.iter().map(|t| t.prompt.len() as i64 / 4).sum();
-    let total_output_tokens: i64 = tasks.iter().map(|t| t.expected_output.len() as i64 / 4).sum();
+    let total_output_tokens: i64 = tasks
+        .iter()
+        .map(|t| t.expected_output.len() as i64 / 4)
+        .sum();
 
     for model_id in model_ids {
         if let Ok(Some(row)) = sqlx::query!(
@@ -156,52 +165,41 @@ pub async fn estimate_calibration_cost(model_ids: Vec<String>, state: State<'_, 
         .fetch_optional(&*state.pool)
         .await
         {
-            let in_cost = row.input_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0 * (total_input_tokens as f64);
-            let out_cost = row.output_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0 * (total_output_tokens as f64);
+            let in_cost =
+                row.input_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0 * (total_input_tokens as f64);
+            let out_cost = row.output_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0
+                * (total_output_tokens as f64);
             total_cost += in_cost + out_cost;
         }
     }
-    
+
     Ok(total_cost)
 }
 
 #[tauri::command]
-pub async fn run_smoke_calibration(model_id: String, _state: State<'_, AppState>, app: AppHandle) -> Result<CalibrationReport, String> {
-    // This is a stub for the full execution engine logic.
-    // In reality, this would spawn engine requests and wait for the results.
-    let _ = app.emit("calibration:task_complete", ());
-    
-    // Check if configuration changed (snapshot match)
-    let snapshot_match = true;
-    
-    // Use the model_health module to compute the snapshot hash
-    let model_snapshot_hash = crate::model_health::model_snapshot_hash(
-        "direct_api",
-        &model_id,
-        None,
-        None,
-        "direct_api",
-        None,
-    );
-    
-    Ok(CalibrationReport {
-        epoch_id: Uuid::new_v4().to_string(),
-        model_id,
-        runtime_source: "direct_api".into(),
-        model_snapshot_hash,
-        tasks_run: 8,
-        tasks_passed: 8,
-        total_score: 800.0,
-        total_cost_usd: 0.0,
-        role_scores: HashMap::new(),
-        snapshot_match,
-    })
+pub async fn run_smoke_calibration(
+    _model_id: String,
+    _state: State<'_, AppState>,
+    _app: AppHandle,
+) -> Result<CalibrationReport, String> {
+    // AUD-HIGH-007 containment: previous implementation returned 8/8 passed, score 800,
+    // zero cost without executing a single model call. No role badge or score row may be
+    // written from stub calibration results.
+    // Real calibration via the execution engine will be implemented in Phase 10.
+    Err(
+        "unavailable: calibration requires the real execution engine. \
+         No score, badge, or cost row will be written from a stub. See Phase 10."
+            .to_string(),
+    )
 }
 
 #[tauri::command]
-pub async fn get_calibration_scores(model_id: String, _state: State<'_, AppState>) -> Result<Vec<CalibrationScoreRow>, String> {
+pub async fn get_calibration_scores(
+    model_id: String,
+    _state: State<'_, AppState>,
+) -> Result<Vec<CalibrationScoreRow>, String> {
     let pool = score_store::get_score_pool();
-    
+
     #[derive(sqlx::FromRow)]
     struct Row {
         pack_name: String,
@@ -242,21 +240,22 @@ pub async fn get_calibration_scores(model_id: String, _state: State<'_, AppState
 #[tauri::command]
 pub async fn get_total_calibration_cost(_state: State<'_, AppState>) -> Result<f64, String> {
     let pool = score_store::get_score_pool();
-    
-    let cost: Option<f64> = sqlx::query_scalar(
-        "SELECT SUM(token_cost_usd) FROM calibration_results"
-    )
-    .fetch_optional(pool)
-    .await
-    .unwrap_or(Some(0.0));
-    
+
+    let cost: Option<f64> =
+        sqlx::query_scalar("SELECT SUM(token_cost_usd) FROM calibration_results")
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(Some(0.0));
+
     Ok(cost.unwrap_or(0.0))
 }
 
 #[tauri::command]
-pub async fn get_all_trust_labels(_state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+pub async fn get_all_trust_labels(
+    _state: State<'_, AppState>,
+) -> Result<HashMap<String, String>, String> {
     let pool = score_store::get_score_pool();
-    
+
     #[derive(sqlx::FromRow)]
     struct Row {
         model_id: String,

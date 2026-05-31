@@ -2,8 +2,8 @@
 
 //! chat.rs — Dual-Channel Chat Backend for P2P
 
+use crate::commands::p2p::transport::{send_control_message, P2PEnvelope, TransportState};
 use crate::AppState;
-use crate::commands::p2p::transport::{P2PEnvelope, TransportState, send_control_message};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

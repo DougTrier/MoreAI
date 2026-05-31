@@ -8,27 +8,29 @@
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Manager, Emitter};
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct VoiceProfile {
-    pub id:             String,
-    pub name:           String,
-    pub description:    String,
-    pub tags:           Vec<String>,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub tags: Vec<String>,
     pub audio_filename: String,
-    pub audio_path:     String,
-    pub duration_secs:  f64,
-    pub created_at:     f64,
+    pub audio_path: String,
+    pub duration_secs: f64,
+    pub created_at: f64,
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn voice_profiles_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir()
+    Ok(app
+        .path()
+        .app_data_dir()
         .map_err(|e| format!("App data dir error: {e}"))?
         .join("voice_profiles"))
 }
@@ -42,13 +44,25 @@ fn now_secs() -> f64 {
 
 fn audio_duration(path: &Path) -> f64 {
     let Ok(out) = std::process::Command::new("ffprobe")
-        .args(["-v", "quiet", "-print_format", "json", "-show_format",
-               &path.to_string_lossy()])
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            &path.to_string_lossy(),
+        ])
         .output()
-    else { return 0.0 };
+    else {
+        return 0.0;
+    };
     serde_json::from_slice::<serde_json::Value>(&out.stdout)
         .ok()
-        .and_then(|j| j["format"]["duration"].as_str().and_then(|s| s.parse().ok()))
+        .and_then(|j| {
+            j["format"]["duration"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+        })
         .unwrap_or(0.0)
 }
 
@@ -57,7 +71,9 @@ fn audio_duration(path: &Path) -> f64 {
 #[tauri::command]
 pub fn list_voice_profiles(app: tauri::AppHandle) -> Result<Vec<VoiceProfile>, String> {
     let dir = voice_profiles_dir(&app)?;
-    if !dir.exists() { return Ok(vec![]); }
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
 
     let mut profiles: Vec<VoiceProfile> = std::fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
@@ -69,20 +85,23 @@ pub fn list_voice_profiles(app: tauri::AppHandle) -> Result<Vec<VoiceProfile>, S
         })
         .collect();
 
-    profiles.sort_by(|a, b| b.created_at.partial_cmp(&a.created_at)
-        .unwrap_or(std::cmp::Ordering::Equal));
+    profiles.sort_by(|a, b| {
+        b.created_at
+            .partial_cmp(&a.created_at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     Ok(profiles)
 }
 
 #[tauri::command]
 pub async fn save_voice_profile(
-    app:               tauri::AppHandle,
-    name:              String,
-    description:       String,
-    tags:              Vec<String>,
+    app: tauri::AppHandle,
+    name: String,
+    description: String,
+    tags: Vec<String>,
     source_audio_path: String,
 ) -> Result<VoiceProfile, String> {
-    let id  = Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
     let dir = voice_profiles_dir(&app)?.join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -96,14 +115,14 @@ pub async fn save_voice_profile(
     let duration_secs = audio_duration(&dest);
 
     let profile = VoiceProfile {
-        id:          id.clone(),
+        id: id.clone(),
         name,
         description,
         tags,
         audio_filename,
-        audio_path:  dest.to_string_lossy().into_owned(),
+        audio_path: dest.to_string_lossy().into_owned(),
         duration_secs,
-        created_at:  now_secs(),
+        created_at: now_secs(),
     };
 
     let json = serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?;
@@ -143,7 +162,7 @@ pub fn get_voice_profiles_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// generation endpoint in musicgen_server.py.
 #[tauri::command]
 pub fn get_voice_model_music_ref(
-    app:       tauri::AppHandle,
+    app: tauri::AppHandle,
     model_dir: String,
 ) -> Result<String, String> {
     let model_path = std::path::Path::new(&model_dir);
@@ -162,7 +181,7 @@ pub fn get_voice_model_music_ref(
     if !meta_path.exists() {
         return Err("metadata.json not found in voice model directory".to_string());
     }
-    let meta_raw  = std::fs::read_to_string(&meta_path).map_err(|e| e.to_string())?;
+    let meta_raw = std::fs::read_to_string(&meta_path).map_err(|e| e.to_string())?;
     let meta: serde_json::Value = serde_json::from_str(&meta_raw).map_err(|e| e.to_string())?;
 
     // audio_files stores basenames; look for them relative to the model dir first,
@@ -176,9 +195,7 @@ pub fn get_voice_model_music_ref(
                 return Ok(candidate.to_string_lossy().into_owned());
             }
             // Check inside voice_profiles
-            if let Ok(profiles_dir) = app.path().app_data_dir()
-                .map(|d| d.join("voice_profiles"))
-            {
+            if let Ok(profiles_dir) = app.path().app_data_dir().map(|d| d.join("voice_profiles")) {
                 // Walk all profile subdirs looking for this filename
                 if let Ok(entries) = std::fs::read_dir(&profiles_dir) {
                     for entry in entries.flatten() {
@@ -216,7 +233,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const SERVER_SCRIPT: &str = include_str!("../../../voice_server.py");
-const SERVER_PORT:   u16  = 7864;
+const SERVER_PORT: u16 = 7864;
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 
@@ -229,7 +246,10 @@ fn clone_url() -> String {
 }
 
 async fn server_alive() -> bool {
-    let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(3)).build() else {
+    let Ok(c) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+    else {
         return false;
     };
     c.get(health_url()).send().await.is_ok()
@@ -243,13 +263,22 @@ fn emit_progress(app: &tauri::AppHandle, session_id: &str, msg: &str) {
 }
 
 fn pid_on_port(port: u16) -> Option<u32> {
-    let out = std::process::Command::new("netstat").args(["-ano"]).output().ok()?;
+    let out = std::process::Command::new("netstat")
+        .args(["-ano"])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let needle = format!(":{port} ");
     for line in text.lines() {
         if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-            if let Some(pid) = line.split_whitespace().last().and_then(|s| s.parse::<u32>().ok()) {
-                if pid != 0 { return Some(pid); }
+            if let Some(pid) = line
+                .split_whitespace()
+                .last()
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                if pid != 0 {
+                    return Some(pid);
+                }
             }
         }
     }
@@ -266,37 +295,57 @@ fn kill_process(pid: u32) -> Result<(), String> {
 
 fn kill_server() {
     if let Ok(mut g) = SERVER_PID.lock() {
-        if let Some(pid) = g.take() { let _ = kill_process(pid); }
+        if let Some(pid) = g.take() {
+            let _ = kill_process(pid);
+        }
     }
-    if let Some(pid) = pid_on_port(SERVER_PORT) { let _ = kill_process(pid); }
+    if let Some(pid) = pid_on_port(SERVER_PORT) {
+        let _ = kill_process(pid);
+    }
 }
 
 fn extract_server_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = dir.join("voice_server.py");
-    std::fs::write(&p, SERVER_SCRIPT).map_err(|e| format!("Cannot write voice server script: {e}"))?;
+    std::fs::write(&p, SERVER_SCRIPT)
+        .map_err(|e| format!("Cannot write voice server script: {e}"))?;
     Ok(p)
 }
 
 async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd).args(args).output().await
-        .map(|o| o.status.success()).unwrap_or(false)
+    tokio::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd).args(args).output().await
-        .map(|o| o.status.success()).unwrap_or(false)
+    tokio::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await { return Ok(PathBuf::from(cmd)); }
+        if runs_ok(cmd, &["--version"]).await {
+            return Ok(PathBuf::from(cmd));
+        }
     }
-    let embedded = app.path().app_data_dir()
+    let embedded = app
+        .path()
+        .app_data_dir()
         .map_err(|e| e.to_string())?
-        .join("python_embed").join("python.exe");
-    if embedded.exists() { return Ok(embedded); }
+        .join("python_embed")
+        .join("python.exe");
+    if embedded.exists() {
+        return Ok(embedded);
+    }
     Err("Python 3.10+ is required.".to_string())
 }
 
@@ -306,9 +355,15 @@ async fn pip_install(py: &Path, packages: &[&str]) -> Result<(), String> {
     let ok = tokio::process::Command::new(py)
         .args(&args)
         .env("PYTHONUTF8", "1")
-        .status().await
-        .map_err(|e| format!("pip error: {e}"))?.success();
-    if ok { Ok(()) } else { Err("pip install failed".to_string()) }
+        .status()
+        .await
+        .map_err(|e| format!("pip error: {e}"))?
+        .success();
+    if ok {
+        Ok(())
+    } else {
+        Err("pip install failed".to_string())
+    }
 }
 
 async fn ensure_voice_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
@@ -325,19 +380,31 @@ async fn ensure_voice_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), Stri
         ("PyTorch CPU", "https://download.pytorch.org/whl/cpu")
     };
 
-    let torch_ok  = runs_ok_args(py, &["-c", "import torch"]).await;
-    let cuda_ok   = !has_nvidia || runs_ok_args(py, &["-c", "import torch; assert torch.cuda.is_available()"]).await;
+    let torch_ok = runs_ok_args(py, &["-c", "import torch"]).await;
+    let cuda_ok = !has_nvidia
+        || runs_ok_args(
+            py,
+            &["-c", "import torch; assert torch.cuda.is_available()"],
+        )
+        .await;
 
     if !torch_ok || (has_nvidia && !cuda_ok) {
-        let _ = app.emit("voice:install", serde_json::json!({ "msg": format!("Downloading {torch_label}…") }));
-        pip_install(py, &["torch", "torchaudio", "--index-url", torch_idx]).await
+        let _ = app.emit(
+            "voice:install",
+            serde_json::json!({ "msg": format!("Downloading {torch_label}…") }),
+        );
+        pip_install(py, &["torch", "torchaudio", "--index-url", torch_idx])
+            .await
             .map_err(|e| format!("PyTorch install: {e}"))?;
     }
 
-    let _ = app.emit("voice:install", serde_json::json!({ "msg": "Installing TTS and FastAPI…" }));
-    pip_install(py, &[
-        "TTS", "fastapi", "uvicorn",
-    ]).await.map_err(|e| format!("Package install: {e}"))?;
+    let _ = app.emit(
+        "voice:install",
+        serde_json::json!({ "msg": "Installing TTS and FastAPI…" }),
+    );
+    pip_install(py, &["TTS", "fastapi", "uvicorn"])
+        .await
+        .map_err(|e| format!("Package install: {e}"))?;
 
     Ok(())
 }
@@ -348,9 +415,14 @@ fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Cannot start voice server: {e}"))?;
     let pid = child.id();
-    *SERVER_PID.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(pid);
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(pid);
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
-    std::thread::spawn(move || { let _ = child.wait(); });
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 
@@ -370,14 +442,14 @@ pub async fn generate_voice_clone(
 ) -> Result<String, String> {
     let dir = voice_profiles_dir(&app)?;
     let profile_path = dir.join(&profile_id).join("profile.json");
-    
+
     if !profile_path.exists() {
         return Err("Voice profile not found".to_string());
     }
-    
+
     let profile_data = std::fs::read_to_string(&profile_path).map_err(|e| e.to_string())?;
     let profile: VoiceProfile = serde_json::from_str(&profile_data).map_err(|e| e.to_string())?;
-    
+
     let audio_path = profile.audio_path.clone();
 
     if !server_alive().await {
@@ -391,10 +463,16 @@ pub async fn generate_voice_clone(
         emit_progress(&app, &session_id, "Launching voice server…");
         launch_server(&script, &py)?;
 
-        emit_progress(&app, &session_id, "Loading XTTSv2 weights (can take a minute)…");
+        emit_progress(
+            &app,
+            &session_id,
+            "Loading XTTSv2 weights (can take a minute)…",
+        );
         for i in 0..120 {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if server_alive().await { break; }
+            if server_alive().await {
+                break;
+            }
             match i {
                 30 => emit_progress(&app, &session_id, "Still loading model…"),
                 60 => emit_progress(&app, &session_id, "Almost ready…"),
@@ -436,28 +514,27 @@ pub async fn generate_voice_clone(
 
     while let Some(event) = stream.next().await {
         let event = event.map_err(|e| format!("SSE stream error: {e}"))?;
-        if event.data.trim().is_empty() { continue; }
+        if event.data.trim().is_empty() {
+            continue;
+        }
 
-        let data: serde_json::Value = serde_json::from_str(&event.data)
-            .unwrap_or(serde_json::json!({ "raw": event.data }));
+        let data: serde_json::Value =
+            serde_json::from_str(&event.data).unwrap_or(serde_json::json!({ "raw": event.data }));
 
         match data["type"].as_str() {
             Some("progress") => {
-                let _ = app.emit(
-                    &format!("voice:progress:{}", session_id),
-                    &data,
-                );
+                let _ = app.emit(&format!("voice:progress:{}", session_id), &data);
             }
             Some("done") => {
                 let out_path = data["audio_path"].as_str().unwrap_or("").to_string();
-                let _ = app.emit(
-                    &format!("voice:done:{}", session_id),
-                    &data,
-                );
+                let _ = app.emit(&format!("voice:done:{}", session_id), &data);
                 return Ok(out_path);
             }
             Some("error") => {
-                let msg = data["message"].as_str().unwrap_or("Unknown error").to_string();
+                let msg = data["message"]
+                    .as_str()
+                    .unwrap_or("Unknown error")
+                    .to_string();
                 let _ = app.emit(
                     &format!("voice:error:{}", session_id),
                     serde_json::json!({ "error": &msg }),
@@ -478,15 +555,15 @@ pub async fn generate_voice_clone(
 /// Falls back to XTTSv2 (/clone) if Chatterbox is not available on the server.
 #[tauri::command]
 pub async fn generate_chatterbox_clone(
-    app:                tauri::AppHandle,
-    session_id:         String,
-    text:               String,
-    profile_id:         String,
-    exaggeration:       Option<f64>,
-    cfg_weight:         Option<f64>,
-    auto_fallback:      Option<bool>,
+    app: tauri::AppHandle,
+    session_id: String,
+    text: String,
+    profile_id: String,
+    exaggeration: Option<f64>,
+    cfg_weight: Option<f64>,
+    auto_fallback: Option<bool>,
 ) -> Result<String, String> {
-    let dir          = voice_profiles_dir(&app)?;
+    let dir = voice_profiles_dir(&app)?;
     let profile_path = dir.join(&profile_id).join("profile.json");
 
     if !profile_path.exists() {
@@ -495,7 +572,7 @@ pub async fn generate_chatterbox_clone(
 
     let profile_data = std::fs::read_to_string(&profile_path).map_err(|e| e.to_string())?;
     let profile: VoiceProfile = serde_json::from_str(&profile_data).map_err(|e| e.to_string())?;
-    let audio_path   = profile.audio_path.clone();
+    let audio_path = profile.audio_path.clone();
 
     if !server_alive().await {
         emit_progress(&app, &session_id, "Starting voice engine…");
@@ -509,7 +586,9 @@ pub async fn generate_chatterbox_clone(
         emit_progress(&app, &session_id, "Loading voice engine weights…");
         for i in 0..120 {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if server_alive().await { break; }
+            if server_alive().await {
+                break;
+            }
             if i == 119 {
                 return Err("Voice server did not start in 2 minutes.".to_string());
             }
@@ -518,8 +597,8 @@ pub async fn generate_chatterbox_clone(
     }
 
     // Check which backend to use: prefer Chatterbox, respect auto_fallback flag
-    let use_auto    = auto_fallback.unwrap_or(true);
-    let endpoint    = if use_auto {
+    let use_auto = auto_fallback.unwrap_or(true);
+    let endpoint = if use_auto {
         format!("http://127.0.0.1:{}/auto_clone", SERVER_PORT)
     } else {
         format!("http://127.0.0.1:{}/chatterbox_clone", SERVER_PORT)
@@ -556,10 +635,12 @@ pub async fn generate_chatterbox_clone(
 
     while let Some(event) = stream.next().await {
         let event = event.map_err(|e| format!("SSE stream error: {e}"))?;
-        if event.data.trim().is_empty() { continue; }
+        if event.data.trim().is_empty() {
+            continue;
+        }
 
-        let data: serde_json::Value = serde_json::from_str(&event.data)
-            .unwrap_or(serde_json::json!({ "raw": event.data }));
+        let data: serde_json::Value =
+            serde_json::from_str(&event.data).unwrap_or(serde_json::json!({ "raw": event.data }));
 
         match data["type"].as_str() {
             Some("progress") => {
@@ -571,7 +652,10 @@ pub async fn generate_chatterbox_clone(
                 return Ok(out_path);
             }
             Some("error") => {
-                let msg = data["message"].as_str().unwrap_or("Unknown error").to_string();
+                let msg = data["message"]
+                    .as_str()
+                    .unwrap_or("Unknown error")
+                    .to_string();
                 let _ = app.emit(
                     &format!("voice:error:{}", session_id),
                     serde_json::json!({ "error": &msg }),

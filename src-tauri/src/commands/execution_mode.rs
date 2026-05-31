@@ -6,7 +6,10 @@ use std::sync::Mutex;
 static EXECUTION_MODE: Mutex<String> = Mutex::new(String::new());
 
 pub fn init_execution_mode() {
-    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     if m.is_empty() {
         *m = "private".to_string(); // Default to entirely local
     }
@@ -14,7 +17,10 @@ pub fn init_execution_mode() {
 
 #[tauri::command]
 pub fn get_execution_mode() -> String {
-    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     if m.is_empty() {
         *m = "private".to_string();
     }
@@ -23,7 +29,10 @@ pub fn get_execution_mode() -> String {
 
 #[tauri::command]
 pub fn set_execution_mode(mode: String) {
-    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut m = EXECUTION_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     *m = mode;
 }
 
@@ -58,14 +67,24 @@ static CLEAN_MODE: Mutex<Option<CleanModeConfig>> = Mutex::new(None);
 
 #[tauri::command]
 pub fn get_clean_mode_config() -> CleanModeConfig {
-    CLEAN_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone().unwrap_or_default()
+    CLEAN_MODE
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clone()
+        .unwrap_or_default()
 }
 
 #[tauri::command]
 pub fn set_clean_mode(enabled: bool, config_json: Option<String>) -> CleanModeConfig {
     let mut config = CLEAN_MODE
         .lock()
-        .unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
         .clone()
         .unwrap_or_default();
     config.enabled = enabled;
@@ -91,6 +110,9 @@ pub fn set_clean_mode(enabled: bool, config_json: Option<String>) -> CleanModeCo
             }
         }
     }
-    *CLEAN_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(config.clone());
+    *CLEAN_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(config.clone());
     config
 }

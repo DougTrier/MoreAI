@@ -3,7 +3,7 @@
 //! recraft.rs — Recraft ProviderAdapter
 //! Vector + raster image generation. Bearer auth.
 
-use super::{AdapterError, HealthStatus, ModelInfo, ProviderAdapter, status_to_health};
+use super::{status_to_health, AdapterError, HealthStatus, ModelInfo, ProviderAdapter};
 use async_trait::async_trait;
 
 const ENDPOINT_BASE: &str = "https://external.api.recraft.ai/v1";
@@ -12,45 +12,70 @@ pub struct RecraftAdapter;
 
 #[async_trait]
 impl ProviderAdapter for RecraftAdapter {
-    fn id(&self) -> &'static str { "recraft" }
+    fn id(&self) -> &'static str {
+        "recraft"
+    }
 
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
-        let resp = client.get(format!("{ENDPOINT_BASE}/users/me"))
-            .bearer_auth(api_key).send().await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
+        let resp = client
+            .get(format!("{ENDPOINT_BASE}/users/me"))
+            .bearer_auth(api_key)
+            .send()
+            .await
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         match resp.status().as_u16() {
             200 => Ok(()),
             401 | 403 => Err(AdapterError::InvalidKey),
             429 => Err(AdapterError::RateLimited),
-            s => Err(AdapterError::Unknown { message: format!("HTTP {s}") }),
+            s => Err(AdapterError::Unknown {
+                message: format!("HTTP {s}"),
+            }),
         }
     }
 
     async fn list_models(&self, _api_key: &str) -> Result<Vec<ModelInfo>, AdapterError> {
         let mk = |id: &str, name: &str, cap: &str| ModelInfo {
-            id: id.to_string(), display_name: name.to_string(),
-            capability: cap.to_string(), context_window: None,
-            deprecated: false, modalities: vec!["image".to_string()],
+            id: id.to_string(),
+            display_name: name.to_string(),
+            capability: cap.to_string(),
+            context_window: None,
+            deprecated: false,
+            modalities: vec!["image".to_string()],
         };
         Ok(vec![
-            mk("recraftv3-raster",  "Recraft V3 Raster",  "image-gen"),
-            mk("recraftv3-vector",  "Recraft V3 Vector",  "image-gen"),
-            mk("recraftv3-edit",    "Recraft V3 Edit",    "image-edit"),
+            mk("recraftv3-raster", "Recraft V3 Raster", "image-gen"),
+            mk("recraftv3-vector", "Recraft V3 Vector", "image-gen"),
+            mk("recraftv3-edit", "Recraft V3 Edit", "image-edit"),
         ])
     }
 
-    async fn liveness_ping(&self, api_key: &str, _model_id: &str) -> Result<HealthStatus, AdapterError> {
+    async fn liveness_ping(
+        &self,
+        api_key: &str,
+        _model_id: &str,
+    ) -> Result<HealthStatus, AdapterError> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
-        let resp = client.get(format!("{ENDPOINT_BASE}/users/me"))
-            .bearer_auth(api_key).send().await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
+        let resp = client
+            .get(format!("{ENDPOINT_BASE}/users/me"))
+            .bearer_auth(api_key)
+            .send()
+            .await
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
         Ok(status_to_health(status, &body))

@@ -21,27 +21,33 @@ use tauri::State;
 
 #[derive(Debug, Serialize)]
 pub struct PricingRefreshResult {
-    pub model_id:          String,
-    pub display_name:      String,
+    pub model_id: String,
+    pub display_name: String,
     pub input_cost_per_mtok: Option<f64>,
-    pub cost_tier:         String,
-    pub source_url:        String,
-    pub error:             Option<String>,
+    pub cost_tier: String,
+    pub source_url: String,
+    pub error: Option<String>,
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn cost_tier_from_price(price: f64) -> &'static str {
-    if price == 0.0        { "free"    }
-    else if price < 1.0    { "cheap"   }
-    else if price <= 5.0   { "mid"     }
-    else                   { "premium" }
+    if price == 0.0 {
+        "free"
+    } else if price < 1.0 {
+        "cheap"
+    } else if price <= 5.0 {
+        "mid"
+    } else {
+        "premium"
+    }
 }
 
 /// Strip HTML tags, decode common HTML entities, collapse whitespace.
 fn html_to_text(html: &str) -> String {
     // Remove script/style blocks first
-    let re_script = Regex::new(r"(?is)<(script|style)[^>]*>.*?</\s*(script|style)\s*>").expect("invalid regex literal");
+    let re_script = Regex::new(r"(?is)<(script|style)[^>]*>.*?</\s*(script|style)\s*>")
+        .expect("invalid regex literal");
     let stripped = re_script.replace_all(html, " ");
     // Remove remaining tags
     let re_tags = Regex::new(r"<[^>]+>").expect("invalid regex literal");
@@ -68,7 +74,7 @@ fn extract_min_input_price(text: &str) -> Option<f64> {
     let mut prices: Vec<f64> = re
         .captures_iter(text)
         .filter_map(|c| c.get(1)?.as_str().parse::<f64>().ok())
-        .filter(|&p| p > 0.0 && p < 500.0)   // sanity bounds
+        .filter(|&p| p > 0.0 && p < 500.0) // sanity bounds
         .collect();
 
     if prices.is_empty() {
@@ -93,7 +99,7 @@ fn extract_min_input_price(text: &str) -> Option<f64> {
 /// same provider_type (since pricing pages cover whole provider families).
 #[tauri::command]
 pub async fn refresh_model_pricing(
-    state:    State<'_, AppState>,
+    state: State<'_, AppState>,
     model_id: String,
 ) -> Result<PricingRefreshResult, String> {
     let pool = &*state.pool;
@@ -175,15 +181,17 @@ pub async fn refresh_model_pricing(
 /// Save a custom pricing URL for a model and immediately scrape it.
 #[tauri::command]
 pub async fn set_pricing_url(
-    state:    State<'_, AppState>,
+    state: State<'_, AppState>,
     model_id: String,
-    url:      String,
+    url: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
     sqlx::query!(
         "UPDATE models SET pricing_url = ?, updated_at = ? WHERE id = ?",
-        url, now, model_id
+        url,
+        now,
+        model_id
     )
     .execute(pool)
     .await
@@ -211,7 +219,7 @@ pub async fn refresh_all_pricing(
     let mut results = Vec::new();
     for id in ids {
         match refresh_model_pricing(state.clone(), id).await {
-            Ok(r)  => results.push(r),
+            Ok(r) => results.push(r),
             Err(e) => eprintln!("[pricing] refresh error: {e}"),
         }
         // Small delay to avoid hammering provider sites

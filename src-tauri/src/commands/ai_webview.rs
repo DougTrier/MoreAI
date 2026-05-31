@@ -11,8 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
@@ -127,7 +127,8 @@ pub fn normalize_url(raw: &str) -> Result<Url, String> {
         )
     };
 
-    let parsed = Url::parse(&candidate).map_err(|_| "That does not look like a valid URL.".to_string())?;
+    let parsed =
+        Url::parse(&candidate).map_err(|_| "That does not look like a valid URL.".to_string())?;
     validate_url_policy(&parsed)?;
     Ok(parsed)
 }
@@ -141,7 +142,9 @@ fn validate_url_policy(url: &Url) -> Result<(), String> {
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let blocked_hosts = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
     if blocked_hosts.iter().any(|blocked| host == *blocked) || host.ends_with(".localhost") {
-        return Err("Internal app and localhost URLs are blocked from AI WebView navigation.".to_string());
+        return Err(
+            "Internal app and localhost URLs are blocked from AI WebView navigation.".to_string(),
+        );
     }
 
     Ok(())
@@ -149,11 +152,14 @@ fn validate_url_policy(url: &Url) -> Result<(), String> {
 
 fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
     let title = title.into();
-    let _ = app.emit("webview:navigation_committed", WebviewNavigationEvent {
-        url: url.to_string(),
-        title,
-        is_https: url.scheme() == "https",
-    });
+    let _ = app.emit(
+        "webview:navigation_committed",
+        WebviewNavigationEvent {
+            url: url.to_string(),
+            title,
+            is_https: url.scheme() == "https",
+        },
+    );
 }
 
 /// Ensures the AI WebView browser window exists.
@@ -167,7 +173,10 @@ fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
 ///   responsible for calling `.show()` so the window appears when actually needed.
 /// - The window is user-managed like any OS window — the user can move, resize, or
 ///   close it independently from the main app.
-pub fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri::WebviewWindow, String> {
+pub fn ensure_browser_window(
+    app: &AppHandle,
+    initial_url: Url,
+) -> Result<tauri::WebviewWindow, String> {
     // Return existing window without touching visibility.
     if let Some(existing) = app.get_webview_window(WEBVIEW_LABEL) {
         return Ok(existing);
@@ -175,11 +184,12 @@ pub fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri:
 
     // Position the pop-out beside the main window (to the right with a small gap).
     // Convert physical → logical so the builder's coordinate system matches.
-    let (pop_x, pop_y) = app.get_webview_window("main")
+    let (pop_x, pop_y) = app
+        .get_webview_window("main")
         .and_then(|main| {
             let scale = main.scale_factor().ok()?;
-            let pos   = main.outer_position().ok()?;
-            let size  = main.outer_size().ok()?;
+            let pos = main.outer_position().ok()?;
+            let size = main.outer_size().ok()?;
             let lx = (pos.x as f64 + size.width as f64 + 12.0) / scale;
             let ly = pos.y as f64 / scale;
             Some((lx, ly))
@@ -190,48 +200,59 @@ pub fn ensure_browser_window(app: &AppHandle, initial_url: Url) -> Result<tauri:
     let app_for_title = app.clone();
     let app_for_load = app.clone();
 
-    WebviewWindowBuilder::new(app, WEBVIEW_LABEL, WebviewUrl::External(initial_url.clone()))
-        .title("AI Web — More AI")
-        .inner_size(1120.0, 760.0)
-        .min_inner_size(900.0, 620.0)
-        .resizable(true)
-        .position(pop_x, pop_y)    // beside the main window, not centered on top of it
-        .visible(false)             // shown explicitly by webview_navigate
-        .on_navigation(move |url| {
-            if validate_url_policy(url).is_ok() {
-                emit_navigation(&app_for_nav, url, "Loading…");
-                true
-            } else {
-                let _ = app_for_nav.emit("webview:navigation_blocked", WebviewNavigationEvent {
+    WebviewWindowBuilder::new(
+        app,
+        WEBVIEW_LABEL,
+        WebviewUrl::External(initial_url.clone()),
+    )
+    .title("AI Web — More AI")
+    .inner_size(1120.0, 760.0)
+    .min_inner_size(900.0, 620.0)
+    .resizable(true)
+    .position(pop_x, pop_y) // beside the main window, not centered on top of it
+    .visible(false) // shown explicitly by webview_navigate
+    .on_navigation(move |url| {
+        if validate_url_policy(url).is_ok() {
+            emit_navigation(&app_for_nav, url, "Loading…");
+            true
+        } else {
+            let _ = app_for_nav.emit(
+                "webview:navigation_blocked",
+                WebviewNavigationEvent {
                     url: url.to_string(),
                     title: "Navigation blocked".to_string(),
                     is_https: url.scheme() == "https",
-                });
-                false
-            }
-        })
-        .on_document_title_changed(move |_window, title| {
-            let _ = app_for_title.emit("webview:title_changed", WebviewTitleEvent { title });
-        })
-        .on_page_load(move |window, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished) {
-                let url = window.url().unwrap_or_else(|_| payload.url().clone());
-                let title = window.title().unwrap_or_else(|_| "Untitled page".to_string());
-                let event = WebviewPageLoadedEvent {
-                    url: url.to_string(),
-                    title: title.clone(),
-                    is_https: url.scheme() == "https",
-                };
-                let _ = app_for_load.emit("webview:page_loaded", event);
-                emit_navigation(&app_for_load, &url, title);
-            }
-        })
-        .build()
-        .map_err(|e| format!("Failed to create AI WebView window: {e}"))
+                },
+            );
+            false
+        }
+    })
+    .on_document_title_changed(move |_window, title| {
+        let _ = app_for_title.emit("webview:title_changed", WebviewTitleEvent { title });
+    })
+    .on_page_load(move |window, payload| {
+        if matches!(payload.event(), PageLoadEvent::Finished) {
+            let url = window.url().unwrap_or_else(|_| payload.url().clone());
+            let title = window
+                .title()
+                .unwrap_or_else(|_| "Untitled page".to_string());
+            let event = WebviewPageLoadedEvent {
+                url: url.to_string(),
+                title: title.clone(),
+                is_https: url.scheme() == "https",
+            };
+            let _ = app_for_load.emit("webview:page_loaded", event);
+            emit_navigation(&app_for_load, &url, title);
+        }
+    })
+    .build()
+    .map_err(|e| format!("Failed to create AI WebView window: {e}"))
 }
 
 #[tauri::command]
-pub async fn webview_get_status(state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
+pub async fn webview_get_status(
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
     Ok(state.lock().await.snapshot())
 }
 
@@ -243,7 +264,9 @@ pub async fn webview_navigate(
 ) -> Result<WebviewStatus, String> {
     let parsed = normalize_url(&url)?;
     let browser = ensure_browser_window(&app, parsed.clone())?;
-    browser.navigate(parsed.clone()).map_err(|e| format!("Navigation failed: {e}"))?;
+    browser
+        .navigate(parsed.clone())
+        .map_err(|e| format!("Navigation failed: {e}"))?;
     // Show and focus the window here — webview_navigate is only called when the user
     // is actively on the AI Web tab, so showing is always correct at this point.
     let _ = browser.show();
@@ -259,27 +282,48 @@ pub async fn webview_navigate(
 }
 
 #[tauri::command]
-pub async fn webview_go_back(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
-    browser.eval("history.back();").map_err(|e| format!("Back navigation failed: {e}"))?;
+pub async fn webview_go_back(
+    app: AppHandle,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser
+        .eval("history.back();")
+        .map_err(|e| format!("Back navigation failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
     Ok(guard.snapshot())
 }
 
 #[tauri::command]
-pub async fn webview_go_forward(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
-    browser.eval("history.forward();").map_err(|e| format!("Forward navigation failed: {e}"))?;
+pub async fn webview_go_forward(
+    app: AppHandle,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser
+        .eval("history.forward();")
+        .map_err(|e| format!("Forward navigation failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
     Ok(guard.snapshot())
 }
 
 #[tauri::command]
-pub async fn webview_reload(app: AppHandle, state: tauri::State<'_, SharedAiWebViewState>) -> Result<WebviewStatus, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| "AI WebView is not open yet.".to_string())?;
-    browser.reload().map_err(|e| format!("Reload failed: {e}"))?;
+pub async fn webview_reload(
+    app: AppHandle,
+    state: tauri::State<'_, SharedAiWebViewState>,
+) -> Result<WebviewStatus, String> {
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
+        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    browser
+        .reload()
+        .map_err(|e| format!("Reload failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
     Ok(guard.snapshot())
@@ -303,8 +347,10 @@ pub async fn webview_hide_browser(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn webview_show_browser(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(WEBVIEW_LABEL) {
-        w.show().map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
-        w.set_focus().map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
+        w.show()
+            .map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
+        w.set_focus()
+            .map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
     }
     Ok(())
 }
@@ -348,12 +394,21 @@ pub enum AgentActionKind {
 impl AgentActionKind {
     pub fn tier(&self) -> ActionTier {
         match self {
-            Self::ExtractText | Self::ExtractTable | Self::Screenshot | Self::ReadPage
-            | Self::WaitForElement | Self::FindElements | Self::GetPageText
-            | Self::GetInteractiveElements | Self::ExecuteScript => ActionTier::ReadOnly,
+            Self::ExtractText
+            | Self::ExtractTable
+            | Self::Screenshot
+            | Self::ReadPage
+            | Self::WaitForElement
+            | Self::FindElements
+            | Self::GetPageText
+            | Self::GetInteractiveElements
+            | Self::ExecuteScript => ActionTier::ReadOnly,
 
-            Self::Navigate | Self::Click | Self::DoubleClick
-            | Self::Scroll | Self::ScrollToElement => ActionTier::Interactive,
+            Self::Navigate
+            | Self::Click
+            | Self::DoubleClick
+            | Self::Scroll
+            | Self::ScrollToElement => ActionTier::Interactive,
 
             Self::TypeField | Self::ClearAndType | Self::SelectOption => ActionTier::FormFill,
 
@@ -386,9 +441,9 @@ pub async fn webview_check_tier(
     action_kind: String,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<TierCheckResult, String> {
-    let kind: AgentActionKind = serde_json::from_value(
-        serde_json::Value::String(action_kind.clone())
-    ).map_err(|_| format!("Unknown action kind: {action_kind}"))?;
+    let kind: AgentActionKind =
+        serde_json::from_value(serde_json::Value::String(action_kind.clone()))
+            .map_err(|_| format!("Unknown action kind: {action_kind}"))?;
 
     let guard = state.lock().await;
     let ceiling = guard.permission_ceiling.clone();
@@ -397,7 +452,10 @@ pub async fn webview_check_tier(
     let allowed = AgentActionKind::tier_rank(&action_tier) <= AgentActionKind::tier_rank(&ceiling);
 
     let reason = if allowed {
-        format!("Action tier {:?} is within ceiling {:?}", action_tier, ceiling)
+        format!(
+            "Action tier {:?} is within ceiling {:?}",
+            action_tier, ceiling
+        )
     } else {
         format!(
             "Action requires {:?} tier but domain ceiling is {:?}. User approval needed to raise ceiling.",
@@ -405,7 +463,12 @@ pub async fn webview_check_tier(
         )
     };
 
-    Ok(TierCheckResult { allowed, action_tier, ceiling_tier: ceiling, reason })
+    Ok(TierCheckResult {
+        allowed,
+        action_tier,
+        ceiling_tier: ceiling,
+        reason,
+    })
 }
 
 /// Raise the permission ceiling for the current domain.
@@ -415,8 +478,11 @@ pub async fn webview_set_permission_ceiling(
     tier: String,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<WebviewStatus, String> {
-    let new_tier: ActionTier = serde_json::from_value(serde_json::Value::String(tier))
-        .map_err(|_| "Invalid tier value. Use: read_only | interactive | form_fill | transactional".to_string())?;
+    let new_tier: ActionTier =
+        serde_json::from_value(serde_json::Value::String(tier)).map_err(|_| {
+            "Invalid tier value. Use: read_only | interactive | form_fill | transactional"
+                .to_string()
+        })?;
 
     let mut guard = state.lock().await;
     guard.permission_ceiling = new_tier;
@@ -429,14 +495,19 @@ pub async fn webview_set_permission_ceiling(
 // which unblocks the waiting oneshot channel in eval_get_result().
 
 pub struct EvalCallbackState {
-    pub pending: tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>>,
+    pub pending:
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>>,
 }
 impl EvalCallbackState {
     pub fn new() -> Self {
-        Self { pending: tokio::sync::Mutex::new(std::collections::HashMap::new()) }
+        Self {
+            pending: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        }
     }
 }
-pub fn new_eval_callback_state() -> EvalCallbackState { EvalCallbackState::new() }
+pub fn new_eval_callback_state() -> EvalCallbackState {
+    EvalCallbackState::new()
+}
 
 /// Called by injected JavaScript to deliver a result back to waiting Rust code.
 #[tauri::command]
@@ -453,10 +524,18 @@ pub async fn webview_js_result(
 }
 
 /// Execute `js_expr` (a JS expression) in the AI WebView and return its string result.
-pub async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js_expr: &str) -> Result<String, String> {
+pub async fn eval_get_result(
+    app: &AppHandle,
+    browser: &tauri::WebviewWindow,
+    js_expr: &str,
+) -> Result<String, String> {
     let cid = Uuid::new_v4().simple().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-    app.state::<EvalCallbackState>().pending.lock().await.insert(cid.clone(), tx);
+    app.state::<EvalCallbackState>()
+        .pending
+        .lock()
+        .await
+        .insert(cid.clone(), tx);
 
     let wrapped = format!(
         "(function(){{ \
@@ -472,7 +551,11 @@ pub async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js
     );
 
     if let Err(e) = browser.eval(&wrapped) {
-        app.state::<EvalCallbackState>().pending.lock().await.remove(&cid);
+        app.state::<EvalCallbackState>()
+            .pending
+            .lock()
+            .await
+            .remove(&cid);
         return Err(format!("Eval failed: {e}"));
     }
 
@@ -480,7 +563,11 @@ pub async fn eval_get_result(app: &AppHandle, browser: &tauri::WebviewWindow, js
         Ok(Ok(v)) => Ok(v),
         Ok(Err(_)) => Err("Eval callback channel closed".to_string()),
         Err(_) => {
-            app.state::<EvalCallbackState>().pending.lock().await.remove(&cid);
+            app.state::<EvalCallbackState>()
+                .pending
+                .lock()
+                .await
+                .remove(&cid);
             Err("JS evaluation timed out after 10s".to_string())
         }
     }
@@ -529,7 +616,8 @@ pub async fn webview_find_elements(
     app: AppHandle,
     selector: String,
 ) -> Result<Vec<ElementInfo>, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let selector_json = serde_json::to_string(&selector).unwrap_or_default();
@@ -552,7 +640,10 @@ pub async fn webview_find_elements(
     );
 
     let result = eval_get_result(&app, &browser, &js).await?;
-    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", "");
+    let trimmed = result
+        .trim_matches('"')
+        .replace("\\\"", "\"")
+        .replace("\\n", "");
     serde_json::from_str::<Vec<ElementInfo>>(&trimmed)
         .or_else(|_| serde_json::from_str::<Vec<ElementInfo>>(&result))
         .map_err(|e| format!("Could not parse element results: {e}"))
@@ -561,7 +652,8 @@ pub async fn webview_find_elements(
 /// Get all visible text content from the page, stripped of scripts and styles.
 #[tauri::command]
 pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
@@ -573,15 +665,29 @@ pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, Str
     })()"#;
 
     let result = eval_get_result(&app, &browser, js).await?;
-    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", " ");
+    let trimmed = result
+        .trim_matches('"')
+        .replace("\\\"", "\"")
+        .replace("\\n", " ");
 
     #[derive(Deserialize)]
-    struct RawResult { url: String, title: String, text: String, #[serde(rename = "wordCount")] word_count: usize }
+    struct RawResult {
+        url: String,
+        title: String,
+        text: String,
+        #[serde(rename = "wordCount")]
+        word_count: usize,
+    }
     let raw: RawResult = serde_json::from_str(&trimmed)
         .or_else(|_| serde_json::from_str(&result))
         .map_err(|e| format!("Could not parse page text: {e}"))?;
 
-    Ok(PageTextResult { url: raw.url, title: raw.title, text: raw.text, word_count: raw.word_count })
+    Ok(PageTextResult {
+        url: raw.url,
+        title: raw.title,
+        text: raw.text,
+        word_count: raw.word_count,
+    })
 }
 
 // ── Agent-callable helpers (used by agent_tools.rs execute_tool) ─────────────
@@ -591,7 +697,9 @@ pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, Str
 pub async fn agent_webview_navigate(app: &AppHandle, url: &str) -> Result<String, String> {
     let parsed = normalize_url(url)?;
     let browser = ensure_browser_window(app, parsed.clone())?;
-    browser.navigate(parsed.clone()).map_err(|e| format!("Navigation failed: {e}"))?;
+    browser
+        .navigate(parsed.clone())
+        .map_err(|e| format!("Navigation failed: {e}"))?;
     let _ = browser.show();
     let _ = browser.set_focus();
     // Update shared state
@@ -611,10 +719,9 @@ pub async fn agent_webview_navigate(app: &AppHandle, url: &str) -> Result<String
 /// Get the full text content of the currently open AI WebView page.
 /// Returns URL, title, word count, and stripped text content.
 pub async fn agent_webview_get_content(app: &AppHandle) -> Result<String, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
-        .ok_or_else(|| {
-            "AI WebView is not open. Call webview_navigate first to open a page.".to_string()
-        })?;
+    let browser = app.get_webview_window(WEBVIEW_LABEL).ok_or_else(|| {
+        "AI WebView is not open. Call webview_navigate first to open a page.".to_string()
+    })?;
 
     let js = r#"(function() {
         const clone = document.cloneNode(true);
@@ -626,10 +733,19 @@ pub async fn agent_webview_get_content(app: &AppHandle) -> Result<String, String
     })()"#;
 
     let result = eval_get_result(app, &browser, js).await?;
-    let trimmed = result.trim_matches('"').replace("\\\"", "\"").replace("\\n", " ");
+    let trimmed = result
+        .trim_matches('"')
+        .replace("\\\"", "\"")
+        .replace("\\n", " ");
 
     #[derive(serde::Deserialize)]
-    struct RawResult { url: String, title: String, text: String, #[serde(rename = "wordCount")] word_count: usize }
+    struct RawResult {
+        url: String,
+        title: String,
+        text: String,
+        #[serde(rename = "wordCount")]
+        word_count: usize,
+    }
 
     let raw: RawResult = serde_json::from_str(&trimmed)
         .or_else(|_| serde_json::from_str(&result))
@@ -637,10 +753,10 @@ pub async fn agent_webview_get_content(app: &AppHandle) -> Result<String, String
 
     Ok(format!(
         "URL: {url}\nTitle: {title}\nWord count: {wc}\n\n{text}",
-        url   = raw.url,
+        url = raw.url,
         title = raw.title,
-        wc    = raw.word_count,
-        text  = raw.text,
+        wc = raw.word_count,
+        text = raw.text,
     ))
 }
 
@@ -649,7 +765,10 @@ pub fn agent_webview_get_url(app: &AppHandle) -> String {
     match app.get_webview_window(WEBVIEW_LABEL) {
         None => String::from("AI WebView is not open."),
         Some(w) => {
-            let url   = w.url().map(|u| u.to_string()).unwrap_or_else(|_| "unknown".to_string());
+            let url = w
+                .url()
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| "unknown".to_string());
             let title = w.title().unwrap_or_else(|_| "Untitled".to_string());
             format!("URL: {url}\nTitle: {title}")
         }
@@ -660,7 +779,8 @@ pub fn agent_webview_get_url(app: &AppHandle) -> String {
 #[tauri::command]
 pub async fn webview_screenshot(app: AppHandle) -> Result<String, String> {
     // Capture via captureImage if available; fall back to a JS canvas capture.
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     // Use html2canvas-style JS capture as a lightweight fallback for W2.
@@ -680,7 +800,8 @@ pub async fn webview_screenshot(app: AppHandle) -> Result<String, String> {
 /// Return all interactive elements visible in the viewport.
 #[tauri::command]
 pub async fn webview_get_interactive_elements(app: AppHandle) -> Result<String, String> {
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
@@ -721,7 +842,8 @@ pub async fn webview_execute_script(
     if !developer_mode {
         return Err("webview_execute_script requires developer_mode=true. This prevents agents from injecting arbitrary scripts without user awareness.".to_string());
     }
-    let browser = app.get_webview_window(WEBVIEW_LABEL)
+    let browser = app
+        .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
     eval_get_result(&app, &browser, &script).await
 }

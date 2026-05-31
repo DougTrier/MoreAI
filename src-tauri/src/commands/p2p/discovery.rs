@@ -2,12 +2,11 @@
 
 //! discovery.rs — LAN mDNS + Nostr DHT signaling for WebRTC SDP/ICE exchange
 
-use crate::AppState;
+use crate::commands::p2p::identity::{get_p2p_peer_id, get_p2p_public_key};
 use crate::commands::p2p::lan_server::LanSdpState;
+use crate::AppState;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use nostr_sdk::{
-    Client, EventBuilder, Filter, Keys, Kind, RelayPoolNotification, Tag, Timestamp,
-};
+use nostr_sdk::{Client, EventBuilder, Filter, Keys, Kind, RelayPoolNotification, Tag, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{
@@ -16,7 +15,6 @@ use std::sync::{
 };
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
-use crate::commands::p2p::identity::{get_p2p_peer_id, get_p2p_public_key};
 
 // ── LAN peer cache — discovered peers with their HTTP SDP server address ──────
 
@@ -79,7 +77,7 @@ const P2P_SIGNAL_KIND: u16 = 25050;
 pub struct SignalPayload {
     pub msg_type: String, // "sdp_offer" | "sdp_answer" | "ice_candidate"
     pub peer_id: String,
-    pub data: String,     // SDP string or candidate JSON
+    pub data: String, // SDP string or candidate JSON
     pub invite_code: String,
 }
 
@@ -110,7 +108,8 @@ pub async fn start_lan_discovery(
         task.abort();
     }
 
-    let daemon = ServiceDaemon::new().map_err(|e| format!("Failed to create mDNS daemon: {}", e))?;
+    let daemon =
+        ServiceDaemon::new().map_err(|e| format!("Failed to create mDNS daemon: {}", e))?;
 
     let peer_id = get_p2p_peer_id(state.clone()).await?;
     let pub_key = get_p2p_public_key(state.clone()).await?;
@@ -131,11 +130,16 @@ pub async fn start_lan_discovery(
         "",
         sdp_port,
         Some(properties),
-    ).map_err(|e| format!("Failed to create service info: {}", e))?;
+    )
+    .map_err(|e| format!("Failed to create service info: {}", e))?;
 
-    daemon.register(service_info).map_err(|e| format!("Failed to register mDNS service: {}", e))?;
+    daemon
+        .register(service_info)
+        .map_err(|e| format!("Failed to register mDNS service: {}", e))?;
 
-    let receiver = daemon.browse(SERVICE_TYPE).map_err(|e| format!("Failed to browse: {}", e))?;
+    let receiver = daemon
+        .browse(SERVICE_TYPE)
+        .map_err(|e| format!("Failed to browse: {}", e))?;
     let pool = (*state.inner().pool).clone();
 
     let browse_task = tokio::spawn(async move {
@@ -143,20 +147,26 @@ pub async fn start_lan_discovery(
             match event {
                 ServiceEvent::ServiceResolved(info) => {
                     let props = info.get_properties();
-                    let found_peer_id = props.get_property_val_str("peer_id").unwrap_or("").to_string();
-                    let found_pub_key = props.get_property_val_str("public_key").unwrap_or("").to_string();
+                    let found_peer_id = props
+                        .get_property_val_str("peer_id")
+                        .unwrap_or("")
+                        .to_string();
+                    let found_pub_key = props
+                        .get_property_val_str("public_key")
+                        .unwrap_or("")
+                        .to_string();
                     let found_sdp_port: u16 = props
                         .get_property_val_str("sdp_port")
                         .and_then(|s| s.parse().ok())
                         .unwrap_or(0);
 
-                    if !found_peer_id.is_empty() && !found_pub_key.is_empty() && found_peer_id != peer_id {
+                    if !found_peer_id.is_empty()
+                        && !found_pub_key.is_empty()
+                        && found_peer_id != peer_id
+                    {
                         // Collect all IPv4 addresses from the mDNS record
-                        let addresses: Vec<String> = info
-                            .get_addresses()
-                            .iter()
-                            .map(|a| a.to_string())
-                            .collect();
+                        let addresses: Vec<String> =
+                            info.get_addresses().iter().map(|a| a.to_string()).collect();
 
                         // Store in LAN peer cache for fast lookup
                         let peer_info = LanPeerInfo {
@@ -181,11 +191,14 @@ pub async fn start_lan_discovery(
                         .execute(&pool)
                         .await;
 
-                        let _ = app.emit("p2p:peer_discovered", serde_json::json!({
-                            "peer_id": found_peer_id,
-                            "addresses": addresses,
-                            "sdp_port": found_sdp_port,
-                        }));
+                        let _ = app.emit(
+                            "p2p:peer_discovered",
+                            serde_json::json!({
+                                "peer_id": found_peer_id,
+                                "addresses": addresses,
+                                "sdp_port": found_sdp_port,
+                            }),
+                        );
                     }
                 }
                 ServiceEvent::ServiceRemoved(service_type, instance_name) => {
@@ -267,9 +280,7 @@ pub async fn join_dht_room(
 
     // Subscribe broadly to all P2P signaling events (invite code filter applied in listener)
     let since = Timestamp::from(Timestamp::now().as_secs().saturating_sub(900));
-    let filter = Filter::new()
-        .kind(Kind::from(P2P_SIGNAL_KIND))
-        .since(since);
+    let filter = Filter::new().kind(Kind::from(P2P_SIGNAL_KIND)).since(since);
     let _ = client.subscribe(filter, None).await;
 
     // Subscribe to events tagged specifically for this peer (reconnect requests, DMs)
@@ -293,15 +304,14 @@ pub async fn join_dht_room(
             if stop_flag.load(Ordering::Relaxed) {
                 break;
             }
-            match tokio::time::timeout(
-                std::time::Duration::from_millis(100),
-                notifications.recv(),
-            ).await {
+            match tokio::time::timeout(std::time::Duration::from_millis(100), notifications.recv())
+                .await
+            {
                 Ok(Ok(notification)) => {
                     route_dht_notification(&app_clone, notification);
                 }
                 Ok(Err(_)) => break, // channel closed
-                Err(_) => {} // timeout — loop again to check stop_flag
+                Err(_) => {}         // timeout — loop again to check stop_flag
             }
         }
     });
@@ -316,9 +326,7 @@ pub async fn join_dht_room(
 
 /// Disconnect from Nostr relays and stop the background listener.
 #[tauri::command]
-pub async fn leave_dht_room(
-    dht_state: State<'_, Arc<Mutex<DhtState>>>,
-) -> Result<(), String> {
+pub async fn leave_dht_room(dht_state: State<'_, Arc<Mutex<DhtState>>>) -> Result<(), String> {
     let mut ds = dht_state.lock().await;
     ds.stop_flag.store(true, Ordering::Relaxed);
     if let Some(task) = ds.listener_task.take() {
@@ -343,7 +351,10 @@ pub async fn publish_sdp_offer(
 ) -> Result<(), String> {
     let peer_id = get_p2p_peer_id(state).await?;
     let ds = dht_state.lock().await;
-    let client = ds.client.as_ref().ok_or("Not connected to DHT — call join_dht_room first")?;
+    let client = ds
+        .client
+        .as_ref()
+        .ok_or("Not connected to DHT — call join_dht_room first")?;
     let keys = ds.keys.as_ref().ok_or("No DHT keys")?;
 
     let payload = SignalPayload {
@@ -435,7 +446,10 @@ pub async fn subscribe_to_signaling(
     invite_code: String,
 ) -> Result<(), String> {
     let ds = dht_state.lock().await;
-    let client = ds.client.as_ref().ok_or("Not connected to DHT — call join_dht_room first")?;
+    let client = ds
+        .client
+        .as_ref()
+        .ok_or("Not connected to DHT — call join_dht_room first")?;
 
     let since = Timestamp::from(Timestamp::now().as_secs().saturating_sub(900));
     let filter = Filter::new()
@@ -466,11 +480,13 @@ fn route_dht_notification(app: &AppHandle, notification: RelayPoolNotification) 
                     "reconnect_request" => {
                         // A trusted peer wants to reconnect — payload.data contains invite_code + sdp_offer
                         if let Ok(data) = serde_json::from_str::<serde_json::Value>(&payload.data) {
-                            let invite_code = data.get("invite_code")
+                            let invite_code = data
+                                .get("invite_code")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string();
-                            let sdp_offer = data.get("sdp_offer")
+                            let sdp_offer = data
+                                .get("sdp_offer")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string();
@@ -502,7 +518,10 @@ pub async fn send_reconnect_request(
 ) -> Result<(), String> {
     let from_peer_id = get_p2p_peer_id(state).await?;
     let ds = dht_state.lock().await;
-    let client = ds.client.as_ref().ok_or("Not connected to DHT — call join_dht_room first")?;
+    let client = ds
+        .client
+        .as_ref()
+        .ok_or("Not connected to DHT — call join_dht_room first")?;
     let keys = ds.keys.as_ref().ok_or("No DHT keys")?;
 
     let payload = SignalPayload {
@@ -511,7 +530,8 @@ pub async fn send_reconnect_request(
         data: serde_json::json!({
             "invite_code": invite_code,
             "sdp_offer": sdp_offer,
-        }).to_string(),
+        })
+        .to_string(),
         // Tag with target's peer_id so they receive it through their peer_id subscription
         invite_code: target_peer_id.clone(),
     };

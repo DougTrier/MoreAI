@@ -9,9 +9,7 @@
 //!
 //! See PLAN_PROVIDER_MATRIX.md for the full architecture.
 
-use crate::adapters::{
-    key_fingerprint, AdapterError, HealthStatus, ModelInfo, ProviderAdapter,
-};
+use crate::adapters::{key_fingerprint, AdapterError, HealthStatus, ModelInfo, ProviderAdapter};
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -30,25 +28,55 @@ fn registry() -> &'static AdapterMap {
         let mut map: AdapterMap = HashMap::new();
         // OpenAIAdapter implements ModelAdapter (streaming), not ProviderAdapter (health probe).
         // Lane A — 3D Studio
-        map.insert("replicate", Box::new(crate::adapters::replicate::ReplicateAdapter));
-        map.insert("stability", Box::new(crate::adapters::stability::StabilityAdapter));
+        map.insert(
+            "replicate",
+            Box::new(crate::adapters::replicate::ReplicateAdapter),
+        );
+        map.insert(
+            "stability",
+            Box::new(crate::adapters::stability::StabilityAdapter),
+        );
         map.insert("meshy", Box::new(crate::adapters::meshy::MeshyAdapter));
         map.insert("tripo", Box::new(crate::adapters::tripo::TripoAdapter));
         // Lane B — Game Studio
-        map.insert("leonardo", Box::new(crate::adapters::leonardo::LeonardoAdapter));
-        map.insert("scenario", Box::new(crate::adapters::scenario::ScenarioAdapter));
-        map.insert("recraft", Box::new(crate::adapters::recraft::RecraftAdapter));
-        map.insert("ideogram", Box::new(crate::adapters::ideogram::IdeogramAdapter));
+        map.insert(
+            "leonardo",
+            Box::new(crate::adapters::leonardo::LeonardoAdapter),
+        );
+        map.insert(
+            "scenario",
+            Box::new(crate::adapters::scenario::ScenarioAdapter),
+        );
+        map.insert(
+            "recraft",
+            Box::new(crate::adapters::recraft::RecraftAdapter),
+        );
+        map.insert(
+            "ideogram",
+            Box::new(crate::adapters::ideogram::IdeogramAdapter),
+        );
         // Lane C — Avatar Studio
         map.insert("d_id", Box::new(crate::adapters::d_id::DIdAdapter));
         map.insert("heygen", Box::new(crate::adapters::heygen::HeyGenAdapter));
-        map.insert("synthesia", Box::new(crate::adapters::synthesia::SynthesiaAdapter));
+        map.insert(
+            "synthesia",
+            Box::new(crate::adapters::synthesia::SynthesiaAdapter),
+        );
         map.insert("akool", Box::new(crate::adapters::akool::AkoolAdapter));
         // Lane D — Music / Voice
-        map.insert("elevenlabs", Box::new(crate::adapters::elevenlabs::ElevenLabsAdapter));
+        map.insert(
+            "elevenlabs",
+            Box::new(crate::adapters::elevenlabs::ElevenLabsAdapter),
+        );
         map.insert("playht", Box::new(crate::adapters::playht::PlayHTAdapter));
-        map.insert("openai_tts", Box::new(crate::adapters::openai_tts::OpenAITtsAdapter));
-        map.insert("stability_audio", Box::new(crate::adapters::stability_audio::StabilityAudioAdapter));
+        map.insert(
+            "openai_tts",
+            Box::new(crate::adapters::openai_tts::OpenAITtsAdapter),
+        );
+        map.insert(
+            "stability_audio",
+            Box::new(crate::adapters::stability_audio::StabilityAudioAdapter),
+        );
         map
     })
 }
@@ -165,12 +193,13 @@ pub async fn list_provider_matrix(
 ) -> Result<Vec<MatrixRow>, String> {
     let pool = &*state.pool;
 
-    let capabilities: Vec<String> =
-        sqlx::query_scalar("SELECT capability FROM studio_capabilities WHERE studio_id = ? ORDER BY sort_order")
-            .bind(&studio_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("DB error reading studio capabilities: {e}"))?;
+    let capabilities: Vec<String> = sqlx::query_scalar(
+        "SELECT capability FROM studio_capabilities WHERE studio_id = ? ORDER BY sort_order",
+    )
+    .bind(&studio_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error reading studio capabilities: {e}"))?;
 
     if capabilities.is_empty() {
         return Ok(Vec::new());
@@ -189,9 +218,17 @@ pub async fn list_provider_matrix(
         .map_err(|e| format!("DB error reading provider_model_health: {e}"))?;
 
         for hr in health_rows {
-            let pricing = match (hr.pricing_input.clone(), hr.pricing_output.clone(), hr.pricing_unit.clone()) {
+            let pricing = match (
+                hr.pricing_input.clone(),
+                hr.pricing_output.clone(),
+                hr.pricing_unit.clone(),
+            ) {
                 (None, None, None) => None,
-                (input, output, Some(unit)) => Some(PricingInfo { input, output, unit }),
+                (input, output, Some(unit)) => Some(PricingInfo {
+                    input,
+                    output,
+                    unit,
+                }),
                 _ => None,
             };
 

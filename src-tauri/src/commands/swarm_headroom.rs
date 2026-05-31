@@ -80,21 +80,16 @@ pub fn run_headroom_calculation(
     intent: &str,
 ) -> SwarmHeadroom {
     // ── Compute usable budgets (enforce floor at 0 — never negative) ─────────
-    let usable_vram_mb = profile
-        .vram_total_mb
-        .saturating_sub(VRAM_RESERVE_MB);
+    let usable_vram_mb = profile.vram_total_mb.saturating_sub(VRAM_RESERVE_MB);
 
-    let usable_ram_mb = (profile.ram_total_mb as u64)
-        .saturating_sub(RAM_RESERVE_MB);
+    let usable_ram_mb = (profile.ram_total_mb as u64).saturating_sub(RAM_RESERVE_MB);
 
-    let usable_cpu_cores = profile
-        .cpu_cores
-        .saturating_sub(CPU_RESERVE_CORES);
+    let usable_cpu_cores = profile.cpu_cores.saturating_sub(CPU_RESERVE_CORES);
 
     // ── Look up intent candidates ─────────────────────────────────────────────
     let intent_candidates = match registry.intents.get(intent) {
         Some(c) => c,
-            None => {
+        None => {
             // Unknown intent — fall back to "general" or return empty
             return match registry.intents.get("general") {
                 Some(c) => calculate_headroom_with_candidates(
@@ -239,9 +234,7 @@ pub async fn calculate_headroom(
         },
         None => {
             // No scan yet — trigger one inline, then calculate
-            return Err(
-                "No hardware scan found. Please run a hardware scan first.".to_string(),
-            );
+            return Err("No hardware scan found. Please run a hardware scan first.".to_string());
         }
     };
 
@@ -277,35 +270,57 @@ pub fn calculate_headroom_pure(
 
 #[derive(serde::Serialize)]
 pub struct TeamMember {
-    pub model_id:    String,
-    pub model_name:  String,
-    pub reason:      String,  // human-readable why this model was chosen
-    pub source:      String,  // "local_gpu" | "local_cpu" | "api" | "fallback"
-    pub cost_tier:   String,
-    pub task_match:  f32,     // 0.0-1.0 use-case fit score
+    pub model_id: String,
+    pub model_name: String,
+    pub reason: String, // human-readable why this model was chosen
+    pub source: String, // "local_gpu" | "local_cpu" | "api" | "fallback"
+    pub cost_tier: String,
+    pub task_match: f32, // 0.0-1.0 use-case fit score
 }
 
 #[derive(serde::Serialize)]
 pub struct ConductorTeamRecommendation {
-    pub members:      Vec<TeamMember>,
-    pub hardware_note: String,   // e.g. "8 GB VRAM — can run 13B models"
-    pub task_type:    String,    // detected use-case
-    pub tier:         String,
+    pub members: Vec<TeamMember>,
+    pub hardware_note: String, // e.g. "8 GB VRAM — can run 13B models"
+    pub task_type: String,     // detected use-case
+    pub tier: String,
 }
 
 /// Detect use-case from task description keywords.
 fn detect_task_type(task: &str) -> &'static str {
     let t = task.to_lowercase();
-    if t.contains("audit") || t.contains("review") || t.contains("scan") || t.contains("analyze") || t.contains("inspect") {
+    if t.contains("audit")
+        || t.contains("review")
+        || t.contains("scan")
+        || t.contains("analyze")
+        || t.contains("inspect")
+    {
         return "audit";
     }
-    if t.contains("code") || t.contains("implement") || t.contains("refactor") || t.contains("fix") || t.contains("debug") || t.contains("rust") || t.contains("typescript") {
+    if t.contains("code")
+        || t.contains("implement")
+        || t.contains("refactor")
+        || t.contains("fix")
+        || t.contains("debug")
+        || t.contains("rust")
+        || t.contains("typescript")
+    {
         return "code";
     }
-    if t.contains("write") || t.contains("draft") || t.contains("document") || t.contains("report") || t.contains("summarize") {
+    if t.contains("write")
+        || t.contains("draft")
+        || t.contains("document")
+        || t.contains("report")
+        || t.contains("summarize")
+    {
         return "writing";
     }
-    if t.contains("math") || t.contains("reason") || t.contains("logic") || t.contains("proof") || t.contains("calculate") {
+    if t.contains("math")
+        || t.contains("reason")
+        || t.contains("logic")
+        || t.contains("proof")
+        || t.contains("calculate")
+    {
         return "reasoning";
     }
     "general"
@@ -314,10 +329,18 @@ fn detect_task_type(task: &str) -> &'static str {
 /// Score a model's task_strengths JSON against a detected task type.
 fn task_match_score(task_strengths_json: &str, task_type: &str) -> f32 {
     let strengths: Vec<String> = serde_json::from_str(task_strengths_json).unwrap_or_default();
-    if strengths.iter().any(|s| s == task_type) { return 1.0; }
-    if task_type == "audit" && strengths.iter().any(|s| s == "code" || s == "reasoning") { return 0.8; }
-    if task_type == "code"  && strengths.iter().any(|s| s == "reasoning") { return 0.6; }
-    if strengths.iter().any(|s| s == "factual" || s == "general") { return 0.4; }
+    if strengths.iter().any(|s| s == task_type) {
+        return 1.0;
+    }
+    if task_type == "audit" && strengths.iter().any(|s| s == "code" || s == "reasoning") {
+        return 0.8;
+    }
+    if task_type == "code" && strengths.iter().any(|s| s == "reasoning") {
+        return 0.6;
+    }
+    if strengths.iter().any(|s| s == "factual" || s == "general") {
+        return 0.4;
+    }
     0.2
 }
 
@@ -326,51 +349,83 @@ fn task_match_score(task_strengths_json: &str, task_type: &str) -> f32 {
 /// quality history to return the best-fit workers for the current task.
 #[tauri::command]
 pub async fn get_conductor_team_recommendation(
-    app:       tauri::AppHandle,
-    state:     tauri::State<'_, crate::AppState>,
-    tier:      String,            // "budget" | "balanced" | "performance"
-    task_hint: String,            // conductor prompt / task description
+    _app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    tier: String,      // "budget" | "balanced" | "performance"
+    task_hint: String, // conductor prompt / task description
     max_workers: Option<u32>,
 ) -> Result<ConductorTeamRecommendation, String> {
     let max = max_workers.unwrap_or(3).min(6) as usize;
     let task_type = detect_task_type(&task_hint);
-    let tier_str  = tier.as_str();
-    let COST_RANK: std::collections::HashMap<&str, i32> =
-        [("free",0),("cheap",1),("mid",2),("premium",3),("standard",2)].into_iter().collect();
+    let tier_str = tier.as_str();
+    let cost_rank: std::collections::HashMap<&str, i32> = [
+        ("free", 0),
+        ("cheap", 1),
+        ("mid", 2),
+        ("premium", 3),
+        ("standard", 2),
+    ]
+    .into_iter()
+    .collect();
 
     // ── 1. Hardware profile ───────────────────────────────────────────────────
     let hw_row = sqlx::query(
         "SELECT vram_total_mb, vram_available_mb, ram_total_mb, cpu_cores, has_gpu, gpu_name
-         FROM system_profiles ORDER BY id DESC LIMIT 1"
+         FROM system_profiles ORDER BY id DESC LIMIT 1",
     )
-    .fetch_optional(&*state.pool).await.map_err(|e| e.to_string())?;
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    let (vram_mb, vram_avail_mb, ram_mb, has_gpu, gpu_name) = hw_row.map(|r| {
-        let vt: i64 = r.try_get("vram_total_mb").unwrap_or(0);
-        let va: i64 = r.try_get("vram_available_mb").unwrap_or(0);
-        let rm: i64 = r.try_get("ram_total_mb").unwrap_or(0);
-        let hg: i64 = r.try_get("has_gpu").unwrap_or(0);
-        let gn: Option<String> = r.try_get("gpu_name").ok().flatten();
-        (vt as u32, va as u32, rm as u32, hg != 0, gn)
-    }).unwrap_or((0, 0, 8192, false, None));
+    let (vram_mb, vram_avail_mb, ram_mb, has_gpu, gpu_name) = hw_row
+        .map(|r| {
+            let vt: i64 = r.try_get("vram_total_mb").unwrap_or(0);
+            let va: i64 = r.try_get("vram_available_mb").unwrap_or(0);
+            let rm: i64 = r.try_get("ram_total_mb").unwrap_or(0);
+            let hg: i64 = r.try_get("has_gpu").unwrap_or(0);
+            let gn: Option<String> = r.try_get("gpu_name").ok().flatten();
+            (vt as u32, va as u32, rm as u32, hg != 0, gn)
+        })
+        .unwrap_or((0, 0, 8192, false, None));
 
     let hardware_note = if has_gpu && vram_mb > 0 {
         let gb = vram_mb / 1024;
-        let max_param_b = if gb >= 24 { 70 } else if gb >= 16 { 34 } else if gb >= 12 { 13 } else if gb >= 8 { 13 } else if gb >= 6 { 7 } else { 3 };
-        format!("{} GB VRAM ({}) — can run up to ~{}B parameter models locally",
-            gb, gpu_name.as_deref().unwrap_or("GPU"), max_param_b)
+        let max_param_b = if gb >= 24 {
+            70
+        } else if gb >= 16 {
+            34
+        } else if gb >= 12 {
+            13
+        } else if gb >= 8 {
+            13
+        } else if gb >= 6 {
+            7
+        } else {
+            3
+        };
+        format!(
+            "{} GB VRAM ({}) — can run up to ~{}B parameter models locally",
+            gb,
+            gpu_name.as_deref().unwrap_or("GPU"),
+            max_param_b
+        )
     } else {
         let ram_gb = ram_mb / 1024;
-        format!("CPU only, {} GB RAM — BitNet/quantized models recommended", ram_gb)
+        format!(
+            "CPU only, {} GB RAM — BitNet/quantized models recommended",
+            ram_gb
+        )
     };
 
     // ── 2. Local models from Ollama / BitNet (from models table) ─────────────
     let local_rows = sqlx::query(
         "SELECT id, display_name, model_name, cost_tier, provider_type, source_class
          FROM models WHERE enabled = 1 AND source_class IN ('local_llm','local_api')
-         ORDER BY display_name ASC"
+         ORDER BY display_name ASC",
     )
-    .fetch_all(&*state.pool).await.unwrap_or_default();
+    .fetch_all(&*state.pool)
+    .await
+    .unwrap_or_default();
 
     // ── 3. API / online models via api_catalog ────────────────────────────────
     let catalog_rows = sqlx::query(
@@ -379,110 +434,198 @@ pub async fn get_conductor_team_recommendation(
          FROM api_catalog ac
          JOIN models m ON m.model_name = ac.model_name AND m.enabled = 1
          WHERE ac.active = 1
-         ORDER BY ac.performance_rank ASC"
+         ORDER BY ac.performance_rank ASC",
     )
-    .fetch_all(&*state.pool).await.unwrap_or_default();
+    .fetch_all(&*state.pool)
+    .await
+    .unwrap_or_default();
 
     // ── 4. Score store quality overlay ───────────────────────────────────────
     let score_rows = crate::score_store::get_all_active_summaries().await;
-    let score_map: std::collections::HashMap<String, f64> = score_rows.into_iter()
+    let score_map: std::collections::HashMap<String, f64> = score_rows
+        .into_iter()
         .map(|(cat_id, summary)| (cat_id, summary.success_rate))
         .collect();
 
     // ── 5. Build candidate list ───────────────────────────────────────────────
-    struct Candidate { model_id: String, display_name: String, source: String,
-                       cost_rank: i32, task_match: f32, quality: f64,
-                       cost_tier: String, provider: String }
+    struct Candidate {
+        model_id: String,
+        display_name: String,
+        source: String,
+        cost_rank: i32,
+        task_match: f32,
+        quality: f64,
+        cost_tier: String,
+        provider: String,
+    }
 
     let mut candidates: Vec<Candidate> = Vec::new();
 
     // Local models — always prioritize for budget; check VRAM headroom
     for r in &local_rows {
-        let model_id:   String = r.try_get("id").unwrap_or_default();
-        let name:       String = r.try_get("display_name").unwrap_or_default();
+        let model_id: String = r.try_get("id").unwrap_or_default();
+        let name: String = r.try_get("display_name").unwrap_or_default();
         let model_name: String = r.try_get("model_name").unwrap_or_default();
-        let cost_tier:  String = r.try_get("cost_tier").unwrap_or_else(|_| "free".into());
-        let provider:   String = r.try_get("provider_type").unwrap_or_default();
+        let cost_tier: String = r.try_get("cost_tier").unwrap_or_else(|_| "free".into());
+        let provider: String = r.try_get("provider_type").unwrap_or_default();
 
         // Rough VRAM check for ollama models (heuristic from tag)
-        let estimated_vram: u32 = if model_name.contains("70b") { 40_000 }
-            else if model_name.contains("34b") || model_name.contains("32b") { 20_000 }
-            else if model_name.contains("13b") || model_name.contains("14b") { 8_000 }
-            else if model_name.contains("7b")  || model_name.contains("8b")  { 4_500 }
-            else if model_name.contains("3b")  || model_name.contains("3.8b"){ 2_500 }
-            else { 3_000 };
+        let estimated_vram: u32 = if model_name.contains("70b") {
+            40_000
+        } else if model_name.contains("34b") || model_name.contains("32b") {
+            20_000
+        } else if model_name.contains("13b") || model_name.contains("14b") {
+            8_000
+        } else if model_name.contains("7b") || model_name.contains("8b") {
+            4_500
+        } else if model_name.contains("3b") || model_name.contains("3.8b") {
+            2_500
+        } else {
+            3_000
+        };
 
         let fits_gpu = has_gpu && vram_avail_mb >= estimated_vram;
         let fits_cpu = !fits_gpu && ram_mb >= (estimated_vram / 2);
-        if !fits_gpu && !fits_cpu { continue; }
+        if !fits_gpu && !fits_cpu {
+            continue;
+        }
 
         let source = if fits_gpu { "local_gpu" } else { "local_cpu" }.to_string();
-        let task_match = if task_type == "code" && (model_name.contains("coder") || model_name.contains("code") || model_name.contains("deepseek")) { 0.9 }
-                         else if task_type == "reasoning" && model_name.contains("qwq") { 0.95 }
-                         else { 0.6_f32 };
+        let task_match = if task_type == "code"
+            && (model_name.contains("coder")
+                || model_name.contains("code")
+                || model_name.contains("deepseek"))
+        {
+            0.9
+        } else if task_type == "reasoning" && model_name.contains("qwq") {
+            0.95
+        } else {
+            0.6_f32
+        };
 
         candidates.push(Candidate {
-            model_id, display_name: name, source,
+            model_id,
+            display_name: name,
+            source,
             cost_rank: 0, // local is always cheapest
             task_match,
             quality: score_map.get(&provider).copied().unwrap_or(0.75),
-            cost_tier, provider,
+            cost_tier,
+            provider,
         });
     }
 
     // API models from catalog
     for r in &catalog_rows {
-        let model_id:     String = r.try_get("model_id").unwrap_or_default();
-        let cat_id:       String = r.try_get("cat_id").unwrap_or_default();
-        let name:         String = r.try_get("display_name").unwrap_or_default();
-        let cost_tier:    String = r.try_get("cost_tier").unwrap_or_else(|_| "mid".into());
-        let provider:     String = r.try_get("provider_type").unwrap_or_default();
-        let task_str:     String = r.try_get("task_strengths").unwrap_or_else(|_| "[]".into());
-        let cost_rank = *COST_RANK.get(cost_tier.as_str()).unwrap_or(&2);
+        let model_id: String = r.try_get("model_id").unwrap_or_default();
+        let cat_id: String = r.try_get("cat_id").unwrap_or_default();
+        let name: String = r.try_get("display_name").unwrap_or_default();
+        let cost_tier: String = r.try_get("cost_tier").unwrap_or_else(|_| "mid".into());
+        let provider: String = r.try_get("provider_type").unwrap_or_default();
+        let task_str: String = r.try_get("task_strengths").unwrap_or_else(|_| "[]".into());
+        let cost_rank = *cost_rank.get(cost_tier.as_str()).unwrap_or(&2);
         let task_match = task_match_score(&task_str, task_type);
         let quality = score_map.get(&cat_id).copied().unwrap_or(0.8);
 
         candidates.push(Candidate {
-            model_id, display_name: name, source: "api".into(),
-            cost_rank, task_match, quality, cost_tier, provider,
+            model_id,
+            display_name: name,
+            source: "api".into(),
+            cost_rank,
+            task_match,
+            quality,
+            cost_tier,
+            provider,
         });
     }
 
-    // ── 6. Score and rank candidates ─────────────────────────────────────────
+    // ── 6. Augment with Phase 10 route eligibility (0300 schema) ────────────
+    let pool = &*state.pool;
+    let normalized_requirement = match task_type {
+        "code" => crate::phase10_swarm_assignment::RoleRequirement::coding(),
+        "reasoning" | "audit" => crate::phase10_swarm_assignment::RoleRequirement::planning(),
+        "writing" => crate::phase10_swarm_assignment::RoleRequirement::document_creation(),
+        _ => crate::phase10_swarm_assignment::RoleRequirement::research(),
+    };
+    for cand in &mut candidates {
+        let Some(offering_id) =
+            crate::phase10_swarm_assignment::resolve_offering_id(pool, &cand.model_id).await?
+        else {
+            // Transitional rows remain eligible until their normalized offering is imported.
+            continue;
+        };
+        let status =
+            crate::phase10_swarm_assignment::check_route_eligibility(pool, &offering_id).await?;
+        if let Some(s) = status {
+            if s != "Eligible" && !s.is_empty() {
+                cand.task_match = 0.0; // route ineligible → score to 0
+                continue;
+            }
+        }
+        let normalized_score = crate::phase10_swarm_assignment::score_offering(
+            pool,
+            &offering_id,
+            &normalized_requirement,
+        )
+        .await?;
+        cand.task_match *= normalized_score.capability_fit.max(0.1);
+        cand.quality = (cand.quality + normalized_score.total as f64) / 2.0;
+    }
+    candidates.retain(|c| c.task_match > 0.0);
+
+    // ── 7. Score and rank candidates ─────────────────────────────────────────
     candidates.sort_by(|a, b| {
         // Composite score: task_match * quality * tier_preference
         let tier_pref_a: f64 = match tier_str {
-            "budget"      => 1.0 - (a.cost_rank as f64 * 0.2),  // cheaper = better
-            "performance" => a.cost_rank as f64 * 0.2,           // pricier = better
-            _             => 1.0 - (a.cost_rank as f64 - 2.0).abs() * 0.15, // mid = best
+            "budget" => 1.0 - (a.cost_rank as f64 * 0.2), // cheaper = better
+            "performance" => a.cost_rank as f64 * 0.2,    // pricier = better
+            _ => 1.0 - (a.cost_rank as f64 - 2.0).abs() * 0.15, // mid = best
         };
         let tier_pref_b: f64 = match tier_str {
-            "budget"      => 1.0 - (b.cost_rank as f64 * 0.2),
+            "budget" => 1.0 - (b.cost_rank as f64 * 0.2),
             "performance" => b.cost_rank as f64 * 0.2,
-            _             => 1.0 - (b.cost_rank as f64 - 2.0).abs() * 0.15,
+            _ => 1.0 - (b.cost_rank as f64 - 2.0).abs() * 0.15,
         };
         // Local models get a +0.3 boost for budget tier
-        let local_bonus_a = if tier_str == "budget" && a.source.starts_with("local") { 0.3 } else { 0.0 };
-        let local_bonus_b = if tier_str == "budget" && b.source.starts_with("local") { 0.3 } else { 0.0 };
+        let local_bonus_a = if tier_str == "budget" && a.source.starts_with("local") {
+            0.3
+        } else {
+            0.0
+        };
+        let local_bonus_b = if tier_str == "budget" && b.source.starts_with("local") {
+            0.3
+        } else {
+            0.0
+        };
 
         let score_a = (a.task_match as f64) * a.quality * tier_pref_a + local_bonus_a;
         let score_b = (b.task_match as f64) * b.quality * tier_pref_b + local_bonus_b;
-        score_b.partial_cmp(&score_a).unwrap_or(std::cmp::Ordering::Equal)
+        score_b
+            .partial_cmp(&score_a)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     // Deduplicate by provider (one per family for diversity)
     let mut members: Vec<TeamMember> = Vec::new();
     let mut used_providers: std::collections::HashSet<String> = std::collections::HashSet::new();
     for c in &candidates {
-        if members.len() >= max { break; }
-        if used_providers.contains(&c.provider) { continue; }
+        if members.len() >= max {
+            break;
+        }
+        if used_providers.contains(&c.provider) {
+            continue;
+        }
         let reason = format!(
             "{} — {:.0}% task fit, {:.0}% quality score, {} tier{}",
             c.source.replace('_', " "),
             c.task_match * 100.0,
             c.quality * 100.0,
             c.cost_tier,
-            if c.source.starts_with("local") { " (free to run)" } else { "" }
+            if c.source.starts_with("local") {
+                " (free to run)"
+            } else {
+                ""
+            }
         );
         members.push(TeamMember {
             model_id: c.model_id.clone(),
@@ -496,12 +639,25 @@ pub async fn get_conductor_team_recommendation(
     }
     // Fill remaining slots allowing same provider if needed
     for c in &candidates {
-        if members.len() >= max { break; }
-        if members.iter().any(|m| m.model_id == c.model_id) { continue; }
-        let reason = format!("{} — {:.0}% task fit, {} tier", c.source.replace('_'," "), c.task_match*100.0, c.cost_tier);
+        if members.len() >= max {
+            break;
+        }
+        if members.iter().any(|m| m.model_id == c.model_id) {
+            continue;
+        }
+        let reason = format!(
+            "{} — {:.0}% task fit, {} tier",
+            c.source.replace('_', " "),
+            c.task_match * 100.0,
+            c.cost_tier
+        );
         members.push(TeamMember {
-            model_id: c.model_id.clone(), model_name: c.display_name.clone(),
-            reason, source: c.source.clone(), cost_tier: c.cost_tier.clone(), task_match: c.task_match,
+            model_id: c.model_id.clone(),
+            model_name: c.display_name.clone(),
+            reason,
+            source: c.source.clone(),
+            cost_tier: c.cost_tier.clone(),
+            task_match: c.task_match,
         });
     }
 
@@ -585,7 +741,11 @@ mod tests {
             cpu_cores: 16,
             disk_free_gb: 500,
             has_gpu,
-            gpu_name: if has_gpu { Some("RTX Test GPU".to_string()) } else { None },
+            gpu_name: if has_gpu {
+                Some("RTX Test GPU".to_string())
+            } else {
+                None
+            },
             scanned_at: "2026-05-15T00:00:00Z".to_string(),
         }
     }
@@ -649,7 +809,11 @@ mod tests {
         let profile = mock_profile(0, 32768, false);
         let result = calculate_headroom_pure(&profile, &registry, "general");
 
-        assert_eq!(result.gpu_model_slots.len(), 0, "No GPU — expected 0 GPU slots");
+        assert_eq!(
+            result.gpu_model_slots.len(),
+            0,
+            "No GPU — expected 0 GPU slots"
+        );
         assert!(!result.has_gpu);
         // RAM lane should still work
         assert!(
@@ -684,7 +848,11 @@ mod tests {
         let profile = mock_profile(1024, 32768, true);
         let result = calculate_headroom_pure(&profile, &registry, "general");
 
-        assert_eq!(result.gpu_model_slots.len(), 0, "VRAM below reserve — expected 0 GPU slots");
+        assert_eq!(
+            result.gpu_model_slots.len(),
+            0,
+            "VRAM below reserve — expected 0 GPU slots"
+        );
         assert_eq!(result.usable_vram_mb, 0);
     }
 }

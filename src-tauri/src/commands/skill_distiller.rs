@@ -2,10 +2,10 @@
 
 use crate::AppState;
 use chrono::Utc;
+use reqwest;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
-use reqwest;
 
 const SERVER_PORT: u16 = 7872;
 
@@ -57,7 +57,8 @@ pub async fn start_skill_compilation(
         });
 
         // Inform python server
-        let res = client.post(format!("http://127.0.0.1:{SERVER_PORT}/generate_pairs"))
+        let res = client
+            .post(format!("http://127.0.0.1:{SERVER_PORT}/generate_pairs"))
             .json(&payload)
             .send()
             .await;
@@ -73,10 +74,10 @@ pub async fn start_skill_compilation(
 #[tauri::command]
 pub async fn get_skill_compilation_status(
     compilation_id: String,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
 ) -> Result<SkillCompilationStatus, String> {
     let pool = &*state.pool;
-    
+
     let row = sqlx::query!(
         "SELECT id, status, samples_generated, samples_kept, eval_score FROM skill_compilations WHERE id = ?",
         compilation_id
@@ -97,7 +98,7 @@ pub async fn get_skill_compilation_status(
 #[tauri::command]
 pub async fn cancel_skill_compilation(
     compilation_id: String,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let now = Utc::now().to_rfc3339();
@@ -111,7 +112,8 @@ pub async fn cancel_skill_compilation(
     .map_err(|e| e.to_string())?;
 
     let client = reqwest::Client::new();
-    let _ = client.post(format!("http://127.0.0.1:{SERVER_PORT}/cancel"))
+    let _ = client
+        .post(format!("http://127.0.0.1:{SERVER_PORT}/cancel"))
         .json(&serde_json::json!({ "compilation_id": compilation_id }))
         .send()
         .await;
@@ -125,7 +127,7 @@ pub async fn finalize_skill_compilation(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    
+
     let row = sqlx::query!(
         "SELECT skill_name, output_path, capability FROM skill_compilations WHERE id = ? AND status = 'ready'",
         compilation_id
@@ -149,7 +151,7 @@ pub async fn finalize_skill_compilation(
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
-        
+
         // Also add to model_catalogue logic here as needed
     } else {
         return Err("Compilation not found or not ready".to_string());
@@ -159,7 +161,9 @@ pub async fn finalize_skill_compilation(
 }
 
 #[tauri::command]
-pub async fn list_skill_compilations(state: State<'_, AppState>) -> Result<Vec<SkillCompilationStatus>, String> {
+pub async fn list_skill_compilations(
+    state: State<'_, AppState>,
+) -> Result<Vec<SkillCompilationStatus>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!(
         "SELECT id, status, samples_generated, samples_kept, eval_score FROM skill_compilations"
@@ -168,24 +172,33 @@ pub async fn list_skill_compilations(state: State<'_, AppState>) -> Result<Vec<S
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|row| SkillCompilationStatus {
-        id: row.id,
-        status: row.status,
-        samples_generated: row.samples_generated as u32,
-        samples_kept: row.samples_kept as u32,
-        eval_score: row.eval_score,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| SkillCompilationStatus {
+            id: row.id,
+            status: row.status,
+            samples_generated: row.samples_generated as u32,
+            samples_kept: row.samples_kept as u32,
+            eval_score: row.eval_score,
+        })
+        .collect())
 }
 
 #[tauri::command]
-pub async fn delete_skill_compilation(compilation_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn delete_skill_compilation(
+    compilation_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let pool = &*state.pool;
-    
+
     // Attempt to get output_path before deleting
-    let row = sqlx::query!("SELECT output_path FROM skill_compilations WHERE id = ?", compilation_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row = sqlx::query!(
+        "SELECT output_path FROM skill_compilations WHERE id = ?",
+        compilation_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     if let Some(r) = row {
         if let Some(path) = r.output_path {
@@ -193,10 +206,13 @@ pub async fn delete_skill_compilation(compilation_id: String, state: State<'_, A
         }
     }
 
-    sqlx::query!("DELETE FROM skill_compilations WHERE id = ?", compilation_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    sqlx::query!(
+        "DELETE FROM skill_compilations WHERE id = ?",
+        compilation_id
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(())
 }

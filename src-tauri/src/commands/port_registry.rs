@@ -37,11 +37,11 @@ pub enum ServiceStatus {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ServiceEntry {
-    pub name:      String,
+    pub name: String,
     pub preferred: u16,
-    pub actual:    u16,
-    pub status:    ServiceStatus,
-    pub desc:      String,
+    pub actual: u16,
+    pub status: ServiceStatus,
+    pub desc: String,
 }
 
 struct PortRegistry {
@@ -50,7 +50,9 @@ struct PortRegistry {
 
 impl PortRegistry {
     fn new() -> Self {
-        Self { services: HashMap::new() }
+        Self {
+            services: HashMap::new(),
+        }
     }
 
     /// Scan from `preferred` upward, skipping registry-claimed ports and OS-blocked
@@ -104,13 +106,16 @@ pub fn claim(name: &str, preferred: u16, desc: &str) -> u16 {
 
     {
         let mut guard = registry().write().unwrap();
-        guard.services.insert(name.to_string(), ServiceEntry {
-            name:      name.to_string(),
-            preferred,
-            actual,
-            status:    ServiceStatus::Running,
-            desc:      desc.to_string(),
-        });
+        guard.services.insert(
+            name.to_string(),
+            ServiceEntry {
+                name: name.to_string(),
+                preferred,
+                actual,
+                status: ServiceStatus::Running,
+                desc: desc.to_string(),
+            },
+        );
     }
 
     if actual != preferred {
@@ -126,13 +131,16 @@ pub fn claim(name: &str, preferred: u16, desc: &str) -> u16 {
 /// Call AFTER the service has confirmed it is listening.
 pub fn register(name: &str, preferred: u16, actual: u16, desc: &str) {
     let mut guard = registry().write().unwrap();
-    guard.services.insert(name.to_string(), ServiceEntry {
-        name:      name.to_string(),
-        preferred,
-        actual,
-        status:    ServiceStatus::Running,
-        desc:      desc.to_string(),
-    });
+    guard.services.insert(
+        name.to_string(),
+        ServiceEntry {
+            name: name.to_string(),
+            preferred,
+            actual,
+            status: ServiceStatus::Running,
+            desc: desc.to_string(),
+        },
+    );
     if actual != preferred {
         eprintln!("[PortRegistry] '{name}' registered on {actual} (preferred {preferred})");
     } else {

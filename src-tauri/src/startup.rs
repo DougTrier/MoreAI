@@ -17,8 +17,8 @@
 //!    MCP Server (HTTP), Mesh Router, and Browser CLI.  Each retrieves its
 //!    managed state from `AppHandle` and spawns a network-serving task.
 
-use tauri::{AppHandle, Emitter, Manager};
 use sqlx::SqlitePool;
+use tauri::{AppHandle, Emitter, Manager};
 
 // ─── Provider flag reconciliation ────────────────────────────────────────────
 
@@ -29,13 +29,21 @@ use sqlx::SqlitePool;
 /// so key-store migration completes first.
 pub(crate) async fn reconcile_provider_enabled_flags(pool: &SqlitePool) {
     const DIRECT_PROVIDERS: &[&str] = &[
-        "anthropic", "openai", "google", "deepseek", "xai", "groq", "mistral",
+        "anthropic",
+        "openai",
+        "google",
+        "deepseek",
+        "xai",
+        "groq",
+        "mistral",
     ];
     let now = chrono::Utc::now().to_rfc3339();
 
     for &provider in DIRECT_PROVIDERS {
         let key_ref = format!("direct_key_{provider}");
-        let key = crate::key_store::retrieve_key(&key_ref).await.unwrap_or_default();
+        let key = crate::key_store::retrieve_key(&key_ref)
+            .await
+            .unwrap_or_default();
         if key.is_empty() {
             let _ = sqlx::query(
                 "UPDATE models SET enabled = 0, updated_at = ?
@@ -50,7 +58,9 @@ pub(crate) async fn reconcile_provider_enabled_flags(pool: &SqlitePool) {
     }
 
     // OpenRouter: disable all OR-routed models if no key is stored.
-    let or_key = crate::key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
+    let or_key = crate::key_store::retrieve_key("openrouter_api_key")
+        .await
+        .unwrap_or_default();
     if or_key.is_empty() {
         let _ = sqlx::query(
             "UPDATE models SET enabled = 0, updated_at = ?
@@ -106,7 +116,8 @@ pub fn spawn_seeding_tasks(pool: SqlitePool, app: AppHandle) {
     let pool_for_catalog = pool.clone();
     tauri::async_runtime::spawn(async move {
         crate::api_catalog::seed(&pool_for_catalog).await;
-        let _ = crate::commands::swarm_presets::ensure_swarm_templates_seeded(&pool_for_catalog).await;
+        let _ =
+            crate::commands::swarm_presets::ensure_swarm_templates_seeded(&pool_for_catalog).await;
     });
 
     // Seed agent skill catalog
@@ -120,7 +131,9 @@ pub fn spawn_seeding_tasks(pool: SqlitePool, app: AppHandle) {
     // O1 — Seed intent decomposition catalog (INSERT OR IGNORE)
     let pool_for_decomp = pool.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = crate::commands::intent_decomposer::seed_decomposition_catalog(&pool_for_decomp).await {
+        if let Err(e) =
+            crate::commands::intent_decomposer::seed_decomposition_catalog(&pool_for_decomp).await
+        {
             eprintln!("[intent_decomposer] Seed failed: {e}");
         }
     });
@@ -268,10 +281,10 @@ pub fn spawn_server_init(pool: SqlitePool, app: AppHandle) {
         let pool_for_cli = pool.clone();
         let cli_bus = app.state::<crate::commands::cli_bus::CLIBusState>();
         let cli_bus_arc = crate::commands::cli_bus::CLIBusState {
-            mode:              cli_bus.mode.clone(),
-            transport:         cli_bus.transport.clone(),
+            mode: cli_bus.mode.clone(),
+            transport: cli_bus.transport.clone(),
             pending_approvals: cli_bus.pending_approvals.clone(),
-            active_commands:   cli_bus.active_commands.clone(),
+            active_commands: cli_bus.active_commands.clone(),
         };
         tauri::async_runtime::spawn(async move {
             crate::commands::cli_bus::init_cli_bus(&pool_for_cli, &cli_bus_arc).await;
@@ -281,52 +294,49 @@ pub fn spawn_server_init(pool: SqlitePool, app: AppHandle) {
     // Operator Terminal — WS bridge on port 7876
     {
         let pool_for_op = pool.clone();
-        let cli_bus  = app.state::<crate::commands::cli_bus::CLIBusState>();
+        let cli_bus = app.state::<crate::commands::cli_bus::CLIBusState>();
         let op_state = app.state::<crate::commands::cli_operator::OperatorTerminalState>();
         let bus_for_op = std::sync::Arc::new(crate::commands::cli_bus::CLIBusState {
-            mode:              cli_bus.mode.clone(),
-            transport:         cli_bus.transport.clone(),
+            mode: cli_bus.mode.clone(),
+            transport: cli_bus.transport.clone(),
             pending_approvals: cli_bus.pending_approvals.clone(),
-            active_commands:   cli_bus.active_commands.clone(),
+            active_commands: cli_bus.active_commands.clone(),
         });
         let op_running = op_state.running.clone();
-        let op_port    = op_state.port.clone();
-        let op_cnt     = op_state.client_count.clone();
+        let op_port = op_state.port.clone();
+        let op_cnt = op_state.client_count.clone();
         tauri::async_runtime::spawn(async move {
             let op_ref = crate::commands::cli_operator::OperatorTerminalState {
-                running:      op_running,
-                port:         op_port,
+                running: op_running,
+                port: op_port,
                 client_count: op_cnt,
             };
-            crate::commands::cli_operator::init_operator_terminal(
-                pool_for_op, bus_for_op, &op_ref,
-            ).await;
+            crate::commands::cli_operator::init_operator_terminal(pool_for_op, bus_for_op, &op_ref)
+                .await;
         });
     }
 
     // MCP Server — HTTP server on port 7875
     {
         let pool_for_mcp = pool.clone();
-        let cli_bus   = app.state::<crate::commands::cli_bus::CLIBusState>();
+        let cli_bus = app.state::<crate::commands::cli_bus::CLIBusState>();
         let mcp_state = app.state::<crate::commands::mcp_server::McpServerState>();
         let bus_for_mcp = std::sync::Arc::new(crate::commands::cli_bus::CLIBusState {
-            mode:              cli_bus.mode.clone(),
-            transport:         cli_bus.transport.clone(),
+            mode: cli_bus.mode.clone(),
+            transport: cli_bus.transport.clone(),
             pending_approvals: cli_bus.pending_approvals.clone(),
-            active_commands:   cli_bus.active_commands.clone(),
+            active_commands: cli_bus.active_commands.clone(),
         });
         let mcp_running = mcp_state.running.clone();
-        let mcp_port    = mcp_state.port.clone();
-        let mcp_cnt     = mcp_state.request_count.clone();
+        let mcp_port = mcp_state.port.clone();
+        let mcp_cnt = mcp_state.request_count.clone();
         tauri::async_runtime::spawn(async move {
             let mcp_ref = crate::commands::mcp_server::McpServerState {
-                running:       mcp_running,
-                port:          mcp_port,
+                running: mcp_running,
+                port: mcp_port,
                 request_count: mcp_cnt,
             };
-            crate::commands::mcp_server::init_mcp_server(
-                pool_for_mcp, bus_for_mcp, &mcp_ref,
-            ).await;
+            crate::commands::mcp_server::init_mcp_server(pool_for_mcp, bus_for_mcp, &mcp_ref).await;
         });
     }
 

@@ -35,30 +35,30 @@ const AGREE_THRESHOLD: f64 = 0.30;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct MergeSection {
-    pub text:            String,
-    pub agreement_count: usize,  // how many models agree on this section
-    pub total_models:    usize,  // total models that have completed
-    pub confidence:      f64,    // agreement_count / total_models
+    pub text: String,
+    pub agreement_count: usize, // how many models agree on this section
+    pub total_models: usize,    // total models that have completed
+    pub confidence: f64,        // agreement_count / total_models
 }
 
 #[derive(Debug, Serialize)]
 pub struct PartialMerge {
-    pub session_id:       String,
+    pub session_id: String,
     pub completed_models: usize,
     pub streaming_models: usize,
-    pub total_models:     usize,
-    pub is_final:         bool,   // true when all models have finished
-    pub sections:         Vec<MergeSection>,
+    pub total_models: usize,
+    pub is_final: bool, // true when all models have finished
+    pub sections: Vec<MergeSection>,
 }
 
 #[derive(Debug, Serialize, Clone)]
 pub struct MergeSessionSummary {
-    pub session_id:      String,
-    pub prompt_preview:  String,
-    pub model_count:     i64,
+    pub session_id: String,
+    pub prompt_preview: String,
+    pub model_count: i64,
     pub completed_count: i64,
-    pub status:          String,
-    pub created_at:      String,
+    pub status: String,
+    pub created_at: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -74,10 +74,16 @@ fn word_set(text: &str) -> HashSet<String> {
 
 /// Jaccard similarity between two word sets.
 fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
-    if a.is_empty() && b.is_empty() { return 1.0; }
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
     let inter = a.intersection(b).count() as f64;
     let union = a.union(b).count() as f64;
-    if union == 0.0 { 0.0 } else { inter / union }
+    if union == 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
 }
 
 /// Split a model output into paragraph chunks.
@@ -97,7 +103,9 @@ fn split_into_chunks(text: &str) -> Vec<String> {
 
     // Fallback: sentence-boundary chunks (~250 words each)
     let words: Vec<&str> = text.split_whitespace().collect();
-    if words.is_empty() { return vec![text.trim().to_string()]; }
+    if words.is_empty() {
+        return vec![text.trim().to_string()];
+    }
 
     let chunk_size = 250.min(words.len());
     words
@@ -120,7 +128,9 @@ fn best_match(ref_words: &HashSet<String>, candidate_chunks: &[Vec<String>]) -> 
             .filter(|w| w.len() >= 3)
             .collect();
         let j = jaccard(ref_words, &cw);
-        if j > best { best = j; }
+        if j > best {
+            best = j;
+        }
     }
     best
 }
@@ -141,7 +151,7 @@ pub async fn get_partial_merge(
     #[derive(sqlx::FromRow)]
     struct ResponseRow {
         content: String,
-        status:  String,
+        status: String,
     }
 
     let responses = sqlx::query_as::<_, ResponseRow>(
@@ -166,15 +176,14 @@ pub async fn get_partial_merge(
         });
     }
 
-    let total_models    = responses.len();
-    let completed: Vec<&ResponseRow> = responses.iter()
+    let total_models = responses.len();
+    let completed: Vec<&ResponseRow> = responses
+        .iter()
         .filter(|r| r.status == "complete")
         .collect();
-    let streaming_count = responses.iter()
-        .filter(|r| r.status == "streaming")
-        .count();
+    let streaming_count = responses.iter().filter(|r| r.status == "streaming").count();
     let completed_count = completed.len();
-    let is_final        = streaming_count == 0 && completed_count == total_models;
+    let is_final = streaming_count == 0 && completed_count == total_models;
 
     if completed.is_empty() {
         return Ok(PartialMerge {
@@ -260,16 +269,16 @@ pub async fn list_merge_sessions(
     state: State<'_, AppState>,
     limit: Option<i64>,
 ) -> Result<Vec<MergeSessionSummary>, String> {
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
     let limit = limit.unwrap_or(20).min(100);
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        id:              String,
-        prompt:          String,
-        status:          String,
-        created_at:      String,
-        model_count:     i64,
+        id: String,
+        prompt: String,
+        status: String,
+        created_at: String,
+        model_count: i64,
         completed_count: i64,
     }
 
@@ -300,12 +309,12 @@ pub async fn list_merge_sessions(
                 preview
             };
             MergeSessionSummary {
-                session_id:      r.id,
-                prompt_preview:  preview,
-                model_count:     r.model_count,
+                session_id: r.id,
+                prompt_preview: preview,
+                model_count: r.model_count,
                 completed_count: r.completed_count,
-                status:          r.status,
-                created_at:      r.created_at,
+                status: r.status,
+                created_at: r.created_at,
             }
         })
         .collect())

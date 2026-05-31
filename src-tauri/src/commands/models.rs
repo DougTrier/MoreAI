@@ -27,7 +27,7 @@
 
 use crate::{key_store, AppState};
 use serde::{Deserialize, Serialize};
-use tauri::{State, Emitter};
+use tauri::{Emitter, State};
 
 // ── Public types returned to React ──────────────────────────────────────────
 
@@ -39,8 +39,8 @@ pub struct ModelRecord {
     pub provider_type: String,
     pub endpoint_url: String,
     pub source_class: String,
-    pub api_key_ref: String,  // lookup ref only — never the key
-    pub key_hint: String,     // e.g. "...4f2a" for display
+    pub api_key_ref: String, // lookup ref only — never the key
+    pub key_hint: String,    // e.g. "...4f2a" for display
     pub model_name: String,
     pub enabled: bool,
     pub supports_streaming: bool,
@@ -64,6 +64,9 @@ pub struct ModelRecord {
     /// Active role badges earned in the Colosseum (score ≥ current threshold).
     /// e.g. ["conductor", "planner"]. Empty until first Colosseum evaluation.
     pub role_badges: Vec<String>,
+    /// Normalized catalog offering_id if this model has been ingested (None during transition).
+    /// When present, execution should prefer the gateway using this ID.
+    pub offering_id: Option<String>,
 }
 
 /// Result of a test connection attempt.
@@ -86,7 +89,7 @@ pub struct ModelInput {
     pub provider_type: String,
     pub endpoint_url: String,
     pub source_class: String,
-    pub api_key: Option<String>,  // None = no change on update; "" = clear key
+    pub api_key: Option<String>, // None = no change on update; "" = clear key
     pub model_name: String,
     pub enabled: bool,
     pub supports_streaming: bool,
@@ -118,12 +121,30 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
     // Fetch active role badges from model_scores.db (separate DB — single call).
     let badges_map = crate::score_store::get_all_active_badges().await;
 
+    // Fetch normalized offering IDs for models that have been ingested.
+    // Keyed by legacy model UUID → offering_id.
+    let offering_map: std::collections::HashMap<String, String> = sqlx::query(
+        "SELECT alias_value, offering_id FROM model_aliases WHERE alias_source IN ('provider_sync','0305_backfill')"
+    )
+    .fetch_all(&*state.pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .filter_map(|r: sqlx::sqlite::SqliteRow| {
+        use sqlx::Row;
+        let k: String = r.try_get("alias_value").ok()?;
+        let v: String = r.try_get("offering_id").ok()?;
+        Some((k, v))
+    })
+    .collect();
+
     let mut records = Vec::new();
     for row in rows {
         use sqlx::Row;
         let id: String = row.get("id");
         let hint = key_store::get_key_hint(&id).await;
         let role_badges = badges_map.get(&id).cloned().unwrap_or_default();
+        let offering_id = offering_map.get(&id).cloned();
 
         records.push(ModelRecord {
             id,
@@ -149,11 +170,14 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             output_cost_per_mtok: row.get("output_cost_per_mtok"),
             created_at: row.try_get("created_at").unwrap_or_default(),
             updated_at: row.try_get("updated_at").unwrap_or_default(),
-            selection_status: row.try_get("selection_status").unwrap_or_else(|_| "selectable".to_string()),
+            selection_status: row
+                .try_get("selection_status")
+                .unwrap_or_else(|_| "selectable".to_string()),
             last_verified_at: row.get("last_verified_at"),
             effective_context_tokens: row.get("effective_context_tokens"),
             context_safety_margin_pct: row.get("context_safety_margin_pct"),
             role_badges,
+            offering_id,
         });
     }
     Ok(records)
@@ -246,6 +270,7 @@ pub async fn create_model(
                     effective_context_tokens: None,
                     context_safety_margin_pct: None,
                     role_badges: vec![],
+                    offering_id: None,
                 });
             }
         }
@@ -293,6 +318,7 @@ pub async fn create_model(
         effective_context_tokens: None,
         context_safety_margin_pct: None,
         role_badges: vec![],
+        offering_id: None,
     };
     let _ = app.emit("models:updated", ());
     Ok(record)
@@ -385,6 +411,7 @@ pub async fn update_model(
         effective_context_tokens: None,
         context_safety_margin_pct: None,
         role_badges: vec![],
+        offering_id: None,
     };
     let _ = app.emit("models:updated", ());
     Ok(record)
@@ -393,8 +420,12 @@ pub async fn update_model(
 /// Clear all stored API keys from keys.db and OS vault.
 /// Does NOT delete models — only the keys. Models will show "no key" until re-entered.
 #[tauri::command]
-pub async fn clear_all_api_keys(_state: State<'_, AppState>, app: tauri::AppHandle) -> Result<u64, String> {
-    let deleted = key_store::clear_all_keys().await
+pub async fn clear_all_api_keys(
+    _state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u64, String> {
+    let deleted = key_store::clear_all_keys()
+        .await
         .map_err(|e| format!("Failed to clear API keys: {e}"))?;
     let _ = app.emit("models:updated", ());
     Ok(deleted)
@@ -402,8 +433,12 @@ pub async fn clear_all_api_keys(_state: State<'_, AppState>, app: tauri::AppHand
 
 /// Delete ALL models and their associated API keys from all backends.
 #[tauri::command]
-pub async fn clear_all_models(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<u64, String> {
-    key_store::clear_all_keys().await
+pub async fn clear_all_models(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<u64, String> {
+    key_store::clear_all_keys()
+        .await
         .map_err(|e| format!("Failed to clear API keys: {e}"))?;
 
     let deleted = sqlx::query!("DELETE FROM models")
@@ -445,14 +480,11 @@ pub async fn delete_provider_models(
     let _ = crate::key_store::delete_key(&stable_ref).await;
 
     // Delete all model rows for this provider.
-    let deleted = sqlx::query!(
-        "DELETE FROM models WHERE provider_type = ?",
-        provider_type
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Failed to delete models: {e}"))?
-    .rows_affected();
+    let deleted = sqlx::query!("DELETE FROM models WHERE provider_type = ?", provider_type)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Failed to delete models: {e}"))?
+        .rows_affected();
 
     let _ = app.emit("models:updated", ());
     let _ = app.emit("swarms:updated", ());
@@ -464,14 +496,17 @@ pub async fn delete_provider_models(
 /// tombstone row blocks api_catalog::ensure_catalog_models_for_provider from re-inserting
 /// the model on the next startup or catalog refresh. Non-catalog models are hard-deleted.
 #[tauri::command]
-pub async fn delete_model(id: String, state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
-    let source_class: Option<String> = sqlx::query_scalar(
-        "SELECT source_class FROM models WHERE id = ?"
-    )
-    .bind(&id)
-    .fetch_optional(&*state.pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+pub async fn delete_model(
+    id: String,
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let source_class: Option<String> =
+        sqlx::query_scalar("SELECT source_class FROM models WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&*state.pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?;
 
     // Delete key regardless of delete strategy
     let _ = key_store::delete_key(&id).await;
@@ -479,15 +514,13 @@ pub async fn delete_model(id: String, state: State<'_, AppState>, app: tauri::Ap
     let now = chrono::Utc::now().to_rfc3339();
     let rows_affected = if matches!(source_class.as_deref(), Some("online_api")) {
         // Soft-delete: tombstone prevents catalog re-seeding this model
-        sqlx::query(
-            "UPDATE models SET user_deleted = 1, enabled = 0, updated_at = ? WHERE id = ?"
-        )
-        .bind(&now)
-        .bind(&id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| format!("Failed to delete model: {e}"))?
-        .rows_affected()
+        sqlx::query("UPDATE models SET user_deleted = 1, enabled = 0, updated_at = ? WHERE id = ?")
+            .bind(&now)
+            .bind(&id)
+            .execute(&*state.pool)
+            .await
+            .map_err(|e| format!("Failed to delete model: {e}"))?
+            .rows_affected()
     } else {
         sqlx::query("DELETE FROM models WHERE id = ?")
             .bind(&id)
@@ -533,39 +566,108 @@ pub async fn toggle_model_enabled(
 /// Serialised and sent to the frontend so the UI can display accurate badges.
 #[derive(serde::Serialize, Clone)]
 pub struct ScannedModel {
-    pub id:        String,
+    pub id: String,
     /// Functional category: "chat" | "reasoning" | "embedding" | "image_gen" | "audio" | "moderation" | "unknown"
-    pub kind:      String,
-    pub vision:    bool,
-    pub tools:     bool,
+    pub kind: String,
+    pub vision: bool,
+    pub tools: bool,
     pub streaming: bool,
     /// Approximate context window in thousands of tokens, if known.
     pub context_k: Option<u32>,
     /// Human-readable note shown below the model name (deprecation warning, quirk, etc.)
-    pub note:      Option<String>,
+    pub note: Option<String>,
 }
 
 impl ScannedModel {
-    fn chat(id: &str, vision: bool, tools: bool, streaming: bool, context_k: Option<u32>, note: Option<&str>) -> Self {
-        Self { id: id.to_string(), kind: "chat".into(), vision, tools, streaming, context_k, note: note.map(str::to_string) }
+    fn chat(
+        id: &str,
+        vision: bool,
+        tools: bool,
+        streaming: bool,
+        context_k: Option<u32>,
+        note: Option<&str>,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            kind: "chat".into(),
+            vision,
+            tools,
+            streaming,
+            context_k,
+            note: note.map(str::to_string),
+        }
     }
-    fn reasoning(id: &str, vision: bool, streaming: bool, context_k: Option<u32>, note: Option<&str>) -> Self {
-        Self { id: id.to_string(), kind: "reasoning".into(), vision, tools: true, streaming, context_k, note: note.map(str::to_string) }
+    fn reasoning(
+        id: &str,
+        vision: bool,
+        streaming: bool,
+        context_k: Option<u32>,
+        note: Option<&str>,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            kind: "reasoning".into(),
+            vision,
+            tools: true,
+            streaming,
+            context_k,
+            note: note.map(str::to_string),
+        }
     }
     fn embedding(id: &str) -> Self {
-        Self { id: id.to_string(), kind: "embedding".into(), vision: false, tools: false, streaming: false, context_k: None, note: Some("Vector embeddings — not a chat model".into()) }
+        Self {
+            id: id.to_string(),
+            kind: "embedding".into(),
+            vision: false,
+            tools: false,
+            streaming: false,
+            context_k: None,
+            note: Some("Vector embeddings — not a chat model".into()),
+        }
     }
     fn image_gen(id: &str) -> Self {
-        Self { id: id.to_string(), kind: "image_gen".into(), vision: false, tools: false, streaming: false, context_k: None, note: Some("Image generation — not a chat model".into()) }
+        Self {
+            id: id.to_string(),
+            kind: "image_gen".into(),
+            vision: false,
+            tools: false,
+            streaming: false,
+            context_k: None,
+            note: Some("Image generation — not a chat model".into()),
+        }
     }
     fn audio(id: &str, note: &str) -> Self {
-        Self { id: id.to_string(), kind: "audio".into(), vision: false, tools: false, streaming: false, context_k: None, note: Some(note.into()) }
+        Self {
+            id: id.to_string(),
+            kind: "audio".into(),
+            vision: false,
+            tools: false,
+            streaming: false,
+            context_k: None,
+            note: Some(note.into()),
+        }
     }
     fn moderation(id: &str) -> Self {
-        Self { id: id.to_string(), kind: "moderation".into(), vision: false, tools: false, streaming: false, context_k: None, note: Some("Content moderation API — not a chat model".into()) }
+        Self {
+            id: id.to_string(),
+            kind: "moderation".into(),
+            vision: false,
+            tools: false,
+            streaming: false,
+            context_k: None,
+            note: Some("Content moderation API — not a chat model".into()),
+        }
     }
     fn unknown(id: &str) -> Self {
-        Self { id: id.to_string(), kind: "unknown".into(), vision: false, tools: false, streaming: true, context_k: None, note: None }
+        Self {
+            id: id.to_string(),
+            kind: "unknown".into(),
+            vision: false,
+            tools: false,
+            streaming: true,
+            context_k: None,
+            note: None,
+        }
     }
 }
 
@@ -592,39 +694,80 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
             return ScannedModel::moderation(model_id);
         }
         if id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") {
-            let ctx = if id.contains("mini") { Some(128) } else { Some(200) };
+            let ctx = if id.contains("mini") {
+                Some(128)
+            } else {
+                Some(200)
+            };
             let note = if id.starts_with("o1") {
                 Some("Extended reasoning — older o1 versions don't support streaming or system prompts")
-            } else { None };
+            } else {
+                None
+            };
             return ScannedModel::reasoning(model_id, true, !id.starts_with("o1"), ctx, note);
         }
         if id.starts_with("gpt-4o") || id.starts_with("chatgpt-4o") {
             return ScannedModel::chat(model_id, true, true, true, Some(128), None);
         }
         if id.starts_with("gpt-4") {
-            let vision = id.contains("vision") || id.contains("turbo") || id.contains("0125") || id.contains("0409");
+            let vision = id.contains("vision")
+                || id.contains("turbo")
+                || id.contains("0125")
+                || id.contains("0409");
             return ScannedModel::chat(model_id, vision, true, true, Some(128), None);
         }
         if id.starts_with("gpt-3.5") {
             return ScannedModel::chat(model_id, false, true, true, Some(16), None);
         }
-        if id == "davinci-002" || id == "babbage-002" || id.starts_with("text-davinci") || id.starts_with("text-babbage") || id.starts_with("text-curie") || id.starts_with("text-ada") {
-            return ScannedModel::chat(model_id, false, false, false, Some(4), Some("Legacy completion model — limited capability; consider GPT-3.5 or newer"));
+        if id == "davinci-002"
+            || id == "babbage-002"
+            || id.starts_with("text-davinci")
+            || id.starts_with("text-babbage")
+            || id.starts_with("text-curie")
+            || id.starts_with("text-ada")
+        {
+            return ScannedModel::chat(
+                model_id,
+                false,
+                false,
+                false,
+                Some(4),
+                Some("Legacy completion model — limited capability; consider GPT-3.5 or newer"),
+            );
         }
         if id.contains("realtime") {
-            return ScannedModel::chat(model_id, false, true, true, Some(128), Some("Realtime API — requires WebSocket, not standard /v1/chat/completions"));
+            return ScannedModel::chat(
+                model_id,
+                false,
+                true,
+                true,
+                Some(128),
+                Some("Realtime API — requires WebSocket, not standard /v1/chat/completions"),
+            );
         }
         // gpt-audio-* family (audio I/O, not chat completions)
         if id.starts_with("gpt-audio") || id.contains("-audio-") {
-            return ScannedModel::audio(model_id, "Audio input/output model — voice conversations via Realtime API");
+            return ScannedModel::audio(
+                model_id,
+                "Audio input/output model — voice conversations via Realtime API",
+            );
         }
         // Generic gpt-N / gpt-N.N catch-all — covers gpt-5.x, gpt-6, etc.
         // Pattern: "gpt-" followed by a digit
         let gpt_rest = id.strip_prefix("gpt-").unwrap_or("");
-        if gpt_rest.chars().next().map_or(false, |c| c.is_ascii_digit()) {
+        if gpt_rest
+            .chars()
+            .next()
+            .map_or(false, |c| c.is_ascii_digit())
+        {
             // Codex variants are still chat-capable
             // Gen 5+ assumed to have vision and tools by default (OpenAI's consistent direction)
-            let gen: u32 = gpt_rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
+            let gen: u32 = gpt_rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0);
             return ScannedModel::chat(model_id, gen >= 4, true, true, None, None);
         }
         return ScannedModel::unknown(model_id);
@@ -640,10 +783,24 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
             return ScannedModel::chat(model_id, vision, true, true, Some(200), None);
         }
         if id.starts_with("claude-2") {
-            return ScannedModel::chat(model_id, false, true, true, Some(100), Some("Previous generation — consider Claude 3 or newer"));
+            return ScannedModel::chat(
+                model_id,
+                false,
+                true,
+                true,
+                Some(100),
+                Some("Previous generation — consider Claude 3 or newer"),
+            );
         }
         if id.starts_with("claude-instant") {
-            return ScannedModel::chat(model_id, false, false, true, Some(100), Some("Legacy — deprecated by Anthropic; use Haiku instead"));
+            return ScannedModel::chat(
+                model_id,
+                false,
+                false,
+                true,
+                Some(100),
+                Some("Legacy — deprecated by Anthropic; use Haiku instead"),
+            );
         }
         return ScannedModel::chat(model_id, false, true, true, None, None);
     }
@@ -685,7 +842,13 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
     // ── DeepSeek ──────────────────────────────────────────────────────────────
     if endpoint_url.contains("api.deepseek.com") {
         if id.contains("reasoner") || id.contains("r1") {
-            return ScannedModel::reasoning(model_id, false, true, Some(64), Some("Extended reasoning — may produce long thinking chains before final answer"));
+            return ScannedModel::reasoning(
+                model_id,
+                false,
+                true,
+                Some(64),
+                Some("Extended reasoning — may produce long thinking chains before final answer"),
+            );
         }
         return ScannedModel::chat(model_id, false, true, true, Some(64), None);
     }
@@ -701,16 +864,35 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
 
     // ── Perplexity ────────────────────────────────────────────────────────────
     if endpoint_url.contains("api.perplexity.ai") {
-        return ScannedModel::chat(model_id, false, false, true, None, Some("Perplexity search-augmented model — includes live web context"));
+        return ScannedModel::chat(
+            model_id,
+            false,
+            false,
+            true,
+            None,
+            Some("Perplexity search-augmented model — includes live web context"),
+        );
     }
 
     // ── OpenRouter ────────────────────────────────────────────────────────────
     // OpenRouter hosts many providers — best-effort inference only
     if endpoint_url.contains("openrouter.ai") {
-        if id.contains("embed") { return ScannedModel::embedding(model_id); }
-        if id.contains("whisper") { return ScannedModel::audio(model_id, "Speech-to-text"); }
-        let vision = id.contains("vision") || id.contains("llava") || id.contains("claude-3") || id.contains("gpt-4o") || id.contains("gemini");
-        let reasoning = id.contains("o1") || id.contains("o3") || id.contains("r1") || id.contains("reasoner") || id.contains("thinking");
+        if id.contains("embed") {
+            return ScannedModel::embedding(model_id);
+        }
+        if id.contains("whisper") {
+            return ScannedModel::audio(model_id, "Speech-to-text");
+        }
+        let vision = id.contains("vision")
+            || id.contains("llava")
+            || id.contains("claude-3")
+            || id.contains("gpt-4o")
+            || id.contains("gemini");
+        let reasoning = id.contains("o1")
+            || id.contains("o3")
+            || id.contains("r1")
+            || id.contains("reasoner")
+            || id.contains("thinking");
         if reasoning {
             return ScannedModel::reasoning(model_id, vision, true, None, None);
         }
@@ -718,8 +900,12 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
     }
 
     // ── Generic fallback ─────────────────────────────────────────────────────
-    if id.contains("embed") { return ScannedModel::embedding(model_id); }
-    if id.contains("whisper") { return ScannedModel::audio(model_id, "Audio transcription"); }
+    if id.contains("embed") {
+        return ScannedModel::embedding(model_id);
+    }
+    if id.contains("whisper") {
+        return ScannedModel::audio(model_id, "Audio transcription");
+    }
     ScannedModel::chat(model_id, false, false, true, None, None)
 }
 
@@ -744,7 +930,7 @@ pub async fn fetch_available_models(
     };
 
     let is_anthropic = endpoint_url.contains("anthropic.com");
-    let is_azure     = endpoint_url.contains("openai.azure.com");
+    let is_azure = endpoint_url.contains("openai.azure.com");
     let mut req = client.get(&models_url);
     if is_anthropic {
         req = req
@@ -767,21 +953,32 @@ pub async fn fetch_available_models(
     }
 
     #[derive(serde::Deserialize)]
-    struct ModelsResp { data: Vec<ModelEntry> }
+    struct ModelsResp {
+        data: Vec<ModelEntry>,
+    }
     #[derive(serde::Deserialize)]
-    struct ModelEntry { id: String }
+    struct ModelEntry {
+        id: String,
+    }
 
-    let body: ModelsResp = resp.json().await
+    let body: ModelsResp = resp
+        .json()
+        .await
         .map_err(|e| format!("Could not parse response: {e}"))?;
 
-    let mut models: Vec<ScannedModel> = body.data
+    let mut models: Vec<ScannedModel> = body
+        .data
         .into_iter()
         .map(|m| infer_capabilities(&endpoint_url, &m.id))
         .collect();
 
     // Sort: chat/reasoning first (alphabetically), then others alphabetically by kind then id
     models.sort_by(|a, b| {
-        let rank = |k: &str| match k { "chat" => 0, "reasoning" => 1, _ => 2 };
+        let rank = |k: &str| match k {
+            "chat" => 0,
+            "reasoning" => 1,
+            _ => 2,
+        };
         rank(&a.kind).cmp(&rank(&b.kind)).then(a.id.cmp(&b.id))
     });
 
@@ -793,24 +990,32 @@ pub async fn fetch_available_models(
 /// Result of probing one model with a real minimal API call.
 #[derive(serde::Serialize, Clone)]
 pub struct ProbeResult {
-    pub id:        String,
+    pub id: String,
     /// Model responded 200 to a chat completions request.
     pub reachable: bool,
     /// Confirmed chat-capable (got a 200 or a 429 rate-limit, meaning it exists and accepts chat).
-    pub is_chat:   bool,
+    pub is_chat: bool,
     /// Short human-readable reason if unreachable.
-    pub error:     Option<String>,
+    pub error: Option<String>,
 }
 
 fn extract_api_error(body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
         if let Some(msg) = v.pointer("/error/message").and_then(|m| m.as_str()) {
             let s = msg.to_string();
-            return if s.len() > 180 { s[..180].to_string() } else { s };
+            return if s.len() > 180 {
+                s[..180].to_string()
+            } else {
+                s
+            };
         }
     }
     let s = body.trim().to_string();
-    if s.len() > 180 { s[..180].to_string() } else { s }
+    if s.len() > 180 {
+        s[..180].to_string()
+    } else {
+        s
+    }
 }
 
 /// Build the chat-completions URL from the base endpoint.
@@ -834,45 +1039,92 @@ async fn probe_one(
     model_id: String,
 ) -> ProbeResult {
     let is_anthropic = endpoint_url.contains("anthropic.com");
-    let is_azure     = endpoint_url.contains("openai.azure.com");
+    let is_azure = endpoint_url.contains("openai.azure.com");
+    let is_google = endpoint_url.contains("googleapis.com");
 
-    let url = if is_anthropic {
+    // Google: strip "models/" prefix from model_id and use native generateContent endpoint.
+    // The model IDs in the DB include the "models/" prefix (e.g. "models/gemini-2.5-pro")
+    // but the URL path already has /models/ so we strip it.
+    let (url, req_body) = if is_google {
+        let short_id = model_id.trim_start_matches("models/");
+        let google_url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+            short_id,
+            api_key.as_str()
+        );
+        let body = serde_json::json!({
+            "contents": [{"parts": [{"text": "hi"}]}],
+            "generationConfig": {"maxOutputTokens": 1}
+        });
+        (google_url, body)
+    } else if is_anthropic {
         let base = endpoint_url.trim_end_matches('/');
-        if base.ends_with("/v1") { format!("{base}/messages") } else { format!("{base}/v1/messages") }
+        let u = if base.ends_with("/v1") {
+            format!("{base}/messages")
+        } else {
+            format!("{base}/v1/messages")
+        };
+        let body = serde_json::json!({
+            "model": model_id,
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 1
+        });
+        (u, body)
     } else {
-        chat_completions_url(&endpoint_url)
+        let u = chat_completions_url(&endpoint_url);
+        let body = serde_json::json!({
+            "model": model_id,
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 1
+        });
+        (u, body)
     };
 
-    let body = serde_json::json!({
-        "model": model_id,
-        "messages": [{"role": "user", "content": "hi"}],
-        "max_tokens": 1
-    });
-
-    let mut req = client.post(&url).json(&body);
-    if is_anthropic {
-        req = req.header("x-api-key", api_key.as_str())
-                 .header("anthropic-version", "2023-06-01");
+    let mut req = client.post(&url).json(&req_body);
+    if is_google {
+        // key already in query string — no extra auth header needed
+    } else if is_anthropic {
+        req = req
+            .header("x-api-key", api_key.as_str())
+            .header("anthropic-version", "2023-06-01");
     } else if is_azure {
         req = req.header("api-key", api_key.as_str());
     } else {
-        req = req.bearer_auth(api_key.as_str())
-                 .header("HTTP-Referer", "https://more-ai.trier.os")
-                 .header("X-Title", "More AI by Trier OS");
+        req = req
+            .bearer_auth(api_key.as_str())
+            .header("HTTP-Referer", "https://more-ai.trier.os")
+            .header("X-Title", "More AI by Trier OS");
     }
 
     let resp = match req.send().await {
-        Ok(r)  => r,
-        Err(e) => return ProbeResult { id: model_id, reachable: false, is_chat: false, error: Some(format!("Network: {e}")) },
+        Ok(r) => r,
+        Err(e) => {
+            return ProbeResult {
+                id: model_id,
+                reachable: false,
+                is_chat: false,
+                error: Some(format!("Network: {e}")),
+            }
+        }
     };
 
     let status = resp.status().as_u16();
     let body_text = resp.text().await.unwrap_or_default();
 
     match status {
-        200 => ProbeResult { id: model_id, reachable: true, is_chat: true, error: None },
+        200 => ProbeResult {
+            id: model_id,
+            reachable: true,
+            is_chat: true,
+            error: None,
+        },
         // Rate-limited: exists and accepted our request type — count as reachable
-        429 => ProbeResult { id: model_id, reachable: true, is_chat: true, error: Some("Rate limited — model exists".into()) },
+        429 => ProbeResult {
+            id: model_id,
+            reachable: true,
+            is_chat: true,
+            error: Some("Rate limited — model exists".into()),
+        },
         400 => {
             // 400 can mean "this model doesn't do chat" OR just a bad-request for another reason
             let lower = body_text.to_lowercase();
@@ -882,23 +1134,39 @@ async fn probe_one(
                 || lower.contains("cannot be used with")
                 || lower.contains("is not supported");
             if wrong_type {
-                ProbeResult { id: model_id, reachable: true, is_chat: false, error: Some(extract_api_error(&body_text)) }
+                ProbeResult {
+                    id: model_id,
+                    reachable: true,
+                    is_chat: false,
+                    error: Some(extract_api_error(&body_text)),
+                }
             } else {
                 // Ambiguous — treat as reachable, possibly chat
-                ProbeResult { id: model_id, reachable: true, is_chat: true, error: Some(extract_api_error(&body_text)) }
+                ProbeResult {
+                    id: model_id,
+                    reachable: true,
+                    is_chat: true,
+                    error: Some(extract_api_error(&body_text)),
+                }
             }
         }
         401 | 403 => ProbeResult {
-            id: model_id, reachable: false, is_chat: false,
-            error: Some("API key not authorized for this model".into())
+            id: model_id,
+            reachable: false,
+            is_chat: false,
+            error: Some("API key not authorized for this model".into()),
         },
         404 => ProbeResult {
-            id: model_id, reachable: false, is_chat: false,
-            error: Some("Model not found — may have been removed or renamed".into())
+            id: model_id,
+            reachable: false,
+            is_chat: false,
+            error: Some("Model not found — may have been removed or renamed".into()),
         },
         _ => ProbeResult {
-            id: model_id, reachable: false, is_chat: false,
-            error: Some(format!("HTTP {status}: {}", extract_api_error(&body_text)))
+            id: model_id,
+            reachable: false,
+            is_chat: false,
+            error: Some(format!("HTTP {status}: {}", extract_api_error(&body_text))),
         },
     }
 }
@@ -909,8 +1177,8 @@ async fn probe_one(
 #[tauri::command]
 pub async fn probe_models(
     endpoint_url: String,
-    api_key:      String,
-    model_ids:    Vec<String>,
+    api_key: String,
+    model_ids: Vec<String>,
 ) -> Result<Vec<ProbeResult>, String> {
     use std::sync::Arc;
     use tokio::sync::Semaphore;
@@ -919,20 +1187,22 @@ pub async fn probe_models(
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(8))
             .build()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?,
     );
-    let sem          = Arc::new(Semaphore::new(8));
+    let sem = Arc::new(Semaphore::new(8));
     let endpoint_url = Arc::new(endpoint_url);
-    let api_key      = Arc::new(api_key);
+    let api_key = Arc::new(api_key);
 
     let mut handles = Vec::with_capacity(model_ids.len());
     for id in model_ids {
-        let client       = client.clone();
-        let sem          = sem.clone();
+        let client = client.clone();
+        let sem = sem.clone();
         let endpoint_url = endpoint_url.clone();
-        let api_key      = api_key.clone();
+        let api_key = api_key.clone();
         handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire_owned().await
+            let _permit = sem
+                .acquire_owned()
+                .await
                 .map_err(|e| format!("Semaphore closed: {e}"));
             probe_one(client, endpoint_url, api_key, id).await
         }));
@@ -940,7 +1210,9 @@ pub async fn probe_models(
 
     let mut results = Vec::with_capacity(handles.len());
     for h in handles {
-        if let Ok(r) = h.await { results.push(r); }
+        if let Ok(r) = h.await {
+            results.push(r);
+        }
     }
     Ok(results)
 }
@@ -956,7 +1228,7 @@ pub async fn test_model_connection(
     state: State<'_, AppState>,
 ) -> Result<ConnectionTestResult, String> {
     let row = sqlx::query!(
-        "SELECT endpoint_url, provider_type, cert_fingerprint, source_class FROM models WHERE id = ?",
+        "SELECT endpoint_url, provider_type, cert_fingerprint, source_class, api_key_ref FROM models WHERE id = ?",
         id
     )
     .fetch_optional(&*state.pool)
@@ -989,9 +1261,8 @@ pub async fn test_model_connection(
         });
     }
 
-    let mut client_builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5));
-        
+    let mut client_builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5));
+
     let extracted_fingerprint = std::sync::Arc::new(std::sync::Mutex::new(None));
 
     if row.provider_type == "bridge" && row.endpoint_url.starts_with("https://") {
@@ -999,23 +1270,28 @@ pub async fn test_model_connection(
         if let Some(pinned) = &row.cert_fingerprint {
             let config = rustls::ClientConfig::builder()
                 .dangerous()
-                .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::PinnedCertVerifier {
-                    expected_fingerprint: pinned.clone(),
-                }))
+                .with_custom_certificate_verifier(std::sync::Arc::new(
+                    crate::tls::PinnedCertVerifier {
+                        expected_fingerprint: pinned.clone(),
+                    },
+                ))
                 .with_no_client_auth();
             client_builder = client_builder.use_preconfigured_tls(config);
         } else {
             let config = rustls::ClientConfig::builder()
                 .dangerous()
-                .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::ExtractCertVerifier {
-                    fingerprint: extracted_fingerprint.clone(),
-                }))
+                .with_custom_certificate_verifier(std::sync::Arc::new(
+                    crate::tls::ExtractCertVerifier {
+                        fingerprint: extracted_fingerprint.clone(),
+                    },
+                ))
                 .with_no_client_auth();
             client_builder = client_builder.use_preconfigured_tls(config);
         }
     }
-    
-    let client = client_builder.build()
+
+    let client = client_builder
+        .build()
         .map_err(|e| format!("HTTP client build failed: {e}"))?;
 
     // Special case for Bridge node
@@ -1030,10 +1306,10 @@ pub async fn test_model_connection(
             }
             format!("{base}/health")
         };
-        
+
         let health_res = client.get(&health_url).send().await;
         if health_res.is_err() {
-             return Ok(ConnectionTestResult {
+            return Ok(ConnectionTestResult {
                 model_id: id,
                 valid_config: true,
                 reachable: Some(false),
@@ -1043,9 +1319,10 @@ pub async fn test_model_connection(
         }
 
         // 2. Call protected endpoint with token
-        let api_key = crate::key_store::retrieve_key(&id).await
+        let api_key = crate::key_store::retrieve_key(&id)
+            .await
             .unwrap_or_default();
-            
+
         let chat_url = if row.endpoint_url.ends_with("/v1/chat/completions") {
             row.endpoint_url.clone()
         } else {
@@ -1056,7 +1333,13 @@ pub async fn test_model_connection(
             format!("{base}/v1/chat/completions")
         };
 
-        match client.post(&chat_url).bearer_auth(&api_key).json(&serde_json::json!({})).send().await {
+        match client
+            .post(&chat_url)
+            .bearer_auth(&api_key)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+        {
             Ok(resp) => {
                 let status = resp.status();
                 if status == reqwest::StatusCode::UNAUTHORIZED {
@@ -1068,13 +1351,24 @@ pub async fn test_model_connection(
                         error: Some("Invalid Bridge API Key".to_string()),
                     });
                 }
-                
-                let fp_opt = extracted_fingerprint.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
+
+                let fp_opt = extracted_fingerprint
+                    .lock()
+                    .unwrap_or_else(|e| {
+                        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                        e.into_inner()
+                    })
+                    .clone();
                 if let Some(fp) = fp_opt {
-                    let _ = sqlx::query!("UPDATE models SET cert_fingerprint = ? WHERE id = ?", fp, id)
-                        .execute(&*state.pool).await;
+                    let _ = sqlx::query!(
+                        "UPDATE models SET cert_fingerprint = ? WHERE id = ?",
+                        fp,
+                        id
+                    )
+                    .execute(&*state.pool)
+                    .await;
                 }
-                
+
                 return Ok(ConnectionTestResult {
                     model_id: id,
                     valid_config: true,
@@ -1102,40 +1396,73 @@ pub async fn test_model_connection(
 
     // For online API models: verify the stored key by calling /models with auth.
     // For local models (ollama, lm_studio, etc.): plain HEAD check is sufficient.
-    let is_online_api = matches!(
-        row.source_class.as_str(),
-        "online_api"
-    );
+    let is_online_api = matches!(row.source_class.as_str(), "online_api");
 
     if is_online_api {
-        let api_key = crate::key_store::retrieve_key(&id).await.ok();
+        // AUD-CRIT-002: use the effective key reference, not the model UUID.
+        // Fall back through the credential resolver for legacy aliases.
+        let key_ref = row.api_key_ref.as_str();
+        let effective_ref = if key_ref.is_empty() {
+            // Infer canonical ref from provider type
+            match row.provider_type.as_str() {
+                "google" => "direct_key_google".to_string(),
+                "anthropic" => "direct_key_anthropic".to_string(),
+                "openai" => "direct_key_openai".to_string(),
+                "deepseek" => "direct_key_deepseek".to_string(),
+                "openrouter" | "custom_openai" => "direct_key_openrouter".to_string(),
+                _ => id.clone(),
+            }
+        } else {
+            key_ref.to_string()
+        };
+        let mut api_key_str = crate::key_store::retrieve_key(&effective_ref)
+            .await
+            .unwrap_or_default();
+        if api_key_str.is_empty() {
+            // Fallback: try model UUID directly
+            api_key_str = crate::key_store::retrieve_key(&id)
+                .await
+                .unwrap_or_default();
+        }
+        let api_key: Option<String> = if api_key_str.is_empty() {
+            None
+        } else {
+            Some(api_key_str)
+        };
 
-        // Build the models URL: preserve any sub-path (e.g. /v1beta/openai → /v1beta/openai/models)
-        let base = row.endpoint_url.trim_end_matches('/');
-        let models_url = if base.contains("/v1") {
+        // Per-provider auth and URL — each cloud API uses a different scheme.
+        let url = &row.endpoint_url;
+        let is_anthropic = url.contains("anthropic.com");
+        let is_google = url.contains("googleapis.com") || row.provider_type == "google";
+        let is_azure = url.contains("openai.azure.com") || row.provider_type == "azure_openai";
+
+        // Google uses /v1beta/models?key=... (query param auth, not Bearer).
+        // Other providers: append /v1/models or /models to their base URL.
+        let base = url.trim_end_matches('/');
+        let models_url = if is_google {
+            format!("https://generativelanguage.googleapis.com/v1beta/models")
+        } else if base.contains("/v1") {
             format!("{}/models", base)
         } else {
             format!("{}/v1/models", base)
         };
 
-        // Per-provider auth — each cloud API uses a different scheme
-        let url = &row.endpoint_url;
-        let is_anthropic = url.contains("anthropic.com");
-        let is_azure     = url.contains("openai.azure.com") || row.provider_type == "azure_openai";
-
         let mut req = client.get(&models_url);
         if let Some(ref key) = api_key {
             if !key.is_empty() {
-                if is_anthropic {
+                if is_google {
+                    req = req.query(&[("key", key.as_str())]);
+                } else if is_anthropic {
                     req = req
                         .header("x-api-key", key.as_str())
                         .header("anthropic-version", "2023-06-01");
                 } else if is_azure {
                     req = req.header("api-key", key.as_str());
                 } else {
-                    req = req.bearer_auth(key)
-                             .header("HTTP-Referer", "https://more-ai.trier.os")
-                             .header("X-Title", "More AI by Trier OS");
+                    req = req
+                        .bearer_auth(key)
+                        .header("HTTP-Referer", "https://more-ai.trier.os")
+                        .header("X-Title", "More AI by Trier OS");
                 }
             }
         }
@@ -1144,11 +1471,14 @@ pub async fn test_model_connection(
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 let (reachable, error) = if status == 401 {
-                    (true, Some(if api_key.as_deref().unwrap_or("").is_empty() {
-                        "No API key stored — enter your key in Edit".to_string()
-                    } else {
-                        "API key rejected (401) — re-enter the key in Edit".to_string()
-                    }))
+                    (
+                        true,
+                        Some(if api_key.as_deref().unwrap_or("").is_empty() {
+                            "No API key stored — enter your key in Edit".to_string()
+                        } else {
+                            "API key rejected (401) — re-enter the key in Edit".to_string()
+                        }),
+                    )
                 } else {
                     (true, None)
                 };
@@ -1252,7 +1582,10 @@ fn validate_provider_type(pt: &str) -> Result<(), String> {
     if VALID.contains(&pt) {
         Ok(())
     } else {
-        Err(format!("Invalid provider_type: '{pt}'. Must be one of: {}", VALID.join(", ")))
+        Err(format!(
+            "Invalid provider_type: '{pt}'. Must be one of: {}",
+            VALID.join(", ")
+        ))
     }
 }
 
@@ -1294,7 +1627,10 @@ fn validate_url(url: &str) -> Result<(), String> {
     }
     let parsed = url::Url::parse(url).map_err(|_| format!("Invalid URL: '{url}'"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("URL must use http or https scheme, got: '{}'", parsed.scheme()));
+        return Err(format!(
+            "URL must use http or https scheme, got: '{}'",
+            parsed.scheme()
+        ));
     }
     Ok(())
 }
@@ -1306,7 +1642,9 @@ pub struct ProviderInfo {
 }
 
 #[tauri::command]
-pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>) -> Result<Vec<ProviderInfo>, String> {
+pub async fn list_configured_providers(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<ProviderInfo>, String> {
     // Fetch one candidate row per provider_type so we can verify key existence.
     // The engine resolves the key via api_key_ref when non-empty, otherwise falls back
     // to the model's own UUID (same logic as engine.rs key_lookup). We replicate that
@@ -1328,11 +1666,19 @@ pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>)
     let mut checked: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in &rows {
         let pt = &row.provider_type;
-        if confirmed.contains(pt) { continue; }
+        if confirmed.contains(pt) {
+            continue;
+        }
         // Only check one candidate per provider (the one with non-empty api_key_ref first)
-        if checked.contains(pt) { continue; }
+        if checked.contains(pt) {
+            continue;
+        }
         checked.insert(pt.clone());
-        let key_ref = if row.api_key_ref.is_empty() { &row.id } else { &row.api_key_ref };
+        let key_ref = if row.api_key_ref.is_empty() {
+            &row.id
+        } else {
+            &row.api_key_ref
+        };
         if let Ok(k) = crate::key_store::retrieve_key(key_ref).await {
             if !k.is_empty() {
                 confirmed.insert(pt.clone());
@@ -1343,21 +1689,21 @@ pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>)
     let mut providers = Vec::new();
     for pt in confirmed {
         let name = match pt.as_str() {
-            "openai"       => "OpenAI".to_string(),
-            "anthropic"    => "Anthropic (Claude)".to_string(),
-            "xai"          => "xAI (Grok)".to_string(),
-            "google"       => "Google Gemini".to_string(),
-            "mistral"      => "Mistral".to_string(),
-            "deepseek"     => "DeepSeek".to_string(),
-            "together"     => "Together AI".to_string(),
-            "openrouter"   => "OpenRouter".to_string(),
-            "groq"         => "Groq".to_string(),
-            "perplexity"   => "Perplexity".to_string(),
-            "lm_studio"    => "LM Studio".to_string(),
-            "vllm"         => "vLLM".to_string(),
-            "custom_openai"=> "OpenRouter / Custom".to_string(),
+            "openai" => "OpenAI".to_string(),
+            "anthropic" => "Anthropic (Claude)".to_string(),
+            "xai" => "xAI (Grok)".to_string(),
+            "google" => "Google Gemini".to_string(),
+            "mistral" => "Mistral".to_string(),
+            "deepseek" => "DeepSeek".to_string(),
+            "together" => "Together AI".to_string(),
+            "openrouter" => "OpenRouter".to_string(),
+            "groq" => "Groq".to_string(),
+            "perplexity" => "Perplexity".to_string(),
+            "lm_studio" => "LM Studio".to_string(),
+            "vllm" => "vLLM".to_string(),
+            "custom_openai" => "OpenRouter / Custom".to_string(),
             "azure_openai" => "Azure OpenAI".to_string(),
-            "cohere"       => "Cohere".to_string(),
+            "cohere" => "Cohere".to_string(),
             _ => {
                 let mut c = pt.chars();
                 match c.next() {
@@ -1366,7 +1712,10 @@ pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>)
                 }
             }
         };
-        providers.push(ProviderInfo { name, provider_type: pt });
+        providers.push(ProviderInfo {
+            name,
+            provider_type: pt,
+        });
     }
 
     providers.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1378,7 +1727,10 @@ pub async fn list_configured_providers(state: tauri::State<'_, crate::AppState>)
 /// Returns (input_cost_per_mtok, output_cost_per_mtok, max_context_tokens, cost_tier, supports_vision)
 /// for well-known provider + model_name combinations. Returns None when unknown.
 /// Pricing sourced from official provider pages, May 2026.
-pub fn known_pricing(provider_type: &str, model_name: &str) -> Option<(f64, f64, i64, &'static str, bool)> {
+pub fn known_pricing(
+    provider_type: &str,
+    model_name: &str,
+) -> Option<(f64, f64, i64, &'static str, bool)> {
     let m = model_name.to_lowercase();
     match provider_type {
         "anthropic" => {
@@ -1401,7 +1753,10 @@ pub fn known_pricing(provider_type: &str, model_name: &str) -> Option<(f64, f64,
             if m.starts_with("claude-3-haiku") || m.starts_with("claude-3.haiku") {
                 return Some((0.25, 1.25, 200_000, "cheap", true));
             }
-            if m.starts_with("claude-3-5") || m.starts_with("claude-3.5") || m.starts_with("claude-3-sonnet") {
+            if m.starts_with("claude-3-5")
+                || m.starts_with("claude-3.5")
+                || m.starts_with("claude-3-sonnet")
+            {
                 return Some((3.00, 15.00, 200_000, "mid", true));
             }
             if m.starts_with("claude-3-opus") {
@@ -1497,7 +1852,11 @@ pub fn known_pricing(provider_type: &str, model_name: &str) -> Option<(f64, f64,
             None
         }
         "groq" => {
-            let ctx = if m.contains("llama") { 128_000i64 } else { 32_768 };
+            let ctx = if m.contains("llama") {
+                128_000i64
+            } else {
+                32_768
+            };
             Some((0.05, 0.08, ctx, "cheap", false))
         }
         "mistral" => {
@@ -1517,8 +1876,15 @@ pub fn known_pricing(provider_type: &str, model_name: &str) -> Option<(f64, f64,
 }
 
 /// Apply known pricing to a single model row by ID. Runs only when pricing data is known.
-pub async fn patch_model_pricing(pool: &sqlx::SqlitePool, id: &str, provider_type: &str, model_name: &str) {
-    if let Some((input_cost, output_cost, max_ctx, cost_tier, vision)) = known_pricing(provider_type, model_name) {
+pub async fn patch_model_pricing(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    provider_type: &str,
+    model_name: &str,
+) {
+    if let Some((input_cost, output_cost, max_ctx, cost_tier, vision)) =
+        known_pricing(provider_type, model_name)
+    {
         let vision_int = if vision { 1i64 } else { 0 };
         let _ = sqlx::query!(
             "UPDATE models SET
@@ -1557,8 +1923,10 @@ pub async fn apply_known_model_pricing(
     apply_known_pricing_inner(&*state.pool, force.unwrap_or(false)).await
 }
 
-async fn apply_known_pricing_inner(pool: &sqlx::SqlitePool, overwrite: bool) -> Result<usize, String> {
-
+async fn apply_known_pricing_inner(
+    pool: &sqlx::SqlitePool,
+    overwrite: bool,
+) -> Result<usize, String> {
     // Run a single parameterised UPDATE per pattern group — safe, no string injection.
     // The `null_guard` expression is evaluated at compile time via the `if` below, not embedded in SQL.
     macro_rules! price_update {
@@ -1587,40 +1955,226 @@ async fn apply_known_pricing_inner(pool: &sqlx::SqlitePool, overwrite: bool) -> 
     let mut total = 0usize;
 
     // ── Anthropic ──────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'claude-haiku-4%'",  "anthropic", 1.00,  5.00,  200_000,   "mid",     true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'claude-opus-4%'",   "anthropic", 15.00, 75.00, 200_000,   "premium", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'claude-sonnet-4-6%' OR model_name='claude-sonnet-4-6'",
-                           "anthropic", 3.00, 15.00, 1_000_000, "mid", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'claude-haiku-4%'",
+        "anthropic",
+        1.00,
+        5.00,
+        200_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'claude-opus-4%'",
+        "anthropic",
+        15.00,
+        75.00,
+        200_000,
+        "premium",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'claude-sonnet-4-6%' OR model_name='claude-sonnet-4-6'",
+        "anthropic",
+        3.00,
+        15.00,
+        1_000_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
     total += price_update!("model_name LIKE 'claude-sonnet-4%' AND model_name NOT LIKE 'claude-sonnet-4-6%' AND model_name != 'claude-sonnet-4-6'",
                            "anthropic", 3.00, 15.00, 200_000, "mid", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'claude-3-haiku%'",  "anthropic", 0.25, 1.25,  200_000, "cheap",   true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'claude-3-haiku%'",
+        "anthropic",
+        0.25,
+        1.25,
+        200_000,
+        "cheap",
+        true
+    )
+    .rows_affected() as usize;
     total += price_update!("model_name LIKE 'claude-3-5%' OR model_name LIKE 'claude-3.5%' OR model_name LIKE 'claude-3-sonnet%'",
                            "anthropic", 3.00, 15.00, 200_000, "mid", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'claude-3-opus%'",   "anthropic", 15.00, 75.00, 200_000, "premium", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'claude-3-opus%'",
+        "anthropic",
+        15.00,
+        75.00,
+        200_000,
+        "premium",
+        true
+    )
+    .rows_affected() as usize;
 
     // ── OpenAI ─────────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'gpt-4o-mini%'",  "openai", 0.15,  0.60,  128_000, "cheap", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'gpt-4.1-nano%'", "openai", 0.10,  0.40,  128_000, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'gpt-4.1-mini%'", "openai", 0.40,  1.60,  128_000, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name='gpt-4.1' OR model_name LIKE 'gpt-4.1-2%'", "openai", 2.00, 8.00, 1_000_000, "mid", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'gpt-4o%' AND model_name NOT LIKE 'gpt-4o-mini%'", "openai", 2.50, 10.00, 128_000, "mid", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'o1%'",        "openai", 15.00, 60.00, 200_000, "premium", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'o3%' OR model_name LIKE 'o4-mini%'", "openai", 1.10, 4.40, 200_000, "mid", true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'gpt-5-nano%'", "openai", 0.05, 0.40, 128_000, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'gpt-5%' AND model_name NOT LIKE 'gpt-5-nano%'", "openai", 1.25, 10.00, 128_000, "mid", true).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-4o-mini%'",
+        "openai",
+        0.15,
+        0.60,
+        128_000,
+        "cheap",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-4.1-nano%'",
+        "openai",
+        0.10,
+        0.40,
+        128_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-4.1-mini%'",
+        "openai",
+        0.40,
+        1.60,
+        128_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name='gpt-4.1' OR model_name LIKE 'gpt-4.1-2%'",
+        "openai",
+        2.00,
+        8.00,
+        1_000_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-4o%' AND model_name NOT LIKE 'gpt-4o-mini%'",
+        "openai",
+        2.50,
+        10.00,
+        128_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'o1%'",
+        "openai",
+        15.00,
+        60.00,
+        200_000,
+        "premium",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'o3%' OR model_name LIKE 'o4-mini%'",
+        "openai",
+        1.10,
+        4.40,
+        200_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-5-nano%'",
+        "openai",
+        0.05,
+        0.40,
+        128_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-5%' AND model_name NOT LIKE 'gpt-5-nano%'",
+        "openai",
+        1.25,
+        10.00,
+        128_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
 
     // ── DeepSeek ───────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'deepseek-reasoner%' OR model_name LIKE 'deepseek-v4-pro%'",
-                           "deepseek", 0.55, 2.19, 1_000_000, "mid", false).rows_affected() as usize;
-    total += price_update!("model_name NOT LIKE 'deepseek-reasoner%' AND model_name NOT LIKE 'deepseek-v4-pro%'",
-                           "deepseek", 0.14, 0.28, 1_000_000, "cheap", false).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'deepseek-reasoner%' OR model_name LIKE 'deepseek-v4-pro%'",
+        "deepseek",
+        0.55,
+        2.19,
+        1_000_000,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name NOT LIKE 'deepseek-reasoner%' AND model_name NOT LIKE 'deepseek-v4-pro%'",
+        "deepseek",
+        0.14,
+        0.28,
+        1_000_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
 
     // ── xAI Grok ───────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'grok-2-vision%'",                       "xai", 2.00,  10.00, 8_192,   "mid",   true).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'grok-2%' AND model_name NOT LIKE 'grok-2-vision%'", "xai", 2.00, 10.00, 131_072, "mid", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'grok-3-mini%'",                         "xai", 0.30,  0.50,  131_072, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'grok-3%' AND model_name NOT LIKE 'grok-3-mini%'", "xai", 3.00, 15.00, 131_072, "mid", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'grok-beta%'",                            "xai", 5.00,  15.00, 131_072, "mid",   false).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'grok-2-vision%'",
+        "xai",
+        2.00,
+        10.00,
+        8_192,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'grok-2%' AND model_name NOT LIKE 'grok-2-vision%'",
+        "xai",
+        2.00,
+        10.00,
+        131_072,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'grok-3-mini%'",
+        "xai",
+        0.30,
+        0.50,
+        131_072,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'grok-3%' AND model_name NOT LIKE 'grok-3-mini%'",
+        "xai",
+        3.00,
+        15.00,
+        131_072,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'grok-beta%'",
+        "xai",
+        5.00,
+        15.00,
+        131_072,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
 
     // ── Google Gemini ──────────────────────────────────────────────────────────
     total += price_update!(
@@ -1631,10 +2185,24 @@ async fn apply_known_pricing_inner(pool: &sqlx::SqlitePool, overwrite: bool) -> 
         "google", 0.30, 2.50, 1_000_000, "cheap", true).rows_affected() as usize;
     total += price_update!(
         "model_name LIKE 'gemini-2.5-pro%' OR model_name LIKE 'models/gemini-2.5-pro%'",
-        "google", 1.25, 10.00, 1_000_000, "mid", true).rows_affected() as usize;
+        "google",
+        1.25,
+        10.00,
+        1_000_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
     total += price_update!(
         "model_name LIKE 'gemini-2.0-flash%' OR model_name LIKE 'models/gemini-2.0-flash%'",
-        "google", 0.10, 0.40, 1_000_000, "cheap", true).rows_affected() as usize;
+        "google",
+        0.10,
+        0.40,
+        1_000_000,
+        "cheap",
+        true
+    )
+    .rows_affected() as usize;
     total += price_update!(
         "model_name LIKE 'gemini-3.1-flash%' OR model_name LIKE 'models/gemini-3.1-flash%' OR model_name LIKE 'gemini-3-flash%' OR model_name LIKE 'models/gemini-3-flash%'",
         "google", 0.25, 1.50, 1_000_000, "cheap", true).rows_affected() as usize;
@@ -1643,21 +2211,70 @@ async fn apply_known_pricing_inner(pool: &sqlx::SqlitePool, overwrite: bool) -> 
         "google", 2.00, 12.00, 1_000_000, "mid", true).rows_affected() as usize;
     total += price_update!(
         "model_name LIKE 'gemini-1.5-flash%' OR model_name LIKE 'models/gemini-1.5-flash%'",
-        "google", 0.075, 0.30, 1_000_000, "cheap", true).rows_affected() as usize;
+        "google",
+        0.075,
+        0.30,
+        1_000_000,
+        "cheap",
+        true
+    )
+    .rows_affected() as usize;
     total += price_update!(
         "model_name LIKE 'gemini-1.5-pro%' OR model_name LIKE 'models/gemini-1.5-pro%'",
-        "google", 1.25, 5.00, 1_000_000, "mid", true).rows_affected() as usize;
+        "google",
+        1.25,
+        5.00,
+        1_000_000,
+        "mid",
+        true
+    )
+    .rows_affected() as usize;
 
     // ── Groq ───────────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'llama%'",       "groq", 0.05, 0.08, 128_000, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name NOT LIKE 'llama%'",   "groq", 0.05, 0.08,  32_768, "cheap", false).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'llama%'",
+        "groq",
+        0.05,
+        0.08,
+        128_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name NOT LIKE 'llama%'",
+        "groq",
+        0.05,
+        0.08,
+        32_768,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
 
     // ── Mistral ────────────────────────────────────────────────────────────────
-    total += price_update!("model_name LIKE 'mistral-large%' OR model_name LIKE 'mistral-medium%'",
-                           "mistral", 2.00, 6.00, 128_000, "mid", false).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'mistral-large%' OR model_name LIKE 'mistral-medium%'",
+        "mistral",
+        2.00,
+        6.00,
+        128_000,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
     total += price_update!("model_name LIKE 'mistral-small%' OR model_name LIKE 'mistral-7b%' OR model_name LIKE 'open-mistral%'",
                            "mistral", 0.10, 0.30, 32_000, "cheap", false).rows_affected() as usize;
-    total += price_update!("model_name LIKE 'codestral%'",   "mistral", 0.30, 0.90, 32_000, "cheap", false).rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'codestral%'",
+        "mistral",
+        0.30,
+        0.90,
+        32_000,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
 
     Ok(total)
 }

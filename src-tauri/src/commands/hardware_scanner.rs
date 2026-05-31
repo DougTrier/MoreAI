@@ -25,37 +25,37 @@ use std::path::PathBuf;
 
 #[derive(Serialize, Clone)]
 pub struct GpuInfo {
-    pub name:         String,
-    pub vram_mb:      u64,
+    pub name: String,
+    pub vram_mb: u64,
     pub is_dedicated: bool,
-    pub source:       String,  // "nvidia-smi" | "wmi"
+    pub source: String, // "nvidia-smi" | "wmi"
 }
 
 #[derive(Serialize, Clone)]
 pub struct HardwareScan {
-    pub cpu_cores:         u32,
-    pub cpu_name:          String,
-    pub ram_total_mb:      u64,
-    pub ram_available_mb:  u64,
-    pub gpus:              Vec<GpuInfo>,
-    pub best_vram_mb:      u64,
+    pub cpu_cores: u32,
+    pub cpu_name: String,
+    pub ram_total_mb: u64,
+    pub ram_available_mb: u64,
+    pub gpus: Vec<GpuInfo>,
+    pub best_vram_mb: u64,
     pub disk_cache_free_gb: u64,
-    pub capability_tier:   String,  // "lite" | "standard" | "performance" | "pro"
-    pub scanned_at:        String,
+    pub capability_tier: String, // "lite" | "standard" | "performance" | "pro"
+    pub scanned_at: String,
 }
 
 #[derive(Serialize, Clone)]
 pub struct ModelRecommendation {
-    pub task:           String,
-    pub model_name:     String,
-    pub fits_locally:   bool,
+    pub task: String,
+    pub model_name: String,
+    pub fits_locally: bool,
     pub vram_needed_gb: f32,
-    pub note:           String,  // e.g. "use bridge" | "fits" | "needs 2 GB more"
+    pub note: String, // e.g. "use bridge" | "fits" | "needs 2 GB more"
 }
 
 #[derive(Serialize, Clone)]
 pub struct RecommendedStack {
-    pub scan:            HardwareScan,
+    pub scan: HardwareScan,
     pub recommendations: Vec<ModelRecommendation>,
 }
 
@@ -78,8 +78,11 @@ fn get_cpu_info() -> (u32, String) {
             let text = String::from_utf8_lossy(&out.stdout);
             let line = text.lines().next().unwrap_or("").trim().to_string();
             let mut parts = line.splitn(2, '|');
-            let name  = parts.next().unwrap_or("Unknown CPU").trim().to_string();
-            let cores = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0u32);
+            let name = parts.next().unwrap_or("Unknown CPU").trim().to_string();
+            let cores = parts
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0u32);
             return (cores, name);
         }
     }
@@ -102,8 +105,14 @@ fn get_ram_mb() -> (u64, u64) {
             let line = text.lines().next().unwrap_or("").trim().to_string();
             let mut parts = line.splitn(2, '|');
             // WMI returns KB
-            let total_kb: u64 = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-            let free_kb:  u64 = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let total_kb: u64 = parts
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0);
+            let free_kb: u64 = parts
+                .next()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0);
             return (total_kb / 1024, free_kb / 1024);
         }
     }
@@ -117,7 +126,10 @@ fn get_disk_free_gb(path: &PathBuf) -> u64 {
         let drive_letter = drive.chars().next().unwrap_or('C');
         let out = std::process::Command::new("powershell")
             .args([
-                "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
                 "-Command",
                 &format!(
                     "Get-PSDrive {} | ForEach-Object {{ $_.Free }}",
@@ -139,18 +151,31 @@ fn get_disk_free_gb(path: &PathBuf) -> u64 {
 fn get_best_gpu() -> (u64, Vec<GpuInfo>) {
     // Try nvidia-smi first (no 4 GB WMI cap)
     if let Ok(out) = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+        .args([
+            "--query-gpu=name,memory.total",
+            "--format=csv,noheader,nounits",
+        ])
         .output()
     {
         let text = String::from_utf8_lossy(&out.stdout);
-        let gpus: Vec<GpuInfo> = text.lines().filter_map(|line| {
-            let line = line.trim();
-            let pos  = line.rfind(',')?;
-            let name = line[..pos].trim().to_string();
-            let mb: u64 = line[pos+1..].trim().parse().ok()?;
-            if mb == 0 || name.is_empty() { return None; }
-            Some(GpuInfo { name, vram_mb: mb, is_dedicated: true, source: "nvidia-smi".into() })
-        }).collect();
+        let gpus: Vec<GpuInfo> = text
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                let pos = line.rfind(',')?;
+                let name = line[..pos].trim().to_string();
+                let mb: u64 = line[pos + 1..].trim().parse().ok()?;
+                if mb == 0 || name.is_empty() {
+                    return None;
+                }
+                Some(GpuInfo {
+                    name,
+                    vram_mb: mb,
+                    is_dedicated: true,
+                    source: "nvidia-smi".into(),
+                })
+            })
+            .collect();
 
         if !gpus.is_empty() {
             let best = gpus.iter().map(|g| g.vram_mb).max().unwrap_or(0);
@@ -192,10 +217,15 @@ fn get_best_gpu() -> (u64, Vec<GpuInfo>) {
 
 fn capability_tier(vram_mb: u64) -> &'static str {
     let gb = vram_mb / 1024;
-    if gb < 4  { "lite" }
-    else if gb < 8  { "standard" }
-    else if gb < 16 { "performance" }
-    else            { "pro" }
+    if gb < 4 {
+        "lite"
+    } else if gb < 8 {
+        "standard"
+    } else if gb < 16 {
+        "performance"
+    } else {
+        "pro"
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -203,42 +233,85 @@ fn capability_tier(vram_mb: u64) -> &'static str {
 // ─────────────────────────────────────────────
 
 struct ModelSpec {
-    task:       &'static str,
-    name:       &'static str,
-    vram_gb:    f32,
+    task: &'static str,
+    name: &'static str,
+    vram_gb: f32,
 }
 
 const MODEL_SPECS: &[ModelSpec] = &[
-    ModelSpec { task: "Chat / Writing",    name: "DeepSeek-V3 (local)",         vram_gb: 3.0  },
-    ModelSpec { task: "Code",              name: "DeepSeek-Coder (local)",       vram_gb: 3.5  },
-    ModelSpec { task: "Documents / RAG",   name: "Mistral 7B (local)",           vram_gb: 5.0  },
-    ModelSpec { task: "Image Generation",  name: "SDXL (local)",                 vram_gb: 6.0  },
-    ModelSpec { task: "Video Generation",  name: "LTX-Video (local, fast)",      vram_gb: 6.0  },
-    ModelSpec { task: "3D — Fast",         name: "SPAR3D (local)",               vram_gb: 6.0  },
-    ModelSpec { task: "3D — Balanced",     name: "TRELLIS (local)",              vram_gb: 8.0  },
-    ModelSpec { task: "3D — Quality",      name: "Hunyuan3D (local)",            vram_gb: 10.0 },
-    ModelSpec { task: "Music Generation",  name: "ACE-Step (local)",             vram_gb: 6.0  },
-    ModelSpec { task: "Voice Cloning",     name: "XTTS / Chatterbox (local)",    vram_gb: 4.0  },
+    ModelSpec {
+        task: "Chat / Writing",
+        name: "DeepSeek-V3 (local)",
+        vram_gb: 3.0,
+    },
+    ModelSpec {
+        task: "Code",
+        name: "DeepSeek-Coder (local)",
+        vram_gb: 3.5,
+    },
+    ModelSpec {
+        task: "Documents / RAG",
+        name: "Mistral 7B (local)",
+        vram_gb: 5.0,
+    },
+    ModelSpec {
+        task: "Image Generation",
+        name: "SDXL (local)",
+        vram_gb: 6.0,
+    },
+    ModelSpec {
+        task: "Video Generation",
+        name: "LTX-Video (local, fast)",
+        vram_gb: 6.0,
+    },
+    ModelSpec {
+        task: "3D — Fast",
+        name: "SPAR3D (local)",
+        vram_gb: 6.0,
+    },
+    ModelSpec {
+        task: "3D — Balanced",
+        name: "TRELLIS (local)",
+        vram_gb: 8.0,
+    },
+    ModelSpec {
+        task: "3D — Quality",
+        name: "Hunyuan3D (local)",
+        vram_gb: 10.0,
+    },
+    ModelSpec {
+        task: "Music Generation",
+        name: "ACE-Step (local)",
+        vram_gb: 6.0,
+    },
+    ModelSpec {
+        task: "Voice Cloning",
+        name: "XTTS / Chatterbox (local)",
+        vram_gb: 4.0,
+    },
 ];
 
 fn build_recommendations(vram_mb: u64) -> Vec<ModelRecommendation> {
     let vram_gb = vram_mb as f32 / 1024.0;
-    MODEL_SPECS.iter().map(|spec| {
-        let fits = vram_gb >= spec.vram_gb;
-        let note = if fits {
-            "fits locally".to_string()
-        } else {
-            let gap = spec.vram_gb - vram_gb;
-            format!("needs {:.0} GB more VRAM — use bridge or cloud", gap)
-        };
-        ModelRecommendation {
-            task:         spec.task.to_string(),
-            model_name:   spec.name.to_string(),
-            fits_locally: fits,
-            vram_needed_gb: spec.vram_gb,
-            note,
-        }
-    }).collect()
+    MODEL_SPECS
+        .iter()
+        .map(|spec| {
+            let fits = vram_gb >= spec.vram_gb;
+            let note = if fits {
+                "fits locally".to_string()
+            } else {
+                let gap = spec.vram_gb - vram_gb;
+                format!("needs {:.0} GB more VRAM — use bridge or cloud", gap)
+            };
+            ModelRecommendation {
+                task: spec.task.to_string(),
+                model_name: spec.name.to_string(),
+                fits_locally: fits,
+                vram_needed_gb: spec.vram_gb,
+                note,
+            }
+        })
+        .collect()
 }
 
 // ─────────────────────────────────────────────
@@ -253,7 +326,9 @@ pub async fn get_hardware_scan(app: tauri::AppHandle) -> HardwareScan {
     let (ram_total_mb, ram_available_mb) = get_ram_mb();
     let (best_vram_mb, gpus) = get_best_gpu();
 
-    let cache_dir = app.path().app_cache_dir()
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
         .unwrap_or_else(|_| PathBuf::from("."));
     let disk_cache_free_gb = get_disk_free_gb(&cache_dir);
 
@@ -277,7 +352,10 @@ pub async fn get_hardware_scan(app: tauri::AppHandle) -> HardwareScan {
 pub async fn get_recommended_stack(app: tauri::AppHandle) -> RecommendedStack {
     let scan = get_hardware_scan(app).await;
     let recommendations = build_recommendations(scan.best_vram_mb);
-    RecommendedStack { scan, recommendations }
+    RecommendedStack {
+        scan,
+        recommendations,
+    }
 }
 
 /// Pre-launch check: does this machine meet the minimum VRAM for a given server?

@@ -11,58 +11,58 @@
 //! A Verifier model (separate from Conductor) validates the merged result.
 //! The Conductor never verifies its own merge.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
-use crate::AppState;
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
 pub struct SwarmRunSummary {
-    pub id:                 String,
-    pub goal:               String,
-    pub status:             String,
-    pub branch_count:       i64,
+    pub id: String,
+    pub goal: String,
+    pub status: String,
+    pub branch_count: i64,
     pub conductor_model_id: Option<String>,
-    pub quality_score:      Option<f64>,
-    pub created_at:         String,
-    pub updated_at:         String,
+    pub quality_score: Option<f64>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Serialize)]
 pub struct SwarmRunDetail {
-    pub id:                 String,
-    pub goal:               String,
-    pub status:             String,
-    pub plan_json:          Option<String>,
+    pub id: String,
+    pub goal: String,
+    pub status: String,
+    pub plan_json: Option<String>,
     pub conductor_model_id: Option<String>,
-    pub verifier_model_id:  Option<String>,
-    pub merged_output:      Option<String>,
-    pub quality_score:      Option<f64>,
-    pub created_at:         String,
-    pub branches:           Vec<SwarmBranchRow>,
+    pub verifier_model_id: Option<String>,
+    pub merged_output: Option<String>,
+    pub quality_score: Option<f64>,
+    pub created_at: String,
+    pub branches: Vec<SwarmBranchRow>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SwarmBranchRow {
-    pub id:              String,
-    pub run_id:          String,
-    pub role:            String,
-    pub task:            String,
-    pub model_id:        Option<String>,
-    pub model_name:      Option<String>,
+    pub id: String,
+    pub run_id: String,
+    pub role: String,
+    pub task: String,
+    pub model_id: Option<String>,
+    pub model_name: Option<String>,
     pub assignment_mode: String,
-    pub status:          String,
-    pub output:          Option<String>,
-    pub latency_ms:      Option<i64>,
+    pub status: String,
+    pub output: Option<String>,
+    pub latency_ms: Option<i64>,
 }
 
 #[derive(Deserialize)]
 pub struct BranchSpec {
-    pub id:         String,
-    pub role:       String,
-    pub task:       String,
-    pub model_id:   Option<String>,
+    pub id: String,
+    pub role: String,
+    pub task: String,
+    pub model_id: Option<String>,
     pub model_name: Option<String>,
 }
 
@@ -80,8 +80,10 @@ pub async fn start_swarm_run(
     verifier_model_id: Option<String>,
 ) -> Result<String, String> {
     let pool = &*state.pool;
-    let id  = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     sqlx::query(
         "INSERT INTO swarm_runs (id, goal, status, plan_json, conductor_model_id, verifier_model_id, created_at, updated_at)
@@ -94,7 +96,11 @@ pub async fn start_swarm_run(
 
     for branch in &branches {
         let bid = uuid::Uuid::new_v4().to_string();
-        let mode = if branch.model_id.is_some() { "pinned" } else { "smart" };
+        let mode = if branch.model_id.is_some() {
+            "pinned"
+        } else {
+            "smart"
+        };
         sqlx::query(
             "INSERT INTO swarm_branches
              (id, run_id, role, task, model_id, model_name, assignment_mode, status, created_at, updated_at)
@@ -118,17 +124,32 @@ pub async fn record_branch_output(
     output: String,
     latency_ms: i64,
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE swarm_branches
          SET status = 'complete', output = ?, latency_ms = ?, updated_at = ?
-         WHERE run_id = ? AND role = ? AND status = 'pending'"
+         WHERE run_id = ? AND role = ? AND status = 'pending'",
     )
-    .bind(&output).bind(latency_ms).bind(&now).bind(&run_id).bind(&branch_role)
-    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    .bind(&output)
+    .bind(latency_ms)
+    .bind(&now)
+    .bind(&run_id)
+    .bind(&branch_role)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // --- Task 1: Trace Writer ---
-    if let Ok(Some(row)) = sqlx::query!("SELECT id, model_id FROM swarm_branches WHERE run_id = ? AND role = ?", run_id, branch_role).fetch_optional(&*state.pool).await {
+    if let Ok(Some(row)) = sqlx::query!(
+        "SELECT id, model_id FROM swarm_branches WHERE run_id = ? AND role = ?",
+        run_id,
+        branch_role
+    )
+    .fetch_optional(&*state.pool)
+    .await
+    {
         let trace = crate::commands::trace_writer::SwarmTrace {
             id: uuid::Uuid::new_v4().to_string(),
             swarm_id: run_id.clone(),
@@ -156,13 +177,20 @@ pub async fn mark_branch_failed(
     branch_role: String,
     error: String,
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE swarm_branches SET status = 'failed', output = ?, updated_at = ?
-         WHERE run_id = ? AND role = ?"
+         WHERE run_id = ? AND role = ?",
     )
-    .bind(&error).bind(&now).bind(&run_id).bind(&branch_role)
-    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    .bind(&error)
+    .bind(&now)
+    .bind(&run_id)
+    .bind(&branch_role)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -173,16 +201,24 @@ pub async fn complete_swarm_run(
     run_id: String,
     merged_output: String,
     quality_score: Option<f64>,
-    status: String,  // "complete" | "aborted"
+    status: String, // "complete" | "aborted"
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE swarm_runs
          SET status = ?, merged_output = ?, quality_score = ?, updated_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
-    .bind(&status).bind(&merged_output).bind(quality_score).bind(&now).bind(&run_id)
-    .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+    .bind(&status)
+    .bind(&merged_output)
+    .bind(quality_score)
+    .bind(&now)
+    .bind(&run_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -192,10 +228,15 @@ pub async fn abort_swarm_run(
     state: tauri::State<'_, AppState>,
     run_id: String,
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query("UPDATE swarm_runs SET status = 'aborted', updated_at = ? WHERE id = ?")
-        .bind(&now).bind(&run_id)
-        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+        .bind(&now)
+        .bind(&run_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -212,27 +253,32 @@ pub async fn list_swarm_runs(
          LEFT JOIN swarm_branches b ON b.run_id = r.id
          GROUP BY r.id
          ORDER BY r.created_at DESC
-         LIMIT 30"
+         LIMIT 30",
     )
-    .fetch_all(&*state.pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| SwarmRunSummary {
-        id:                 r.get("id"),
-        goal:               r.get("goal"),
-        status:             r.get("status"),
-        branch_count:       r.get("branch_count"),
-        conductor_model_id: r.get("conductor_model_id"),
-        quality_score:      r.get("quality_score"),
-        created_at:         r.get("created_at"),
-        updated_at:         r.get("updated_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| SwarmRunSummary {
+            id: r.get("id"),
+            goal: r.get("goal"),
+            status: r.get("status"),
+            branch_count: r.get("branch_count"),
+            conductor_model_id: r.get("conductor_model_id"),
+            quality_score: r.get("quality_score"),
+            created_at: r.get("created_at"),
+            updated_at: r.get("updated_at"),
+        })
+        .collect())
 }
 
 // ── Task 17: Adaptive Swarm Optimization ──────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]
 pub struct ClusterResult {
-    pub kept_branches: Vec<String>,  // IDs of representative branches to dispatch
+    pub kept_branches: Vec<String>, // IDs of representative branches to dispatch
     pub eliminated_branches: Vec<String>,
     pub duplicate_count: usize,
 }
@@ -252,7 +298,9 @@ fn jaccard_similarity(a: &str, b: &str) -> f64 {
     let set_b: std::collections::HashSet<&str> = b.split_whitespace().collect();
     let intersection = set_a.intersection(&set_b).count();
     let union = set_a.union(&set_b).count();
-    if union == 0 { return 1.0; }
+    if union == 0 {
+        return 1.0;
+    }
     intersection as f64 / union as f64
 }
 
@@ -269,7 +317,7 @@ pub async fn cluster_swarm_branches(
     let sim_threshold = convergence_threshold.unwrap_or(0.88);
 
     let branches = sqlx::query(
-        "SELECT id, task, model_id FROM swarm_branches WHERE run_id = ? AND status = 'pending'"
+        "SELECT id, task, model_id FROM swarm_branches WHERE run_id = ? AND status = 'pending'",
     )
     .bind(&run_id)
     .fetch_all(pool)
@@ -294,7 +342,9 @@ pub async fn cluster_swarm_branches(
         if is_duplicate {
             eliminated.push(bid.clone());
             // Cancel the branch in DB
-            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+            let now = chrono::Utc::now()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                .to_string();
             let _ = sqlx::query(
                 "UPDATE swarm_branches SET status = 'cancelled', output = 'eliminated:duplicate', updated_at = ? WHERE id = ?"
             )
@@ -328,13 +378,11 @@ pub async fn check_swarm_convergence(
     let threshold = threshold.unwrap_or(0.85);
     let min_required = min_branches.unwrap_or(2);
 
-    let branches = sqlx::query(
-        "SELECT id, status, output FROM swarm_branches WHERE run_id = ?"
-    )
-    .bind(&run_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let branches = sqlx::query("SELECT id, status, output FROM swarm_branches WHERE run_id = ?")
+        .bind(&run_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let completed: Vec<(String, String)> = branches
         .iter()
@@ -373,13 +421,19 @@ pub async fn check_swarm_convergence(
             pair_count += 1;
         }
     }
-    let agreement_score = if pair_count > 0 { sim_sum / pair_count as f64 } else { 0.0 };
+    let agreement_score = if pair_count > 0 {
+        sim_sum / pair_count as f64
+    } else {
+        0.0
+    };
 
     let converged = agreement_score >= threshold && completed_count >= min_required;
 
     if converged && !pending_ids.is_empty() {
         // Cancel remaining pending branches
-        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        let now = chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string();
         for pid in &pending_ids {
             let _ = sqlx::query(
                 "UPDATE swarm_branches SET status = 'cancelled', output = 'early_convergence', updated_at = ? WHERE id = ?"
@@ -388,11 +442,14 @@ pub async fn check_swarm_convergence(
             .execute(pool).await;
         }
         // Emit convergence event
-        let _ = app_handle.emit("swarm:converged_early", serde_json::json!({
-            "run_id": run_id,
-            "agreement_score": agreement_score,
-            "branches_cancelled": pending_ids.len()
-        }));
+        let _ = app_handle.emit(
+            "swarm:converged_early",
+            serde_json::json!({
+                "run_id": run_id,
+                "agreement_score": agreement_score,
+                "branches_cancelled": pending_ids.len()
+            }),
+        );
     }
 
     Ok(ConvergenceCheck {
@@ -419,12 +476,16 @@ pub async fn reroute_low_confidence_branch(
         return Ok(false); // No rerouting needed
     }
 
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE swarm_branches SET model_id = ?, status = 'pending',
-         output = NULL, updated_at = ? WHERE id = ?"
+         output = NULL, updated_at = ? WHERE id = ?",
     )
-    .bind(&next_model_id).bind(&now).bind(&branch_id)
+    .bind(&next_model_id)
+    .bind(&now)
+    .bind(&branch_id)
     .execute(&*state.pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -456,14 +517,19 @@ pub async fn record_swarm_branch_performance(
 
     let failure_count: i64 = recent_failures
         .ok()
-        .and_then(|r| { use sqlx::Row; r.try_get("cnt").ok() })
+        .and_then(|r| {
+            use sqlx::Row;
+            r.try_get("cnt").ok()
+        })
         .unwrap_or(0);
 
     let acceptance = if output_accepted { 1.0_f64 } else { 0.0_f64 };
     let lat = latency_ms as f64;
 
     // Upsert: update running stats in model_performance_profiles
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         r#"INSERT INTO model_performance_profiles
            (model_id, latency_avg_ms, latency_p95_ms, acceptance_rate, sample_count, last_updated_at)
@@ -487,10 +553,12 @@ pub async fn record_swarm_branch_performance(
     if failure_count >= 5 {
         let flagged_json = serde_json::json!(["consistent_swarm_underperformance"]).to_string();
         let _ = sqlx::query(
-            "UPDATE model_performance_profiles SET failure_patterns = ? WHERE model_id = ?"
+            "UPDATE model_performance_profiles SET failure_patterns = ? WHERE model_id = ?",
         )
-        .bind(&flagged_json).bind(&model_id)
-        .execute(pool).await;
+        .bind(&flagged_json)
+        .bind(&model_id)
+        .execute(pool)
+        .await;
     }
 
     Ok(())
@@ -508,10 +576,12 @@ pub async fn get_swarm_run(
     let r = sqlx::query(
         "SELECT id, goal, status, plan_json, conductor_model_id, verifier_model_id,
                 merged_output, quality_score, created_at
-         FROM swarm_runs WHERE id = ?"
+         FROM swarm_runs WHERE id = ?",
     )
     .bind(&run_id)
-    .fetch_one(pool).await.map_err(|e| e.to_string())?;
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let branches = sqlx::query(
         "SELECT id, run_id, role, task, model_id, model_name, assignment_mode, status, output, latency_ms
@@ -521,26 +591,29 @@ pub async fn get_swarm_run(
     .fetch_all(pool).await.map_err(|e| e.to_string())?;
 
     Ok(SwarmRunDetail {
-        id:                 r.get("id"),
-        goal:               r.get("goal"),
-        status:             r.get("status"),
-        plan_json:          r.get("plan_json"),
+        id: r.get("id"),
+        goal: r.get("goal"),
+        status: r.get("status"),
+        plan_json: r.get("plan_json"),
         conductor_model_id: r.get("conductor_model_id"),
-        verifier_model_id:  r.get("verifier_model_id"),
-        merged_output:      r.get("merged_output"),
-        quality_score:      r.get("quality_score"),
-        created_at:         r.get("created_at"),
-        branches: branches.iter().map(|b| SwarmBranchRow {
-            id:              b.get("id"),
-            run_id:          b.get("run_id"),
-            role:            b.get("role"),
-            task:            b.get("task"),
-            model_id:        b.get("model_id"),
-            model_name:      b.get("model_name"),
-            assignment_mode: b.get("assignment_mode"),
-            status:          b.get("status"),
-            output:          b.get("output"),
-            latency_ms:      b.get("latency_ms"),
-        }).collect(),
+        verifier_model_id: r.get("verifier_model_id"),
+        merged_output: r.get("merged_output"),
+        quality_score: r.get("quality_score"),
+        created_at: r.get("created_at"),
+        branches: branches
+            .iter()
+            .map(|b| SwarmBranchRow {
+                id: b.get("id"),
+                run_id: b.get("run_id"),
+                role: b.get("role"),
+                task: b.get("task"),
+                model_id: b.get("model_id"),
+                model_name: b.get("model_name"),
+                assignment_mode: b.get("assignment_mode"),
+                status: b.get("status"),
+                output: b.get("output"),
+                latency_ms: b.get("latency_ms"),
+            })
+            .collect(),
     })
 }

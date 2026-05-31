@@ -22,40 +22,15 @@ pub struct RecursiveStageStatus {
 
 #[tauri::command]
 pub async fn execute_nested_swarm_stage(
-    stage_name: String,
-    governor: GovernorConfig,
+    _stage_name: String,
+    _governor: GovernorConfig,
 ) -> Result<RecursiveStageStatus, String> {
-    // Simulate Swarm Execution Time
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-
-    // Mock an aggregation that results in a consensus score
-    let mock_score = 0.82; // 82% confidence
-    let mock_cost = 1.45; // 1.45 cents
-
-    let mut tripped = false;
-    let mut verdict = "Synthesized".to_string();
-
-    if mock_score < governor.min_confidence {
-        tripped = true;
-        verdict = "Insufficient Confidence".to_string();
-    }
-
-    if mock_cost > governor.max_cost_cents {
-        tripped = true;
-        verdict = "Budget Exceeded".to_string();
-    }
-
-    if tripped && governor.auto_halt_on_insufficient {
-        verdict = format!("HALTED: {}", verdict);
-    }
-
-    Ok(RecursiveStageStatus {
-        stage_name,
-        swarm_fanout_count: 3, // Mocked 3 parallel agents
-        consensus_score: mock_score,
-        consensus_verdict: verdict,
-        circuit_breaker_tripped: tripped,
-        srp_payload_generated: !tripped, // SRP is only valid if we didn't trip
-        cost_cents: mock_cost,
-    })
+    // AUD-MED-001 containment: previous implementation slept and returned fabricated
+    // fan-out 3, confidence 0.82, and cost 1.45 as measured state. No real agents ran.
+    // Disabled until Phase 10 implements recursive orchestration through Phase 8 Conductor.
+    Err(
+        "unavailable: recursive orchestration is not yet implemented. \
+         No agents will be dispatched and no fabricated metrics will be returned. See Phase 10."
+            .to_string(),
+    )
 }

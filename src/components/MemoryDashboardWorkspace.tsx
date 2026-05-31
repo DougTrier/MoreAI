@@ -1,4 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — AUD-HIGH-015 / Phase 12.1
+// Not wired to any app route. Backing commands return simulated data.
+// Do not add an app route until real memory commands are implemented.
 
 import { useState, useEffect } from 'react';
 import { useTranslation } from '../i18n';

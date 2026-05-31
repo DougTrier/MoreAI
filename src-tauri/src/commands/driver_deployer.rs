@@ -27,19 +27,19 @@ use tauri::Manager;
 // ── State ─────────────────────────────────────────────────────────────────────
 
 pub struct DriverDeployerState {
-    pub process:      Mutex<Option<std::process::Child>>,
-    pub status_file:  Mutex<Option<PathBuf>>,
-    pub cancel_file:  Mutex<Option<PathBuf>>,
-    pub current_id:   Mutex<Option<String>>,
+    pub process: Mutex<Option<std::process::Child>>,
+    pub status_file: Mutex<Option<PathBuf>>,
+    pub cancel_file: Mutex<Option<PathBuf>>,
+    pub current_id: Mutex<Option<String>>,
 }
 
 impl DriverDeployerState {
     pub fn new() -> Self {
         Self {
-            process:     Mutex::new(None),
+            process: Mutex::new(None),
             status_file: Mutex::new(None),
             cancel_file: Mutex::new(None),
-            current_id:  Mutex::new(None),
+            current_id: Mutex::new(None),
         }
     }
 }
@@ -48,21 +48,28 @@ impl DriverDeployerState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverCompileStatus {
-    pub app_id:      String,
-    pub phase:       String,       // queued | compiling | success | error | cancelled
-    pub percent:     u32,
-    pub message:     String,
+    pub app_id: String,
+    pub phase: String, // queued | compiling | success | error | cancelled
+    pub percent: u32,
+    pub message: String,
     pub binary_path: Option<String>,
-    pub error:       Option<String>,
-    pub log:         Option<String>,
+    pub error: Option<String>,
+    pub log: Option<String>,
 }
 
 // ── Cargo project template ────────────────────────────────────────────────────
 
 /// Minimal Cargo.toml wrapping the synthesized driver code.
 fn make_cargo_toml(app_id: &str, device_name: &str) -> String {
-    let safe_name = app_id.chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+    let safe_name = app_id
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect::<String>();
     format!(
         r#"[package]
@@ -83,23 +90,35 @@ path = "src/main.rs"
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn drivers_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir()
+    let dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("compiled_drivers");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
-fn write_status(path: &PathBuf, phase: &str, percent: u32,
-                message: &str, error: Option<&str>, binary_path: Option<&str>) {
+fn write_status(
+    path: &PathBuf,
+    phase: &str,
+    percent: u32,
+    message: &str,
+    error: Option<&str>,
+    binary_path: Option<&str>,
+) {
     let mut v = serde_json::json!({
         "phase":   phase,
         "percent": percent,
         "message": message,
         "ts":      chrono::Utc::now().to_rfc3339(),
     });
-    if let Some(e) = error       { v["error"]       = serde_json::Value::String(e.to_string()); }
-    if let Some(b) = binary_path { v["binary_path"] = serde_json::Value::String(b.to_string()); }
+    if let Some(e) = error {
+        v["error"] = serde_json::Value::String(e.to_string());
+    }
+    if let Some(b) = binary_path {
+        v["binary_path"] = serde_json::Value::String(b.to_string());
+    }
     let _ = std::fs::write(path, serde_json::to_string(&v).unwrap_or_default());
 }
 
@@ -111,14 +130,16 @@ fn write_status(path: &PathBuf, phase: &str, percent: u32,
 /// Returns immediately — poll `get_driver_compile_status` for progress.
 #[tauri::command]
 pub async fn compile_driver(
-    app:    tauri::AppHandle,
-    state:  tauri::State<'_, DriverDeployerState>,
-    db:     tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DriverDeployerState>,
+    db: tauri::State<'_, AppState>,
     app_id: String,
 ) -> Result<(), String> {
     // Kill any running build
     if let Ok(mut g) = state.process.lock() {
-        if let Some(mut child) = g.take() { let _ = child.kill(); }
+        if let Some(mut child) = g.take() {
+            let _ = child.kill();
+        }
     }
 
     // Fetch synthesized app record
@@ -132,18 +153,20 @@ pub async fn compile_driver(
     .ok_or_else(|| format!("Synthesized app '{app_id}' not found"))?;
 
     let generated_code: String = row.get("generated_code");
-    let template_name:  String = row.get("template_name");
+    let template_name: String = row.get("template_name");
 
     if generated_code.trim().is_empty() {
-        return Err("No generated code found for this app — run synthesize_device_app first".to_string());
+        return Err(
+            "No generated code found for this app — run synthesize_device_app first".to_string(),
+        );
     }
 
     // Build directory: AppData/compiled_drivers/{app_id}/
-    let build_dir    = drivers_dir(&app)?.join(&app_id);
-    let src_dir      = build_dir.join("src");
-    let status_file  = build_dir.join("status.json");
-    let cancel_file  = build_dir.join("cancel");
-    let stderr_log   = build_dir.join("build.log");
+    let build_dir = drivers_dir(&app)?.join(&app_id);
+    let src_dir = build_dir.join("src");
+    let status_file = build_dir.join("status.json");
+    let cancel_file = build_dir.join("cancel");
+    let stderr_log = build_dir.join("build.log");
 
     std::fs::create_dir_all(&src_dir).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&cancel_file);
@@ -153,13 +176,20 @@ pub async fn compile_driver(
     std::fs::write(build_dir.join("Cargo.toml"), &cargo_toml).map_err(|e| e.to_string())?;
     std::fs::write(src_dir.join("main.rs"), &generated_code).map_err(|e| e.to_string())?;
 
-    write_status(&status_file, "queued", 5, "Cargo project written — starting build…", None, None);
+    write_status(
+        &status_file,
+        "queued",
+        5,
+        "Cargo project written — starting build…",
+        None,
+        None,
+    );
 
     // Locate cargo
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 
-    let stderr_file = std::fs::File::create(&stderr_log)
-        .map_err(|e| format!("Cannot create build log: {e}"))?;
+    let stderr_file =
+        std::fs::File::create(&stderr_log).map_err(|e| format!("Cannot create build log: {e}"))?;
 
     // Spawn `cargo build --release`
     let child = std::process::Command::new(&cargo)
@@ -170,29 +200,46 @@ pub async fn compile_driver(
         .spawn()
         .map_err(|e| format!("Failed to start cargo build: {e}. Is Rust installed?"))?;
 
-    write_status(&status_file, "compiling", 20,
-                 &format!("Running: cargo build --release (template: {template_name})"),
-                 None, None);
+    write_status(
+        &status_file,
+        "compiling",
+        20,
+        &format!("Running: cargo build --release (template: {template_name})"),
+        None,
+        None,
+    );
 
-    *state.process.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })    = Some(child);
-    *state.status_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(status_file.clone());
-    *state.cancel_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(cancel_file.clone());
-    *state.current_id.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })  = Some(app_id.clone());
+    *state.process.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(child);
+    *state.status_file.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(status_file.clone());
+    *state.cancel_file.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(cancel_file.clone());
+    *state.current_id.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(app_id.clone());
 
     // Update synthesized_apps.status to "compiling"
     let now = chrono::Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "UPDATE synthesized_apps SET status='compiling', updated_at=? WHERE id=?"
-    )
-    .bind(&now).bind(&app_id)
-    .execute(pool).await;
+    let _ = sqlx::query("UPDATE synthesized_apps SET status='compiling', updated_at=? WHERE id=?")
+        .bind(&now)
+        .bind(&app_id)
+        .execute(pool)
+        .await;
 
     // Spawn a background watcher thread to detect completion
-    let build_dir2    = build_dir.clone();
-    let status_file2  = status_file.clone();
-    let cancel_file2  = cancel_file.clone();
-    let app_id2       = app_id.clone();
-    let pool2         = pool.clone();
+    let build_dir2 = build_dir.clone();
+    let status_file2 = status_file.clone();
+    let cancel_file2 = cancel_file.clone();
+    let app_id2 = app_id.clone();
+    let pool2 = pool.clone();
 
     std::thread::spawn(move || {
         use std::time::Duration;
@@ -205,29 +252,41 @@ pub async fn compile_driver(
 
             // Check cancel sentinel
             if cancel_file2.exists() {
-                write_status(&status_file2, "cancelled", 0, "Build cancelled.", None, None);
+                write_status(
+                    &status_file2,
+                    "cancelled",
+                    0,
+                    "Build cancelled.",
+                    None,
+                    None,
+                );
                 return;
             }
 
             // Read build log to check for completion markers
-            let log = std::fs::read_to_string(&build_dir2.join("build.log"))
-                .unwrap_or_default();
+            let log = std::fs::read_to_string(&build_dir2.join("build.log")).unwrap_or_default();
 
             let compiling_msg = format!("Compiling… ({elapsed_s}s elapsed)");
 
             if log.contains("error[") || log.contains("^-- ") {
                 // Build failed
-                let short_err = log.lines()
+                let short_err = log
+                    .lines()
                     .filter(|l| l.contains("error"))
                     .take(3)
                     .collect::<Vec<_>>()
                     .join("; ");
-                write_status(&status_file2, "error", 0,
-                             "Compilation failed — see build log for details.",
-                             Some(&short_err), None);
+                write_status(
+                    &status_file2,
+                    "error",
+                    0,
+                    "Compilation failed — see build log for details.",
+                    Some(&short_err),
+                    None,
+                );
                 let rt = tokio::runtime::Handle::try_current();
                 if let Ok(h) = rt {
-                    let pool3  = pool2.clone();
+                    let pool3 = pool2.clone();
                     let app_id3 = app_id2.clone();
                     h.spawn(async move {
                         let now = chrono::Utc::now().to_rfc3339();
@@ -243,36 +302,57 @@ pub async fn compile_driver(
 
             // Check for binary output
             // release binary lives at: build_dir/target/release/driver_{safe_name}[.exe]
-            let safe = app_id2.chars()
-                .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+            let safe = app_id2
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
                 .collect::<String>();
-            let bin_name  = format!("driver_{safe}");
-            let bin_win   = build_dir2.join("target").join("release")
+            let bin_name = format!("driver_{safe}");
+            let bin_win = build_dir2
+                .join("target")
+                .join("release")
                 .join(format!("{bin_name}.exe"));
-            let bin_unix  = build_dir2.join("target").join("release").join(&bin_name);
-            let bin_path  = if bin_win.exists() { Some(bin_win) }
-                            else if bin_unix.exists() { Some(bin_unix) }
-                            else { None };
+            let bin_unix = build_dir2.join("target").join("release").join(&bin_name);
+            let bin_path = if bin_win.exists() {
+                Some(bin_win)
+            } else if bin_unix.exists() {
+                Some(bin_unix)
+            } else {
+                None
+            };
 
             if let Some(bp) = bin_path {
                 let bin_str = bp.to_string_lossy().into_owned();
-                write_status(&status_file2, "success", 100,
-                             "Driver compiled successfully.",
-                             None, Some(&bin_str));
+                write_status(
+                    &status_file2,
+                    "success",
+                    100,
+                    "Driver compiled successfully.",
+                    None,
+                    Some(&bin_str),
+                );
                 let rt = tokio::runtime::Handle::try_current();
                 if let Ok(h) = rt {
-                    let pool3   = pool2.clone();
+                    let pool3 = pool2.clone();
                     let app_id3 = app_id2.clone();
-                    let bin3    = bin_str.clone();
+                    let bin3 = bin_str.clone();
                     h.spawn(async move {
-                        let now  = chrono::Utc::now().to_rfc3339();
+                        let now = chrono::Utc::now().to_rfc3339();
                         let meta = serde_json::json!({"binary_path": bin3}).to_string();
                         let _ = sqlx::query(
                             "UPDATE synthesized_apps \
-                             SET status='compiled', sandbox_report=?, updated_at=? WHERE id=?"
+                             SET status='compiled', sandbox_report=?, updated_at=? WHERE id=?",
                         )
-                        .bind(&meta).bind(&now).bind(&app_id3)
-                        .execute(&pool3).await;
+                        .bind(&meta)
+                        .bind(&now)
+                        .bind(&app_id3)
+                        .execute(&pool3)
+                        .await;
                     });
                 }
                 return;
@@ -284,8 +364,14 @@ pub async fn compile_driver(
 
             // Timeout after 10 minutes
             if elapsed_s > 600 {
-                write_status(&status_file2, "error", 0,
-                             "Build timed out after 10 minutes.", None, None);
+                write_status(
+                    &status_file2,
+                    "error",
+                    0,
+                    "Build timed out after 10 minutes.",
+                    None,
+                    None,
+                );
                 return;
             }
         }
@@ -297,22 +383,39 @@ pub async fn compile_driver(
 /// Poll the current driver compilation status.
 #[tauri::command]
 pub fn get_driver_compile_status(
-    state:  tauri::State<'_, DriverDeployerState>,
+    state: tauri::State<'_, DriverDeployerState>,
 ) -> DriverCompileStatus {
-    let id = state.current_id.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() })
-        .clone().unwrap_or_default();
+    let id = state
+        .current_id
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clone()
+        .unwrap_or_default();
 
-    let path = match state.status_file.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone() {
+    let path = match state
+        .status_file
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clone()
+    {
         Some(p) => p,
-        None => return DriverCompileStatus {
-            app_id:      id,
-            phase:       "idle".to_string(),
-            percent:     0,
-            message:     "No build in progress".to_string(),
-            binary_path: None,
-            error:       None,
-            log:         None,
-        },
+        None => {
+            return DriverCompileStatus {
+                app_id: id,
+                phase: "idle".to_string(),
+                percent: 0,
+                message: "No build in progress".to_string(),
+                binary_path: None,
+                error: None,
+                log: None,
+            }
+        }
     };
 
     let raw = std::fs::read_to_string(&path).unwrap_or_default();
@@ -322,21 +425,19 @@ pub fn get_driver_compile_status(
     let build_log = std::fs::read_to_string(&log_path).ok();
 
     DriverCompileStatus {
-        app_id:      id,
-        phase:       v["phase"].as_str().unwrap_or("unknown").to_string(),
-        percent:     v["percent"].as_u64().unwrap_or(0) as u32,
-        message:     v["message"].as_str().unwrap_or("").to_string(),
+        app_id: id,
+        phase: v["phase"].as_str().unwrap_or("unknown").to_string(),
+        percent: v["percent"].as_u64().unwrap_or(0) as u32,
+        message: v["message"].as_str().unwrap_or("").to_string(),
         binary_path: v["binary_path"].as_str().map(|s| s.to_string()),
-        error:       v["error"].as_str().map(|s| s.to_string()),
-        log:         build_log,
+        error: v["error"].as_str().map(|s| s.to_string()),
+        log: build_log,
     }
 }
 
 /// Cancel the running driver compilation.
 #[tauri::command]
-pub fn cancel_driver_compile(
-    state: tauri::State<'_, DriverDeployerState>,
-) -> Result<(), String> {
+pub fn cancel_driver_compile(state: tauri::State<'_, DriverDeployerState>) -> Result<(), String> {
     if let Ok(guard) = state.cancel_file.lock() {
         if let Some(path) = guard.as_ref() {
             std::fs::write(path, "cancel").map_err(|e| e.to_string())?;
@@ -352,29 +453,31 @@ pub fn cancel_driver_compile(
 
 /// List all compiled drivers in AppData/compiled_drivers/.
 #[tauri::command]
-pub fn list_compiled_drivers(
-    app: tauri::AppHandle,
-) -> Result<Vec<DriverCompileStatus>, String> {
+pub fn list_compiled_drivers(app: tauri::AppHandle) -> Result<Vec<DriverCompileStatus>, String> {
     let dir = drivers_dir(&app)?;
     let mut results: Vec<DriverCompileStatus> = std::fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .flatten()
         .filter_map(|e| {
             let job_dir = e.path();
-            if !job_dir.is_dir() { return None; }
+            if !job_dir.is_dir() {
+                return None;
+            }
             let status_path = job_dir.join("status.json");
             let raw = std::fs::read_to_string(&status_path).ok()?;
             let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
-            if v["phase"].as_str()? != "success" { return None; }
+            if v["phase"].as_str()? != "success" {
+                return None;
+            }
             let log_path = job_dir.join("build.log");
-            let log      = std::fs::read_to_string(&log_path).ok();
+            let log = std::fs::read_to_string(&log_path).ok();
             Some(DriverCompileStatus {
-                app_id:      job_dir.file_name()?.to_string_lossy().into_owned(),
-                phase:       "success".to_string(),
-                percent:     100,
-                message:     v["message"].as_str().unwrap_or("").to_string(),
+                app_id: job_dir.file_name()?.to_string_lossy().into_owned(),
+                phase: "success".to_string(),
+                percent: 100,
+                message: v["message"].as_str().unwrap_or("").to_string(),
                 binary_path: v["binary_path"].as_str().map(|s| s.to_string()),
-                error:       None,
+                error: None,
                 log,
             })
         })

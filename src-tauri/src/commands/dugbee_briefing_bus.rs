@@ -27,12 +27,12 @@
 //   briefing_unread_count  — fast count of unread entries
 //   briefing_load_startup  — replay unread briefings from DB into queue (startup)
 
+use crate::commands::voice_conductor::{push_briefing_internal, BriefingPriority};
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{command, State};
 use uuid::Uuid;
-use crate::AppState;
-use crate::commands::voice_conductor::{BriefingPriority, push_briefing_internal};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -77,25 +77,25 @@ fn row_to_entry(row: &sqlx::sqlite::SqliteRow) -> BriefingEntry {
         .unwrap_or_default();
 
     BriefingEntry {
-        id:               row.get("id"),
-        agent_id:         row.get("agent_id"),
-        role:             row.get("role"),
-        summary:          row.get("summary"),
-        detail:           row.get("detail"),
-        priority:         row.get("priority"),
-        action_needed:    row.get::<i64, _>("action_needed") != 0,
+        id: row.get("id"),
+        agent_id: row.get("agent_id"),
+        role: row.get("role"),
+        summary: row.get("summary"),
+        detail: row.get("detail"),
+        priority: row.get("priority"),
+        action_needed: row.get::<i64, _>("action_needed") != 0,
         suggested_replies,
-        read_at:          row.get("read_at"),
-        spoken_at:        row.get("spoken_at"),
-        created_at:       row.get("created_at"),
+        read_at: row.get("read_at"),
+        spoken_at: row.get("spoken_at"),
+        created_at: row.get("created_at"),
     }
 }
 
 fn parse_priority(s: &str) -> BriefingPriority {
     match s {
         "high" => BriefingPriority::High,
-        "low"  => BriefingPriority::Low,
-        _      => BriefingPriority::Normal,
+        "low" => BriefingPriority::Low,
+        _ => BriefingPriority::Normal,
     }
 }
 
@@ -117,21 +117,24 @@ fn module_pool() -> Option<&'static SqlitePool> {
 /// Push a briefing from any internal Rust module (no Tauri State needed).
 /// Stores to DB and forwards to the voice_conductor queue.
 pub async fn bus_push(
-    agent_id:         impl Into<String>,
-    role:             impl Into<String>,
-    summary:          impl Into<String>,
-    detail:           Option<String>,
-    priority_str:     &str,
-    action_needed:    bool,
+    agent_id: impl Into<String>,
+    role: impl Into<String>,
+    summary: impl Into<String>,
+    detail: Option<String>,
+    priority_str: &str,
+    action_needed: bool,
     suggested_replies: Vec<String>,
 ) {
-    let agent_id   = agent_id.into();
-    let role       = role.into();
-    let summary    = summary.into();
-    let priority   = parse_priority(priority_str);
-    let id         = format!("brfg_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
-    let now        = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let action_i   = action_needed as i64;
+    let agent_id = agent_id.into();
+    let role = role.into();
+    let summary = summary.into();
+    let priority = parse_priority(priority_str);
+    let id = format!(
+        "brfg_{}",
+        &Uuid::new_v4().to_string().replace('-', "")[..12]
+    );
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let action_i = action_needed as i64;
     let replies_json = serde_json::to_string(&suggested_replies).unwrap_or_default();
 
     // Write to DB (non-fatal if pool not ready)
@@ -140,7 +143,7 @@ pub async fn bus_push(
             "INSERT OR IGNORE INTO briefing_log
              (id, agent_id, role, summary, detail, priority, action_needed,
               suggested_replies, created_at)
-             VALUES (?,?,?,?,?,?,?,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?)",
         )
         .bind(&id)
         .bind(&agent_id)
@@ -182,7 +185,7 @@ pub async fn load_unread_briefings_to_queue(pool: &SqlitePool) -> Result<(), Str
          FROM briefing_log
          WHERE read_at IS NULL
          ORDER BY priority DESC, created_at ASC
-         LIMIT 50"
+         LIMIT 50",
     )
     .fetch_all(pool)
     .await
@@ -203,7 +206,10 @@ pub async fn load_unread_briefings_to_queue(pool: &SqlitePool) -> Result<(), Str
     }
 
     if count > 0 {
-        tracing::info!("Briefing bus: replayed {} unread briefing(s) into conductor queue", count);
+        tracing::info!(
+            "Briefing bus: replayed {} unread briefing(s) into conductor queue",
+            count
+        );
     }
 
     Ok(())
@@ -220,20 +226,23 @@ pub async fn briefing_push(
     input: BriefingInput,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let pool       = &*state.pool;
+    let pool = &*state.pool;
     let priority_s = input.priority.as_deref().unwrap_or("normal");
-    let priority   = parse_priority(priority_s);
-    let id         = format!("brfg_{}", &Uuid::new_v4().to_string().replace('-', "")[..12]);
-    let now        = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let action_i   = input.action_needed.unwrap_or(false) as i64;
-    let replies    = input.suggested_replies.clone().unwrap_or_default();
+    let priority = parse_priority(priority_s);
+    let id = format!(
+        "brfg_{}",
+        &Uuid::new_v4().to_string().replace('-', "")[..12]
+    );
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let action_i = input.action_needed.unwrap_or(false) as i64;
+    let replies = input.suggested_replies.clone().unwrap_or_default();
     let replies_json = serde_json::to_string(&replies).unwrap_or_default();
 
     sqlx::query(
         "INSERT INTO briefing_log
          (id, agent_id, role, summary, detail, priority, action_needed,
           suggested_replies, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?)",
     )
     .bind(&id)
     .bind(&input.agent_id)
@@ -268,13 +277,13 @@ pub async fn briefing_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<BriefingEntry>, String> {
     let pool = &*state.pool;
-    let lim  = limit.unwrap_or(50);
+    let lim = limit.unwrap_or(50);
     let rows = sqlx::query(
         "SELECT id, agent_id, role, summary, detail, priority, action_needed,
                 suggested_replies, read_at, spoken_at, created_at
          FROM briefing_log
          ORDER BY read_at ASC, created_at DESC
-         LIMIT ?"
+         LIMIT ?",
     )
     .bind(lim)
     .fetch_all(pool)
@@ -285,12 +294,9 @@ pub async fn briefing_list(
 
 /// Mark a briefing as read.
 #[command]
-pub async fn briefing_acknowledge(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn briefing_acknowledge(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     sqlx::query("UPDATE briefing_log SET read_at=? WHERE id=?")
         .bind(&now)
         .bind(&id)
@@ -302,12 +308,9 @@ pub async fn briefing_acknowledge(
 
 /// Mark a briefing as spoken (voice delivery confirmed).
 #[command]
-pub async fn briefing_mark_spoken(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn briefing_mark_spoken(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     sqlx::query("UPDATE briefing_log SET spoken_at=? WHERE id=?")
         .bind(&now)
         .bind(&id)
@@ -324,11 +327,11 @@ pub async fn briefing_clear_read(
     state: State<'_, AppState>,
 ) -> Result<u64, String> {
     let pool = &*state.pool;
-    let d    = days.unwrap_or(7);
+    let d = days.unwrap_or(7);
     let result = sqlx::query(
         "DELETE FROM briefing_log
          WHERE read_at IS NOT NULL
-           AND created_at < datetime('now', ? || ' days')"
+           AND created_at < datetime('now', ? || ' days')",
     )
     .bind(format!("-{d}"))
     .execute(pool)
@@ -339,25 +342,19 @@ pub async fn briefing_clear_read(
 
 /// Fast count of unread briefings — for badge display.
 #[command]
-pub async fn briefing_unread_count(
-    state: State<'_, AppState>,
-) -> Result<i64, String> {
+pub async fn briefing_unread_count(state: State<'_, AppState>) -> Result<i64, String> {
     let pool = &*state.pool;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM briefing_log WHERE read_at IS NULL"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("briefing_unread_count: {e}"))?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM briefing_log WHERE read_at IS NULL")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("briefing_unread_count: {e}"))?;
     Ok(count)
 }
 
 /// Replay unread briefings from DB into the conductor queue (startup hook).
 /// Called from lib.rs after DB init.
 #[command]
-pub async fn briefing_load_startup(
-    state: State<'_, AppState>,
-) -> Result<usize, String> {
+pub async fn briefing_load_startup(state: State<'_, AppState>) -> Result<usize, String> {
     let pool = &*state.pool;
     let _ = MODULE_POOL.set(pool.clone()); // store for pool-free helpers
     let rows = sqlx::query(
@@ -366,7 +363,7 @@ pub async fn briefing_load_startup(
          FROM briefing_log
          WHERE read_at IS NULL
          ORDER BY priority DESC, created_at ASC
-         LIMIT 50"
+         LIMIT 50",
     )
     .fetch_all(pool)
     .await
@@ -374,7 +371,7 @@ pub async fn briefing_load_startup(
 
     let count = rows.len();
     for row in &rows {
-        let entry    = row_to_entry(row);
+        let entry = row_to_entry(row);
         let priority = parse_priority(&entry.priority);
         push_briefing_internal(
             &entry.agent_id,

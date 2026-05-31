@@ -18,9 +18,9 @@
 //! rustls defaults to. Skipping these would allow MITM attacks that swap the cert
 //! after the fingerprint check.
 
-use rustls::client::danger::{ServerCertVerifier, HandshakeSignatureValid};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme, Error, client::danger::ServerCertVerified};
+use rustls::{client::danger::ServerCertVerified, DigitallySignedStruct, Error, SignatureScheme};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
@@ -45,7 +45,10 @@ impl ServerCertVerifier for ExtractCertVerifier {
         let mut hasher = Sha256::new();
         hasher.update(end_entity.as_ref());
         let fingerprint = hex::encode(hasher.finalize());
-        *self.fingerprint.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(fingerprint);
+        *self.fingerprint.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = Some(fingerprint);
         Ok(ServerCertVerified::assertion())
     }
 

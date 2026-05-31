@@ -23,8 +23,8 @@ use crate::AppState;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum StepType {
-    Internal,  // built-in More AI worker
-    External,  // registered external app (Phase 30)
+    Internal, // built-in More AI worker
+    External, // registered external app (Phase 30)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -138,27 +138,27 @@ pub struct PreflightStep {
 
 fn internal_worker_label(worker: &str) -> &'static str {
     match worker {
-        "video"     => "Video Worker",
-        "music"     => "Music Worker",
-        "voice"     => "Voice Worker",
-        "image"     => "Image Worker",
-        "tts"       => "TTS Worker",
-        "threed"    => "3D Worker",
+        "video" => "Video Worker",
+        "music" => "Music Worker",
+        "voice" => "Voice Worker",
+        "image" => "Image Worker",
+        "tts" => "TTS Worker",
+        "threed" => "3D Worker",
         "knowledge" => "Knowledge Worker",
-        "writing"   => "Writing Worker",
-        "state"     => "State Store",
-        _           => "Internal Worker",
+        "writing" => "Writing Worker",
+        "state" => "State Store",
+        _ => "Internal Worker",
     }
 }
 
 fn est_secs_for_step(step: &PipelineStep) -> i64 {
     match &step.step_type {
         StepType::Internal => match step.worker.as_deref().unwrap_or("") {
-            "video"  => 30,
-            "music"  => 120,
-            "voice"  => 20,
+            "video" => 30,
+            "music" => 120,
+            "voice" => 20,
             "threed" => 90,
-            _        => 10,
+            _ => 10,
         },
         StepType::External => 15,
     }
@@ -167,8 +167,13 @@ fn est_secs_for_step(step: &PipelineStep) -> i64 {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 fn compute_step_hash(prev_hash: &str, step: &PipelineStep) -> String {
-    let input = format!("{}|{}|{}|{}", prev_hash, step.id, step.action,
-        serde_json::to_string(&step.params).unwrap_or_default());
+    let input = format!(
+        "{}|{}|{}|{}",
+        prev_hash,
+        step.id,
+        step.action,
+        serde_json::to_string(&step.params).unwrap_or_default()
+    );
     hex::encode(Sha256::new().chain_update(input.as_bytes()).finalize())
 }
 
@@ -176,7 +181,7 @@ async fn fetch_run_steps(pool: &SqlitePool, run_id: &str) -> Vec<PipelineRunStep
     sqlx::query(
         "SELECT id, run_id, step_id, status, input_path, output_path, step_hash,
                 error, started_at, completed_at, created_at
-         FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at"
+         FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at",
     )
     .bind(run_id)
     .fetch_all(pool)
@@ -184,17 +189,17 @@ async fn fetch_run_steps(pool: &SqlitePool, run_id: &str) -> Vec<PipelineRunStep
     .unwrap_or_default()
     .iter()
     .map(|r| PipelineRunStep {
-        id:           r.get("id"),
-        run_id:       r.get("run_id"),
-        step_id:      r.get("step_id"),
-        status:       r.get("status"),
-        input_path:   r.get("input_path"),
-        output_path:  r.get("output_path"),
-        step_hash:    r.get("step_hash"),
-        error:        r.get("error"),
-        started_at:   r.get("started_at"),
+        id: r.get("id"),
+        run_id: r.get("run_id"),
+        step_id: r.get("step_id"),
+        status: r.get("status"),
+        input_path: r.get("input_path"),
+        output_path: r.get("output_path"),
+        step_hash: r.get("step_hash"),
+        error: r.get("error"),
+        started_at: r.get("started_at"),
         completed_at: r.get("completed_at"),
-        created_at:   r.get("created_at"),
+        created_at: r.get("created_at"),
     })
     .collect()
 }
@@ -222,10 +227,15 @@ pub async fn create_pipeline_definition(
 
     sqlx::query(
         "INSERT INTO pipeline_definitions (id, name, description, steps_json)
-         VALUES (?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?)",
     )
-    .bind(&id).bind(&name).bind(&description).bind(&steps_json)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&id)
+    .bind(&name)
+    .bind(&description)
+    .bind(&steps_json)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(id)
 }
@@ -239,19 +249,24 @@ pub async fn list_pipeline_definitions(
         "SELECT d.id, d.name, d.description, d.status, d.updated_at,
                 json_array_length(d.steps_json) AS step_count,
                 (SELECT COUNT(*) FROM pipeline_runs WHERE definition_id = d.id) AS run_count
-         FROM pipeline_definitions d ORDER BY d.updated_at DESC"
+         FROM pipeline_definitions d ORDER BY d.updated_at DESC",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| PipelineSummary {
-        id:          r.get("id"),
-        name:        r.get("name"),
-        description: r.get("description"),
-        step_count:  r.get("step_count"),
-        run_count:   r.get("run_count"),
-        status:      r.get("status"),
-        updated_at:  r.get("updated_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| PipelineSummary {
+            id: r.get("id"),
+            name: r.get("name"),
+            description: r.get("description"),
+            step_count: r.get("step_count"),
+            run_count: r.get("run_count"),
+            status: r.get("status"),
+            updated_at: r.get("updated_at"),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -262,19 +277,22 @@ pub async fn get_pipeline_definition(
     let pool: &SqlitePool = &*state.pool;
     let row = sqlx::query(
         "SELECT id, name, description, steps_json, status, created_at, updated_at
-         FROM pipeline_definitions WHERE id = ?"
+         FROM pipeline_definitions WHERE id = ?",
     )
-    .bind(&pipeline_id).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    .bind(&pipeline_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let steps_str: String = row.get("steps_json");
     Ok(PipelineDefinition {
-        id:          row.get("id"),
-        name:        row.get("name"),
+        id: row.get("id"),
+        name: row.get("name"),
         description: row.get("description"),
-        steps:       parse_steps(&steps_str),
-        status:      row.get("status"),
-        created_at:  row.get("created_at"),
-        updated_at:  row.get("updated_at"),
+        steps: parse_steps(&steps_str),
+        status: row.get("status"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     })
 }
 
@@ -292,10 +310,15 @@ pub async fn update_pipeline_definition(
         "UPDATE pipeline_definitions
          SET name = ?, description = ?, steps_json = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ?"
+         WHERE id = ?",
     )
-    .bind(&name).bind(&description).bind(&steps_json).bind(&pipeline_id)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&name)
+    .bind(&description)
+    .bind(&steps_json)
+    .bind(&pipeline_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -306,7 +329,10 @@ pub async fn delete_pipeline_definition(
 ) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query("DELETE FROM pipeline_definitions WHERE id = ?")
-        .bind(&pipeline_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&pipeline_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -319,17 +345,20 @@ pub async fn preflight_pipeline(
     let pool: &SqlitePool = &*state.pool;
 
     let row = sqlx::query("SELECT name, steps_json FROM pipeline_definitions WHERE id = ?")
-        .bind(&pipeline_id).fetch_one(pool).await.map_err(|e| e.to_string())?;
+        .bind(&pipeline_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let pipeline_name: String = row.get("name");
-    let steps_str: String     = row.get("steps_json");
-    let steps                 = parse_steps(&steps_str);
+    let steps_str: String = row.get("steps_json");
+    let steps = parse_steps(&steps_str);
 
     // Check external app authorization
     let mut preflight_steps: Vec<PreflightStep> = Vec::new();
-    let mut blocked_reasons: Vec<String>        = Vec::new();
-    let mut has_external_apps                   = false;
-    let mut est_seconds: i64                    = 0;
+    let mut blocked_reasons: Vec<String> = Vec::new();
+    let mut has_external_apps = false;
+    let mut est_seconds: i64 = 0;
 
     for step in &steps {
         let (blocked, block_reason, worker_or_app) = match &step.step_type {
@@ -343,13 +372,17 @@ pub async fn preflight_pipeline(
                 // Check if app is authorized and action is allowed
                 let check = sqlx::query(
                     "SELECT display_name, allowed_actions, blocked_actions
-                     FROM external_apps WHERE id = ? AND authorized = 1"
+                     FROM external_apps WHERE id = ? AND authorized = 1",
                 )
-                .bind(app_id).fetch_optional(pool).await.unwrap_or(None);
+                .bind(app_id)
+                .fetch_optional(pool)
+                .await
+                .unwrap_or(None);
 
                 match check {
                     None => {
-                        let reason = format!("App '{}' is not registered or not authorized", app_id);
+                        let reason =
+                            format!("App '{}' is not registered or not authorized", app_id);
                         blocked_reasons.push(reason.clone());
                         (true, Some(reason), app_id.to_string())
                     }
@@ -357,14 +390,22 @@ pub async fn preflight_pipeline(
                         let display: String = r.get("display_name");
                         let allowed_str: String = r.get("allowed_actions");
                         let blocked_str: String = r.get("blocked_actions");
-                        let allowed: Vec<String> = serde_json::from_str(&allowed_str).unwrap_or_default();
-                        let bl: Vec<String>      = serde_json::from_str(&blocked_str).unwrap_or_default();
+                        let allowed: Vec<String> =
+                            serde_json::from_str(&allowed_str).unwrap_or_default();
+                        let bl: Vec<String> =
+                            serde_json::from_str(&blocked_str).unwrap_or_default();
                         if bl.contains(&step.action) {
-                            let reason = format!("'{}' is in {}'s blocked_actions list", step.action, display);
+                            let reason = format!(
+                                "'{}' is in {}'s blocked_actions list",
+                                step.action, display
+                            );
                             blocked_reasons.push(reason.clone());
                             (true, Some(reason), display)
                         } else if !allowed.contains(&step.action) {
-                            let reason = format!("'{}' is not declared in {}'s capability contract", step.action, display);
+                            let reason = format!(
+                                "'{}' is not declared in {}'s capability contract",
+                                step.action, display
+                            );
                             blocked_reasons.push(reason.clone());
                             (true, Some(reason), display)
                         } else {
@@ -379,13 +420,16 @@ pub async fn preflight_pipeline(
         est_seconds += secs;
 
         preflight_steps.push(PreflightStep {
-            step_id:       step.id.clone(),
-            label:         step.label.clone(),
-            step_type:     match &step.step_type { StepType::Internal => "internal".into(), StepType::External => "external".into() },
+            step_id: step.id.clone(),
+            label: step.label.clone(),
+            step_type: match &step.step_type {
+                StepType::Internal => "internal".into(),
+                StepType::External => "external".into(),
+            },
             worker_or_app,
-            action:        step.action.clone(),
-            depends_on:    step.depends_on.clone(),
-            est_seconds:   secs,
+            action: step.action.clone(),
+            depends_on: step.depends_on.clone(),
+            est_seconds: secs,
             blocked,
             block_reason,
         });
@@ -404,8 +448,8 @@ pub async fn preflight_pipeline(
     let mut prev_hash = run_id.clone();
     for step in &steps {
         let step_run_id = Uuid::new_v4().to_string();
-        let step_hash   = compute_step_hash(&prev_hash, step);
-        prev_hash       = step_hash.clone();
+        let step_hash = compute_step_hash(&prev_hash, step);
+        prev_hash = step_hash.clone();
         sqlx::query(
             "INSERT INTO pipeline_run_steps (id, run_id, step_id, status, step_hash) VALUES (?, ?, ?, 'pending', ?)"
         )
@@ -441,10 +485,7 @@ pub async fn approve_pipeline_run(
 }
 
 #[tauri::command]
-pub async fn cancel_pipeline_run(
-    state: State<'_, AppState>,
-    run_id: String,
-) -> Result<(), String> {
+pub async fn cancel_pipeline_run(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query(
         "UPDATE pipeline_runs SET status = 'cancelled' WHERE id = ? AND status IN ('pending','approved')"
@@ -484,7 +525,10 @@ pub async fn advance_pipeline_step(
              FROM pipeline_run_steps WHERE run_id = ?"
         )
         .bind(&run_id).fetch_one(pool).await.map_err(|e| e.to_string())?;
-        (row.get("total"), row.get::<Option<i64>, _>("done").unwrap_or(0))
+        (
+            row.get("total"),
+            row.get::<Option<i64>, _>("done").unwrap_or(0),
+        )
     };
 
     if total > 0 && done >= total {
@@ -499,19 +543,32 @@ pub async fn advance_pipeline_step(
 
         // Compute final lineage hash from all step hashes
         let hashes: Vec<String> = sqlx::query(
-            "SELECT step_hash FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at"
+            "SELECT step_hash FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at",
         )
-        .bind(&run_id).fetch_all(pool).await.unwrap_or_default()
-        .iter().map(|r| r.get::<Option<String>, _>("step_hash").unwrap_or_default()).collect();
+        .bind(&run_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.get::<Option<String>, _>("step_hash").unwrap_or_default())
+        .collect();
 
-        let lineage = hex::encode(Sha256::new().chain_update(hashes.join("|").as_bytes()).finalize());
+        let lineage = hex::encode(
+            Sha256::new()
+                .chain_update(hashes.join("|").as_bytes())
+                .finalize(),
+        );
 
         sqlx::query(
             "UPDATE pipeline_runs SET status = ?, lineage_hash = ?,
-             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
         )
-        .bind(final_status).bind(&lineage).bind(&run_id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(final_status)
+        .bind(&lineage)
+        .bind(&run_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     Ok(())
@@ -532,17 +589,20 @@ pub async fn list_pipeline_runs(
     )
     .bind(&definition_id).bind(limit).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| PipelineRunSummary {
-        id:              r.get("id"),
-        definition_id:   r.get("definition_id"),
-        status:          r.get("status"),
-        step_count:      r.get("step_count"),
-        completed_steps: r.get("completed_steps"),
-        error:           r.get("error"),
-        started_at:      r.get("started_at"),
-        completed_at:    r.get("completed_at"),
-        created_at:      r.get("created_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| PipelineRunSummary {
+            id: r.get("id"),
+            definition_id: r.get("definition_id"),
+            status: r.get("status"),
+            step_count: r.get("step_count"),
+            completed_steps: r.get("completed_steps"),
+            error: r.get("error"),
+            started_at: r.get("started_at"),
+            completed_at: r.get("completed_at"),
+            created_at: r.get("created_at"),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -554,25 +614,28 @@ pub async fn get_pipeline_run(
     let row = sqlx::query(
         "SELECT id, definition_id, status, input_assets, output_assets, lineage_hash,
                 error, started_at, completed_at, created_at
-         FROM pipeline_runs WHERE id = ?"
+         FROM pipeline_runs WHERE id = ?",
     )
-    .bind(&run_id).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    .bind(&run_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    let input_str:  String = row.get("input_assets");
+    let input_str: String = row.get("input_assets");
     let output_str: String = row.get("output_assets");
     let steps = fetch_run_steps(pool, &run_id).await;
 
     Ok(PipelineRun {
-        id:            row.get("id"),
+        id: row.get("id"),
         definition_id: row.get("definition_id"),
-        status:        row.get("status"),
-        input_assets:  serde_json::from_str(&input_str).unwrap_or(serde_json::json!({})),
+        status: row.get("status"),
+        input_assets: serde_json::from_str(&input_str).unwrap_or(serde_json::json!({})),
         output_assets: serde_json::from_str(&output_str).unwrap_or(serde_json::json!({})),
-        lineage_hash:  row.get("lineage_hash"),
-        error:         row.get("error"),
-        started_at:    row.get("started_at"),
-        completed_at:  row.get("completed_at"),
-        created_at:    row.get("created_at"),
+        lineage_hash: row.get("lineage_hash"),
+        error: row.get("error"),
+        started_at: row.get("started_at"),
+        completed_at: row.get("completed_at"),
+        created_at: row.get("created_at"),
         steps,
     })
 }
@@ -591,15 +654,18 @@ pub async fn list_all_pipeline_runs(
     )
     .bind(limit).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| PipelineRunSummary {
-        id:              r.get("id"),
-        definition_id:   r.get("definition_id"),
-        status:          r.get("status"),
-        step_count:      r.get("step_count"),
-        completed_steps: r.get("completed_steps"),
-        error:           r.get("error"),
-        started_at:      r.get("started_at"),
-        completed_at:    r.get("completed_at"),
-        created_at:      r.get("created_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| PipelineRunSummary {
+            id: r.get("id"),
+            definition_id: r.get("definition_id"),
+            status: r.get("status"),
+            step_count: r.get("step_count"),
+            completed_steps: r.get("completed_steps"),
+            error: r.get("error"),
+            started_at: r.get("started_at"),
+            completed_at: r.get("completed_at"),
+            created_at: r.get("created_at"),
+        })
+        .collect())
 }

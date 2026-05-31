@@ -5,7 +5,10 @@ use std::sync::Mutex;
 static RIGOR_LEVEL: Mutex<String> = Mutex::new(String::new());
 
 pub fn init_rigor() {
-    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     if r.is_empty() {
         *r = "balanced".to_string();
     }
@@ -13,7 +16,10 @@ pub fn init_rigor() {
 
 #[tauri::command]
 pub fn get_rigor_level() -> String {
-    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     if r.is_empty() {
         *r = "balanced".to_string();
     }
@@ -22,6 +28,9 @@ pub fn get_rigor_level() -> String {
 
 #[tauri::command]
 pub fn set_rigor_level(level: String) {
-    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut r = RIGOR_LEVEL.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     *r = level;
 }

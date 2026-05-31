@@ -68,7 +68,8 @@ fn apply_semantic_fingerprint(payload: &str) -> String {
     let string_re = regex::Regex::new(r#""[^"]*""#).expect("invalid regex literal");
     result = string_re.replace_all(&result, r#""__STR__""#).to_string();
     // Strip file paths
-    let path_re = regex::Regex::new(r"[A-Za-z]:\\[^\s]+|/[\w/]+\.(rs|ts|js|py|json)").expect("invalid regex literal");
+    let path_re = regex::Regex::new(r"[A-Za-z]:\\[^\s]+|/[\w/]+\.(rs|ts|js|py|json)")
+        .expect("invalid regex literal");
     result = path_re.replace_all(&result, "__PATH__").to_string();
     // Strip identifiers that look like UUIDs
     let uuid_re =
@@ -161,19 +162,21 @@ pub async fn submit_federated_pattern(
     request: SubmitPatternRequest,
 ) -> Result<FederatedSubmission, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Verify opt-in.
-    let enabled: i64 = sqlx::query_scalar(
-        "SELECT enabled FROM federated_pool_config WHERE id='default'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    let enabled: i64 =
+        sqlx::query_scalar("SELECT enabled FROM federated_pool_config WHERE id='default'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
     if enabled == 0 {
         return Err(
-            "Federated Intelligence Pool is disabled. Enable it explicitly in Settings.".to_string(),
+            "Federated Intelligence Pool is disabled. Enable it explicitly in Settings."
+                .to_string(),
         );
     }
 
@@ -188,11 +191,7 @@ pub async fn submit_federated_pattern(
     let anonymized = apply_semantic_fingerprint(&request.payload);
 
     // Apply DP noise to payload length feature.
-    let noisy_len = apply_dp_noise(
-        anonymized.len() as f64,
-        1.0,
-        config.noise_epsilon,
-    );
+    let noisy_len = apply_dp_noise(anonymized.len() as f64, 1.0, config.noise_epsilon);
 
     // Compute hash of anonymized + noisy payload.
     let mut h = Sha256::new();
@@ -265,7 +264,11 @@ pub async fn list_federated_patterns(
                WHERE pattern_type=? AND trust_score >= ? AND verified=1
                ORDER BY trust_score DESC LIMIT ?"#,
         )
-        .bind(pt).bind(mt).bind(lim).fetch_all(pool).await
+        .bind(pt)
+        .bind(mt)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             r#"SELECT id, source_node_id, pattern_type, payload_hash, trust_score,
@@ -274,7 +277,10 @@ pub async fn list_federated_patterns(
                WHERE trust_score >= ? AND verified=1
                ORDER BY trust_score DESC LIMIT ?"#,
         )
-        .bind(mt).bind(lim).fetch_all(pool).await
+        .bind(mt)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| e.to_string())?;
 
@@ -282,7 +288,9 @@ pub async fn list_federated_patterns(
     Ok(rows
         .into_iter()
         .map(|r| {
-            let prov_raw: String = r.try_get("provenance_chain").unwrap_or_else(|_| "[]".to_string());
+            let prov_raw: String = r
+                .try_get("provenance_chain")
+                .unwrap_or_else(|_| "[]".to_string());
             let prov: Vec<String> = serde_json::from_str(&prov_raw).unwrap_or_default();
             FederatedSubmission {
                 id: r.try_get("id").unwrap_or_default(),

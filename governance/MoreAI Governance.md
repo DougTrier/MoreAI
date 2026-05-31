@@ -178,8 +178,8 @@ let db_path = PathBuf::from("C:/Users/Doug/more_ai.db");
 - The migration runner executes all pending migrations on app startup
 
 **API keys (SEC-18):**
-- Windows: AES-256-GCM encrypted ciphertext in SQLite. The OS credential vault is bypassed
-  on Windows (`#[cfg(windows)] return false` in `try_store_in_vault`).
+- Windows: DPAPI user-bound encrypted envelopes in isolated SQLite. Legacy hostname-derived
+  AES records are rewrapped at startup. The unreliable OS credential vault path remains bypassed.
 - macOS / Linux: OS credential vault primary (Keychain / Secret Service via the `keyring`
   crate); AES-256-GCM SQLite fallback when no vault is available.
 - The `api_key_ref` field in the `models` table is a lookup reference only — never the key.
@@ -382,7 +382,7 @@ Before starting any task, output this acknowledgement block in full:
 - Streaming model confirmed (Tauri events only — no polling)
 - All AI-1 through AI-23 invariants acknowledged
 - No provider logic will be placed in React
-- API keys will not touch the React layer (SEC-18: Windows — AES-256-GCM SQLite; macOS/Linux — OS vault with SQLite fallback)
+- API keys will not touch the React layer (SEC-18: Windows — DPAPI user-bound envelopes in isolated SQLite; macOS/Linux — OS vault with SQLite fallback)
 - Model Registry is the sole source of truth
 - Local-first confirmed — this feature works with zero internet connection (AI-13)
 - AI-22 confirmed — no terminal instructions will be given to end users

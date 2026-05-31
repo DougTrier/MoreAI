@@ -14,8 +14,7 @@
 
 use crate::AppState;
 use bollard::container::{
-    CreateContainerOptions, LogOutput, LogsOptions, StartContainerOptions,
-    WaitContainerOptions,
+    CreateContainerOptions, LogOutput, LogsOptions, StartContainerOptions, WaitContainerOptions,
 };
 use bollard::models::HostConfig;
 use bollard::Docker;
@@ -101,9 +100,14 @@ pub async fn run_sandbox_command(
     request: SandboxRunRequest,
 ) -> Result<SandboxRun, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let run_id = uuid::Uuid::new_v4().to_string();
-    let image = request.image.clone().unwrap_or_else(|| WORKSPACE_IMAGE.to_string());
+    let image = request
+        .image
+        .clone()
+        .unwrap_or_else(|| WORKSPACE_IMAGE.to_string());
 
     // Task 7A.3: Governance pre-flight check before any container launch.
     let (gov_status, gov_detail) = match governance_check(&request.command) {
@@ -156,7 +160,9 @@ pub async fn run_sandbox_command(
         Ok(d) => d,
         Err(e) => {
             let detail = format!("Docker unavailable: {e}");
-            update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail)).await.ok();
+            update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail))
+                .await
+                .ok();
             return Err(detail);
         }
     };
@@ -166,12 +172,15 @@ pub async fn run_sandbox_command(
         binds: Some(vec![format!("{}:/workspace:ro", request.project_root)]),
         tmpfs: Some({
             let mut m = std::collections::HashMap::new();
-            m.insert("/workspace/output".to_string(), "size=128m,exec".to_string());
+            m.insert(
+                "/workspace/output".to_string(),
+                "size=128m,exec".to_string(),
+            );
             m
         }),
         memory: Some(512 * 1024 * 1024), // 512 MB
         cpu_period: Some(100_000),
-        cpu_quota: Some(50_000), // 50% CPU
+        cpu_quota: Some(50_000),                // 50% CPU
         network_mode: Some("none".to_string()), // No network by default
         ..Default::default()
     };
@@ -200,7 +209,9 @@ pub async fn run_sandbox_command(
         Ok(c) => c,
         Err(e) => {
             let detail = format!("Container create failed: {e}");
-            update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail)).await.ok();
+            update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail))
+                .await
+                .ok();
             return Err(detail);
         }
     };
@@ -213,19 +224,27 @@ pub async fn run_sandbox_command(
         .await
     {
         let detail = format!("Container start failed: {e}");
-        update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail)).await.ok();
+        update_run_status(pool, &run_id, "failed", None, None, None, Some(&detail))
+            .await
+            .ok();
         return Err(detail);
     }
 
-    app.emit("sandbox:started", serde_json::json!({
-        "run_id": run_id,
-        "container_id": container_id,
-    })).ok();
+    app.emit(
+        "sandbox:started",
+        serde_json::json!({
+            "run_id": run_id,
+            "container_id": container_id,
+        }),
+    )
+    .ok();
 
     // Wait for container to finish.
     let mut wait_stream = docker.wait_container(
         &container_id,
-        Some(WaitContainerOptions { condition: "not-running" }),
+        Some(WaitContainerOptions {
+            condition: "not-running",
+        }),
     );
     let exit_code = if let Some(Ok(result)) = wait_stream.next().await {
         result.status_code
@@ -256,7 +275,9 @@ pub async fn run_sandbox_command(
 
     let stdout_hash = hash_bytes(&stdout_bytes);
     let stderr_hash = hash_bytes(&stderr_bytes);
-    let completed_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let completed_at = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     update_run_status(
         pool,
@@ -270,15 +291,13 @@ pub async fn run_sandbox_command(
     .await
     .ok();
 
-    sqlx::query(
-        "UPDATE sandbox_runs SET stdout_hash=?, stderr_hash=? WHERE id=?",
-    )
-    .bind(&stdout_hash)
-    .bind(&stderr_hash)
-    .bind(&run_id)
-    .execute(pool)
-    .await
-    .ok();
+    sqlx::query("UPDATE sandbox_runs SET stdout_hash=?, stderr_hash=? WHERE id=?")
+        .bind(&stdout_hash)
+        .bind(&stderr_hash)
+        .bind(&run_id)
+        .execute(pool)
+        .await
+        .ok();
 
     // Clean up container.
     docker
@@ -292,12 +311,16 @@ pub async fn run_sandbox_command(
         .await
         .ok();
 
-    app.emit("sandbox:completed", serde_json::json!({
-        "run_id": run_id,
-        "exit_code": exit_code,
-        "stdout_hash": stdout_hash,
-        "stderr_hash": stderr_hash,
-    })).ok();
+    app.emit(
+        "sandbox:completed",
+        serde_json::json!({
+            "run_id": run_id,
+            "exit_code": exit_code,
+            "stdout_hash": stdout_hash,
+            "stderr_hash": stderr_hash,
+        }),
+    )
+    .ok();
 
     Ok(SandboxRun {
         id: run_id,
@@ -323,10 +346,7 @@ pub async fn get_docker_status() -> Result<DockerStatus, String> {
     match Docker::connect_with_local_defaults() {
         Ok(docker) => {
             let version = docker.version().await.ok().and_then(|v| v.version);
-            let workspace_present = docker
-                .inspect_image(WORKSPACE_IMAGE)
-                .await
-                .is_ok();
+            let workspace_present = docker.inspect_image(WORKSPACE_IMAGE).await.is_ok();
             Ok(DockerStatus {
                 available: true,
                 version,
@@ -358,7 +378,10 @@ pub async fn list_sandbox_runs(
                       governance_detail, created_at, completed_at
                FROM sandbox_runs WHERE status=? ORDER BY created_at DESC LIMIT ?"#,
         )
-        .bind(sf).bind(lim).fetch_all(pool).await
+        .bind(sf)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             r#"SELECT id, container_id, image, project_root, command, intent_nonce,
@@ -366,27 +389,32 @@ pub async fn list_sandbox_runs(
                       governance_detail, created_at, completed_at
                FROM sandbox_runs ORDER BY created_at DESC LIMIT ?"#,
         )
-        .bind(lim).fetch_all(pool).await
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
-    Ok(rows.into_iter().map(|r| SandboxRun {
-        id: r.try_get("id").unwrap_or_default(),
-        container_id: r.try_get("container_id").unwrap_or(None),
-        image: r.try_get("image").unwrap_or_default(),
-        project_root: r.try_get("project_root").unwrap_or_default(),
-        command: r.try_get("command").unwrap_or_default(),
-        intent_nonce: r.try_get("intent_nonce").unwrap_or(None),
-        stdout_hash: r.try_get("stdout_hash").unwrap_or(None),
-        stderr_hash: r.try_get("stderr_hash").unwrap_or(None),
-        exit_code: r.try_get("exit_code").unwrap_or(None),
-        status: r.try_get("status").unwrap_or_default(),
-        governance_check: r.try_get("governance_check").unwrap_or_default(),
-        governance_detail: r.try_get("governance_detail").unwrap_or(None),
-        created_at: r.try_get("created_at").unwrap_or_default(),
-        completed_at: r.try_get("completed_at").unwrap_or(None),
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| SandboxRun {
+            id: r.try_get("id").unwrap_or_default(),
+            container_id: r.try_get("container_id").unwrap_or(None),
+            image: r.try_get("image").unwrap_or_default(),
+            project_root: r.try_get("project_root").unwrap_or_default(),
+            command: r.try_get("command").unwrap_or_default(),
+            intent_nonce: r.try_get("intent_nonce").unwrap_or(None),
+            stdout_hash: r.try_get("stdout_hash").unwrap_or(None),
+            stderr_hash: r.try_get("stderr_hash").unwrap_or(None),
+            exit_code: r.try_get("exit_code").unwrap_or(None),
+            status: r.try_get("status").unwrap_or_default(),
+            governance_check: r.try_get("governance_check").unwrap_or_default(),
+            governance_detail: r.try_get("governance_detail").unwrap_or(None),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            completed_at: r.try_get("completed_at").unwrap_or(None),
+        })
+        .collect())
 }
 
 async fn persist_run(pool: &sqlx::SqlitePool, run: &SandboxRun) -> Result<(), sqlx::Error> {

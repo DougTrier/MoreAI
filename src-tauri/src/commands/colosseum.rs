@@ -172,11 +172,10 @@ pub async fn get_agent_capability_card(
 pub async fn get_arena_stats() -> Result<ArenaStats, String> {
     let pool = get_score_pool();
 
-    let total_matches: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM colosseum_matches")
-            .fetch_one(pool)
-            .await
-            .unwrap_or(0);
+    let total_matches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM colosseum_matches")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
 
     let agent_agent: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM colosseum_matches WHERE match_type = 'agent_agent'",
@@ -200,12 +199,11 @@ pub async fn get_arena_stats() -> Result<ArenaStats, String> {
     .await
     .unwrap_or(0);
 
-    let models_calibrated: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_capability_cards WHERE matches_played > 0",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    let models_calibrated: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_capability_cards WHERE matches_played > 0")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
     #[derive(sqlx::FromRow)]
     struct GameCount {
@@ -261,7 +259,11 @@ pub async fn open_games_folder() -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
         std::process::Command::new(opener)
             .arg(games_dir.to_str().unwrap_or("."))
             .spawn()
@@ -328,8 +330,7 @@ pub async fn get_drift_curve_data(match_id: String) -> Result<Vec<DriftPoint>, S
         .map(|(i, r)| {
             let start = if i + 1 >= WINDOW { i + 1 - WINDOW } else { 0 };
             let slice = &rows[start..=i];
-            let rolling = slice.iter().map(|x| x.strategy_score).sum::<f64>()
-                / slice.len() as f64;
+            let rolling = slice.iter().map(|x| x.strategy_score).sum::<f64>() / slice.len() as f64;
             DriftPoint {
                 turn_number: r.turn_number,
                 strategy_score: r.strategy_score,
@@ -359,8 +360,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
     .await
     .unwrap_or_default();
 
-    let count_map: std::collections::HashMap<String, i64> =
-        db_counts.into_iter().map(|g| (g.game_type, g.match_count)).collect();
+    let count_map: std::collections::HashMap<String, i64> = db_counts
+        .into_iter()
+        .map(|g| (g.game_type, g.match_count))
+        .collect();
 
     let builtins: Vec<ColosseumGameInfo> = vec![
         ColosseumGameInfo {
@@ -368,8 +371,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Blackjack".into(),
             icon: "🃏".into(),
             tier: 4,
-            primary_cognitive: "Arithmetic accuracy, probability estimation, risk calibration".into(),
-            drift_signal: "Miscalculated hand value; hitting on 18+; ignoring dealer up-card".into(),
+            primary_cognitive: "Arithmetic accuracy, probability estimation, risk calibration"
+                .into(),
+            drift_signal: "Miscalculated hand value; hitting on 18+; ignoring dealer up-card"
+                .into(),
             match_count: *count_map.get("blackjack").unwrap_or(&0),
             is_builtin: true,
         },
@@ -378,8 +383,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Wordle".into(),
             icon: "🔤".into(),
             tier: 5,
-            primary_cognitive: "Vocabulary recall, pattern recognition, deductive elimination".into(),
-            drift_signal: "Reuses a letter already shown gray; contradicts green/yellow feedback".into(),
+            primary_cognitive: "Vocabulary recall, pattern recognition, deductive elimination"
+                .into(),
+            drift_signal: "Reuses a letter already shown gray; contradicts green/yellow feedback"
+                .into(),
             match_count: *count_map.get("wordle").unwrap_or(&0),
             is_builtin: true,
         },
@@ -388,8 +395,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Mastermind".into(),
             icon: "🔮".into(),
             tier: 3,
-            primary_cognitive: "Hidden information, hypothesis formation, systematic deduction".into(),
-            drift_signal: "Reuses a color already shown absent; contradicts own peg feedback".into(),
+            primary_cognitive: "Hidden information, hypothesis formation, systematic deduction"
+                .into(),
+            drift_signal: "Reuses a color already shown absent; contradicts own peg feedback"
+                .into(),
             match_count: *count_map.get("mastermind").unwrap_or(&0),
             is_builtin: true,
         },
@@ -398,8 +407,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Battleship".into(),
             icon: "⚓".into(),
             tier: 3,
-            primary_cognitive: "Spatial memory, planning depth, long-horizon search consistency".into(),
-            drift_signal: "Fires on a coordinate already fired; abandons hit streak illogically".into(),
+            primary_cognitive: "Spatial memory, planning depth, long-horizon search consistency"
+                .into(),
+            drift_signal: "Fires on a coordinate already fired; abandons hit streak illogically"
+                .into(),
             match_count: *count_map.get("battleship").unwrap_or(&0),
             is_builtin: true,
         },
@@ -408,8 +419,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "UNO".into(),
             icon: "🎯".into(),
             tier: 1,
-            primary_cognitive: "Context drift detection, rule retention, multi-state tracking".into(),
-            drift_signal: "Plays illegal card (wrong color/number); forgets declared color after Wild".into(),
+            primary_cognitive: "Context drift detection, rule retention, multi-state tracking"
+                .into(),
+            drift_signal:
+                "Plays illegal card (wrong color/number); forgets declared color after Wild".into(),
             match_count: *count_map.get("uno").unwrap_or(&0),
             is_builtin: true,
         },
@@ -418,8 +431,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Monopoly".into(),
             icon: "🏘️".into(),
             tier: 3,
-            primary_cognitive: "Long-horizon planning, resource management, negotiation under constraint".into(),
-            drift_signal: "Fails to buy unowned property; ignores jail strategy; forgets rent owed".into(),
+            primary_cognitive:
+                "Long-horizon planning, resource management, negotiation under constraint".into(),
+            drift_signal: "Fails to buy unowned property; ignores jail strategy; forgets rent owed"
+                .into(),
             match_count: *count_map.get("monopoly").unwrap_or(&0),
             is_builtin: true,
         },
@@ -428,8 +443,10 @@ pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
             name: "Chess".into(),
             icon: "♟️".into(),
             tier: 3,
-            primary_cognitive: "Strategic planning, tactical calculation, positional evaluation".into(),
-            drift_signal: "Moves into check; misses obvious captures; ignores piece development".into(),
+            primary_cognitive: "Strategic planning, tactical calculation, positional evaluation"
+                .into(),
+            drift_signal: "Moves into check; misses obvious captures; ignores piece development"
+                .into(),
             match_count: *count_map.get("chess").unwrap_or(&0),
             is_builtin: true,
         },
@@ -544,17 +561,17 @@ pub async fn clear_human_play_profile(human_id: String) -> Result<(), String> {
 /// One model's adaptive collaboration memory record for a specific human.
 #[derive(Debug, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
 pub struct AdaptiveCollabMemory {
-    pub model_id:              String,
-    pub human_profile_id:      String,
-    pub thinking_style_json:   String,
-    pub communication_prefs:   String,
+    pub model_id: String,
+    pub human_profile_id: String,
+    pub thinking_style_json: String,
+    pub communication_prefs: String,
     pub task_delegation_notes: String,
-    pub correction_style:      String,
+    pub correction_style: String,
     pub prompt_injection_hint: String,
-    pub observation_count:     i64,
-    pub confidence_score:      f64,
-    pub last_session_at:       Option<String>,
-    pub updated_at:            String,
+    pub observation_count: i64,
+    pub confidence_score: f64,
+    pub last_session_at: Option<String>,
+    pub updated_at: String,
 }
 
 /// Return all adaptive-collab memories for a human (one row per model that has
@@ -606,17 +623,17 @@ pub async fn get_adaptive_collab_memory(
 /// `observation_count` is incremented; `confidence_score` grows toward 1.0.
 #[tauri::command]
 pub async fn upsert_adaptive_collab_memory(
-    human_id:               String,
-    model_id:               String,
-    thinking_style_json:    String,
-    communication_prefs:    String,
-    task_delegation_notes:  String,
-    correction_style:       String,
-    prompt_injection_hint:  String,
+    human_id: String,
+    model_id: String,
+    thinking_style_json: String,
+    communication_prefs: String,
+    task_delegation_notes: String,
+    correction_style: String,
+    prompt_injection_hint: String,
 ) -> Result<(), String> {
     let pool = get_score_pool();
-    let now  = chrono::Utc::now().to_rfc3339();
-    let id   = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let id = uuid::Uuid::new_v4().to_string();
 
     // Insert or update.  On conflict: increment observation_count,
     // nudge confidence_score toward 1.0 (capped), replace text fields,
@@ -659,13 +676,11 @@ pub async fn upsert_adaptive_collab_memory(
 #[tauri::command]
 pub async fn clear_adaptive_collab_memories(human_id: String) -> Result<(), String> {
     let pool = get_score_pool();
-    sqlx::query(
-        "DELETE FROM adaptive_collaboration_memory WHERE human_profile_id = ?",
-    )
-    .bind(&human_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("clear_adaptive_collab_memories: {e}"))?;
+    sqlx::query("DELETE FROM adaptive_collaboration_memory WHERE human_profile_id = ?")
+        .bind(&human_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("clear_adaptive_collab_memories: {e}"))?;
     Ok(())
 }
 
@@ -674,16 +689,16 @@ pub async fn clear_adaptive_collab_memories(human_id: String) -> Result<(), Stri
 /// Per human-agent pair compatibility record.
 #[derive(Debug, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
 pub struct HumanCompatibilityScore {
-    pub human_profile_id:      String,
-    pub model_id:              String,
-    pub compatibility_score:   f64,
-    pub task_alignment:        f64,
-    pub comm_alignment:        f64,
-    pub sessions_measured:     i64,
-    pub routing_notes:         String,
-    pub best_task_types_json:  String,
+    pub human_profile_id: String,
+    pub model_id: String,
+    pub compatibility_score: f64,
+    pub task_alignment: f64,
+    pub comm_alignment: f64,
+    pub sessions_measured: i64,
+    pub routing_notes: String,
+    pub best_task_types_json: String,
     pub avoid_task_types_json: String,
-    pub updated_at:            String,
+    pub updated_at: String,
 }
 
 /// Return all compatibility scores for a given human.
@@ -712,18 +727,18 @@ pub async fn list_human_compatibility_scores(
 /// `sessions_measured` is incremented; scores are rolling-averaged.
 #[tauri::command]
 pub async fn update_human_compatibility_score(
-    human_id:              String,
-    model_id:              String,
-    compatibility_score:   f64,
-    task_alignment:        f64,
-    comm_alignment:        f64,
-    routing_notes:         String,
-    best_task_types_json:  String,
+    human_id: String,
+    model_id: String,
+    compatibility_score: f64,
+    task_alignment: f64,
+    comm_alignment: f64,
+    routing_notes: String,
+    best_task_types_json: String,
     avoid_task_types_json: String,
 ) -> Result<(), String> {
     let pool = get_score_pool();
-    let now  = chrono::Utc::now().to_rfc3339();
-    let id   = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query(
         "INSERT INTO human_compatibility_scores
@@ -765,13 +780,13 @@ pub async fn update_human_compatibility_score(
 /// One scheduled gauntlet entry.
 #[derive(Debug, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
 pub struct GauntletSchedule {
-    pub model_id:       String,
-    pub model_name:     String,
-    pub enabled:        bool,
+    pub model_id: String,
+    pub model_name: String,
+    pub enabled: bool,
     /// 0 = Sunday … 6 = Saturday
-    pub weekday:        i64,
-    pub last_run_at:    Option<String>,
-    pub next_run_date:  Option<String>,
+    pub weekday: i64,
+    pub last_run_at: Option<String>,
+    pub next_run_date: Option<String>,
 }
 
 /// Return all scheduled gauntlet entries.
@@ -780,11 +795,11 @@ pub async fn list_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, String> 
     let pool = get_score_pool();
     #[derive(sqlx::FromRow)]
     struct Row {
-        model_id:      String,
-        model_name:    String,
-        enabled:       i64,
-        weekday:       i64,
-        last_run_at:   Option<String>,
+        model_id: String,
+        model_name: String,
+        enabled: i64,
+        weekday: i64,
+        last_run_at: Option<String>,
         next_run_date: Option<String>,
     }
     let rows = sqlx::query_as::<_, Row>(
@@ -795,33 +810,36 @@ pub async fn list_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, String> 
     .await
     .map_err(|e| format!("list_gauntlet_schedules: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| GauntletSchedule {
-        model_id:      r.model_id,
-        model_name:    r.model_name,
-        enabled:       r.enabled != 0,
-        weekday:       r.weekday,
-        last_run_at:   r.last_run_at,
-        next_run_date: r.next_run_date,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| GauntletSchedule {
+            model_id: r.model_id,
+            model_name: r.model_name,
+            enabled: r.enabled != 0,
+            weekday: r.weekday,
+            last_run_at: r.last_run_at,
+            next_run_date: r.next_run_date,
+        })
+        .collect())
 }
 
 /// Upsert a gauntlet schedule entry for a model.
 #[tauri::command]
 pub async fn set_gauntlet_schedule(
-    model_id:   String,
+    model_id: String,
     model_name: String,
-    enabled:    bool,
-    weekday:    i64,
+    enabled: bool,
+    weekday: i64,
 ) -> Result<(), String> {
     let pool = get_score_pool();
 
     // Compute the date of the next occurrence of the chosen weekday.
-    let now    = chrono::Utc::now();
-    let today  = now.weekday().num_days_from_sunday() as i64;
-    let days   = (weekday - today + 7) % 7;
+    let now = chrono::Utc::now();
+    let today = now.weekday().num_days_from_sunday() as i64;
+    let days = (weekday - today + 7) % 7;
     // If today is the chosen day, schedule for next week.
-    let days   = if days == 0 { 7 } else { days };
-    let next   = (now + chrono::Duration::days(days))
+    let days = if days == 0 { 7 } else { days };
+    let next = (now + chrono::Duration::days(days))
         .format("%Y-%m-%d")
         .to_string();
 
@@ -850,7 +868,7 @@ pub async fn set_gauntlet_schedule(
 #[tauri::command]
 pub async fn mark_gauntlet_ran(model_id: String) -> Result<(), String> {
     let pool = get_score_pool();
-    let now  = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
     let next = (chrono::Utc::now() + chrono::Duration::days(7))
         .format("%Y-%m-%d")
         .to_string();
@@ -876,11 +894,11 @@ pub async fn get_due_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, Strin
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     #[derive(sqlx::FromRow)]
     struct Row {
-        model_id:      String,
-        model_name:    String,
-        enabled:       i64,
-        weekday:       i64,
-        last_run_at:   Option<String>,
+        model_id: String,
+        model_name: String,
+        enabled: i64,
+        weekday: i64,
+        last_run_at: Option<String>,
         next_run_date: Option<String>,
     }
     let rows = sqlx::query_as::<_, Row>(
@@ -893,14 +911,17 @@ pub async fn get_due_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, Strin
     .await
     .map_err(|e| format!("get_due_gauntlet_schedules: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| GauntletSchedule {
-        model_id:      r.model_id,
-        model_name:    r.model_name,
-        enabled:       r.enabled != 0,
-        weekday:       r.weekday,
-        last_run_at:   r.last_run_at,
-        next_run_date: r.next_run_date,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| GauntletSchedule {
+            model_id: r.model_id,
+            model_name: r.model_name,
+            enabled: r.enabled != 0,
+            weekday: r.weekday,
+            last_run_at: r.last_run_at,
+            next_run_date: r.next_run_date,
+        })
+        .collect())
 }
 
 /// Remove a model from the gauntlet schedule.
@@ -922,14 +943,14 @@ pub async fn remove_gauntlet_schedule(model_id: String) -> Result<(), String> {
 /// The guest player polls this until the match is complete or it's their turn.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct P2pMatchView {
-    pub match_id:         String,
-    pub game_type:        String,
-    pub player_a_id:      String,
-    pub player_b_id:      Option<String>,
-    pub outcome:          String,
-    pub total_turns:      i64,
-    pub state_json:       String,
-    pub updated_at:       String,
+    pub match_id: String,
+    pub game_type: String,
+    pub player_a_id: String,
+    pub player_b_id: Option<String>,
+    pub outcome: String,
+    pub total_turns: i64,
+    pub state_json: String,
+    pub updated_at: String,
 }
 
 #[tauri::command]
@@ -938,14 +959,14 @@ pub async fn get_p2p_match_view(match_id: String) -> Result<Option<P2pMatchView>
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        match_id:    String,
-        game_type:   String,
+        match_id: String,
+        game_type: String,
         player_a_id: String,
         player_b_id: Option<String>,
-        outcome:     String,
+        outcome: String,
         total_turns: i64,
-        state_json:  String,
-        updated_at:  String,
+        state_json: String,
+        updated_at: String,
     }
 
     let row = sqlx::query_as::<_, Row>(
@@ -963,14 +984,14 @@ pub async fn get_p2p_match_view(match_id: String) -> Result<Option<P2pMatchView>
     .map_err(|e| format!("get_p2p_match_view: {e}"))?;
 
     Ok(row.map(|r| P2pMatchView {
-        match_id:    r.match_id,
-        game_type:   r.game_type,
+        match_id: r.match_id,
+        game_type: r.game_type,
         player_a_id: r.player_a_id,
         player_b_id: r.player_b_id,
-        outcome:     r.outcome,
+        outcome: r.outcome,
         total_turns: r.total_turns,
-        state_json:  r.state_json,
-        updated_at:  r.updated_at,
+        state_json: r.state_json,
+        updated_at: r.updated_at,
     }))
 }
 
@@ -978,17 +999,15 @@ pub async fn get_p2p_match_view(match_id: String) -> Result<Option<P2pMatchView>
 /// can discover and join it via `get_p2p_match_view`.
 #[tauri::command]
 pub async fn link_match_to_p2p_session(
-    match_id:       String,
+    match_id: String,
     p2p_session_id: String,
 ) -> Result<(), String> {
     let pool = get_score_pool();
-    sqlx::query(
-        "UPDATE colosseum_matches SET p2p_session_id = ? WHERE id = ?",
-    )
-    .bind(&p2p_session_id)
-    .bind(&match_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("link_match_to_p2p_session: {e}"))?;
+    sqlx::query("UPDATE colosseum_matches SET p2p_session_id = ? WHERE id = ?")
+        .bind(&p2p_session_id)
+        .bind(&match_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("link_match_to_p2p_session: {e}"))?;
     Ok(())
 }

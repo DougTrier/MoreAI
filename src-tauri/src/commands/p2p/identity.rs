@@ -64,7 +64,7 @@ pub async fn ensure_identity_keys(pool: &sqlx::SqlitePool) -> Result<(), String>
 #[tauri::command]
 pub async fn get_p2p_public_key(state: State<'_, AppState>) -> Result<String, String> {
     ensure_identity_keys(&state.pool).await?;
-    
+
     let priv_key_str = key_store::retrieve_key("p2p_identity_private").await?;
     if priv_key_str.is_empty() {
         return Err("Identity key not found after ensure".to_string());
@@ -73,7 +73,7 @@ pub async fn get_p2p_public_key(state: State<'_, AppState>) -> Result<String, St
     let signing_key = SigningKey::from_pkcs8_pem(&priv_key_str)
         .map_err(|e| format!("Failed to parse private key: {}", e))?;
     let verifying_key = signing_key.verifying_key();
-    
+
     Ok(hex::encode(verifying_key.to_sec1_bytes()))
 }
 
@@ -81,16 +81,16 @@ pub async fn get_p2p_public_key(state: State<'_, AppState>) -> Result<String, St
 pub async fn get_p2p_peer_id(state: State<'_, AppState>) -> Result<String, String> {
     let pub_hex = get_p2p_public_key(state).await?;
     let pub_bytes = hex::decode(&pub_hex).map_err(|e| format!("Invalid hex: {}", e))?;
-    
+
     let mut hasher = Sha256::new();
     hasher.update(&pub_bytes);
     let hash = hasher.finalize();
-    
+
     let mut uuid_bytes = [0u8; 16];
     uuid_bytes.copy_from_slice(&hash[0..16]);
     uuid_bytes[6] = (uuid_bytes[6] & 0x0f) | 0x40;
     uuid_bytes[8] = (uuid_bytes[8] & 0x3f) | 0x80;
-    
+
     Ok(Uuid::from_bytes(uuid_bytes).to_string())
 }
 
@@ -103,10 +103,7 @@ pub struct TrustedPeer {
 }
 
 #[tauri::command]
-pub async fn trust_peer(
-    state: State<'_, AppState>,
-    peer_id: String,
-) -> Result<(), String> {
+pub async fn trust_peer(state: State<'_, AppState>, peer_id: String) -> Result<(), String> {
     let pool = (*state.inner().pool).clone();
     sqlx::query("UPDATE p2p_peers SET trusted = 1 WHERE peer_id = ?")
         .bind(&peer_id)
@@ -117,11 +114,9 @@ pub async fn trust_peer(
 }
 
 #[tauri::command]
-pub async fn get_trusted_peers(
-    state: State<'_, AppState>,
-) -> Result<Vec<TrustedPeer>, String> {
+pub async fn get_trusted_peers(state: State<'_, AppState>) -> Result<Vec<TrustedPeer>, String> {
     let pool = (*state.inner().pool).clone();
-    
+
     // Exclude self — self-entry is seeded with display_name='Me' and must never appear in the friend list
     let self_id = get_p2p_peer_id(state.clone()).await.unwrap_or_default();
     let rows = sqlx::query(
@@ -142,7 +137,7 @@ pub async fn get_trusted_peers(
             last_seen_at: r.try_get("last_seen").ok(),
         });
     }
-    
+
     Ok(peers)
 }
 

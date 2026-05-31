@@ -214,8 +214,7 @@ pub async fn observatory_conductor_tree(
         .into_iter()
         .map(|s| {
             let sid = s.id.unwrap_or_default();
-            let (active_leases, zombie_leases) =
-                lease_map.get(&sid).copied().unwrap_or((0, 0));
+            let (active_leases, zombie_leases) = lease_map.get(&sid).copied().unwrap_or((0, 0));
             let last_event_at = event_map.get(&sid).and_then(|v| v.clone());
             let budget_pct = if s.max_token_budget_usd > 0.0 {
                 (s.estimated_total_cost_usd / s.max_token_budget_usd) * 100.0
@@ -809,14 +808,15 @@ pub async fn observatory_bottleneck_analysis(
         + degraded_federations.len()
         + pressure_mode_sessions.len()) as i64;
 
-    let overall_severity = if !budget_critical_sessions.is_empty() || !degraded_federations.is_empty() {
-        "critical"
-    } else if total_issues > 0 {
-        "warning"
-    } else {
-        "none"
-    }
-    .to_string();
+    let overall_severity =
+        if !budget_critical_sessions.is_empty() || !degraded_federations.is_empty() {
+            "critical"
+        } else if total_issues > 0 {
+            "warning"
+        } else {
+            "none"
+        }
+        .to_string();
 
     Ok(BottleneckReport {
         zombie_workers,
@@ -857,29 +857,25 @@ pub struct LiveSummary {
 }
 
 #[tauri::command]
-pub async fn observatory_live_summary(
-    state: State<'_, AppState>,
-) -> Result<LiveSummary, String> {
+pub async fn observatory_live_summary(state: State<'_, AppState>) -> Result<LiveSummary, String> {
     let pool = &*state.pool;
     let now = now_utc();
 
     // Use separate COUNT(*) queries — avoids SUM()/NULL aggregate mapping issues.
 
-    let active_sessions = sqlx::query!(
-        "SELECT COUNT(*) as cnt FROM conductor_sessions WHERE status = 'active'"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("live_summary active_sessions: {e}"))?
-    .cnt;
+    let active_sessions =
+        sqlx::query!("SELECT COUNT(*) as cnt FROM conductor_sessions WHERE status = 'active'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("live_summary active_sessions: {e}"))?
+            .cnt;
 
-    let total_workers = sqlx::query!(
-        "SELECT COUNT(*) as cnt FROM conductor_worker_leases WHERE status = 'active'"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("live_summary total_workers: {e}"))?
-    .cnt;
+    let total_workers =
+        sqlx::query!("SELECT COUNT(*) as cnt FROM conductor_worker_leases WHERE status = 'active'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("live_summary total_workers: {e}"))?
+            .cnt;
 
     let zombie_workers = sqlx::query!(
         "SELECT COUNT(*) as cnt FROM conductor_worker_leases
@@ -917,13 +913,12 @@ pub async fn observatory_live_summary(
     .map_err(|e| format!("live_summary budget_critical: {e}"))?
     .cnt;
 
-    let sessions_with_checkpoints = sqlx::query!(
-        "SELECT COUNT(DISTINCT session_id) as cnt FROM conductor_session_checkpoints"
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("live_summary checkpoints: {e}"))?
-    .cnt;
+    let sessions_with_checkpoints =
+        sqlx::query!("SELECT COUNT(DISTINCT session_id) as cnt FROM conductor_session_checkpoints")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("live_summary checkpoints: {e}"))?
+            .cnt;
 
     // Fetch total spend via a scalar query (COALESCE to handle the no-rows case)
     #[derive(sqlx::FromRow)]

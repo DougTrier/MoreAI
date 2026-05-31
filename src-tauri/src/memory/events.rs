@@ -1,6 +1,6 @@
+use crate::AppState;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-use crate::AppState;
 
 fn current_timestamp() -> String {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -8,7 +8,12 @@ fn current_timestamp() -> String {
 }
 
 #[tauri::command]
-pub async fn record_event(state: tauri::State<'_, AppState>, surface: String, event_type: String, payload: String) -> Result<(), String> {
+pub async fn record_event(
+    state: tauri::State<'_, AppState>,
+    surface: String,
+    event_type: String,
+    payload: String,
+) -> Result<(), String> {
     let pool = &*state.memory_pool;
     let id = Uuid::new_v4().to_string();
     let ts = current_timestamp();
@@ -31,7 +36,7 @@ pub async fn record_event(state: tauri::State<'_, AppState>, surface: String, ev
 #[tauri::command]
 pub async fn flush_event_buffer(state: tauri::State<'_, AppState>) -> Result<usize, String> {
     let pool = &*state.memory_pool;
-    
+
     // 1. Read all buffered events
     let rows = sqlx::query_as::<_, (String, String, String, String, String)>(
         "SELECT id, surface, event_type, payload, timestamp FROM event_buffer ORDER BY timestamp ASC"
@@ -54,7 +59,7 @@ pub async fn flush_event_buffer(state: tauri::State<'_, AppState>) -> Result<usi
         let value = payload;
         let provenance = format!("captured_event:{}", surface);
         let zero = 0;
-        
+
         sqlx::query(
             "INSERT INTO personal_workflow_memory (id, key, value, confidence, reinforcement_count, last_reinforced_at, decay_rate, provenance, created_at, updated_at, locked)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

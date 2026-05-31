@@ -1,4 +1,4 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -68,14 +68,24 @@ impl std::error::Error for TrierError {}
 /// not a user-actionable governance or security event.
 impl From<String> for TrierError {
     fn from(err: String) -> Self {
-        TrierError::new("INTERNAL_ERROR", ErrorSeverity::Medium, "Internal System Error", &err)
+        TrierError::new(
+            "INTERNAL_ERROR",
+            ErrorSeverity::Medium,
+            "Internal System Error",
+            &err,
+        )
     }
 }
 
 /// See the From<String> impl above for usage constraints.
 impl From<&str> for TrierError {
     fn from(err: &str) -> Self {
-        TrierError::new("INTERNAL_ERROR", ErrorSeverity::Medium, "Internal System Error", err)
+        TrierError::new(
+            "INTERNAL_ERROR",
+            ErrorSeverity::Medium,
+            "Internal System Error",
+            err,
+        )
     }
 }
 
@@ -165,7 +175,8 @@ impl From<std::io::Error> for TrierError {
             "IO_ERROR",
             ErrorSeverity::Medium,
             "File System Error",
-            &err.to_string()
-        ).retryable(true)
+            &err.to_string(),
+        )
+        .retryable(true)
     }
 }

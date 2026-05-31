@@ -40,29 +40,29 @@ use crate::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SpecializationRule {
-    pub source:     String,    // accepted_pattern | alignment_signal | failure_correction | manual
-    pub text:       String,    // human-readable rule
-    pub weight:     f64,       // 0–1; higher = more reliable evidence
+    pub source: String, // accepted_pattern | alignment_signal | failure_correction | manual
+    pub text: String,   // human-readable rule
+    pub weight: f64,    // 0–1; higher = more reliable evidence
     pub created_at: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SpecializationProfile {
-    pub id:           String,
+    pub id: String,
     pub profile_type: String,
-    pub project_id:   Option<String>,
-    pub rules:        Vec<SpecializationRule>,
-    pub run_count:    i64,
+    pub project_id: Option<String>,
+    pub rules: Vec<SpecializationRule>,
+    pub run_count: i64,
     pub last_updated: String,
-    pub enabled:      bool,
-    pub created_at:   String,
+    pub enabled: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SpecializationReport {
-    pub profiles_built:   usize,
+    pub profiles_built: usize,
     pub profiles_updated: usize,
-    pub rules_added:      usize,
+    pub rules_added: usize,
     pub task_types_found: usize,
 }
 
@@ -88,24 +88,24 @@ fn serialize_rules(rules: &[SpecializationRule]) -> String {
 /// profiles for each task_type. Safe to run repeatedly — UPSERT by (profile_type, project_id).
 #[tauri::command]
 pub async fn build_specialization_profiles(
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
     project_id: Option<String>,
-    days:       Option<i64>,
+    days: Option<i64>,
 ) -> Result<SpecializationReport, String> {
-    let pool   = &*state.pool;
+    let pool = &*state.pool;
     let window = days.unwrap_or(90).max(1);
-    let proj   = project_id.as_deref().unwrap_or("");
-    let now    = now_utc();
+    let proj = project_id.as_deref().unwrap_or("");
+    let now = now_utc();
 
-    let mut profiles_built   = 0usize;
+    let mut profiles_built = 0usize;
     let mut profiles_updated = 0usize;
     let mut rules_added_total = 0usize;
 
     // ── Collect distinct task types with enough accepted runs ─────────────────
     #[derive(sqlx::FromRow)]
     struct TaskRow {
-        task_type:  String,
-        run_count:  i64,
+        task_type: String,
+        run_count: i64,
     }
 
     let task_q = format!(
@@ -136,10 +136,10 @@ pub async fn build_specialization_profiles(
         // Accepted or edited alignment signals whose preference_key recurs ≥2 times
         #[derive(sqlx::FromRow)]
         struct AlignRow {
-            preference_key:   String,
+            preference_key: String,
             preference_value: String,
-            cnt:              i64,
-            avg_conf:         f64,
+            cnt: i64,
+            avg_conf: f64,
         }
 
         let align_q = format!(
@@ -170,9 +170,9 @@ pub async fn build_specialization_profiles(
                     tt, row.preference_key, row.preference_value
                 );
                 new_rules.push(SpecializationRule {
-                    source:     "alignment_signal".to_string(),
+                    source: "alignment_signal".to_string(),
                     text,
-                    weight:     (row.cnt as f64 / 20.0).min(0.95).max(0.30) * row.avg_conf,
+                    weight: (row.cnt as f64 / 20.0).min(0.95).max(0.30) * row.avg_conf,
                     created_at: now.clone(),
                 });
             }
@@ -184,7 +184,9 @@ pub async fn build_specialization_profiles(
         // then tokenise into 20–100 char runs that appear ≥3 times
         // We do this in two queries: fetch prompts, then bucket in Rust
         #[derive(sqlx::FromRow)]
-        struct PromptRow { prompt: Option<String> }
+        struct PromptRow {
+            prompt: Option<String>,
+        }
 
         let prompt_q = format!(
             "SELECT s.prompt
@@ -198,7 +200,8 @@ pub async fn build_specialization_profiles(
         );
 
         // Collect phrase fragments from accepted prompts
-        let mut phrase_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut phrase_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         if let Ok(p_rows) = sqlx::query_as::<_, PromptRow>(&prompt_q)
             .bind(tt)
             .fetch_all(pool)
@@ -212,10 +215,15 @@ pub async fn build_specialization_profiles(
                         if chunk.len() >= 20 && chunk.len() <= 120 {
                             // Basic heuristic: contains a common instruction verb
                             let low = chunk.to_lowercase();
-                            if low.contains("always") || low.contains("make sure") ||
-                               low.contains("ensure") || low.contains("check") ||
-                               low.contains("verify") || low.contains("never") ||
-                               low.contains("must") || low.contains("should") {
+                            if low.contains("always")
+                                || low.contains("make sure")
+                                || low.contains("ensure")
+                                || low.contains("check")
+                                || low.contains("verify")
+                                || low.contains("never")
+                                || low.contains("must")
+                                || low.contains("should")
+                            {
                                 *phrase_counts.entry(chunk.to_string()).or_insert(0) += 1;
                             }
                         }
@@ -232,9 +240,9 @@ pub async fn build_specialization_profiles(
         phrases.sort_by(|a, b| b.1.cmp(&a.1));
         for (phrase, cnt) in phrases.iter().take(5) {
             new_rules.push(SpecializationRule {
-                source:     "accepted_pattern".to_string(),
-                text:       phrase.clone(),
-                weight:     ((*cnt as f64) / 30.0).min(0.9).max(0.25),
+                source: "accepted_pattern".to_string(),
+                text: phrase.clone(),
+                weight: ((*cnt as f64) / 30.0).min(0.9).max(0.25),
                 created_at: now.clone(),
             });
         }
@@ -254,7 +262,7 @@ pub async fn build_specialization_profiles(
                AND dismissed   = 0
                AND confidence >= 0.5
              ORDER BY confidence DESC
-             LIMIT 6"
+             LIMIT 6",
         )
         .bind(tt)
         .fetch_all(pool)
@@ -264,13 +272,17 @@ pub async fn build_specialization_profiles(
                 // Parse JSON correction to extract the detail field
                 let detail: String = serde_json::from_str::<serde_json::Value>(&fp.correction)
                     .ok()
-                    .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(|s| s.to_string()))
+                    .and_then(|v| {
+                        v.get("detail")
+                            .and_then(|d| d.as_str())
+                            .map(|s| s.to_string())
+                    })
                     .unwrap_or_else(|| fp.correction.clone());
 
                 new_rules.push(SpecializationRule {
-                    source:     "failure_correction".to_string(),
-                    text:       format!("Pre-check for {} tasks: {}", tt, detail),
-                    weight:     fp.confidence.min(0.95).max(0.0),
+                    source: "failure_correction".to_string(),
+                    text: format!("Pre-check for {} tasks: {}", tt, detail),
+                    weight: fp.confidence.min(0.95).max(0.0),
                     created_at: now.clone(),
                 });
             }
@@ -288,7 +300,7 @@ pub async fn build_specialization_profiles(
                 sqlx::query(
                     "SELECT id, rules_json, run_count
                      FROM skill_specialization_profiles
-                     WHERE profile_type = ? AND project_id = ?"
+                     WHERE profile_type = ? AND project_id = ?",
                 )
                 .bind(tt)
                 .bind(pk)
@@ -298,7 +310,7 @@ pub async fn build_specialization_profiles(
                 sqlx::query(
                     "SELECT id, rules_json, run_count
                      FROM skill_specialization_profiles
-                     WHERE profile_type = ? AND project_id IS NULL"
+                     WHERE profile_type = ? AND project_id IS NULL",
                 )
                 .bind(tt)
                 .fetch_optional(pool)
@@ -307,9 +319,9 @@ pub async fn build_specialization_profiles(
 
             row.map_err(|e| e.to_string())?.map(|r| {
                 use sqlx::Row as _;
-                let id: String         = r.try_get("id").unwrap_or_default();
-                let rules_j: String    = r.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
-                let rc: i64            = r.try_get("run_count").unwrap_or(0);
+                let id: String = r.try_get("id").unwrap_or_default();
+                let rules_j: String = r.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
+                let rc: i64 = r.try_get("run_count").unwrap_or(0);
                 (id, rules_j, rc)
             })
         };
@@ -329,12 +341,20 @@ pub async fn build_specialization_profiles(
                 }
             }
             // Sort by weight descending, cap at 20 rules
-            ex_rules.sort_by(|a, b| b.weight.partial_cmp(&a.weight).unwrap_or(std::cmp::Ordering::Equal));
+            ex_rules.sort_by(|a, b| {
+                b.weight
+                    .partial_cmp(&a.weight)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             ex_rules.truncate(20);
             ex_rules
         } else {
             let mut r = new_rules;
-            r.sort_by(|a, b| b.weight.partial_cmp(&a.weight).unwrap_or(std::cmp::Ordering::Equal));
+            r.sort_by(|a, b| {
+                b.weight
+                    .partial_cmp(&a.weight)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             r.truncate(20);
             r
         };
@@ -346,7 +366,7 @@ pub async fn build_specialization_profiles(
             sqlx::query(
                 "UPDATE skill_specialization_profiles
                  SET rules_json = ?, run_count = ?, last_updated = ?
-                 WHERE id = ?"
+                 WHERE id = ?",
             )
             .bind(&rules_json_str)
             .bind(rc + task.run_count)
@@ -391,9 +411,9 @@ pub async fn build_specialization_profiles(
 /// Retrieve a single profile for a (profile_type, project_id) pair.
 #[tauri::command]
 pub async fn get_specialization_profile(
-    state:        State<'_, AppState>,
+    state: State<'_, AppState>,
     profile_type: String,
-    project_id:   Option<String>,
+    project_id: Option<String>,
 ) -> Result<Option<SpecializationProfile>, String> {
     let pool = &*state.pool;
     let proj = project_id.as_deref();
@@ -424,14 +444,14 @@ pub async fn get_specialization_profile(
         use sqlx::Row as _;
         let rules_json: String = r.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
         SpecializationProfile {
-            id:           r.try_get("id").unwrap_or_default(),
+            id: r.try_get("id").unwrap_or_default(),
             profile_type: r.try_get("profile_type").unwrap_or_default(),
-            project_id:   r.try_get("project_id").ok().flatten(),
-            rules:        parse_rules(&rules_json),
-            run_count:    r.try_get("run_count").unwrap_or(0),
+            project_id: r.try_get("project_id").ok().flatten(),
+            rules: parse_rules(&rules_json),
+            run_count: r.try_get("run_count").unwrap_or(0),
             last_updated: r.try_get("last_updated").unwrap_or_default(),
-            enabled:      r.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
-            created_at:   r.try_get("created_at").unwrap_or_default(),
+            enabled: r.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
+            created_at: r.try_get("created_at").unwrap_or_default(),
         }
     }))
 }
@@ -452,60 +472,67 @@ pub async fn list_specialization_profiles(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| {
-        use sqlx::Row as _;
-        let rules_json: String = r.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
-        SpecializationProfile {
-            id:           r.try_get("id").unwrap_or_default(),
-            profile_type: r.try_get("profile_type").unwrap_or_default(),
-            project_id:   r.try_get("project_id").ok().flatten(),
-            rules:        parse_rules(&rules_json),
-            run_count:    r.try_get("run_count").unwrap_or(0),
-            last_updated: r.try_get("last_updated").unwrap_or_default(),
-            enabled:      r.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
-            created_at:   r.try_get("created_at").unwrap_or_default(),
-        }
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            use sqlx::Row as _;
+            let rules_json: String = r.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
+            SpecializationProfile {
+                id: r.try_get("id").unwrap_or_default(),
+                profile_type: r.try_get("profile_type").unwrap_or_default(),
+                project_id: r.try_get("project_id").ok().flatten(),
+                rules: parse_rules(&rules_json),
+                run_count: r.try_get("run_count").unwrap_or(0),
+                last_updated: r.try_get("last_updated").unwrap_or_default(),
+                enabled: r.try_get::<i64, _>("enabled").unwrap_or(1) != 0,
+                created_at: r.try_get("created_at").unwrap_or_default(),
+            }
+        })
+        .collect())
 }
 
 /// Update a single rule's text within a profile. rule_index is 0-based.
 #[tauri::command]
 pub async fn update_specialization_rule(
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
     profile_id: String,
     rule_index: usize,
-    new_text:   String,
+    new_text: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
 
-    let row = sqlx::query(
-        "SELECT rules_json FROM skill_specialization_profiles WHERE id = ?"
-    )
-    .bind(&profile_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row = sqlx::query("SELECT rules_json FROM skill_specialization_profiles WHERE id = ?")
+        .bind(&profile_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let Some(row) = row else {
         return Err(format!("Profile {} not found", profile_id));
     };
 
     use sqlx::Row as _;
-    let rules_json: String = row.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
+    let rules_json: String = row
+        .try_get("rules_json")
+        .unwrap_or_else(|_| "[]".to_string());
     let mut rules = parse_rules(&rules_json);
 
     if rule_index >= rules.len() {
-        return Err(format!("Rule index {} out of bounds (len={})", rule_index, rules.len()));
+        return Err(format!(
+            "Rule index {} out of bounds (len={})",
+            rule_index,
+            rules.len()
+        ));
     }
 
-    rules[rule_index].text       = new_text;
-    rules[rule_index].source     = "manual".to_string();
+    rules[rule_index].text = new_text;
+    rules[rule_index].source = "manual".to_string();
     rules[rule_index].created_at = now_utc();
 
     sqlx::query(
         "UPDATE skill_specialization_profiles
          SET rules_json = ?, last_updated = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&serialize_rules(&rules))
     .bind(&now_utc())
@@ -520,7 +547,7 @@ pub async fn update_specialization_rule(
 /// Reset a profile back to zero rules (keeps the row so the user can rebuild).
 #[tauri::command]
 pub async fn reset_specialization_profile(
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
@@ -528,7 +555,7 @@ pub async fn reset_specialization_profile(
     sqlx::query(
         "UPDATE skill_specialization_profiles
          SET rules_json = '[]', run_count = 0, last_updated = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&now_utc())
     .bind(&profile_id)
@@ -542,15 +569,15 @@ pub async fn reset_specialization_profile(
 /// Enable or disable injection of a profile into agent prompts.
 #[tauri::command]
 pub async fn toggle_specialization_profile(
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
     profile_id: String,
-    enabled:    bool,
+    enabled: bool,
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let flag = enabled as i64;
 
     sqlx::query(
-        "UPDATE skill_specialization_profiles SET enabled = ?, last_updated = ? WHERE id = ?"
+        "UPDATE skill_specialization_profiles SET enabled = ?, last_updated = ? WHERE id = ?",
     )
     .bind(flag)
     .bind(&now_utc())
@@ -568,9 +595,9 @@ pub async fn toggle_specialization_profile(
 /// specialization context to the system prompt.
 #[tauri::command]
 pub async fn get_specialization_prompt(
-    state:        State<'_, AppState>,
+    state: State<'_, AppState>,
     profile_type: String,
-    project_id:   Option<String>,
+    project_id: Option<String>,
 ) -> Result<Option<String>, String> {
     let pool = &*state.pool;
     let proj = project_id.as_deref();
@@ -578,7 +605,7 @@ pub async fn get_specialization_prompt(
     let row = if let Some(pk) = proj {
         sqlx::query(
             "SELECT rules_json FROM skill_specialization_profiles
-             WHERE profile_type = ? AND project_id = ? AND enabled = 1"
+             WHERE profile_type = ? AND project_id = ? AND enabled = 1",
         )
         .bind(&profile_type)
         .bind(pk)
@@ -587,7 +614,7 @@ pub async fn get_specialization_prompt(
     } else {
         sqlx::query(
             "SELECT rules_json FROM skill_specialization_profiles
-             WHERE profile_type = ? AND project_id IS NULL AND enabled = 1"
+             WHERE profile_type = ? AND project_id IS NULL AND enabled = 1",
         )
         .bind(&profile_type)
         .fetch_optional(pool)
@@ -595,10 +622,14 @@ pub async fn get_specialization_prompt(
     }
     .map_err(|e| e.to_string())?;
 
-    let Some(row) = row else { return Ok(None); };
+    let Some(row) = row else {
+        return Ok(None);
+    };
 
     use sqlx::Row as _;
-    let rules_json: String = row.try_get("rules_json").unwrap_or_else(|_| "[]".to_string());
+    let rules_json: String = row
+        .try_get("rules_json")
+        .unwrap_or_else(|_| "[]".to_string());
     let rules = parse_rules(&rules_json);
 
     if rules.is_empty() {

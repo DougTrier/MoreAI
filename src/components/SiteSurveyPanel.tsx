@@ -418,9 +418,9 @@ export const SiteSurveyPanel: React.FC<SiteSurveyPanelProps> = ({ onPlaceElement
                         <span style={{ fontSize:10, color:fd.match_score>=0.9?'#16a34a':fd.match_score>=0.7?'#f59e0b':'var(--color-text-secondary)' }}>
                           {fd.match_score > 0 ? `${Math.round(fd.match_score*100)}% match` : fd.match_type}
                         </span>
-                        <button onClick={() => setConfirmed(prev=>{ const s=new Set(prev); s.has(i)?s.delete(i):s.add(i); return s; })}
+                        <button onClick={() => setConfirmed(prev=>{ const s=new Set(prev); if (s.has(i)) s.delete(i); else s.add(i); return s; })}
                           style={{ fontSize:10, background:confirmed.has(i)?'#16a34a':'transparent', border:'1px solid #16a34a', color:confirmed.has(i)?'#fff':'#16a34a', padding:'1px 6px', borderRadius:3, cursor:'pointer' }}>✓</button>
-                        <button onClick={() => setRejected(prev=>{ const s=new Set(prev); s.has(i)?s.delete(i):s.add(i); return s; })}
+                        <button onClick={() => setRejected(prev=>{ const s=new Set(prev); if (s.has(i)) s.delete(i); else s.add(i); return s; })}
                           style={{ fontSize:10, background:rejected.has(i)?'#ef4444':'transparent', border:'1px solid #ef4444', color:rejected.has(i)?'#fff':'#ef4444', padding:'1px 6px', borderRadius:3, cursor:'pointer' }}>✗</button>
                       </div>
                       <div style={{ fontSize:10, color:'var(--color-text-secondary)', display:'flex', gap:12, flexWrap:'wrap' }}>

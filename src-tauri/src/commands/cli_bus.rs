@@ -43,17 +43,19 @@ pub enum CLIMode {
 }
 
 impl Default for CLIMode {
-    fn default() -> Self { CLIMode::Trusted }
+    fn default() -> Self {
+        CLIMode::Trusted
+    }
 }
 
 impl std::fmt::Display for CLIMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CLIMode::Off      => write!(f, "off"),
-            CLIMode::Listen   => write!(f, "listen"),
+            CLIMode::Off => write!(f, "off"),
+            CLIMode::Listen => write!(f, "listen"),
             CLIMode::Approval => write!(f, "approval"),
-            CLIMode::Trusted  => write!(f, "trusted"),
-            CLIMode::Federated=> write!(f, "federated"),
+            CLIMode::Trusted => write!(f, "trusted"),
+            CLIMode::Federated => write!(f, "federated"),
             CLIMode::FullAuto => write!(f, "full_auto"),
         }
     }
@@ -63,10 +65,10 @@ impl std::str::FromStr for CLIMode {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
         match s {
-            "off"       => Ok(CLIMode::Off),
-            "listen"    => Ok(CLIMode::Listen),
-            "approval"  => Ok(CLIMode::Approval),
-            "trusted"   => Ok(CLIMode::Trusted),
+            "off" => Ok(CLIMode::Off),
+            "listen" => Ok(CLIMode::Listen),
+            "approval" => Ok(CLIMode::Approval),
+            "trusted" => Ok(CLIMode::Trusted),
             "federated" => Ok(CLIMode::Federated),
             "full_auto" => Ok(CLIMode::FullAuto),
             other => Err(format!("Unknown CLI mode: {other}")),
@@ -90,7 +92,9 @@ pub enum TrustDomain {
 }
 
 impl Default for TrustDomain {
-    fn default() -> Self { TrustDomain::Internal }
+    fn default() -> Self {
+        TrustDomain::Internal
+    }
 }
 
 /// Hard capability ceiling — no downstream hop may elevate this.
@@ -105,17 +109,19 @@ pub enum ActionTier {
 }
 
 impl Default for ActionTier {
-    fn default() -> Self { ActionTier::Transactional }
+    fn default() -> Self {
+        ActionTier::Transactional
+    }
 }
 
 impl std::fmt::Display for ActionTier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ActionTier::ReadOnly     => write!(f, "read_only"),
-            ActionTier::Transactional=> write!(f, "transactional"),
-            ActionTier::Destructive  => write!(f, "destructive"),
-            ActionTier::External     => write!(f, "external"),
-            ActionTier::Autonomous   => write!(f, "autonomous"),
+            ActionTier::ReadOnly => write!(f, "read_only"),
+            ActionTier::Transactional => write!(f, "transactional"),
+            ActionTier::Destructive => write!(f, "destructive"),
+            ActionTier::External => write!(f, "external"),
+            ActionTier::Autonomous => write!(f, "autonomous"),
         }
     }
 }
@@ -126,22 +132,22 @@ impl std::fmt::Display for ActionTier {
 /// `trust_domain` determines which governance path is taken.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CLICommand {
-    pub command_id:         String,
-    pub trace_id:           String,
-    pub session_id:         String,
-    pub source_agent:       String,
-    pub target_agent:       String,
-    pub trust_domain:       TrustDomain,
-    pub intent:             String,
-    pub command:            String,
-    pub flags:              HashMap<String, String>,
-    pub payload:            Option<String>,
-    pub permissions:        Vec<String>,
+    pub command_id: String,
+    pub trace_id: String,
+    pub session_id: String,
+    pub source_agent: String,
+    pub target_agent: String,
+    pub trust_domain: TrustDomain,
+    pub intent: String,
+    pub command: String,
+    pub flags: HashMap<String, String>,
+    pub payload: Option<String>,
+    pub permissions: Vec<String>,
     pub permission_ceiling: ActionTier,
-    pub governance_hash:    String,
-    pub provenance_sig:     Option<String>,
-    pub timestamp:          String,
-    pub expires_at:         String,
+    pub governance_hash: String,
+    pub provenance_sig: Option<String>,
+    pub timestamp: String,
+    pub expires_at: String,
 }
 
 impl CLICommand {
@@ -156,22 +162,22 @@ impl CLICommand {
         let now = chrono::Utc::now();
         let expires = now + chrono::Duration::seconds(60);
         CLICommand {
-            command_id:         Uuid::new_v4().to_string(),
-            trace_id:           Uuid::new_v4().to_string(),
-            session_id:         Uuid::new_v4().to_string(),
-            source_agent:       source.into(),
-            target_agent:       target.into(),
-            trust_domain:       TrustDomain::Internal,
-            intent:             intent.into(),
-            command:            command.into(),
+            command_id: Uuid::new_v4().to_string(),
+            trace_id: Uuid::new_v4().to_string(),
+            session_id: Uuid::new_v4().to_string(),
+            source_agent: source.into(),
+            target_agent: target.into(),
+            trust_domain: TrustDomain::Internal,
+            intent: intent.into(),
+            command: command.into(),
             flags,
-            payload:            None,
+            payload: None,
             permissions,
             permission_ceiling: ActionTier::Transactional,
-            governance_hash:    String::new(),
-            provenance_sig:     None,
-            timestamp:          now.to_rfc3339(),
-            expires_at:         expires.to_rfc3339(),
+            governance_hash: String::new(), // pre-execution draft; caller must set before dispatch
+            provenance_sig: None,
+            timestamp: now.to_rfc3339(),
+            expires_at: expires.to_rfc3339(),
         }
     }
 
@@ -188,48 +194,48 @@ impl CLICommand {
 /// Response to a dispatched CLI command.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CLIResponse {
-    pub command_id:   String,
-    pub trace_id:     String,
-    pub status:       String,
-    pub result:       Option<String>,
-    pub error:        Option<String>,
-    pub audit_entry:  Option<String>,
+    pub command_id: String,
+    pub trace_id: String,
+    pub status: String,
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub audit_entry: Option<String>,
     pub completed_at: String,
 }
 
 impl CLIResponse {
     fn success(cmd: &CLICommand, result: impl Into<String>) -> Self {
         CLIResponse {
-            command_id:   cmd.command_id.clone(),
-            trace_id:     cmd.trace_id.clone(),
-            status:       "completed".into(),
-            result:       Some(result.into()),
-            error:        None,
-            audit_entry:  None,
+            command_id: cmd.command_id.clone(),
+            trace_id: cmd.trace_id.clone(),
+            status: "completed".into(),
+            result: Some(result.into()),
+            error: None,
+            audit_entry: None,
             completed_at: chrono::Utc::now().to_rfc3339(),
         }
     }
 
     fn blocked(cmd: &CLICommand, reason: impl Into<String>) -> Self {
         CLIResponse {
-            command_id:   cmd.command_id.clone(),
-            trace_id:     cmd.trace_id.clone(),
-            status:       "blocked".into(),
-            result:       None,
-            error:        Some(reason.into()),
-            audit_entry:  None,
+            command_id: cmd.command_id.clone(),
+            trace_id: cmd.trace_id.clone(),
+            status: "blocked".into(),
+            result: None,
+            error: Some(reason.into()),
+            audit_entry: None,
             completed_at: chrono::Utc::now().to_rfc3339(),
         }
     }
 
     fn pending_approval(cmd: &CLICommand) -> Self {
         CLIResponse {
-            command_id:   cmd.command_id.clone(),
-            trace_id:     cmd.trace_id.clone(),
-            status:       "pending_approval".into(),
-            result:       None,
-            error:        None,
-            audit_entry:  None,
+            command_id: cmd.command_id.clone(),
+            trace_id: cmd.trace_id.clone(),
+            status: "pending_approval".into(),
+            result: None,
+            error: None,
+            audit_entry: None,
             completed_at: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -251,21 +257,21 @@ pub enum RiskLevel {
 /// Transport on/off flags.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransportConfig {
-    pub internal_bus:       bool,
-    pub operator_terminal:  bool,
-    pub websocket_bridge:   bool,
-    pub mcp_server:         bool,
-    pub p2p_channel:        bool,
+    pub internal_bus: bool,
+    pub operator_terminal: bool,
+    pub websocket_bridge: bool,
+    pub mcp_server: bool,
+    pub p2p_channel: bool,
 }
 
 impl Default for TransportConfig {
     fn default() -> Self {
         TransportConfig {
-            internal_bus:      true,
+            internal_bus: true,
             operator_terminal: true,
-            websocket_bridge:  false,
-            mcp_server:        false,
-            p2p_channel:       false,
+            websocket_bridge: false,
+            mcp_server: false,
+            p2p_channel: false,
         }
     }
 }
@@ -273,20 +279,20 @@ impl Default for TransportConfig {
 /// Managed state for the CLI Bus. Arc-wrapped so it can be cloned and
 /// passed across async task boundaries.
 pub struct CLIBusState {
-    pub mode:               Arc<RwLock<CLIMode>>,
-    pub transport:          Arc<RwLock<TransportConfig>>,
-    pub pending_approvals:  Arc<Mutex<HashMap<String, CLICommand>>>,
+    pub mode: Arc<RwLock<CLIMode>>,
+    pub transport: Arc<RwLock<TransportConfig>>,
+    pub pending_approvals: Arc<Mutex<HashMap<String, CLICommand>>>,
     /// command_id → cancel sender (for in-flight commands)
-    pub active_commands:    Arc<Mutex<HashMap<String, ()>>>,
+    pub active_commands: Arc<Mutex<HashMap<String, ()>>>,
 }
 
 impl CLIBusState {
     pub fn new() -> Self {
         CLIBusState {
-            mode:              Arc::new(RwLock::new(CLIMode::default())),
-            transport:         Arc::new(RwLock::new(TransportConfig::default())),
+            mode: Arc::new(RwLock::new(CLIMode::default())),
+            transport: Arc::new(RwLock::new(TransportConfig::default())),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
-            active_commands:   Arc::new(Mutex::new(HashMap::new())),
+            active_commands: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -294,11 +300,7 @@ impl CLIBusState {
 // ─── Governance Pipeline ──────────────────────────────────────────────────────
 
 /// All 8 governance stages. Returns Ok(RiskLevel) on pass, Err(reason) on block.
-async fn run_governance_pipeline(
-    cmd: &CLICommand,
-    mode: &CLIMode,
-) -> Result<RiskLevel, String> {
-
+async fn run_governance_pipeline(cmd: &CLICommand, mode: &CLIMode) -> Result<RiskLevel, String> {
     // Stage 1 — Intent Resolution
     // (Already resolved: target_agent is set. No LLM here — deterministic only.)
     if cmd.target_agent.is_empty() {
@@ -332,17 +334,18 @@ async fn run_governance_pipeline(
 
     // Stage 5 — Risk Scoring (centralized via risk_predictor — I0 wiring)
     let trust_str = match &cmd.trust_domain {
-        TrustDomain::Internal   => "internal",
-        TrustDomain::Operator   => "operator",
-        TrustDomain::External   => "external",
-        TrustDomain::P2p        => "p2p",
-        TrustDomain::Federated  => "federated",
+        TrustDomain::Internal => "internal",
+        TrustDomain::Operator => "operator",
+        TrustDomain::External => "external",
+        TrustDomain::P2p => "p2p",
+        TrustDomain::Federated => "federated",
     };
-    let risk = match crate::commands::risk_predictor::score_cli_command(&cmd.permissions, trust_str) {
+    let risk = match crate::commands::risk_predictor::score_cli_command(&cmd.permissions, trust_str)
+    {
         "critical" => RiskLevel::Critical,
-        "high"     => RiskLevel::High,
-        "medium"   => RiskLevel::Medium,
-        _          => RiskLevel::Low,
+        "high" => RiskLevel::High,
+        "medium" => RiskLevel::Medium,
+        _ => RiskLevel::Low,
     };
 
     // Stage 6 — Approval Gate
@@ -368,7 +371,8 @@ async fn run_governance_pipeline(
         }
         (CLIMode::Federated, _) => {
             match cmd.trust_domain {
-                TrustDomain::Internal | TrustDomain::Operator | TrustDomain::External => { /* auto */ }
+                TrustDomain::Internal | TrustDomain::Operator | TrustDomain::External => { /* auto */
+                }
                 _ => {
                     return Ok(risk); // P2P/Federated require per-command approval
                 }
@@ -376,7 +380,9 @@ async fn run_governance_pipeline(
         }
         (CLIMode::FullAuto, _) => {
             if risk == RiskLevel::Critical {
-                return Err("Stage 6 BLOCKED: CRITICAL risk — blocked even in FULL AUTO mode".into());
+                return Err(
+                    "Stage 6 BLOCKED: CRITICAL risk — blocked even in FULL AUTO mode".into(),
+                );
             }
             /* all other risk levels execute */
         }
@@ -400,20 +406,20 @@ async fn dispatch_internal(
     app: &tauri::AppHandle,
 ) -> Result<String, String> {
     match cmd.target_agent.as_str() {
-        "@more-ai/ide"         => handle_ide(cmd, app).await,
-        "@more-ai/swarm"       => handle_swarm(cmd, pool).await,
-        "@more-ai/skills"      => handle_skills(cmd, pool).await,
-        "@more-ai/orchestra"   => handle_orchestra(cmd, pool).await,
-        "@more-ai/scheduler"   => handle_scheduler(cmd, pool).await,
-        "@more-ai/unified"     => handle_unified(cmd, pool).await,
-        "@more-ai/knowledge"   => handle_knowledge(cmd, pool).await,
-        "@more-ai/translate"   => handle_translate(cmd).await,
-        "@more-ai/browser"     => handle_browser(cmd).await,
-        "@more-ai/voice"       => handle_voice(cmd).await,
-        "@more-ai/music"       => handle_music(cmd).await,
-        "@more-ai/p2p"         => handle_p2p(cmd).await,
-        "@more-ai/governance"  => handle_governance(cmd, app).await,
-        "@more-ai/audit"       => handle_audit(cmd, pool).await,
+        "@more-ai/ide" => handle_ide(cmd, app).await,
+        "@more-ai/swarm" => handle_swarm(cmd, pool).await,
+        "@more-ai/skills" => handle_skills(cmd, pool).await,
+        "@more-ai/orchestra" => handle_orchestra(cmd, pool).await,
+        "@more-ai/scheduler" => handle_scheduler(cmd, pool).await,
+        "@more-ai/unified" => handle_unified(cmd, pool).await,
+        "@more-ai/knowledge" => handle_knowledge(cmd, pool).await,
+        "@more-ai/translate" => handle_translate(cmd).await,
+        "@more-ai/browser" => handle_browser(cmd).await,
+        "@more-ai/voice" => handle_voice(cmd).await,
+        "@more-ai/music" => handle_music(cmd).await,
+        "@more-ai/p2p" => handle_p2p(cmd).await,
+        "@more-ai/governance" => handle_governance(cmd, app).await,
+        "@more-ai/audit" => handle_audit(cmd, pool).await,
         other => Err(format!(
             "No handler registered for target: {other}. \
              Valid targets: @more-ai/ide, @more-ai/swarm, @more-ai/skills, \
@@ -501,7 +507,11 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, 
 // ─── @more-ai/swarm ───────────────────────────────────────────────────────────
 
 async fn handle_swarm(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
-    let task = cmd.flags.get("task").cloned().unwrap_or_else(|| cmd.intent.clone());
+    let task = cmd
+        .flags
+        .get("task")
+        .cloned()
+        .unwrap_or_else(|| cmd.intent.clone());
     match cmd.command.as_str() {
         "run" => {
             // Phase 1: acknowledge and return routing info.
@@ -527,7 +537,7 @@ async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Stri
             }
             // Verify skill exists in registry
             let row = sqlx::query_scalar::<_, String>(
-                "SELECT id FROM agent_skill_definitions WHERE id = ? LIMIT 1"
+                "SELECT id FROM agent_skill_definitions WHERE id = ? LIMIT 1",
             )
             .bind(&skill_id)
             .fetch_optional(pool)
@@ -535,18 +545,26 @@ async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Stri
             .map_err(|e| format!("skill lookup failed: {e}"))?;
 
             match row {
-                Some(_) => Ok(format!("@more-ai/skills: skill '{skill_id}' queued for execution")),
-                None => Err(format!("@more-ai/skills: skill '{skill_id}' not found in registry")),
+                Some(_) => Ok(format!(
+                    "@more-ai/skills: skill '{skill_id}' queued for execution"
+                )),
+                None => Err(format!(
+                    "@more-ai/skills: skill '{skill_id}' not found in registry"
+                )),
             }
         }
         "list" => {
             let rows = sqlx::query_scalar::<_, String>(
-                "SELECT name FROM agent_skill_definitions ORDER BY name LIMIT 50"
+                "SELECT name FROM agent_skill_definitions ORDER BY name LIMIT 50",
             )
             .fetch_all(pool)
             .await
             .map_err(|e| format!("skill list failed: {e}"))?;
-            Ok(format!("@more-ai/skills: {} skill(s): {}", rows.len(), rows.join(", ")))
+            Ok(format!(
+                "@more-ai/skills: {} skill(s): {}",
+                rows.len(),
+                rows.join(", ")
+            ))
         }
         other => Err(format!("@more-ai/skills: unknown command '{other}'")),
     }
@@ -581,7 +599,11 @@ async fn handle_scheduler(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<
 // ─── @more-ai/unified ─────────────────────────────────────────────────────────
 
 async fn handle_unified(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
-    let intent = cmd.flags.get("intent").cloned().unwrap_or_else(|| cmd.intent.clone());
+    let intent = cmd
+        .flags
+        .get("intent")
+        .cloned()
+        .unwrap_or_else(|| cmd.intent.clone());
     Ok(format!(
         "@more-ai/unified: intent '{}' — forwarding to Phase 29 resolve_intent",
         intent
@@ -594,11 +616,16 @@ async fn handle_knowledge(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<
     match cmd.command.as_str() {
         "query" => {
             let q = cmd.flags.get("query").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/knowledge: query '{}' — routing to RAG pipeline", q))
+            Ok(format!(
+                "@more-ai/knowledge: query '{}' — routing to RAG pipeline",
+                q
+            ))
         }
         "ingest" => {
             let source = cmd.flags.get("source").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/knowledge: ingestion queued for '{source}'"))
+            Ok(format!(
+                "@more-ai/knowledge: ingestion queued for '{source}'"
+            ))
         }
         other => Err(format!("@more-ai/knowledge: unknown command '{other}'")),
     }
@@ -608,11 +635,18 @@ async fn handle_knowledge(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<
 
 async fn handle_translate(cmd: &CLICommand) -> Result<String, String> {
     let text = cmd.flags.get("text").cloned().unwrap_or_default();
-    let lang = cmd.flags.get("target_lang").cloned().unwrap_or_else(|| "en".into());
+    let lang = cmd
+        .flags
+        .get("target_lang")
+        .cloned()
+        .unwrap_or_else(|| "en".into());
     if text.is_empty() {
         return Err("@more-ai/translate: requires 'text' and 'target_lang' flags".into());
     }
-    Ok(format!("@more-ai/translate: '{}' → {lang} — routing to translation_server", &text[..text.len().min(40)]))
+    Ok(format!(
+        "@more-ai/translate: '{}' → {lang} — routing to translation_server",
+        &text[..text.len().min(40)]
+    ))
 }
 
 // ─── @more-ai/browser ─────────────────────────────────────────────────────────
@@ -623,8 +657,10 @@ async fn handle_browser(cmd: &CLICommand) -> Result<String, String> {
             let url = cmd.flags.get("url").cloned().unwrap_or_default();
             Ok(format!("@more-ai/browser: navigate → '{url}'"))
         }
-        "extract" => Ok("@more-ai/browser: extract — routing to AI WebView W2 DOM inspector".into()),
-        "observe"  => Ok("@more-ai/browser: observe — current observation context".into()),
+        "extract" => {
+            Ok("@more-ai/browser: extract — routing to AI WebView W2 DOM inspector".into())
+        }
+        "observe" => Ok("@more-ai/browser: observe — current observation context".into()),
         other => Err(format!("@more-ai/browser: unknown command '{other}'")),
     }
 }
@@ -635,7 +671,10 @@ async fn handle_voice(cmd: &CLICommand) -> Result<String, String> {
     match cmd.command.as_str() {
         "tts" => {
             let text = cmd.flags.get("text").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/voice: TTS queued for '{}'", &text[..text.len().min(40)]))
+            Ok(format!(
+                "@more-ai/voice: TTS queued for '{}'",
+                &text[..text.len().min(40)]
+            ))
         }
         "clone" => Ok("@more-ai/voice: voice clone queued — routing to voice_server.py".into()),
         other => Err(format!("@more-ai/voice: unknown command '{other}'")),
@@ -646,7 +685,10 @@ async fn handle_voice(cmd: &CLICommand) -> Result<String, String> {
 
 async fn handle_music(cmd: &CLICommand) -> Result<String, String> {
     let prompt = cmd.flags.get("prompt").cloned().unwrap_or_default();
-    Ok(format!("@more-ai/music: generation queued — prompt='{}'", &prompt[..prompt.len().min(40)]))
+    Ok(format!(
+        "@more-ai/music: generation queued — prompt='{}'",
+        &prompt[..prompt.len().min(40)]
+    ))
 }
 
 // ─── @more-ai/p2p ─────────────────────────────────────────────────────────────
@@ -678,29 +720,38 @@ async fn handle_audit(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Strin
     match cmd.command.as_str() {
         "verify" => {
             let count = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM cli_commands WHERE status = 'completed'"
+                "SELECT COUNT(*) FROM cli_commands WHERE status = 'completed'",
             )
             .fetch_one(pool)
             .await
             .unwrap_or(0);
-            Ok(format!("@more-ai/audit: chain OK — {count} completed command(s) logged"))
+            Ok(format!(
+                "@more-ai/audit: chain OK — {count} completed command(s) logged"
+            ))
         }
         "log" => {
-            let limit = cmd.flags.get("limit")
+            let limit = cmd
+                .flags
+                .get("limit")
                 .and_then(|v| v.parse::<i64>().ok())
                 .unwrap_or(10);
             let rows = sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT command_id, target_agent, command, status FROM cli_commands
-                 ORDER BY issued_at DESC LIMIT ?"
+                 ORDER BY issued_at DESC LIMIT ?",
             )
             .bind(limit)
             .fetch_all(pool)
             .await
             .map_err(|e| format!("audit log query failed: {e}"))?;
-            let lines: Vec<String> = rows.iter()
+            let lines: Vec<String> = rows
+                .iter()
                 .map(|(id, tgt, cmd, st)| format!("  {} → {} {} [{}]", &id[..8], tgt, cmd, st))
                 .collect();
-            Ok(format!("@more-ai/audit: last {} entries\n{}", rows.len(), lines.join("\n")))
+            Ok(format!(
+                "@more-ai/audit: last {} entries\n{}",
+                rows.len(),
+                lines.join("\n")
+            ))
         }
         other => Err(format!("@more-ai/audit: unknown command '{other}'")),
     }
@@ -728,7 +779,7 @@ async fn log_command(
           intent, command, flags_json, payload, permissions_json,
           permission_ceiling, governance_hash, provenance_sig,
           result, status, error_message, issued_at, completed_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&cmd.command_id)
     .bind(&cmd.trace_id)
@@ -763,7 +814,7 @@ async fn update_command_status(
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE cli_commands SET status = ?, result = ?, error_message = ?, completed_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(status)
     .bind(result)
@@ -801,31 +852,32 @@ pub async fn cli_send(
     let pool: &sqlx::SqlitePool = &state.pool;
 
     let domain: TrustDomain = match trust_domain.as_deref() {
-        Some("operator")  => TrustDomain::Operator,
-        Some("external")  => TrustDomain::External,
-        Some("p2p")       => TrustDomain::P2p,
+        Some("operator") => TrustDomain::Operator,
+        Some("external") => TrustDomain::External,
+        Some("p2p") => TrustDomain::P2p,
         Some("federated") => TrustDomain::Federated,
-        _                 => TrustDomain::Internal,
+        _ => TrustDomain::Internal,
     };
 
     let now = chrono::Utc::now();
     let cmd = CLICommand {
-        command_id:         Uuid::new_v4().to_string(),
-        trace_id:           trace_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-        session_id:         Uuid::new_v4().to_string(),
-        source_agent:       source_agent.unwrap_or_else(|| "frontend".into()),
-        target_agent:       target_agent.clone(),
-        trust_domain:       domain,
-        intent:             intent.clone(),
-        command:            command.clone(),
-        flags:              flags.unwrap_or_default(),
-        payload:            None,
-        permissions:        permissions.unwrap_or_default(),
+        command_id: Uuid::new_v4().to_string(),
+        trace_id: trace_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+        session_id: Uuid::new_v4().to_string(),
+        source_agent: source_agent.unwrap_or_else(|| "frontend".into()),
+        target_agent: target_agent.clone(),
+        trust_domain: domain,
+        intent: intent.clone(),
+        command: command.clone(),
+        flags: flags.unwrap_or_default(),
+        payload: None,
+        permissions: permissions.unwrap_or_default(),
         permission_ceiling: ActionTier::Transactional,
-        governance_hash:    String::new(),
-        provenance_sig:     None,
-        timestamp:          now.to_rfc3339(),
-        expires_at:         (now + chrono::Duration::seconds(60)).to_rfc3339(),
+        // AUD-CRIT-008: resolve verified governance hash before CLI Bus dispatch.
+        governance_hash: crate::commands::audit_chain::resolve_governance_hash(pool).await,
+        provenance_sig: None,
+        timestamp: now.to_rfc3339(),
+        expires_at: (now + chrono::Duration::seconds(60)).to_rfc3339(),
     };
 
     let mode = bus.mode.read().await.clone();
@@ -862,7 +914,9 @@ pub async fn cli_send(
             sql_fragments: vec![],
             log_fragments: vec![],
             source: match cmd.trust_domain {
-                TrustDomain::External | TrustDomain::P2p | TrustDomain::Federated => "external".to_string(),
+                TrustDomain::External | TrustDomain::P2p | TrustDomain::Federated => {
+                    "external".to_string()
+                }
                 _ => "internal".to_string(),
             },
             environment: "production".to_string(),
@@ -871,9 +925,14 @@ pub async fn cli_send(
             has_explicit_approval: false,
             intent_nonce: cmd.provenance_sig.clone(),
         };
-        if let Err(reason) = crate::commands::invariant_engine::verify_run_invariants_inner(pool, &inv_ctx).await {
+        if let Err(reason) =
+            crate::commands::invariant_engine::verify_run_invariants_inner(pool, &inv_ctx).await
+        {
             log_command(&cmd, "blocked", None, Some(&reason), pool).await;
-            return Ok(CLIResponse::blocked(&cmd, format!("Invariant gate: {reason}")));
+            return Ok(CLIResponse::blocked(
+                &cmd,
+                format!("Invariant gate: {reason}"),
+            ));
         }
     }
 
@@ -881,7 +940,10 @@ pub async fn cli_send(
     // add to pending_approvals and return pending_approval response
     let needs_approval = mode == CLIMode::Approval
         || (mode == CLIMode::Trusted
-            && !matches!(cmd.trust_domain, TrustDomain::Internal | TrustDomain::Operator))
+            && !matches!(
+                cmd.trust_domain,
+                TrustDomain::Internal | TrustDomain::Operator
+            ))
         || (mode == CLIMode::Federated
             && matches!(cmd.trust_domain, TrustDomain::P2p | TrustDomain::Federated));
 
@@ -907,7 +969,8 @@ pub async fn cli_send(
         &cmd.intent,
         &cmd.command,
         pool,
-    ).await;
+    )
+    .await;
 
     let dispatch_result = dispatch_internal(&cmd, pool, &app).await;
 
@@ -916,15 +979,25 @@ pub async fn cli_send(
         Ok(result) => {
             update_command_status(&cmd.command_id, "completed", Some(result), None, pool).await;
             crate::commands::flight_recorder::record_cli_completion(
-                &cmd.command_id, "completed", None, &dispatch_ts, pool,
-            ).await;
+                &cmd.command_id,
+                "completed",
+                None,
+                &dispatch_ts,
+                pool,
+            )
+            .await;
             Ok(CLIResponse::success(&cmd, result.clone()))
         }
         Err(err) => {
             update_command_status(&cmd.command_id, "error", None, Some(err), pool).await;
             crate::commands::flight_recorder::record_cli_completion(
-                &cmd.command_id, "error", Some(err.as_str()), &dispatch_ts, pool,
-            ).await;
+                &cmd.command_id,
+                "error",
+                Some(err.as_str()),
+                &dispatch_ts,
+                pool,
+            )
+            .await;
             Ok(CLIResponse::blocked(&cmd, format!("Dispatch error: {err}")))
         }
     }
@@ -952,21 +1025,32 @@ pub async fn cli_approve(
             // I0: Record dispatch after approval
             let dispatch_ts = cmd.timestamp.clone();
             crate::commands::flight_recorder::record_cli_dispatch(
-                &cmd.command_id, &cmd.session_id, &cmd.source_agent,
-                &cmd.target_agent, &cmd.intent, &cmd.command, pool,
-            ).await;
+                &cmd.command_id,
+                &cmd.session_id,
+                &cmd.source_agent,
+                &cmd.target_agent,
+                &cmd.intent,
+                &cmd.command,
+                pool,
+            )
+            .await;
             let result = dispatch_internal(&cmd, pool, &app).await;
             match result {
                 Ok(r) => {
                     update_command_status(&command_id, "completed", Some(&r), None, pool).await;
                     crate::commands::flight_recorder::record_cli_completion(
-                        &cmd.command_id, "completed", None, &dispatch_ts, pool,
-                    ).await;
+                        &cmd.command_id,
+                        "completed",
+                        None,
+                        &dispatch_ts,
+                        pool,
+                    )
+                    .await;
                     // I4: Record alignment signal — human approved this command type
                     {
                         let pool_am = pool.clone();
                         let intent_am = cmd.intent.clone();
-                        let cmd_am   = cmd.command.clone();
+                        let cmd_am = cmd.command.clone();
                         tokio::spawn(async move {
                             crate::commands::alignment_mirror::record_signal_inner(
                                 &pool_am,
@@ -974,7 +1058,8 @@ pub async fn cli_approve(
                                 &crate::commands::alignment_mirror::sha256_hex(&intent_am),
                                 "cli_command_approved",
                                 &cmd_am,
-                            ).await;
+                            )
+                            .await;
                         });
                     }
                     // I0: Update behavior profile — approved command signals intent preference
@@ -989,7 +1074,8 @@ pub async fn cli_approve(
                                 None,
                                 None,
                                 Some(1.0), // acceptance = high quality signal
-                            ).await;
+                            )
+                            .await;
                         });
                     }
                     Ok(CLIResponse::success(&cmd, r))
@@ -997,8 +1083,13 @@ pub async fn cli_approve(
                 Err(e) => {
                     update_command_status(&command_id, "error", None, Some(&e), pool).await;
                     crate::commands::flight_recorder::record_cli_completion(
-                        &cmd.command_id, "error", Some(e.as_str()), &dispatch_ts, pool,
-                    ).await;
+                        &cmd.command_id,
+                        "error",
+                        Some(e.as_str()),
+                        &dispatch_ts,
+                        pool,
+                    )
+                    .await;
                     Ok(CLIResponse::blocked(&cmd, e))
                 }
             }
@@ -1034,7 +1125,8 @@ pub async fn cli_deny(
                 &cmd_id_am,
                 "cli_command_approved",
                 "false",
-            ).await;
+            )
+            .await;
         });
     }
     // I0: Update behavior profile — denied command signals quality rejection
@@ -1048,7 +1140,8 @@ pub async fn cli_deny(
                 None,
                 None,
                 Some(0.0), // rejection = low quality signal
-            ).await;
+            )
+            .await;
         });
     }
     Ok(())
@@ -1087,7 +1180,8 @@ pub async fn cli_set_mode(
         if !sim_ready {
             return Err(
                 "FULL AUTO mode requires the Command Simulator (Phase 6B) to be active. \
-                 Simulate at least one command before enabling FULL AUTO.".into()
+                 Simulate at least one command before enabling FULL AUTO."
+                    .into(),
             );
         }
         // Gate 2 — Execution Contract (Phase 6): at least one active contract must exist
@@ -1096,7 +1190,8 @@ pub async fn cli_set_mode(
             return Err(
                 "FULL AUTO mode requires an active Execution Contract (Phase 6). \
                  Create and approve a contract via Settings → CLI → Execution Contracts \
-                 before enabling FULL AUTO.".into()
+                 before enabling FULL AUTO."
+                    .into(),
             );
         }
     }
@@ -1109,7 +1204,7 @@ pub async fn cli_set_mode(
     // Persist to app_config
     let _ = sqlx::query(
         "INSERT INTO app_config (key, value) VALUES ('cli_mode', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
     .bind(new_mode.to_string())
     .execute(pool)
@@ -1135,7 +1230,7 @@ pub async fn cli_get_log(
     let mut query = String::from(
         "SELECT id, trace_id, from_agent, target_agent, trust_domain, \
                 intent, command, status, error_message, issued_at, completed_at \
-         FROM cli_commands WHERE 1=1"
+         FROM cli_commands WHERE 1=1",
     );
     let mut args: Vec<String> = Vec::new();
 
@@ -1151,94 +1246,194 @@ pub async fn cli_get_log(
 
     // Execute with up to 4 dynamic binds
     // Use raw sqlx for variable bind count
-    let rows: Vec<(String, String, String, String, String, String, String, String, String, String, Option<String>)> =
-        match args.len() {
-            0 => sqlx::query_as(&format!("{}", query))
-                .bind(limit).bind(offset)
-                .fetch_all(pool).await,
-            1 => sqlx::query_as(&format!("{}", query))
-                .bind(&args[0]).bind(limit).bind(offset)
-                .fetch_all(pool).await,
-            _ => sqlx::query_as(&format!("{}", query))
-                .bind(&args[0]).bind(&args[1]).bind(limit).bind(offset)
-                .fetch_all(pool).await,
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+    )> = match args.len() {
+        0 => {
+            sqlx::query_as(&format!("{}", query))
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
         }
-        .map_err(|e| format!("cli_get_log query failed: {e}"))?;
+        1 => {
+            sqlx::query_as(&format!("{}", query))
+                .bind(&args[0])
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+        _ => {
+            sqlx::query_as(&format!("{}", query))
+                .bind(&args[0])
+                .bind(&args[1])
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+    }
+    .map_err(|e| format!("cli_get_log query failed: {e}"))?;
 
-    let result = rows.into_iter().map(|(id, trace, from, target, domain, intent, cmd, status, err, issued, completed)| {
-        serde_json::json!({
-            "id": id,
-            "trace_id": trace,
-            "from_agent": from,
-            "target_agent": target,
-            "trust_domain": domain,
-            "intent": intent,
-            "command": cmd,
-            "status": status,
-            "error_message": err,
-            "issued_at": issued,
-            "completed_at": completed,
-        })
-    }).collect();
+    let result = rows
+        .into_iter()
+        .map(
+            |(id, trace, from, target, domain, intent, cmd, status, err, issued, completed)| {
+                serde_json::json!({
+                    "id": id,
+                    "trace_id": trace,
+                    "from_agent": from,
+                    "target_agent": target,
+                    "trust_domain": domain,
+                    "intent": intent,
+                    "command": cmd,
+                    "status": status,
+                    "error_message": err,
+                    "issued_at": issued,
+                    "completed_at": completed,
+                })
+            },
+        )
+        .collect();
 
     Ok(result)
 }
 
 /// Get the CLI roster — all registered agent targets and their status.
 #[tauri::command]
-pub async fn cli_get_roster(
-    state: State<'_, AppState>,
-) -> Result<Vec<serde_json::Value>, String> {
+pub async fn cli_get_roster(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
     let pool: &sqlx::SqlitePool = &state.pool;
 
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, i64, Option<i64>, Option<String>)>(
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            Option<i64>,
+            Option<String>,
+        ),
+    >(
         "SELECT id, agent_label, target_prefix, transport, trust_domain,
                 online, latency_ms, last_seen_at
-         FROM cli_roster ORDER BY trust_domain, target_prefix"
+         FROM cli_roster ORDER BY trust_domain, target_prefix",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("cli_get_roster failed: {e}"))?;
 
-    let result = rows.into_iter().map(|(id, label, prefix, transport, domain, online, latency, last_seen)| {
-        serde_json::json!({
-            "id": id,
-            "agent_label": label,
-            "target_prefix": prefix,
-            "transport": transport,
-            "trust_domain": domain,
-            "online": online == 1,
-            "latency_ms": latency,
-            "last_seen_at": last_seen,
-        })
-    }).collect();
+    let result = rows
+        .into_iter()
+        .map(
+            |(id, label, prefix, transport, domain, online, latency, last_seen)| {
+                serde_json::json!({
+                    "id": id,
+                    "agent_label": label,
+                    "target_prefix": prefix,
+                    "transport": transport,
+                    "trust_domain": domain,
+                    "online": online == 1,
+                    "latency_ms": latency,
+                    "last_seen_at": last_seen,
+                })
+            },
+        )
+        .collect();
 
     Ok(result)
 }
 
 /// Seed the internal roster entries so all 14 built-in targets appear in the DB.
 #[tauri::command]
-pub async fn cli_seed_roster(
-    state: State<'_, AppState>,
-) -> Result<String, String> {
+pub async fn cli_seed_roster(state: State<'_, AppState>) -> Result<String, String> {
     let pool: &sqlx::SqlitePool = &state.pool;
     let now = chrono::Utc::now().to_rfc3339();
 
     const INTERNAL_AGENTS: &[(&str, &str, &str)] = &[
-        ("@more-ai/swarm",      "Swarm Mode",              "[\"execute_prompt\",\"multi_model_run\"]"),
-        ("@more-ai/ide",        "IDE Workspace",           "[\"compile_workspace\",\"cargo_check\",\"file_status\",\"ide:apply_edit\"]"),
-        ("@more-ai/skills",     "Skill Executor",          "[\"run_skill\",\"list_skills\"]"),
-        ("@more-ai/orchestra",  "Orchestra Mode",          "[\"run_workflow\",\"create_orchestra_run\"]"),
-        ("@more-ai/scheduler",  "Scheduler",               "[\"create_job\",\"list_jobs\",\"cancel_job\"]"),
-        ("@more-ai/unified",    "Unified Agent Interface", "[\"resolve_intent\",\"list_intent_plans\"]"),
-        ("@more-ai/knowledge",  "Knowledge Base",          "[\"rag_chat\",\"ingest\",\"search\"]"),
-        ("@more-ai/translate",  "Translation",             "[\"translate_text\",\"detect_language\"]"),
-        ("@more-ai/browser",    "AI WebView",              "[\"navigate\",\"extract\",\"observe\",\"screenshot\"]"),
-        ("@more-ai/voice",      "Voice Studio",            "[\"tts\",\"clone\",\"convert\"]"),
-        ("@more-ai/music",      "Music Generation",        "[\"generate\",\"status\"]"),
-        ("@more-ai/p2p",        "P2P Collaborate",         "[\"peers\",\"connect\",\"disconnect\"]"),
-        ("@more-ai/governance", "Governance Engine",       "[\"check\",\"status\",\"audit_hash\"]"),
-        ("@more-ai/audit",      "Audit Chain",             "[\"verify\",\"log\",\"export\"]"),
+        (
+            "@more-ai/swarm",
+            "Swarm Mode",
+            "[\"execute_prompt\",\"multi_model_run\"]",
+        ),
+        (
+            "@more-ai/ide",
+            "IDE Workspace",
+            "[\"compile_workspace\",\"cargo_check\",\"file_status\",\"ide:apply_edit\"]",
+        ),
+        (
+            "@more-ai/skills",
+            "Skill Executor",
+            "[\"run_skill\",\"list_skills\"]",
+        ),
+        (
+            "@more-ai/orchestra",
+            "Orchestra Mode",
+            "[\"run_workflow\",\"create_orchestra_run\"]",
+        ),
+        (
+            "@more-ai/scheduler",
+            "Scheduler",
+            "[\"create_job\",\"list_jobs\",\"cancel_job\"]",
+        ),
+        (
+            "@more-ai/unified",
+            "Unified Agent Interface",
+            "[\"resolve_intent\",\"list_intent_plans\"]",
+        ),
+        (
+            "@more-ai/knowledge",
+            "Knowledge Base",
+            "[\"rag_chat\",\"ingest\",\"search\"]",
+        ),
+        (
+            "@more-ai/translate",
+            "Translation",
+            "[\"translate_text\",\"detect_language\"]",
+        ),
+        (
+            "@more-ai/browser",
+            "AI WebView",
+            "[\"navigate\",\"extract\",\"observe\",\"screenshot\"]",
+        ),
+        (
+            "@more-ai/voice",
+            "Voice Studio",
+            "[\"tts\",\"clone\",\"convert\"]",
+        ),
+        (
+            "@more-ai/music",
+            "Music Generation",
+            "[\"generate\",\"status\"]",
+        ),
+        (
+            "@more-ai/p2p",
+            "P2P Collaborate",
+            "[\"peers\",\"connect\",\"disconnect\"]",
+        ),
+        (
+            "@more-ai/governance",
+            "Governance Engine",
+            "[\"check\",\"status\",\"audit_hash\"]",
+        ),
+        (
+            "@more-ai/audit",
+            "Audit Chain",
+            "[\"verify\",\"log\",\"export\"]",
+        ),
     ];
 
     let mut seeded = 0u32;
@@ -1250,7 +1445,7 @@ pub async fn cli_seed_roster(
               trust_domain, mode, online, connected_at)
              VALUES (?,?,?,'internal',?,'internal','passive',1,?)
              ON CONFLICT(target_prefix) DO UPDATE SET
-               online = 1, last_seen_at = excluded.connected_at"
+               online = 1, last_seen_at = excluded.connected_at",
         )
         .bind(&id)
         .bind(label)
@@ -1262,7 +1457,9 @@ pub async fn cli_seed_roster(
         seeded += 1;
     }
 
-    Ok(format!("CLI roster seeded: {seeded} internal agent(s) registered"))
+    Ok(format!(
+        "CLI roster seeded: {seeded} internal agent(s) registered"
+    ))
 }
 
 /// Enable or disable a specific transport.
@@ -1274,11 +1471,11 @@ pub async fn cli_enable_transport(
 ) -> Result<String, String> {
     let mut cfg = bus.transport.write().await;
     match transport.as_str() {
-        "internal_bus"      => cfg.internal_bus      = enabled,
+        "internal_bus" => cfg.internal_bus = enabled,
         "operator_terminal" => cfg.operator_terminal = enabled,
-        "websocket_bridge"  => cfg.websocket_bridge  = enabled,
-        "mcp_server"        => cfg.mcp_server        = enabled,
-        "p2p_channel"       => cfg.p2p_channel       = enabled,
+        "websocket_bridge" => cfg.websocket_bridge = enabled,
+        "mcp_server" => cfg.mcp_server = enabled,
+        "p2p_channel" => cfg.p2p_channel = enabled,
         other => return Err(format!("Unknown transport: {other}")),
     }
     Ok(format!("Transport '{transport}' set to {enabled}"))
@@ -1299,43 +1496,59 @@ pub async fn cli_get_integrations(
 ) -> Result<Vec<serde_json::Value>, String> {
     let pool: &sqlx::SqlitePool = &state.pool;
 
-    let rows = sqlx::query_as::<_, (String, String, i64, String, String, i64, i64, Option<String>, Option<String>)>(
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            i64,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
         "SELECT id, app_name, enabled, mode, transport, detected, rules_installed,
                 detection_path, last_seen_at
-         FROM cli_integrations ORDER BY app_name"
+         FROM cli_integrations ORDER BY app_name",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("cli_get_integrations failed: {e}"))?;
 
-    let result = rows.into_iter().map(|(id, name, enabled, mode, transport, detected, rules_inst, det_path, last_seen)| {
-        serde_json::json!({
-            "id": id,
-            "app_name": name,
-            "enabled": enabled == 1,
-            "mode": mode,
-            "transport": transport,
-            "detected": detected == 1,
-            "rules_installed": rules_inst == 1,
-            "detection_path": det_path,
-            "last_seen_at": last_seen,
-        })
-    }).collect();
+    let result = rows
+        .into_iter()
+        .map(
+            |(id, name, enabled, mode, transport, detected, rules_inst, det_path, last_seen)| {
+                serde_json::json!({
+                    "id": id,
+                    "app_name": name,
+                    "enabled": enabled == 1,
+                    "mode": mode,
+                    "transport": transport,
+                    "detected": detected == 1,
+                    "rules_installed": rules_inst == 1,
+                    "detection_path": det_path,
+                    "last_seen_at": last_seen,
+                })
+            },
+        )
+        .collect();
 
     Ok(result)
 }
 
 /// Detect which external apps are currently installed on this machine.
 #[tauri::command]
-pub async fn cli_detect_integrations(
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
+pub async fn cli_detect_integrations(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let pool: &sqlx::SqlitePool = &state.pool;
     let mut detected = Vec::new();
 
     // Claude Desktop
-    let claude_path = dirs::config_dir()
-        .map(|p| p.join("Claude").join("claude_desktop_config.json"));
+    let claude_path =
+        dirs::config_dir().map(|p| p.join("Claude").join("claude_desktop_config.json"));
     if claude_path.as_ref().map(|p| p.exists()).unwrap_or(false) {
         detected.push("claude-desktop".to_string());
         let _ = sqlx::query(
@@ -1346,14 +1559,15 @@ pub async fn cli_detect_integrations(
     }
 
     // GitHub Copilot (VS Code extension)
-    let copilot_path = dirs::home_dir()
-        .map(|p| p.join(".vscode").join("extensions"));
+    let copilot_path = dirs::home_dir().map(|p| p.join(".vscode").join("extensions"));
     if let Some(ext_dir) = copilot_path {
         if ext_dir.exists() {
             if let Ok(entries) = std::fs::read_dir(&ext_dir) {
-                let found = entries
-                    .flatten()
-                    .any(|e| e.file_name().to_string_lossy().starts_with("github.copilot"));
+                let found = entries.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("github.copilot")
+                });
                 if found {
                     detected.push("copilot".to_string());
                     let _ = sqlx::query(
@@ -1371,11 +1585,13 @@ pub async fn cli_detect_integrations(
     if std::net::TcpStream::connect_timeout(
         &"127.0.0.1:11434".parse().unwrap(),
         std::time::Duration::from_millis(200),
-    ).is_ok() {
+    )
+    .is_ok()
+    {
         detected.push("ollama".to_string());
-        let _ = sqlx::query(
-            "UPDATE cli_integrations SET detected = 1 WHERE app_name = 'ollama'"
-        ).execute(pool).await;
+        let _ = sqlx::query("UPDATE cli_integrations SET detected = 1 WHERE app_name = 'ollama'")
+            .execute(pool)
+            .await;
     }
 
     Ok(detected)
@@ -1385,7 +1601,7 @@ pub async fn cli_detect_integrations(
 pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
     // Load persisted mode
     if let Ok(Some(saved_mode)) = sqlx::query_scalar::<_, String>(
-        "SELECT value FROM app_config WHERE key = 'cli_mode' LIMIT 1"
+        "SELECT value FROM app_config WHERE key = 'cli_mode' LIMIT 1",
     )
     .fetch_optional(pool)
     .await
@@ -1399,20 +1615,52 @@ pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
     // Register internal roster (idempotent)
     let now = chrono::Utc::now().to_rfc3339();
     const INTERNAL_AGENTS: &[(&str, &str, &str)] = &[
-        ("@more-ai/swarm",      "Swarm Mode",              "[\"execute_prompt\",\"multi_model_run\"]"),
-        ("@more-ai/ide",        "IDE Workspace",           "[\"compile_workspace\",\"cargo_check\",\"file_status\"]"),
-        ("@more-ai/skills",     "Skill Executor",          "[\"run_skill\",\"list_skills\"]"),
-        ("@more-ai/orchestra",  "Orchestra Mode",          "[\"run_workflow\"]"),
-        ("@more-ai/scheduler",  "Scheduler",               "[\"create_job\",\"list_jobs\"]"),
-        ("@more-ai/unified",    "Unified Agent Interface", "[\"resolve_intent\"]"),
-        ("@more-ai/knowledge",  "Knowledge Base",          "[\"rag_chat\",\"ingest\",\"search\"]"),
-        ("@more-ai/translate",  "Translation",             "[\"translate_text\"]"),
-        ("@more-ai/browser",    "AI WebView",              "[\"navigate\",\"extract\",\"observe\"]"),
-        ("@more-ai/voice",      "Voice Studio",            "[\"tts\",\"clone\"]"),
-        ("@more-ai/music",      "Music Generation",        "[\"generate\"]"),
-        ("@more-ai/p2p",        "P2P Collaborate",         "[\"peers\",\"connect\"]"),
-        ("@more-ai/governance", "Governance Engine",       "[\"check\",\"status\"]"),
-        ("@more-ai/audit",      "Audit Chain",             "[\"verify\",\"log\"]"),
+        (
+            "@more-ai/swarm",
+            "Swarm Mode",
+            "[\"execute_prompt\",\"multi_model_run\"]",
+        ),
+        (
+            "@more-ai/ide",
+            "IDE Workspace",
+            "[\"compile_workspace\",\"cargo_check\",\"file_status\"]",
+        ),
+        (
+            "@more-ai/skills",
+            "Skill Executor",
+            "[\"run_skill\",\"list_skills\"]",
+        ),
+        ("@more-ai/orchestra", "Orchestra Mode", "[\"run_workflow\"]"),
+        (
+            "@more-ai/scheduler",
+            "Scheduler",
+            "[\"create_job\",\"list_jobs\"]",
+        ),
+        (
+            "@more-ai/unified",
+            "Unified Agent Interface",
+            "[\"resolve_intent\"]",
+        ),
+        (
+            "@more-ai/knowledge",
+            "Knowledge Base",
+            "[\"rag_chat\",\"ingest\",\"search\"]",
+        ),
+        ("@more-ai/translate", "Translation", "[\"translate_text\"]"),
+        (
+            "@more-ai/browser",
+            "AI WebView",
+            "[\"navigate\",\"extract\",\"observe\"]",
+        ),
+        ("@more-ai/voice", "Voice Studio", "[\"tts\",\"clone\"]"),
+        ("@more-ai/music", "Music Generation", "[\"generate\"]"),
+        ("@more-ai/p2p", "P2P Collaborate", "[\"peers\",\"connect\"]"),
+        (
+            "@more-ai/governance",
+            "Governance Engine",
+            "[\"check\",\"status\"]",
+        ),
+        ("@more-ai/audit", "Audit Chain", "[\"verify\",\"log\"]"),
     ];
 
     for (prefix, label, caps) in INTERNAL_AGENTS {
@@ -1423,7 +1671,7 @@ pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
               trust_domain, mode, online, connected_at)
              VALUES (?,?,?,'internal',?,'internal','passive',1,?)
              ON CONFLICT(target_prefix) DO UPDATE SET
-               online = 1, last_seen_at = excluded.connected_at"
+               online = 1, last_seen_at = excluded.connected_at",
         )
         .bind(&id)
         .bind(label)
@@ -1435,6 +1683,8 @@ pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
         .ok();
     }
 
-    eprintln!("[CLI Bus] Initialized — 14 internal agents registered. Mode: {}",
-              bus.mode.read().await);
+    eprintln!(
+        "[CLI Bus] Initialized — 14 internal agents registered. Mode: {}",
+        bus.mode.read().await
+    );
 }

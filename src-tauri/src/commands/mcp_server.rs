@@ -23,14 +23,14 @@
 //!   Cursor         — <workspace>/.cursor/mcp.json
 //!   Manual         — Settings → CLI → MCP Server shows URL + token hint
 
-use crate::commands::cli_bus::{CLIBusState, TrustDomain, ActionTier, CLICommand};
+use crate::commands::cli_bus::{ActionTier, CLIBusState, CLICommand, TrustDomain};
 use crate::AppState;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -43,18 +43,18 @@ const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 // ─── State ────────────────────────────────────────────────────────────────────
 
 pub struct McpServerState {
-    pub running:       Arc<AtomicBool>,
+    pub running: Arc<AtomicBool>,
     /// Preferred port is MCP_PORT (7875); actual bound port may differ if 7875
     /// is blocked by a ghost socket — read with `.load(Ordering::SeqCst)`.
-    pub port:          Arc<AtomicU16>,
+    pub port: Arc<AtomicU16>,
     pub request_count: Arc<Mutex<u64>>,
 }
 
 impl McpServerState {
     pub fn new() -> Self {
         McpServerState {
-            running:       Arc::new(AtomicBool::new(false)),
-            port:          Arc::new(AtomicU16::new(MCP_PORT)),
+            running: Arc::new(AtomicBool::new(false)),
+            port: Arc::new(AtomicU16::new(MCP_PORT)),
             request_count: Arc::new(Mutex::new(0)),
         }
     }
@@ -64,23 +64,23 @@ impl McpServerState {
 
 #[derive(Serialize)]
 pub struct McpServerStatus {
-    pub running:       bool,
-    pub port:          u16,
+    pub running: bool,
+    pub port: u16,
     pub request_count: u64,
-    pub url:           String,
+    pub url: String,
 }
 
 #[derive(Serialize)]
 pub struct McpClientDetection {
-    pub claude_desktop:        bool,
+    pub claude_desktop: bool,
     pub claude_desktop_config: Option<String>,
-    pub cursor_found:          bool,
-    pub cursor_config:         Option<String>,
+    pub cursor_found: bool,
+    pub cursor_config: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct McpConnectionInfo {
-    pub url:        String,
+    pub url: String,
     pub token_hint: String,
 }
 
@@ -254,24 +254,24 @@ fn build_tool_list() -> Value {
 // ─── HTTP/1.1 parser ──────────────────────────────────────────────────────────
 
 struct ParsedRequest {
-    method:     String,
-    path:       String,
+    method: String,
+    path: String,
     auth_token: Option<String>,
-    body:       Vec<u8>,
+    body: Vec<u8>,
 }
 
-async fn read_http_request(
-    stream: &mut tokio::net::TcpStream,
-) -> Result<ParsedRequest, String> {
+async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Result<ParsedRequest, String> {
     let mut buf = Vec::with_capacity(4096);
 
     // Read byte-by-byte until \r\n\r\n
     loop {
         let mut byte = [0u8; 1];
-        stream.read_exact(&mut byte).await
+        stream
+            .read_exact(&mut byte)
+            .await
             .map_err(|e| format!("Header read error: {e}"))?;
         buf.push(byte[0]);
-        if buf.len() >= 4 && &buf[buf.len()-4..] == b"\r\n\r\n" {
+        if buf.len() >= 4 && &buf[buf.len() - 4..] == b"\r\n\r\n" {
             break;
         }
         if buf.len() > 32_768 {
@@ -280,7 +280,7 @@ async fn read_http_request(
     }
 
     let headers_str = String::from_utf8_lossy(&buf).to_string();
-    let mut lines   = headers_str.lines();
+    let mut lines = headers_str.lines();
 
     // Parse request line
     let request_line = lines.next().unwrap_or("").trim();
@@ -289,17 +289,19 @@ async fn read_http_request(
         return Err(format!("Malformed request line: '{request_line}'"));
     }
     let method = parts[0].to_uppercase();
-    let path   = parts[1].to_string();
+    let path = parts[1].to_string();
 
-    let mut auth_token:     Option<String> = None;
-    let mut content_length: usize          = 0;
+    let mut auth_token: Option<String> = None;
+    let mut content_length: usize = 0;
 
     for line in lines {
         let line = line.trim();
-        if line.is_empty() { continue; }
+        if line.is_empty() {
+            continue;
+        }
         if let Some(colon) = line.find(':') {
             let key = line[..colon].trim().to_lowercase();
-            let val = line[colon+1..].trim();
+            let val = line[colon + 1..].trim();
             match key.as_str() {
                 "authorization" => {
                     // Expect: "Bearer <token>"
@@ -322,11 +324,18 @@ async fn read_http_request(
 
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
-        stream.read_exact(&mut body).await
+        stream
+            .read_exact(&mut body)
+            .await
             .map_err(|e| format!("Body read error: {e}"))?;
     }
 
-    Ok(ParsedRequest { method, path, auth_token, body })
+    Ok(ParsedRequest {
+        method,
+        path,
+        auth_token,
+        body,
+    })
 }
 
 // ─── HTTP response helpers ────────────────────────────────────────────────────
@@ -342,8 +351,10 @@ fn http_ok(body: &str) -> Vec<u8> {
          Connection: close\r\n\
          \r\n\
          {}",
-        body.len(), body
-    ).into_bytes()
+        body.len(),
+        body
+    )
+    .into_bytes()
 }
 
 fn http_err(status: u16, reason: &str, message: &str) -> Vec<u8> {
@@ -356,8 +367,10 @@ fn http_err(status: u16, reason: &str, message: &str) -> Vec<u8> {
          Connection: close\r\n\
          \r\n\
          {}",
-        body.len(), body
-    ).into_bytes()
+        body.len(),
+        body
+    )
+    .into_bytes()
 }
 
 fn http_options() -> Vec<u8> {
@@ -366,7 +379,8 @@ fn http_options() -> Vec<u8> {
       Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
       Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
       Connection: close\r\n\
-      \r\n".to_vec()
+      \r\n"
+        .to_vec()
 }
 
 // ─── JSON-RPC helpers ─────────────────────────────────────────────────────────
@@ -376,7 +390,8 @@ fn jsonrpc_ok(id: &Value, result: Value) -> String {
         "jsonrpc": "2.0",
         "id": id,
         "result": result
-    }).to_string()
+    })
+    .to_string()
 }
 
 fn jsonrpc_err(id: &Value, code: i32, message: &str) -> String {
@@ -384,16 +399,17 @@ fn jsonrpc_err(id: &Value, code: i32, message: &str) -> String {
         "jsonrpc": "2.0",
         "id": id,
         "error": { "code": code, "message": message }
-    }).to_string()
+    })
+    .to_string()
 }
 
 // ─── Tool dispatch ────────────────────────────────────────────────────────────
 
 async fn dispatch_mcp_tool(
-    tool_name:   &str,
-    arguments:   &Value,
-    pool:        &sqlx::SqlitePool,
-    _cli_bus:    &CLIBusState,
+    tool_name: &str,
+    arguments: &Value,
+    pool: &sqlx::SqlitePool,
+    _cli_bus: &CLIBusState,
     client_addr: &SocketAddr,
 ) -> Result<String, String> {
     let now = chrono::Utc::now();
@@ -402,33 +418,72 @@ async fn dispatch_mcp_tool(
     let (target_agent, intent, command, flags): (&str, &str, &str, HashMap<String, String>) =
         match tool_name {
             "more_ai_swarm" => {
-                let task  = arguments.get("task").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let model = arguments.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let task = arguments
+                    .get("task")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let model = arguments
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let mut f = HashMap::new();
                 f.insert("task".into(), task);
-                if !model.is_empty() { f.insert("model".into(), model); }
+                if !model.is_empty() {
+                    f.insert("model".into(), model);
+                }
                 ("@more-ai/swarm", "run_task", "run", f)
             }
             "more_ai_skill" => {
-                let skill_id = arguments.get("skill_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let input    = arguments.get("input").map(|v| v.to_string()).unwrap_or_default();
+                let skill_id = arguments
+                    .get("skill_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let input = arguments
+                    .get("input")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
                 let mut f = HashMap::new();
                 f.insert("skill_id".into(), skill_id);
-                if !input.is_empty() { f.insert("input".into(), input); }
+                if !input.is_empty() {
+                    f.insert("input".into(), input);
+                }
                 ("@more-ai/skills", "execute_skill", "run", f)
             }
             "more_ai_knowledge" => {
-                let query = arguments.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let limit = arguments.get("limit").and_then(|v| v.as_u64()).unwrap_or(5).to_string();
+                let query = arguments
+                    .get("query")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let limit = arguments
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(5)
+                    .to_string();
                 let mut f = HashMap::new();
                 f.insert("query".into(), query);
                 f.insert("limit".into(), limit);
                 ("@more-ai/knowledge", "query", "search", f)
             }
             "more_ai_translate" => {
-                let text   = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let src    = arguments.get("source_lang").and_then(|v| v.as_str()).unwrap_or("auto").to_string();
-                let target = arguments.get("target_lang").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+                let text = arguments
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let src = arguments
+                    .get("source_lang")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("auto")
+                    .to_string();
+                let target = arguments
+                    .get("target_lang")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("en")
+                    .to_string();
                 let mut f = HashMap::new();
                 f.insert("text".into(), text);
                 f.insert("source_lang".into(), src);
@@ -436,20 +491,46 @@ async fn dispatch_mcp_tool(
                 ("@more-ai/translate", "translate", "run", f)
             }
             "more_ai_ide_apply" => {
-                let file_path   = arguments.get("file_path").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let content     = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let description = arguments.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let file_path = arguments
+                    .get("file_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let content = arguments
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let description = arguments
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let mut f = HashMap::new();
                 f.insert("file_path".into(), file_path);
                 f.insert("content".into(), content);
-                if !description.is_empty() { f.insert("description".into(), description); }
+                if !description.is_empty() {
+                    f.insert("description".into(), description);
+                }
                 ("@more-ai/ide", "apply_edit", "apply", f)
             }
             "more_ai_context" => {
-                let scope      = arguments.get("scope").and_then(|v| v.as_str()).unwrap_or("current-task").to_string();
-                let task       = arguments.get("task").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let ttl: i64   = arguments.get("ttl_minutes").and_then(|v| v.as_i64()).unwrap_or(30);
-                let files: Vec<String> = arguments.get("files")
+                let scope = arguments
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("current-task")
+                    .to_string();
+                let task = arguments
+                    .get("task")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let ttl: i64 = arguments
+                    .get("ttl_minutes")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(30);
+                let files: Vec<String> = arguments
+                    .get("files")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
                 let mut flags = HashMap::new();
@@ -457,71 +538,99 @@ async fn dispatch_mcp_tool(
                 flags.insert("task".into(), task);
                 flags.insert("ttl_minutes".into(), ttl.to_string());
                 if !files.is_empty() {
-                    flags.insert("files".into(), serde_json::to_string(&files).unwrap_or_default());
+                    flags.insert(
+                        "files".into(),
+                        serde_json::to_string(&files).unwrap_or_default(),
+                    );
                 }
                 // Infer target_app from client_addr identity — store in flags
                 flags.insert("target_app".into(), "external".into());
 
                 let cli_cmd = CLICommand {
-                    command_id:         Uuid::new_v4().to_string(),
-                    trace_id:           Uuid::new_v4().to_string(),
-                    session_id:         Uuid::new_v4().to_string(),
-                    source_agent:       format!("mcp-client@{client_addr}"),
-                    target_agent:       "@more-ai/context".to_string(),
-                    trust_domain:       TrustDomain::External,
-                    intent:             "get_context_packet".to_string(),
-                    command:            "get_packet".to_string(),
+                    command_id: Uuid::new_v4().to_string(),
+                    trace_id: Uuid::new_v4().to_string(),
+                    session_id: Uuid::new_v4().to_string(),
+                    source_agent: format!("mcp-client@{client_addr}"),
+                    target_agent: "@more-ai/context".to_string(),
+                    trust_domain: TrustDomain::External,
+                    intent: "get_context_packet".to_string(),
+                    command: "get_packet".to_string(),
                     flags,
-                    payload:            None,
-                    permissions:        vec![],
+                    payload: None,
+                    permissions: vec![],
                     permission_ceiling: ActionTier::Transactional,
-                    governance_hash:    String::new(),
-                    provenance_sig:     None,
-                    timestamp:          now.to_rfc3339(),
-                    expires_at:         (now + chrono::Duration::seconds(60)).to_rfc3339(),
+                    governance_hash: crate::commands::audit_chain::resolve_governance_hash(pool)
+                        .await,
+                    provenance_sig: None,
+                    timestamp: now.to_rfc3339(),
+                    expires_at: (now + chrono::Duration::seconds(60)).to_rfc3339(),
                 };
                 log_mcp_command(&cli_cmd, pool).await;
                 let result = dispatch_mcp_target(&cli_cmd, pool).await;
                 match result {
-                    Ok(r)  => { update_mcp_command(&cli_cmd.command_id, "completed", Some(&r), None, pool).await; return Ok(r); }
-                    Err(e) => { update_mcp_command(&cli_cmd.command_id, "error", None, Some(&e), pool).await; return Err(e); }
+                    Ok(r) => {
+                        update_mcp_command(&cli_cmd.command_id, "completed", Some(&r), None, pool)
+                            .await;
+                        return Ok(r);
+                    }
+                    Err(e) => {
+                        update_mcp_command(&cli_cmd.command_id, "error", None, Some(&e), pool)
+                            .await;
+                        return Err(e);
+                    }
                 }
             }
             "more_ai_cli" => {
-                let tgt    = arguments.get("target_agent").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let int_v  = arguments.get("intent").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let cmd_v  = arguments.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let flags: HashMap<String, String> = arguments.get("flags")
+                let tgt = arguments
+                    .get("target_agent")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let int_v = arguments
+                    .get("intent")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let cmd_v = arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let flags: HashMap<String, String> = arguments
+                    .get("flags")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
                 // Need to own these — build separate CLICommand and dispatch
                 let cli_cmd = CLICommand {
-                    command_id:         Uuid::new_v4().to_string(),
-                    trace_id:           Uuid::new_v4().to_string(),
-                    session_id:         Uuid::new_v4().to_string(),
-                    source_agent:       format!("mcp-client@{client_addr}"),
-                    target_agent:       tgt,
-                    trust_domain:       TrustDomain::External,
-                    intent:             int_v,
-                    command:            cmd_v,
+                    command_id: Uuid::new_v4().to_string(),
+                    trace_id: Uuid::new_v4().to_string(),
+                    session_id: Uuid::new_v4().to_string(),
+                    source_agent: format!("mcp-client@{client_addr}"),
+                    target_agent: tgt,
+                    trust_domain: TrustDomain::External,
+                    intent: int_v,
+                    command: cmd_v,
                     flags,
-                    payload:            None,
-                    permissions:        vec![],
+                    payload: None,
+                    permissions: vec![],
                     permission_ceiling: ActionTier::Transactional,
-                    governance_hash:    String::new(),
-                    provenance_sig:     None,
-                    timestamp:          now.to_rfc3339(),
-                    expires_at:         (now + chrono::Duration::seconds(60)).to_rfc3339(),
+                    governance_hash: crate::commands::audit_chain::resolve_governance_hash(pool)
+                        .await,
+                    provenance_sig: None,
+                    timestamp: now.to_rfc3339(),
+                    expires_at: (now + chrono::Duration::seconds(60)).to_rfc3339(),
                 };
                 log_mcp_command(&cli_cmd, pool).await;
                 let result = dispatch_mcp_target(&cli_cmd, pool).await;
                 match result {
-                    Ok(r)  => {
-                        update_mcp_command(&cli_cmd.command_id, "completed", Some(&r), None, pool).await;
+                    Ok(r) => {
+                        update_mcp_command(&cli_cmd.command_id, "completed", Some(&r), None, pool)
+                            .await;
                         return Ok(r);
                     }
                     Err(e) => {
-                        update_mcp_command(&cli_cmd.command_id, "error", None, Some(&e), pool).await;
+                        update_mcp_command(&cli_cmd.command_id, "error", None, Some(&e), pool)
+                            .await;
                         return Err(e);
                     }
                 }
@@ -530,29 +639,29 @@ async fn dispatch_mcp_tool(
         };
 
     let cli_cmd = CLICommand {
-        command_id:         Uuid::new_v4().to_string(),
-        trace_id:           Uuid::new_v4().to_string(),
-        session_id:         Uuid::new_v4().to_string(),
-        source_agent:       format!("mcp-client@{client_addr}"),
-        target_agent:       target_agent.to_string(),
-        trust_domain:       TrustDomain::External,
-        intent:             intent.to_string(),
-        command:            command.to_string(),
+        command_id: Uuid::new_v4().to_string(),
+        trace_id: Uuid::new_v4().to_string(),
+        session_id: Uuid::new_v4().to_string(),
+        source_agent: format!("mcp-client@{client_addr}"),
+        target_agent: target_agent.to_string(),
+        trust_domain: TrustDomain::External,
+        intent: intent.to_string(),
+        command: command.to_string(),
         flags,
-        payload:            None,
-        permissions:        vec![],
+        payload: None,
+        permissions: vec![],
         permission_ceiling: ActionTier::Transactional,
-        governance_hash:    String::new(),
-        provenance_sig:     None,
-        timestamp:          now.to_rfc3339(),
-        expires_at:         (now + chrono::Duration::seconds(60)).to_rfc3339(),
+        governance_hash: crate::commands::audit_chain::resolve_governance_hash(pool).await,
+        provenance_sig: None,
+        timestamp: now.to_rfc3339(),
+        expires_at: (now + chrono::Duration::seconds(60)).to_rfc3339(),
     };
 
     log_mcp_command(&cli_cmd, pool).await;
     let result = dispatch_mcp_target(&cli_cmd, pool).await;
 
     match result {
-        Ok(r)  => {
+        Ok(r) => {
             update_mcp_command(&cli_cmd.command_id, "completed", Some(&r), None, pool).await;
             Ok(r)
         }
@@ -640,22 +749,25 @@ pub async fn dispatch_mcp_target(
 // ─── JSON-RPC request handler ─────────────────────────────────────────────────
 
 async fn handle_jsonrpc(
-    body:        &[u8],
-    pool:        &sqlx::SqlitePool,
-    cli_bus:     &CLIBusState,
+    body: &[u8],
+    pool: &sqlx::SqlitePool,
+    cli_bus: &CLIBusState,
     client_addr: &SocketAddr,
-    auth_ok:     bool,
+    auth_ok: bool,
 ) -> String {
     let parsed: Value = match serde_json::from_slice(body) {
-        Ok(v)  => v,
+        Ok(v) => v,
         Err(e) => {
             return jsonrpc_err(&Value::Null, -32700, &format!("Parse error: {e}"));
         }
     };
 
-    let id     = parsed.get("id").cloned().unwrap_or(Value::Null);
+    let id = parsed.get("id").cloned().unwrap_or(Value::Null);
     let method = parsed.get("method").and_then(|v| v.as_str()).unwrap_or("");
-    let params = parsed.get("params").cloned().unwrap_or(serde_json::json!({}));
+    let params = parsed
+        .get("params")
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
 
     // Notifications (no id) — acknowledge silently
     if parsed.get("id").is_none() {
@@ -665,8 +777,9 @@ async fn handle_jsonrpc(
 
     match method {
         // ── initialize ──────────────────────────────────────────────────────
-        "initialize" => {
-            jsonrpc_ok(&id, serde_json::json!({
+        "initialize" => jsonrpc_ok(
+            &id,
+            serde_json::json!({
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {
                     "tools": {}
@@ -677,66 +790,82 @@ async fn handle_jsonrpc(
                 },
                 "instructions": "More AI local MCP server. Use tools/list to see available tools. \
                                   All tool calls are governed and logged."
-            }))
-        }
+            }),
+        ),
 
         // ── tools/list ──────────────────────────────────────────────────────
         "tools/list" => {
             if !auth_ok {
-                return jsonrpc_err(&id, -32001, "Unauthorized — send Bearer token in Authorization header");
+                return jsonrpc_err(
+                    &id,
+                    -32001,
+                    "Unauthorized — send Bearer token in Authorization header",
+                );
             }
-            jsonrpc_ok(&id, serde_json::json!({
-                "tools": build_tool_list()
-            }))
+            jsonrpc_ok(
+                &id,
+                serde_json::json!({
+                    "tools": build_tool_list()
+                }),
+            )
         }
 
         // ── tools/call ──────────────────────────────────────────────────────
         "tools/call" => {
             if !auth_ok {
-                return jsonrpc_err(&id, -32001, "Unauthorized — send Bearer token in Authorization header");
+                return jsonrpc_err(
+                    &id,
+                    -32001,
+                    "Unauthorized — send Bearer token in Authorization header",
+                );
             }
             let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let arguments = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or(serde_json::json!({}));
 
             if tool_name.is_empty() {
                 return jsonrpc_err(&id, -32602, "tools/call: 'name' is required");
             }
 
             match dispatch_mcp_tool(tool_name, &arguments, pool, cli_bus, client_addr).await {
-                Ok(result_text) => jsonrpc_ok(&id, serde_json::json!({
-                    "content": [{ "type": "text", "text": result_text }],
-                    "isError": false
-                })),
-                Err(e) => jsonrpc_ok(&id, serde_json::json!({
-                    "content": [{ "type": "text", "text": e }],
-                    "isError": true
-                })),
+                Ok(result_text) => jsonrpc_ok(
+                    &id,
+                    serde_json::json!({
+                        "content": [{ "type": "text", "text": result_text }],
+                        "isError": false
+                    }),
+                ),
+                Err(e) => jsonrpc_ok(
+                    &id,
+                    serde_json::json!({
+                        "content": [{ "type": "text", "text": e }],
+                        "isError": true
+                    }),
+                ),
             }
         }
 
         // ── ping ────────────────────────────────────────────────────────────
-        "ping" => {
-            jsonrpc_ok(&id, serde_json::json!({}))
-        }
+        "ping" => jsonrpc_ok(&id, serde_json::json!({})),
 
         // ── unknown ─────────────────────────────────────────────────────────
-        other => {
-            jsonrpc_err(&id, -32601, &format!("Method not found: '{other}'"))
-        }
+        other => jsonrpc_err(&id, -32601, &format!("Method not found: '{other}'")),
     }
 }
 
 // ─── Per-connection handler ───────────────────────────────────────────────────
 
 async fn handle_connection(
-    mut stream:    tokio::net::TcpStream,
-    addr:          SocketAddr,
-    pool:          sqlx::SqlitePool,
-    cli_bus:       Arc<CLIBusState>,
+    mut stream: tokio::net::TcpStream,
+    addr: SocketAddr,
+    pool: sqlx::SqlitePool,
+    cli_bus: Arc<CLIBusState>,
     request_count: Arc<Mutex<u64>>,
 ) {
     let req = match read_http_request(&mut stream).await {
-        Ok(r)  => r,
+        Ok(r) => r,
         Err(e) => {
             eprintln!("[MCP Server] Request parse error from {addr}: {e}");
             let _ = stream.write_all(&http_err(400, "Bad Request", &e)).await;
@@ -765,16 +894,21 @@ async fn handle_connection(
             "version": SERVER_VERSION,
             "mcp_version": MCP_PROTOCOL_VERSION,
             "checked_at": running_since
-        }).to_string();
+        })
+        .to_string();
         let _ = stream.write_all(&http_ok(&body)).await;
         return;
     }
 
     // Only POST /mcp is supported for JSON-RPC
     if req.method != "POST" || req.path != "/mcp" {
-        let _ = stream.write_all(
-            &http_err(404, "Not Found", &format!("Endpoint not found: {} {}", req.method, req.path))
-        ).await;
+        let _ = stream
+            .write_all(&http_err(
+                404,
+                "Not Found",
+                &format!("Endpoint not found: {} {}", req.method, req.path),
+            ))
+            .await;
         return;
     }
 
@@ -782,7 +916,9 @@ async fn handle_connection(
     let expected = crate::commands::cli_operator::get_or_create_cli_auth_token()
         .await
         .unwrap_or_default();
-    let auth_ok = req.auth_token.as_deref()
+    let auth_ok = req
+        .auth_token
+        .as_deref()
         .map(|t| !expected.is_empty() && t == expected.as_str())
         .unwrap_or(false);
 
@@ -790,9 +926,9 @@ async fn handle_connection(
 
     // Notifications return empty string — send 204 No Content
     if response_json.is_empty() {
-        let _ = stream.write_all(
-            b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
-        ).await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await;
     } else {
         let _ = stream.write_all(&http_ok(&response_json)).await;
     }
@@ -802,20 +938,19 @@ async fn handle_connection(
 
 /// Start the MCP server. Called from lib.rs setup after DB init.
 pub async fn init_mcp_server(
-    pool:       sqlx::SqlitePool,
-    cli_bus:    Arc<CLIBusState>,
-    mcp_state:  &McpServerState,
+    pool: sqlx::SqlitePool,
+    cli_bus: Arc<CLIBusState>,
+    mcp_state: &McpServerState,
 ) {
     let preferred = mcp_state.port.load(Ordering::SeqCst);
-    let (listener, actual_port) = match crate::commands::port_manager::bind_with_fallback(
-        preferred, "MCP Server",
-    ).await {
-        Ok(pair) => pair,
-        Err(e)   => {
-            eprintln!("[MCP Server] Failed to bind: {e}");
-            return;
-        }
-    };
+    let (listener, actual_port) =
+        match crate::commands::port_manager::bind_with_fallback(preferred, "MCP Server").await {
+            Ok(pair) => pair,
+            Err(e) => {
+                eprintln!("[MCP Server] Failed to bind: {e}");
+                return;
+            }
+        };
     // Store the actual bound port so status commands return the real URL
     mcp_state.port.store(actual_port, Ordering::SeqCst);
     let addr = format!("127.0.0.1:{actual_port}");
@@ -825,11 +960,13 @@ pub async fn init_mcp_server(
 
     // Register with the central port registry
     crate::commands::port_registry::register(
-        "MCP Server", MCP_PORT, actual_port,
+        "MCP Server",
+        MCP_PORT,
+        actual_port,
         "MCP Server — exposes local models as MCP tools for Claude Desktop, Cursor, etc.",
     );
 
-    let running       = mcp_state.running.clone();
+    let running = mcp_state.running.clone();
     let request_count = mcp_state.request_count.clone();
 
     loop {
@@ -839,16 +976,14 @@ pub async fn init_mcp_server(
         }
 
         // Short timeout so we can check the running flag periodically
-        let accept = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            listener.accept(),
-        ).await;
+        let accept =
+            tokio::time::timeout(std::time::Duration::from_secs(1), listener.accept()).await;
 
         match accept {
             Ok(Ok((stream, addr))) => {
-                let pool_c       = pool.clone();
-                let bus_c        = cli_bus.clone();
-                let cnt_c        = request_count.clone();
+                let pool_c = pool.clone();
+                let bus_c = cli_bus.clone();
+                let cnt_c = request_count.clone();
                 tokio::spawn(async move {
                     handle_connection(stream, addr, pool_c, bus_c, cnt_c).await;
                 });
@@ -877,32 +1012,52 @@ async fn log_mcp_command(cmd: &CLICommand, pool: &sqlx::SqlitePool) {
           intent, command, flags_json, payload, permissions_json,
           permission_ceiling, governance_hash, provenance_sig,
           result, status, error_message, issued_at, completed_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
-    .bind(&cmd.command_id).bind(&cmd.trace_id).bind(&cmd.session_id)
-    .bind(&cmd.source_agent).bind(&cmd.target_agent).bind("external")
-    .bind(&cmd.intent).bind(&cmd.command).bind(&flags_json)
-    .bind(&cmd.payload).bind(&perms_json).bind("transactional")
-    .bind(&cmd.governance_hash).bind(&cmd.provenance_sig)
-    .bind(Option::<String>::None).bind("received")
-    .bind(Option::<String>::None).bind(&now).bind(Option::<String>::None)
-    .execute(pool).await.ok();
+    .bind(&cmd.command_id)
+    .bind(&cmd.trace_id)
+    .bind(&cmd.session_id)
+    .bind(&cmd.source_agent)
+    .bind(&cmd.target_agent)
+    .bind("external")
+    .bind(&cmd.intent)
+    .bind(&cmd.command)
+    .bind(&flags_json)
+    .bind(&cmd.payload)
+    .bind(&perms_json)
+    .bind("transactional")
+    .bind(&cmd.governance_hash)
+    .bind(&cmd.provenance_sig)
+    .bind(Option::<String>::None)
+    .bind("received")
+    .bind(Option::<String>::None)
+    .bind(&now)
+    .bind(Option::<String>::None)
+    .execute(pool)
+    .await
+    .ok();
 }
 
 async fn update_mcp_command(
-    id:     &str,
+    id: &str,
     status: &str,
     result: Option<&str>,
-    error:  Option<&str>,
-    pool:   &sqlx::SqlitePool,
+    error: Option<&str>,
+    pool: &sqlx::SqlitePool,
 ) {
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE cli_commands SET status = ?, result = ?, error_message = ?, completed_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
-    .bind(status).bind(result).bind(error).bind(&now).bind(id)
-    .execute(pool).await.ok();
+    .bind(status)
+    .bind(result)
+    .bind(error)
+    .bind(&now)
+    .bind(id)
+    .execute(pool)
+    .await
+    .ok();
 }
 
 // ─── Tauri Commands ───────────────────────────────────────────────────────────
@@ -917,19 +1072,23 @@ pub async fn mcp_server_start(
         return Ok(()); // Already running
     }
 
-    let pool    = (*app_state.pool).clone();
+    let pool = (*app_state.pool).clone();
     let running = mcp_state.running.clone();
-    let port    = mcp_state.port.clone();
-    let cnt     = mcp_state.request_count.clone();
+    let port = mcp_state.port.clone();
+    let cnt = mcp_state.request_count.clone();
     let bus = Arc::new(CLIBusState {
-        mode:              cli_state.mode.clone(),
-        transport:         cli_state.transport.clone(),
+        mode: cli_state.mode.clone(),
+        transport: cli_state.transport.clone(),
         pending_approvals: cli_state.pending_approvals.clone(),
-        active_commands:   cli_state.active_commands.clone(),
+        active_commands: cli_state.active_commands.clone(),
     });
 
     tauri::async_runtime::spawn(async move {
-        let mcp_ref = McpServerState { running, port, request_count: cnt };
+        let mcp_ref = McpServerState {
+            running,
+            port,
+            request_count: cnt,
+        };
         init_mcp_server(pool, bus, &mcp_ref).await;
     });
 
@@ -937,9 +1096,7 @@ pub async fn mcp_server_start(
 }
 
 #[tauri::command]
-pub async fn mcp_server_stop(
-    mcp_state: tauri::State<'_, McpServerState>,
-) -> Result<(), String> {
+pub async fn mcp_server_stop(mcp_state: tauri::State<'_, McpServerState>) -> Result<(), String> {
     mcp_state.running.store(false, Ordering::SeqCst);
     Ok(())
 }
@@ -948,8 +1105,8 @@ pub async fn mcp_server_stop(
 pub async fn mcp_server_status(
     mcp_state: tauri::State<'_, McpServerState>,
 ) -> Result<McpServerStatus, String> {
-    let running       = mcp_state.running.load(Ordering::SeqCst);
-    let port          = mcp_state.port.load(Ordering::SeqCst);
+    let running = mcp_state.running.load(Ordering::SeqCst);
+    let port = mcp_state.port.load(Ordering::SeqCst);
     let request_count = *mcp_state.request_count.lock().await;
 
     Ok(McpServerStatus {
@@ -963,17 +1120,17 @@ pub async fn mcp_server_status(
 /// Detect MCP-compatible clients installed on this machine.
 #[tauri::command]
 pub async fn mcp_detect_clients() -> Result<McpClientDetection, String> {
-    let mut claude_desktop        = false;
+    let mut claude_desktop = false;
     let mut claude_desktop_config = None;
-    let mut cursor_found          = false;
-    let mut cursor_config         = None;
+    let mut cursor_found = false;
+    let mut cursor_config = None;
 
     // Claude Desktop — %APPDATA%\Claude\
     if let Ok(appdata) = std::env::var("APPDATA") {
         let claude_dir = std::path::Path::new(&appdata).join("Claude");
         if claude_dir.exists() {
             claude_desktop = true;
-            let cfg_path   = claude_dir.join("claude_desktop_config.json");
+            let cfg_path = claude_dir.join("claude_desktop_config.json");
             claude_desktop_config = Some(cfg_path.to_string_lossy().to_string());
         }
     }
@@ -983,7 +1140,7 @@ pub async fn mcp_detect_clients() -> Result<McpClientDetection, String> {
         .map(|h| h.join(".cursor"))
         .filter(|p| p.exists());
     if let Some(cd) = cursor_dir {
-        cursor_found  = true;
+        cursor_found = true;
         cursor_config = Some(cd.join("mcp.json").to_string_lossy().to_string());
     }
 
@@ -1000,7 +1157,7 @@ pub async fn mcp_detect_clients() -> Result<McpClientDetection, String> {
 /// workspace_path: used for cursor to resolve .cursor/mcp.json
 #[tauri::command]
 pub async fn mcp_inject_config(
-    client:         String,
+    client: String,
     workspace_path: Option<String>,
 ) -> Result<String, String> {
     let token = crate::commands::cli_operator::get_or_create_cli_auth_token()
@@ -1039,29 +1196,34 @@ pub async fn mcp_inject_config(
             inject_mcp_entry(&config_path, "more-ai", more_ai_entry)
         }
 
-        other => Err(format!("Unknown client: '{other}'. Use 'claude_desktop' or 'cursor'")),
+        other => Err(format!(
+            "Unknown client: '{other}'. Use 'claude_desktop' or 'cursor'"
+        )),
     }
 }
 
 /// Merge `entry_value` under `mcpServers.entry_key` in the JSON config at `path`.
 /// Creates the file if it doesn't exist. Preserves all other keys.
 fn inject_mcp_entry(
-    path:        &std::path::Path,
-    entry_key:   &str,
+    path: &std::path::Path,
+    entry_key: &str,
     entry_value: Value,
 ) -> Result<String, String> {
     // Load existing config (or start with empty object)
     let mut config: Value = if path.exists() {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        serde_json::from_str(&raw)
-            .unwrap_or_else(|_| serde_json::json!({}))
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
     } else {
         serde_json::json!({})
     };
 
     // Ensure mcpServers key exists
-    if !config.get("mcpServers").map(|v| v.is_object()).unwrap_or(false) {
+    if !config
+        .get("mcpServers")
+        .map(|v| v.is_object())
+        .unwrap_or(false)
+    {
         config["mcpServers"] = serde_json::json!({});
     }
 
@@ -1071,8 +1233,7 @@ fn inject_mcp_entry(
     // Write back
     let output = serde_json::to_string_pretty(&config)
         .map_err(|e| format!("Cannot serialize config: {e}"))?;
-    std::fs::write(path, &output)
-        .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    std::fs::write(path, &output).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
 
     Ok(format!("Config updated: {}", path.display()))
 }
@@ -1084,13 +1245,13 @@ pub async fn mcp_get_connection_info() -> Result<McpConnectionInfo, String> {
         .await
         .unwrap_or_default();
     let hint = if token.len() > 12 {
-        format!("{}…{}", &token[..8], &token[token.len()-4..])
+        format!("{}…{}", &token[..8], &token[token.len() - 4..])
     } else {
         "****".into()
     };
 
     Ok(McpConnectionInfo {
-        url:        format!("http://127.0.0.1:{MCP_PORT}/mcp"),
+        url: format!("http://127.0.0.1:{MCP_PORT}/mcp"),
         token_hint: hint,
     })
 }

@@ -69,9 +69,8 @@ pub struct OptimizerFeedback {
 fn score_components(req: &AttributionRequest) -> std::collections::HashMap<String, f64> {
     let mut scores: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
 
-    let total_components = (req.model_ids_used.len()
-        + req.context_node_ids.len()
-        + req.step_ids.len()) as f64;
+    let total_components =
+        (req.model_ids_used.len() + req.context_node_ids.len() + req.step_ids.len()) as f64;
 
     if total_components == 0.0 {
         return scores;
@@ -152,7 +151,9 @@ pub async fn compute_attribution(
     request: AttributionRequest,
 ) -> Result<AttributionRecord, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let id = uuid::Uuid::new_v4().to_string();
 
     let scores = score_components(&request);
@@ -169,7 +170,11 @@ pub async fn compute_attribution(
         })
         .collect();
     ctx_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let top_ctx: Vec<String> = ctx_scored.iter().take(5).map(|(id, _)| id.clone()).collect();
+    let top_ctx: Vec<String> = ctx_scored
+        .iter()
+        .take(5)
+        .map(|(id, _)| id.clone())
+        .collect();
 
     let scores_json = serde_json::to_string(&scores).map_err(|e| e.to_string())?;
     let ctx_json = serde_json::to_string(&top_ctx).map_err(|e| e.to_string())?;
@@ -229,21 +234,24 @@ pub async fn run_ablation_test(
     ablated_component: String,
 ) -> Result<AblationResult, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let id = uuid::Uuid::new_v4().to_string();
 
     // Read attribution record.
-    let row = sqlx::query(
-        "SELECT component_scores, confidence FROM attribution_records WHERE id=?",
-    )
-    .bind(&attribution_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Attribution record not found".to_string())?;
+    let row =
+        sqlx::query("SELECT component_scores, confidence FROM attribution_records WHERE id=?")
+            .bind(&attribution_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Attribution record not found".to_string())?;
 
     use sqlx::Row;
-    let scores_json: String = row.try_get("component_scores").unwrap_or_else(|_| "{}".to_string());
+    let scores_json: String = row
+        .try_get("component_scores")
+        .unwrap_or_else(|_| "{}".to_string());
     let base_confidence: f64 = row.try_get("confidence").unwrap_or(1.0);
     let scores: std::collections::HashMap<String, f64> =
         serde_json::from_str(&scores_json).unwrap_or_default();
@@ -321,15 +329,22 @@ pub async fn get_optimizer_attribution_feedback(
     .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
-    let mut aggregate: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+    let mut aggregate: std::collections::HashMap<String, Vec<f64>> =
+        std::collections::HashMap::new();
 
     for row in &rows {
-        let scores_json: String = row.try_get("component_scores").unwrap_or_else(|_| "{}".to_string());
+        let scores_json: String = row
+            .try_get("component_scores")
+            .unwrap_or_else(|_| "{}".to_string());
         let confidence: f64 = row.try_get("confidence").unwrap_or(1.0);
-        let outcome: String = row.try_get("outcome").unwrap_or_else(|_| "success".to_string());
+        let outcome: String = row
+            .try_get("outcome")
+            .unwrap_or_else(|_| "success".to_string());
         let sign = if outcome == "failure" { -1.0 } else { 1.0 };
 
-        if let Ok(scores) = serde_json::from_str::<std::collections::HashMap<String, f64>>(&scores_json) {
+        if let Ok(scores) =
+            serde_json::from_str::<std::collections::HashMap<String, f64>>(&scores_json)
+        {
             for (k, v) in scores {
                 aggregate.entry(k).or_default().push(v * sign * confidence);
             }
@@ -394,8 +409,12 @@ pub async fn get_run_attribution(
 
     use sqlx::Row;
     Ok(row.map(|r| {
-        let scores_json: String = r.try_get("component_scores").unwrap_or_else(|_| "{}".to_string());
-        let ctx_json: String = r.try_get("top_context_ids").unwrap_or_else(|_| "[]".to_string());
+        let scores_json: String = r
+            .try_get("component_scores")
+            .unwrap_or_else(|_| "{}".to_string());
+        let ctx_json: String = r
+            .try_get("top_context_ids")
+            .unwrap_or_else(|_| "[]".to_string());
         AttributionRecord {
             id: r.try_get("id").unwrap_or_default(),
             run_id: r.try_get("run_id").unwrap_or_default(),

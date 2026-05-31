@@ -23,95 +23,94 @@ use sqlx::SqlitePool;
 /// Matches the SELECT in `execute_prompt`'s model-fetch loop exactly.
 #[derive(Debug, Clone)]
 pub struct ModelRow {
-    pub id:                       String,
-    pub display_name:             String,
-    pub provider_type:            String,
-    pub endpoint_url:             String,
-    pub api_key_ref:              String,
-    pub model_name:               String,
-    pub source_class:             String,
-    pub cert_fingerprint:         Option<String>,
-    pub health_status:            Option<String>,
-    pub cost_tier:                String,
-    pub shareable:                i64,
+    pub id: String,
+    pub display_name: String,
+    pub provider_type: String,
+    pub endpoint_url: String,
+    pub api_key_ref: String,
+    pub model_name: String,
+    pub source_class: String,
+    pub cert_fingerprint: Option<String>,
+    pub health_status: Option<String>,
+    pub cost_tier: String,
+    pub shareable: i64,
     pub effective_context_tokens: Option<i64>,
-    pub max_context_tokens:       Option<i64>,
+    pub max_context_tokens: Option<i64>,
     pub context_safety_margin_pct: Option<f64>,
-    pub input_cost_per_mtok:      Option<f64>,
-    pub output_cost_per_mtok:     Option<f64>,
+    pub input_cost_per_mtok: Option<f64>,
+    pub output_cost_per_mtok: Option<f64>,
 }
 
 // ── Input structs ──────────────────────────────────────────────────────────────
 
 /// All data needed to INSERT a new row into `sessions`.
 pub struct CreateSessionInput<'a> {
-    pub session_id:          &'a str,
-    pub prompt:              &'a str,
+    pub session_id: &'a str,
+    pub prompt: &'a str,
     pub selected_models_json: &'a str,
-    pub context_files_json:  &'a str,
-    pub initial_status:      &'a str,
-    pub created_at:          &'a str,
-    pub governance_hash:     &'a str,
+    pub context_files_json: &'a str,
+    pub initial_status: &'a str,
+    pub created_at: &'a str,
+    pub governance_hash: &'a str,
     pub governance_files_json: &'a str,
-    pub boundary_decision:   &'a str,
-    pub conversation_id:     Option<&'a str>,
+    pub boundary_decision: &'a str,
+    pub conversation_id: Option<&'a str>,
 }
 
 /// All data needed to INSERT a row into `execution_metrics`.
 pub struct MetricsInput<'a> {
-    pub metric_id:         &'a str,
-    pub session_id:        &'a str,
-    pub model_id:          &'a str,
-    pub source_class:      &'a str,
-    pub start_ts:          &'a str,
-    pub initial_status:    &'a str,
-    pub input_bytes:       i64,
-    pub context_bytes:     i64,
+    pub metric_id: &'a str,
+    pub session_id: &'a str,
+    pub model_id: &'a str,
+    pub source_class: &'a str,
+    pub start_ts: &'a str,
+    pub initial_status: &'a str,
+    pub input_bytes: i64,
+    pub context_bytes: i64,
     pub token_estimate_in: i64,
-    pub governance_hash:   &'a str,
+    pub governance_hash: &'a str,
     pub boundary_decision: &'a str,
-    pub cost_tier:         &'a str,
-    pub shareable:         i64,
-    pub trust_decision:    &'a str,
+    pub cost_tier: &'a str,
+    pub shareable: i64,
+    pub trust_decision: &'a str,
 }
 
 /// Data needed for the periodic (in-stream) flush of `session_responses`.
 pub struct FlushResponseInput<'a> {
-    pub response_id:      &'a str,
-    pub content:          &'a str,
-    pub chunks_received:  i64,
+    pub response_id: &'a str,
+    pub content: &'a str,
+    pub chunks_received: i64,
 }
 
 /// Data needed for the final UPDATE of `session_responses` on `AdapterEvent::Done`.
 pub struct FinalizeResponseInput<'a> {
-    pub response_id:      &'a str,
-    pub content:          &'a str,
-    pub chunks_received:  i64,
-    pub status:           &'a str,
-    pub completed_at:     &'a str,
-    pub input_tokens:     i64,
-    pub output_tokens:    i64,
+    pub response_id: &'a str,
+    pub content: &'a str,
+    pub chunks_received: i64,
+    pub status: &'a str,
+    pub completed_at: &'a str,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
     /// Always computed (0.0 for free providers) — never nullable here.
-    pub actual_cost_usd:  f64,
-    pub model_id:         &'a str,
+    pub actual_cost_usd: f64,
+    pub model_id: &'a str,
 }
 
 /// Data needed for the UPDATE of `execution_metrics` on `AdapterEvent::Done`.
 pub struct FinalizeMetricsInput<'a> {
-    pub session_id:      &'a str,
-    pub model_id:        &'a str,
-    pub end_ts:          &'a str,
-    pub latency_ms:      i64,
-    pub output_bytes:    i64,
-    pub tokens_out:      i64,
-    pub tokens_in:       i64,
+    pub session_id: &'a str,
+    pub model_id: &'a str,
+    pub end_ts: &'a str,
+    pub latency_ms: i64,
+    pub output_bytes: i64,
+    pub tokens_out: i64,
+    pub tokens_in: i64,
 }
 
 // ── Trait ─────────────────────────────────────────────────────────────────────
 
 #[async_trait]
 pub trait PromptRepository: Send + Sync {
-
     // ── Reads ──────────────────────────────────────────────────────────────────
 
     /// Fetch a model row by UUID. Returns `None` if the model doesn't exist.
@@ -129,8 +128,8 @@ pub trait PromptRepository: Send + Sync {
     async fn write_swarm_user_message(
         &self,
         conversation_id: &str,
-        turn:            i64,
-        prompt:          &str,
+        turn: i64,
+        prompt: &str,
     ) -> Result<(), String>;
 
     /// INSERT a row into `execution_metrics` for one model run.
@@ -151,10 +150,10 @@ pub trait PromptRepository: Send + Sync {
     async fn write_swarm_assistant_message(
         &self,
         conversation_id: &str,
-        turn:            i64,
-        model_label:     &str,
-        content:         &str,
-        token_est:       i64,
+        turn: i64,
+        model_label: &str,
+        content: &str,
+        token_est: i64,
     ) -> Result<(), String>;
 
     /// UPDATE `execution_metrics` at the end of a successful run.
@@ -166,7 +165,7 @@ pub trait PromptRepository: Send + Sync {
     async fn finalize_session_if_complete(
         &self,
         session_id: &str,
-        end_ts:     &str,
+        end_ts: &str,
     ) -> Result<bool, String>;
 
     /// Stamp `sessions.first_pass` and `session_state` when `correction_count = 0`.
@@ -182,7 +181,6 @@ pub struct SqlitePromptRepository {
 
 #[async_trait]
 impl PromptRepository for SqlitePromptRepository {
-
     // ── Reads ──────────────────────────────────────────────────────────────────
 
     async fn fetch_model(&self, id: &str) -> Result<Option<ModelRow>, String> {
@@ -199,28 +197,28 @@ impl PromptRepository for SqlitePromptRepository {
         .map_err(|e| format!("fetch_model DB error: {e}"))?;
 
         Ok(row.map(|m| ModelRow {
-            id:                        m.id,
-            display_name:              m.display_name,
-            provider_type:             m.provider_type,
-            endpoint_url:              m.endpoint_url,
-            api_key_ref:               m.api_key_ref,
-            model_name:                m.model_name,
-            source_class:              m.source_class,
-            cert_fingerprint:          m.cert_fingerprint,
-            health_status:             m.health_status,
-            cost_tier:                 m.cost_tier,
-            shareable:                 m.shareable,
-            effective_context_tokens:  m.effective_context_tokens,
-            max_context_tokens:        m.max_context_tokens,
+            id: m.id,
+            display_name: m.display_name,
+            provider_type: m.provider_type,
+            endpoint_url: m.endpoint_url,
+            api_key_ref: m.api_key_ref,
+            model_name: m.model_name,
+            source_class: m.source_class,
+            cert_fingerprint: m.cert_fingerprint,
+            health_status: m.health_status,
+            cost_tier: m.cost_tier,
+            shareable: m.shareable,
+            effective_context_tokens: m.effective_context_tokens,
+            max_context_tokens: m.max_context_tokens,
             context_safety_margin_pct: m.context_safety_margin_pct,
-            input_cost_per_mtok:       m.input_cost_per_mtok,
-            output_cost_per_mtok:      m.output_cost_per_mtok,
+            input_cost_per_mtok: m.input_cost_per_mtok,
+            output_cost_per_mtok: m.output_cost_per_mtok,
         }))
     }
 
     async fn fetch_swarm_turn_number(&self, conversation_id: &str) -> Result<i64, String> {
         let turn: i64 = sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(MAX(turn), -1) + 1 FROM swarm_messages WHERE conversation_id = ?"
+            "SELECT COALESCE(MAX(turn), -1) + 1 FROM swarm_messages WHERE conversation_id = ?",
         )
         .bind(conversation_id)
         .fetch_one(&self.pool)
@@ -236,7 +234,7 @@ impl PromptRepository for SqlitePromptRepository {
             "INSERT INTO sessions \
              (id, prompt, selected_models, context_files, status, created_at, \
               governance_hash, governance_files, boundary_decision, conversation_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(input.session_id)
         .bind(input.prompt)
@@ -257,13 +255,13 @@ impl PromptRepository for SqlitePromptRepository {
     async fn write_swarm_user_message(
         &self,
         conversation_id: &str,
-        turn:            i64,
-        prompt:          &str,
+        turn: i64,
+        prompt: &str,
     ) -> Result<(), String> {
         let _ = sqlx::query(
             "INSERT INTO swarm_messages \
              (conversation_id, turn, model_label, role, content) \
-             VALUES (?, ?, 'user', 'user', ?)"
+             VALUES (?, ?, 'user', 'user', ?)",
         )
         .bind(conversation_id)
         .bind(turn)
@@ -347,7 +345,7 @@ impl PromptRepository for SqlitePromptRepository {
                  WHERE session_id = sessions.id \
              ), \
                  last_activity_at = ? \
-             WHERE id = ?"
+             WHERE id = ?",
         )
         .bind(end_ts)
         .bind(session_id)
@@ -359,15 +357,15 @@ impl PromptRepository for SqlitePromptRepository {
     async fn write_swarm_assistant_message(
         &self,
         conversation_id: &str,
-        turn:            i64,
-        model_label:     &str,
-        content:         &str,
-        token_est:       i64,
+        turn: i64,
+        model_label: &str,
+        content: &str,
+        token_est: i64,
     ) -> Result<(), String> {
         let _ = sqlx::query(
             "INSERT INTO swarm_messages \
              (conversation_id, turn, model_label, role, content, token_est) \
-             VALUES (?, ?, ?, 'assistant', ?, ?)"
+             VALUES (?, ?, ?, 'assistant', ?, ?)",
         )
         .bind(conversation_id)
         .bind(turn)
@@ -403,19 +401,18 @@ impl PromptRepository for SqlitePromptRepository {
     async fn finalize_session_if_complete(
         &self,
         session_id: &str,
-        end_ts:     &str,
+        end_ts: &str,
     ) -> Result<bool, String> {
-        let total: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?"
-        )
-        .bind(session_id)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap_or(0);
+        let total: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
+                .bind(session_id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap_or(0);
 
         let done: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM session_responses \
-             WHERE session_id = ? AND status IN ('complete','error','cancelled')"
+             WHERE session_id = ? AND status IN ('complete','error','cancelled')",
         )
         .bind(session_id)
         .fetch_one(&self.pool)
@@ -427,7 +424,7 @@ impl PromptRepository for SqlitePromptRepository {
         }
 
         let errors: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'"
+            "SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'",
         )
         .bind(session_id)
         .fetch_one(&self.pool)
@@ -442,14 +439,12 @@ impl PromptRepository for SqlitePromptRepository {
             "error"
         };
 
-        let _ = sqlx::query(
-            "UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?"
-        )
-        .bind(final_sess)
-        .bind(end_ts)
-        .bind(session_id)
-        .execute(&self.pool)
-        .await;
+        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
+            .bind(final_sess)
+            .bind(end_ts)
+            .bind(session_id)
+            .execute(&self.pool)
+            .await;
 
         Ok(true)
     }

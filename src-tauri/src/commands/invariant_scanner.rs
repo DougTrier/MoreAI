@@ -126,7 +126,9 @@ pub(crate) async fn scan_workspace_for_violations(
     workspace_root: &std::path::Path,
     pool: &sqlx::SqlitePool,
 ) -> usize {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let mut total_errors: usize = 0;
 
     // Collect files (limit depth to 6 to avoid scanning node_modules or target/)
@@ -134,19 +136,35 @@ pub(crate) async fn scan_workspace_for_violations(
     let mut files: Vec<std::path::PathBuf> = Vec::new();
 
     while let Some((dir, depth)) = stack.pop() {
-        if depth > 6 { continue; }
-        let rd = match std::fs::read_dir(&dir) { Ok(r) => r, Err(_) => continue };
+        if depth > 6 {
+            continue;
+        }
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
         for entry in rd.flatten() {
             let path = entry.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             // Skip common heavy directories
-            if matches!(name.as_str(), "node_modules" | "target" | ".git" | "dist" | ".next") {
+            if matches!(
+                name.as_str(),
+                "node_modules" | "target" | ".git" | "dist" | ".next"
+            ) {
                 continue;
             }
             if path.is_dir() {
                 stack.push((path, depth + 1));
             } else if path.is_file() {
-                let ext = path.extension().unwrap_or_default().to_string_lossy().to_string();
+                let ext = path
+                    .extension()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 if matches!(ext.as_str(), "ts" | "tsx" | "rs") {
                     files.push(path);
                 }
@@ -163,15 +181,22 @@ pub(crate) async fn scan_workspace_for_violations(
         let file_type = detect_file_type(&path_str);
 
         for rule in RULES {
-            if rule.applies_to != FileType::Any && rule.applies_to != file_type { continue; }
-            let re = match regex::Regex::new(rule.pattern) { Ok(r) => r, Err(_) => continue };
+            if rule.applies_to != FileType::Any && rule.applies_to != file_type {
+                continue;
+            }
+            let re = match regex::Regex::new(rule.pattern) {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
 
             for (line_idx, line) in content.lines().enumerate() {
                 if let Some(m) = re.find(line) {
                     let result_id = uuid::Uuid::new_v4().to_string();
                     let detail = format!(
                         "[{}:{}] {}: {:?}",
-                        path_str, line_idx + 1, rule.message,
+                        path_str,
+                        line_idx + 1,
+                        rule.message,
                         m.as_str().chars().take(60).collect::<String>()
                     );
                     let _ = sqlx::query(
@@ -229,7 +254,10 @@ pub async fn scan_file_invariants(
     }
 
     let error_count = violations.iter().filter(|v| v.severity == "error").count();
-    let warning_count = violations.iter().filter(|v| v.severity == "warning").count();
+    let warning_count = violations
+        .iter()
+        .filter(|v| v.severity == "warning")
+        .count();
 
     Ok(InvariantReport {
         file_path,

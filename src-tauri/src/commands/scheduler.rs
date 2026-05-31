@@ -138,8 +138,12 @@ fn row_to_job(r: &sqlx::sqlite::SqliteRow) -> ScheduledJob {
         last_run_at: r.try_get("last_run_at").ok().flatten(),
         last_status: r.try_get("last_status").ok().flatten(),
         status: r.try_get("status").unwrap_or_else(|_| "active".to_string()),
-        execution_profile: r.try_get("execution_profile").unwrap_or_else(|_| "balanced".to_string()),
-        model_update_policy: r.try_get("model_update_policy").unwrap_or_else(|_| "require_approval".to_string()),
+        execution_profile: r
+            .try_get("execution_profile")
+            .unwrap_or_else(|_| "balanced".to_string()),
+        model_update_policy: r
+            .try_get("model_update_policy")
+            .unwrap_or_else(|_| "require_approval".to_string()),
         budget_cap_cents: r.try_get("budget_cap_cents").unwrap_or(0),
         approval_required: r.try_get::<i64, _>("approval_required").unwrap_or(0) != 0,
         run_count: r.try_get("run_count").unwrap_or(0),
@@ -151,9 +155,7 @@ fn row_to_job(r: &sqlx::sqlite::SqliteRow) -> ScheduledJob {
 }
 
 #[tauri::command]
-pub async fn list_scheduled_jobs(
-    state: State<'_, AppState>,
-) -> Result<Vec<ScheduledJob>, String> {
+pub async fn list_scheduled_jobs(state: State<'_, AppState>) -> Result<Vec<ScheduledJob>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, name, workflow_id, system_template_id, cron_expr, next_run_at,
@@ -222,42 +224,62 @@ pub async fn update_scheduled_job(
 
     if let Some(n) = name {
         sqlx::query("UPDATE scheduled_jobs SET name=?, updated_at=? WHERE id=?")
-            .bind(n).bind(now_rfc3339()).bind(&job_id)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(n)
+            .bind(now_rfc3339())
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Some(p) = model_update_policy {
         sqlx::query("UPDATE scheduled_jobs SET model_update_policy=?, updated_at=? WHERE id=?")
-            .bind(p).bind(now_rfc3339()).bind(&job_id)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(p)
+            .bind(now_rfc3339())
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Some(c) = budget_cap_cents {
         sqlx::query("UPDATE scheduled_jobs SET budget_cap_cents=?, updated_at=? WHERE id=?")
-            .bind(c).bind(now_rfc3339()).bind(&job_id)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(c)
+            .bind(now_rfc3339())
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Some(a) = approval_required {
         sqlx::query("UPDATE scheduled_jobs SET approval_required=?, updated_at=? WHERE id=?")
-            .bind(a as i64).bind(now_rfc3339()).bind(&job_id)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(a as i64)
+            .bind(now_rfc3339())
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Some(ep) = execution_profile {
         sqlx::query("UPDATE scheduled_jobs SET execution_profile=?, updated_at=? WHERE id=?")
-            .bind(ep).bind(now_rfc3339()).bind(&job_id)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(ep)
+            .bind(now_rfc3339())
+            .bind(&job_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
 
     Ok(())
 }
 
 #[tauri::command]
-pub async fn pause_scheduled_job(
-    state: State<'_, AppState>,
-    job_id: String,
-) -> Result<(), String> {
+pub async fn pause_scheduled_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE scheduled_jobs SET status='paused', updated_at=? WHERE id=?")
-        .bind(now_rfc3339()).bind(&job_id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(now_rfc3339())
+        .bind(&job_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -500,9 +522,7 @@ pub async fn list_scheduled_runs(
 /// Uses a dispatch token (UUID) + 120-second lease stored in
 /// `dispatching_at` / `dispatching_token` columns (AUDIT-HIGH-001).
 #[tauri::command]
-pub async fn check_due_jobs(
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
+pub async fn check_due_jobs(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
     let now = now_rfc3339();
     let token = Uuid::new_v4().to_string();
@@ -569,7 +589,9 @@ pub async fn check_due_jobs(
                                 .execute(pool)
                                 .await
                                 .map_err(|e| {
-                                    format!("Circuit-breaker suspension failed for job {job_id}: {e}")
+                                    format!(
+                                        "Circuit-breaker suspension failed for job {job_id}: {e}"
+                                    )
                                 })?;
                                 // Skip dispatch — job is now suspended.
                                 continue;
@@ -703,7 +725,9 @@ pub async fn check_circuit_breaker(
             rolling_avg,
             drop_pct: None,
             run_count,
-            reason: format!("Insufficient history ({run_count}/10 runs); circuit breaker not yet active."),
+            reason: format!(
+                "Insufficient history ({run_count}/10 runs); circuit breaker not yet active."
+            ),
         });
     }
 
@@ -769,12 +793,10 @@ pub async fn approve_pending_run(
     scheduled_run_id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    sqlx::query(
-        "UPDATE scheduled_runs SET status='approved', notes='User approved' WHERE id=?",
-    )
-    .bind(&scheduled_run_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE scheduled_runs SET status='approved', notes='User approved' WHERE id=?")
+        .bind(&scheduled_run_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
