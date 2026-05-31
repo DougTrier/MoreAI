@@ -15,7 +15,7 @@ use tauri::State;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ContextFragment {
     pub content: String,
-    pub role: String,       // system / user / assistant
+    pub role: String, // system / user / assistant
     pub turn_index: usize,
     pub token_estimate: usize,
 }
@@ -122,7 +122,10 @@ pub fn deduplicate_context(fragments: Vec<ContextFragment>) -> Vec<ContextFragme
     deduped
 }
 
-pub fn prune_to_budget(mut fragments: Vec<ContextFragment>, max_tokens: usize) -> Vec<ContextFragment> {
+pub fn prune_to_budget(
+    mut fragments: Vec<ContextFragment>,
+    max_tokens: usize,
+) -> Vec<ContextFragment> {
     let mut current_tokens: usize = fragments.iter().map(|f| f.token_estimate).sum();
     if current_tokens <= max_tokens {
         return fragments;
@@ -149,9 +152,16 @@ pub fn prune_to_budget(mut fragments: Vec<ContextFragment>, max_tokens: usize) -
     pruned
 }
 
-pub fn generate_delta_context(prev_context: &[ContextFragment], new_context: &[ContextFragment]) -> Vec<ContextFragment> {
-    let prev_hashes: std::collections::HashSet<String> = prev_context.iter().map(|f| hash_content(&f.content)).collect();
-    new_context.iter()
+pub fn generate_delta_context(
+    prev_context: &[ContextFragment],
+    new_context: &[ContextFragment],
+) -> Vec<ContextFragment> {
+    let prev_hashes: std::collections::HashSet<String> = prev_context
+        .iter()
+        .map(|f| hash_content(&f.content))
+        .collect();
+    new_context
+        .iter()
         .filter(|f| !prev_hashes.contains(&hash_content(&f.content)))
         .cloned()
         .collect()
@@ -187,8 +197,8 @@ pub async fn compress_context(
     state: State<'_, AppState>,
 ) -> Result<CompressionResult, String> {
     let pool = &*state.pool;
-    let mut fragments: Vec<ContextFragment> = serde_json::from_str(&fragments_json)
-        .map_err(|e| e.to_string())?;
+    let mut fragments: Vec<ContextFragment> =
+        serde_json::from_str(&fragments_json).map_err(|e| e.to_string())?;
 
     let original_count: usize = fragments.iter().map(|f| f.token_estimate).sum();
     let total_turns = fragments.len();
@@ -214,7 +224,8 @@ pub async fn compress_context(
     let mut kept: Vec<ContextFragment> = Vec::new();
 
     // Always keep system messages first
-    let (sys_msgs, rest): (Vec<_>, Vec<_>) = scored.into_iter().partition(|(_, f)| f.role == "system");
+    let (sys_msgs, rest): (Vec<_>, Vec<_>) =
+        scored.into_iter().partition(|(_, f)| f.role == "system");
     for (_, f) in &sys_msgs {
         if budget >= f.token_estimate {
             budget -= f.token_estimate;
@@ -242,7 +253,10 @@ pub async fn compress_context(
            VALUES (?, ?, ?, ?, 'hot')
            ON CONFLICT(session_id, content_hash) DO UPDATE SET
                access_frequency = access_frequency + 1"#,
-        id, session_id, hash, 1.0
+        id,
+        session_id,
+        hash,
+        1.0
     )
     .execute(pool)
     .await;
@@ -291,9 +305,7 @@ pub async fn get_compression_stats(
 
 /// Promote/demote fragments between tiers based on age.
 #[tauri::command]
-pub async fn update_context_tiers(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn update_context_tiers(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
 
     // Fragments older than 7 days → cold
@@ -332,8 +344,13 @@ pub async fn roll_up_old_turns(
          WHERE session_id = ? AND id NOT IN (
             SELECT id FROM context_scores WHERE session_id = ? ORDER BY created_at DESC LIMIT ?
          )",
-         session_id, session_id, keep_n
-    ).execute(pool).await.map_err(|e| e.to_string())?;
+        session_id,
+        session_id,
+        keep_n
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok("Rolled up old turns".to_string())
 }

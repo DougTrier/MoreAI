@@ -16,7 +16,7 @@ pub struct WorkflowStep {
     pub tool: String,
     pub model_id: Option<String>,
     pub params_json: String,
-    pub depends_on: Vec<String>,  // step_ids this step waits for
+    pub depends_on: Vec<String>, // step_ids this step waits for
     pub output_ref: Option<String>,
 }
 
@@ -28,15 +28,15 @@ pub struct CompiledStep {
     pub params_json: String,
     pub depends_on: Vec<String>,
     pub can_run_parallel: bool,
-    pub execution_wave: usize,  // Steps in the same wave run concurrently
-    pub fused_with: Option<String>,  // If fused into a prior step
+    pub execution_wave: usize, // Steps in the same wave run concurrently
+    pub fused_with: Option<String>, // If fused into a prior step
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CompiledExecutionPlan {
     pub plan_id: String,
     pub steps: Vec<CompiledStep>,
-    pub execution_waves: Vec<Vec<String>>,  // step_ids per wave
+    pub execution_waves: Vec<Vec<String>>, // step_ids per wave
     pub parallelism_degree: usize,
     pub estimated_critical_path_steps: usize,
     pub fused_step_count: usize,
@@ -77,8 +77,7 @@ pub async fn compile_execution_dag(
     steps_json: String,
     _state: State<'_, AppState>,
 ) -> Result<CompiledExecutionPlan, String> {
-    let steps: Vec<WorkflowStep> = serde_json::from_str(&steps_json)
-        .map_err(|e| e.to_string())?;
+    let steps: Vec<WorkflowStep> = serde_json::from_str(&steps_json).map_err(|e| e.to_string())?;
 
     if steps.is_empty() {
         return Err("No steps provided".to_string());
@@ -103,27 +102,30 @@ pub async fn compile_execution_dag(
         let curr = &steps[i];
         let same_model = prev.model_id.is_some() && prev.model_id == curr.model_id;
         let same_tool = prev.tool == curr.tool;
-        let curr_depends_only_on_prev = curr.depends_on.len() == 1
-            && curr.depends_on.contains(&prev.step_id);
+        let curr_depends_only_on_prev =
+            curr.depends_on.len() == 1 && curr.depends_on.contains(&prev.step_id);
         if same_model && same_tool && curr_depends_only_on_prev {
             fused.insert(curr.step_id.clone(), prev.step_id.clone());
         }
     }
 
-    let compiled: Vec<CompiledStep> = steps.iter().map(|s| {
-        let wave = step_wave.get(&s.step_id).copied().unwrap_or(0);
-        let wave_size = waves.get(wave).map(|w| w.len()).unwrap_or(1);
-        CompiledStep {
-            step_id: s.step_id.clone(),
-            tool: s.tool.clone(),
-            model_id: s.model_id.clone(),
-            params_json: s.params_json.clone(),
-            depends_on: s.depends_on.clone(),
-            can_run_parallel: wave_size > 1,
-            execution_wave: wave,
-            fused_with: fused.get(&s.step_id).cloned(),
-        }
-    }).collect();
+    let compiled: Vec<CompiledStep> = steps
+        .iter()
+        .map(|s| {
+            let wave = step_wave.get(&s.step_id).copied().unwrap_or(0);
+            let wave_size = waves.get(wave).map(|w| w.len()).unwrap_or(1);
+            CompiledStep {
+                step_id: s.step_id.clone(),
+                tool: s.tool.clone(),
+                model_id: s.model_id.clone(),
+                params_json: s.params_json.clone(),
+                depends_on: s.depends_on.clone(),
+                can_run_parallel: wave_size > 1,
+                execution_wave: wave,
+                fused_with: fused.get(&s.step_id).cloned(),
+            }
+        })
+        .collect();
 
     Ok(CompiledExecutionPlan {
         plan_id: uuid::Uuid::new_v4().to_string(),

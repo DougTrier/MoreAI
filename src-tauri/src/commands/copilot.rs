@@ -1,12 +1,14 @@
-use tauri::command;
-use serde::{Deserialize, Serialize};
 use crate::adapters::windows_copilot_adapter::WindowsCopilotAdapter;
+use serde::{Deserialize, Serialize};
+use tauri::command;
 
 #[command]
 pub async fn execute_copilot_single_turn(prompt: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let adapter = WindowsCopilotAdapter::new().map_err(|e| e.to_string())?;
-        adapter.execute_single_turn(&prompt).map_err(|e| e.to_string())
+        adapter
+            .execute_single_turn(&prompt)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -18,8 +20,10 @@ pub fn copilot_is_available() -> bool {
     WindowsCopilotAdapter::new().is_ok()
 }
 
-/// Returns a local confidence score (0–100) for the provided code snippet.
-/// Uses heuristics: length, keyword density, syntax signals.
+/// Returns a heuristic risk score (0–100) for the provided code snippet.
+/// AUD-MED-011: this is NOT model confidence — it is a local heuristic based on
+/// line count, sensitive keyword density, and code smell signals.
+/// UI must label this as "Heuristic Risk Score", not "Confidence".
 #[command]
 pub fn ask_local_confidence(code: String) -> u8 {
     let lines = code.lines().count();
@@ -32,9 +36,15 @@ pub fn ask_local_confidence(code: String) -> u8 {
         || code.to_lowercase().contains("hack");
 
     let mut score: i32 = 80;
-    if lines > 100 { score -= 15; }
-    if has_sensitive { score -= 20; }
-    if has_errors { score -= 10; }
+    if lines > 100 {
+        score -= 15;
+    }
+    if has_sensitive {
+        score -= 20;
+    }
+    if has_errors {
+        score -= 10;
+    }
     score.clamp(0, 100) as u8
 }
 
@@ -53,8 +63,10 @@ pub struct CopilotInteraction {
 #[command]
 pub fn log_copilot_interaction(interaction: CopilotInteraction) {
     // Telemetry-only; logged to console for debugging
-    println!("[Copilot] interaction: mode={:?} verdict_acted={:?}",
-        interaction.mode_used, interaction.verdict_acted_on);
+    println!(
+        "[Copilot] interaction: mode={:?} verdict_acted={:?}",
+        interaction.mode_used, interaction.verdict_acted_on
+    );
 }
 
 static REVIEW_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -62,14 +74,24 @@ static REVIEW_MODE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new
 /// Returns the user's preferred Copilot review mode ("inline" or "chat").
 #[command]
 pub fn get_user_review_mode() -> String {
-    let mode = REVIEW_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
-    if mode.is_empty() { "inline".to_string() } else { mode.clone() }
+    let mode = REVIEW_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
+    if mode.is_empty() {
+        "inline".to_string()
+    } else {
+        mode.clone()
+    }
 }
 
 /// Persists the user's preferred Copilot review mode for this session.
 #[command]
 pub fn set_user_review_mode(mode: String) {
-    *REVIEW_MODE.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = mode;
+    *REVIEW_MODE.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = mode;
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -91,10 +113,16 @@ pub fn run_shadow_review(code: String) -> ShadowReview {
     ];
     for (pattern, reason) in &signals {
         if lower.contains(pattern) {
-            return ShadowReview { flagged: true, reason: Some(reason.to_string()) };
+            return ShadowReview {
+                flagged: true,
+                reason: Some(reason.to_string()),
+            };
         }
     }
-    ShadowReview { flagged: false, reason: None }
+    ShadowReview {
+        flagged: false,
+        reason: None,
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -133,14 +161,20 @@ pub async fn copilot_arbitrate(packet: CopilotArbitratePacket) -> Result<Copilot
     match WindowsCopilotAdapter::new() {
         Ok(adapter) => {
             let raw = tokio::task::spawn_blocking(move || {
-                adapter.execute_single_turn(&prompt).map_err(|e| e.to_string())
+                adapter
+                    .execute_single_turn(&prompt)
+                    .map_err(|e| e.to_string())
             })
             .await
             .map_err(|e| format!("Task failed: {e}"))??;
 
-            let verdict = if raw.to_uppercase().contains("FAIL") { "FAIL" }
-                else if raw.to_uppercase().contains("REVIEW") { "REVIEW" }
-                else { "PASS" };
+            let verdict = if raw.to_uppercase().contains("FAIL") {
+                "FAIL"
+            } else if raw.to_uppercase().contains("REVIEW") {
+                "REVIEW"
+            } else {
+                "PASS"
+            };
 
             Ok(CopilotVerdict {
                 verdict: verdict.to_string(),
@@ -153,9 +187,15 @@ pub async fn copilot_arbitrate(packet: CopilotArbitratePacket) -> Result<Copilot
             // Local heuristic fallback
             let shadow = run_shadow_review(packet.code_context.clone());
             let (verdict, reasons) = if shadow.flagged {
-                ("REVIEW".to_string(), vec![shadow.reason.unwrap_or_default()])
+                (
+                    "REVIEW".to_string(),
+                    vec![shadow.reason.unwrap_or_default()],
+                )
             } else {
-                ("PASS".to_string(), vec!["No obvious issues detected locally.".to_string()])
+                (
+                    "PASS".to_string(),
+                    vec!["No obvious issues detected locally.".to_string()],
+                )
             };
             Ok(CopilotVerdict {
                 verdict,

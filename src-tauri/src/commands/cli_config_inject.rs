@@ -39,31 +39,31 @@ use std::path::PathBuf;
 
 #[derive(Serialize)]
 pub struct StartupAppDetection {
-    pub copilot_found:          bool,
+    pub copilot_found: bool,
     pub copilot_extension_path: Option<String>,
-    pub chatgpt_found:          bool,
-    pub chatgpt_config_dir:     Option<String>,
-    pub antigravity_found:      bool,
+    pub chatgpt_found: bool,
+    pub chatgpt_config_dir: Option<String>,
+    pub antigravity_found: bool,
     pub antigravity_config_dir: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct InjectionResult {
-    pub app:             String,
-    pub scope:           String,   // "workspace" | "user" | "global"
-    pub written_paths:   Vec<String>,
-    pub rules_preview:   String,   // first 500 chars of the rules file
-    pub staging_path:    Option<String>, // for ChatGPT — file user should copy from
-    pub generated_at:    String,
+    pub app: String,
+    pub scope: String, // "workspace" | "user" | "global"
+    pub written_paths: Vec<String>,
+    pub rules_preview: String,        // first 500 chars of the rules file
+    pub staging_path: Option<String>, // for ChatGPT — file user should copy from
+    pub generated_at: String,
 }
 
 #[derive(Serialize)]
 pub struct ActiveInjection {
-    pub id:          String,
-    pub app:         String,
-    pub mode:        String,
-    pub scope:       String,
-    pub file_path:   String,
+    pub id: String,
+    pub app: String,
+    pub mode: String,
+    pub scope: String,
+    pub file_path: String,
     pub file_exists: bool,
     pub injected_at: String,
 }
@@ -265,23 +265,23 @@ fn user_level_path(app: &str) -> Option<PathBuf> {
 /// Resolve the workspace-level config path for an app.
 fn workspace_path_for(app: &str, workspace: &str) -> Option<PathBuf> {
     match app {
-        "copilot" => Some(PathBuf::from(workspace).join(".github").join("copilot-instructions.md")),
+        "copilot" => Some(
+            PathBuf::from(workspace)
+                .join(".github")
+                .join("copilot-instructions.md"),
+        ),
         _ => None, // ChatGPT and AntiGravity don't have workspace-level paths
     }
 }
 
 // ─── DB helpers ───────────────────────────────────────────────────────────────
 
-async fn mark_rules_installed(
-    app_name: &str,
-    rules_path: &str,
-    pool: &sqlx::SqlitePool,
-) {
+async fn mark_rules_installed(app_name: &str, rules_path: &str, pool: &sqlx::SqlitePool) {
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE cli_integrations
          SET rules_installed = 1, rules_path = ?, enabled = 1, updated_at = ?
-         WHERE app_name = ?"
+         WHERE app_name = ?",
     )
     .bind(rules_path)
     .bind(&now)
@@ -295,7 +295,7 @@ async fn mark_rules_removed(app_name: &str, pool: &sqlx::SqlitePool) {
     let _ = sqlx::query(
         "UPDATE cli_integrations
          SET rules_installed = 0, rules_path = NULL, updated_at = ?
-         WHERE app_name = ?"
+         WHERE app_name = ?",
     )
     .bind(&now)
     .bind(app_name)
@@ -304,15 +304,13 @@ async fn mark_rules_removed(app_name: &str, pool: &sqlx::SqlitePool) {
 }
 
 async fn get_integration_mode(app_name: &str, pool: &sqlx::SqlitePool) -> String {
-    sqlx::query_scalar::<_, String>(
-        "SELECT mode FROM cli_integrations WHERE app_name = ?"
-    )
-    .bind(app_name)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_else(|| "cooperative".into())
+    sqlx::query_scalar::<_, String>("SELECT mode FROM cli_integrations WHERE app_name = ?")
+        .bind(app_name)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "cooperative".into())
 }
 
 // ─── Tauri Commands ───────────────────────────────────────────────────────────
@@ -321,11 +319,11 @@ async fn get_integration_mode(app_name: &str, pool: &sqlx::SqlitePool) -> String
 #[tauri::command]
 pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
     let mut result = StartupAppDetection {
-        copilot_found:          false,
+        copilot_found: false,
         copilot_extension_path: None,
-        chatgpt_found:          false,
-        chatgpt_config_dir:     None,
-        antigravity_found:      false,
+        chatgpt_found: false,
+        chatgpt_config_dir: None,
+        antigravity_found: false,
         antigravity_config_dir: None,
     };
 
@@ -333,11 +331,13 @@ pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
     if let Some(ext_dir) = dirs::home_dir().map(|h| h.join(".vscode").join("extensions")) {
         if ext_dir.exists() {
             if let Ok(entries) = std::fs::read_dir(&ext_dir) {
-                let found = entries
-                    .flatten()
-                    .any(|e| e.file_name().to_string_lossy().starts_with("github.copilot"));
+                let found = entries.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("github.copilot")
+                });
                 if found {
-                    result.copilot_found          = true;
+                    result.copilot_found = true;
                     result.copilot_extension_path = Some(ext_dir.to_string_lossy().to_string());
                 }
             }
@@ -347,9 +347,11 @@ pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
     // ChatGPT Desktop — %APPDATA%\ChatGPT\ or %LOCALAPPDATA%\Programs\OpenAI\
     let chatgpt_paths: Vec<PathBuf> = [
         dirs::data_dir().map(|d| d.join("ChatGPT")),
-        std::env::var("LOCALAPPDATA").ok()
+        std::env::var("LOCALAPPDATA")
+            .ok()
             .map(|la| PathBuf::from(la).join("Programs").join("OpenAI")),
-        std::env::var("LOCALAPPDATA").ok()
+        std::env::var("LOCALAPPDATA")
+            .ok()
             .map(|la| PathBuf::from(la).join("Programs").join("ChatGPT")),
     ]
     .into_iter()
@@ -358,8 +360,8 @@ pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
 
     for path in &chatgpt_paths {
         if path.exists() {
-            result.chatgpt_found       = true;
-            result.chatgpt_config_dir  = Some(path.to_string_lossy().to_string());
+            result.chatgpt_found = true;
+            result.chatgpt_config_dir = Some(path.to_string_lossy().to_string());
             break;
         }
     }
@@ -368,7 +370,7 @@ pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
     if let Some(ag_dir) = dirs::home_dir().map(|h| h.join(".more_ai").join("cli")) {
         // AntiGravity is "detected" if either the folder exists OR we're running More AI
         // (same-vendor — always show the option)
-        result.antigravity_found      = true;
+        result.antigravity_found = true;
         result.antigravity_config_dir = Some(ag_dir.to_string_lossy().to_string());
     }
 
@@ -378,12 +380,16 @@ pub async fn cli_detect_startup_apps() -> Result<StartupAppDetection, String> {
 /// Preview the generated rules file for an app — does NOT write anything.
 #[tauri::command]
 pub async fn cli_preview_rules(
-    app:            String,
-    mode:           Option<String>,
+    app: String,
+    mode: Option<String>,
     workspace_path: Option<String>,
 ) -> Result<String, String> {
     let mode = mode.unwrap_or_else(|| "cooperative".into());
-    Ok(generate_rules_content(&app, &mode, workspace_path.as_deref()))
+    Ok(generate_rules_content(
+        &app,
+        &mode,
+        workspace_path.as_deref(),
+    ))
 }
 
 /// Generate and write the rules file for a given app.
@@ -394,18 +400,15 @@ pub async fn cli_preview_rules(
 ///   - "staging"   — writes to a staging path only (ChatGPT — user pastes manually)
 #[tauri::command]
 pub async fn cli_inject_startup_rules(
-    state:          tauri::State<'_, AppState>,
-    app:            String,
-    scope:          Option<String>,
+    state: tauri::State<'_, AppState>,
+    app: String,
+    scope: Option<String>,
     workspace_path: Option<String>,
 ) -> Result<InjectionResult, String> {
     let pool = &*state.pool;
     let scope = scope.unwrap_or_else(|| "user".into());
-    let mode  = get_integration_mode(&app, pool).await;
-    let content = generate_rules_content(
-        &app, &mode,
-        workspace_path.as_deref()
-    );
+    let mode = get_integration_mode(&app, pool).await;
+    let content = generate_rules_content(&app, &mode, workspace_path.as_deref());
     let now = chrono::Utc::now().to_rfc3339();
 
     let mut written_paths: Vec<String> = Vec::new();
@@ -414,7 +417,8 @@ pub async fn cli_inject_startup_rules(
     match (app.as_str(), scope.as_str()) {
         // ── Copilot workspace scope ────────────────────────────────────────────
         ("copilot", "workspace") => {
-            let ws = workspace_path.as_deref()
+            let ws = workspace_path
+                .as_deref()
                 .ok_or("workspace_path required for Copilot workspace scope")?;
             let target = workspace_path_for("copilot", ws)
                 .ok_or("Cannot resolve workspace path for Copilot")?;
@@ -472,8 +476,8 @@ pub async fn cli_inject_startup_rules(
 
         // ── ChatGPT — staging only (user must paste) ───────────────────────────
         ("chatgpt" | "chatgpt-desktop", _) => {
-            let target = user_level_path("chatgpt")
-                .ok_or("Cannot determine ChatGPT staging path")?;
+            let target =
+                user_level_path("chatgpt").ok_or("Cannot determine ChatGPT staging path")?;
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).ok();
             }
@@ -481,14 +485,14 @@ pub async fn cli_inject_startup_rules(
                 .map_err(|e| format!("Cannot write staging file: {e}"))?;
             let p = target.to_string_lossy().to_string();
             mark_rules_installed("chatgpt-desktop", &p, pool).await;
-            staging_path  = Some(p.clone());
+            staging_path = Some(p.clone());
             written_paths.push(p);
         }
 
         // ── AntiGravity ────────────────────────────────────────────────────────
         ("antigravity", _) => {
-            let target = user_level_path("antigravity")
-                .ok_or("Cannot determine AntiGravity config path")?;
+            let target =
+                user_level_path("antigravity").ok_or("Cannot determine AntiGravity config path")?;
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Cannot create ~/.more_ai/cli/: {e}"))?;
@@ -500,7 +504,12 @@ pub async fn cli_inject_startup_rules(
             written_paths.push(p);
         }
 
-        _ => return Err(format!("Unknown app '{}' or unsupported scope '{}'", app, scope)),
+        _ => {
+            return Err(format!(
+                "Unknown app '{}' or unsupported scope '{}'",
+                app, scope
+            ))
+        }
     }
 
     let preview = if content.len() > 500 {
@@ -510,8 +519,8 @@ pub async fn cli_inject_startup_rules(
     };
 
     Ok(InjectionResult {
-        app:          app.clone(),
-        scope:        scope.clone(),
+        app: app.clone(),
+        scope: scope.clone(),
         written_paths,
         rules_preview: preview,
         staging_path,
@@ -528,56 +537,60 @@ pub async fn cli_list_startup_injections(
     let rows = sqlx::query(
         "SELECT id, app_name, mode, rules_path, updated_at
          FROM cli_integrations
-         WHERE transport = 'startup_config' AND rules_installed = 1"
+         WHERE transport = 'startup_config' AND rules_installed = 1",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
-    Ok(rows.iter().map(|r| {
-        let file_path: String = r.get::<Option<String>, _>("rules_path")
-            .unwrap_or_default();
-        let file_exists = !file_path.is_empty()
-            && std::path::Path::new(&file_path).exists();
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let file_path: String = r.get::<Option<String>, _>("rules_path").unwrap_or_default();
+            let file_exists = !file_path.is_empty() && std::path::Path::new(&file_path).exists();
 
-        ActiveInjection {
-            id:          r.get("id"),
-            app:         r.get("app_name"),
-            mode:        r.get("mode"),
-            scope:       if file_path.contains(".github") { "workspace".into() }
-                         else { "user".into() },
-            file_path,
-            file_exists,
-            injected_at: r.get("updated_at"),
-        }
-    }).collect())
+            ActiveInjection {
+                id: r.get("id"),
+                app: r.get("app_name"),
+                mode: r.get("mode"),
+                scope: if file_path.contains(".github") {
+                    "workspace".into()
+                } else {
+                    "user".into()
+                },
+                file_path,
+                file_exists,
+                injected_at: r.get("updated_at"),
+            }
+        })
+        .collect())
 }
 
 /// Remove the rules file for a given app and update the registry.
 #[tauri::command]
 pub async fn cli_remove_startup_rules(
-    state:          tauri::State<'_, AppState>,
-    app:            String,
+    state: tauri::State<'_, AppState>,
+    app: String,
     workspace_path: Option<String>,
 ) -> Result<String, String> {
     let pool = &*state.pool;
 
     // Get current rules_path from DB
-    let current_path: Option<String> = sqlx::query_scalar(
-        "SELECT rules_path FROM cli_integrations WHERE app_name = ?"
-    )
-    .bind(&app)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .flatten();
+    let current_path: Option<String> =
+        sqlx::query_scalar("SELECT rules_path FROM cli_integrations WHERE app_name = ?")
+            .bind(&app)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .flatten();
 
     let mut removed = Vec::new();
 
     // Remove DB-tracked path
     if let Some(ref p) = current_path {
         if !p.is_empty() && std::path::Path::new(p).exists() {
-            std::fs::remove_file(p)
-                .map_err(|e| format!("Cannot remove {p}: {e}"))?;
+            std::fs::remove_file(p).map_err(|e| format!("Cannot remove {p}: {e}"))?;
             removed.push(p.clone());
         }
     }
@@ -597,7 +610,11 @@ pub async fn cli_remove_startup_rules(
     if removed.is_empty() {
         Ok(format!("No rules file found for '{app}'"))
     } else {
-        Ok(format!("Removed {} rules file(s) for '{app}': {}", removed.len(), removed.join(", ")))
+        Ok(format!(
+            "Removed {} rules file(s) for '{app}': {}",
+            removed.len(),
+            removed.join(", ")
+        ))
     }
 }
 
@@ -611,24 +628,28 @@ pub async fn cli_regenerate_all_rules(
     let rows = sqlx::query(
         "SELECT app_name, mode, rules_path
          FROM cli_integrations
-         WHERE transport = 'startup_config' AND rules_installed = 1"
+         WHERE transport = 'startup_config' AND rules_installed = 1",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
     let mut results = Vec::new();
 
     for row in rows {
-        let app_name: String  = row.get("app_name");
-        let mode: String      = row.get("mode");
+        let app_name: String = row.get("app_name");
+        let mode: String = row.get("mode");
         let rules_path: Option<String> = row.get("rules_path");
 
         if let Some(path_str) = rules_path {
-            if path_str.is_empty() { continue; }
+            if path_str.is_empty() {
+                continue;
+            }
             let path = std::path::Path::new(&path_str);
             let content = generate_rules_content(&app_name, &mode, None);
             match std::fs::write(path, &content) {
-                Ok(_)  => results.push(format!("✓ {app_name}: {path_str}")),
+                Ok(_) => results.push(format!("✓ {app_name}: {path_str}")),
                 Err(e) => results.push(format!("✗ {app_name}: {e}")),
             }
         }

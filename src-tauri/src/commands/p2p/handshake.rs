@@ -2,8 +2,8 @@
 
 //! handshake.rs — ECDSA mutual auth and ECDH key exchange
 
-use p256::ecdsa::{signature::Signer, signature::Verifier, Signature, SigningKey, VerifyingKey};
 use p256::ecdh::EphemeralSecret;
+use p256::ecdsa::{signature::Signer, signature::Verifier, Signature, SigningKey, VerifyingKey};
 use p256::PublicKey;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub enum HandshakeMessage {
     Msg1 {
         public_key: String, // hex encoded
-        nonce: String, // hex encoded
+        nonce: String,      // hex encoded
         timestamp: String,
     },
     Msg2 {
@@ -23,7 +23,7 @@ pub enum HandshakeMessage {
     Msg3 {
         sig_over_msg2: String,
         ephemeral_ecdh_public_key: String, // hex encoded
-    }
+    },
 }
 
 pub struct HandshakeState {
@@ -96,12 +96,14 @@ impl HandshakeState {
         let sig_bytes = hex::decode(peer_sig_hex).map_err(|e| e.to_string())?;
         let sig = Signature::from_bytes(sig_bytes.as_slice().into()).map_err(|e| e.to_string())?;
 
-        peer_pub.verify(&self.own_nonce, &sig).map_err(|e| e.to_string())?;
+        peer_pub
+            .verify(&self.own_nonce, &sig)
+            .map_err(|e| e.to_string())?;
 
         // Generate ECDH key
         let secret = EphemeralSecret::random(&mut OsRng);
         let public = PublicKey::from(&secret);
-        
+
         let mut peer_nonce = [0u8; 32];
         let p_n_bytes = hex::decode(peer_nonce_hex).map_err(|e| e.to_string())?;
         peer_nonce.copy_from_slice(&p_n_bytes[..32]);
@@ -132,7 +134,8 @@ impl HandshakeState {
         let own_nonce = self.own_nonce;
 
         let ecdh_pub_bytes = hex::decode(peer_ecdh_pub_hex).map_err(|e| e.to_string())?;
-        let peer_ecdh_pub = PublicKey::from_sec1_bytes(&ecdh_pub_bytes).map_err(|e| e.to_string())?;
+        let peer_ecdh_pub =
+            PublicKey::from_sec1_bytes(&ecdh_pub_bytes).map_err(|e| e.to_string())?;
 
         let sig_bytes = hex::decode(peer_sig_hex).map_err(|e| e.to_string())?;
         let sig = Signature::from_bytes(sig_bytes.as_slice().into()).map_err(|e| e.to_string())?;
@@ -140,7 +143,9 @@ impl HandshakeState {
         // Verify binding signature
         let mut data_to_sign = own_nonce.to_vec();
         data_to_sign.extend_from_slice(&peer_ecdh_pub.to_sec1_bytes());
-        peer_pub.verify(&data_to_sign, &sig).map_err(|e| e.to_string())?;
+        peer_pub
+            .verify(&data_to_sign, &sig)
+            .map_err(|e| e.to_string())?;
 
         // Derive shared secret
         let ecdh_secret = self.ephemeral_secret.take().ok_or("No ephemeral secret")?;

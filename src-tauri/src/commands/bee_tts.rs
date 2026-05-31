@@ -17,8 +17,8 @@
 //   bee_tts_status        — returns true if /health responds ok
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 const SERVER_SCRIPT: &str = include_str!("../../../bee_server.py");
@@ -60,8 +60,7 @@ fn extract_server_script(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("Cannot get app data dir: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create app data dir: {e}"))?;
     let dest = dir.join("bee_server.py");
-    std::fs::write(&dest, SERVER_SCRIPT)
-        .map_err(|e| format!("Cannot write bee_server.py: {e}"))?;
+    std::fs::write(&dest, SERVER_SCRIPT).map_err(|e| format!("Cannot write bee_server.py: {e}"))?;
     Ok(dest)
 }
 
@@ -122,7 +121,10 @@ fn launch_server(script: &Path, py: &Path, port: u16) -> Result<(), String> {
             .map_err(|e| format!("[BeeTTS] Cannot spawn bee_server.py: {e}"))?;
         let pid = child.id();
         *SERVER_PID.lock().unwrap() = Some(pid);
-        std::thread::spawn(move || { let mut c = child; let _ = c.wait(); });
+        std::thread::spawn(move || {
+            let mut c = child;
+            let _ = c.wait();
+        });
         Ok(())
     }
     #[cfg(not(target_os = "windows"))]
@@ -135,7 +137,10 @@ fn launch_server(script: &Path, py: &Path, port: u16) -> Result<(), String> {
             .map_err(|e| format!("[BeeTTS] Cannot spawn bee_server.py: {e}"))?;
         let pid = child.id();
         *SERVER_PID.lock().unwrap() = Some(pid);
-        std::thread::spawn(move || { let mut c = child; let _ = c.wait(); });
+        std::thread::spawn(move || {
+            let mut c = child;
+            let _ = c.wait();
+        });
         Ok(())
     }
 }
@@ -176,14 +181,20 @@ fn kill_port(port: u16) {
             .args(["-ano"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-        else { return; };
+        else {
+            return;
+        };
         let text = String::from_utf8_lossy(&out.stdout);
         let port_tag = format!(":{port}");
         let mut killed: std::collections::HashSet<u32> = Default::default();
         for line in text.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            if fields.len() < 4 { continue; }
-            if !fields[1].ends_with(&port_tag) { continue; }
+            if fields.len() < 4 {
+                continue;
+            }
+            if !fields[1].ends_with(&port_tag) {
+                continue;
+            }
             if let Some(pid_str) = fields.last() {
                 if let Ok(pid) = pid_str.parse::<u32>() {
                     if pid > 4 && !killed.contains(&pid) {
@@ -227,7 +238,9 @@ pub async fn start_bee_tts_server(app: AppHandle) -> Result<(), String> {
     // will fail silently — the port scan handles that case)
     let prev_port = SERVER_PORT_ACTUAL.load(Ordering::SeqCst);
     kill_port(prev_port);
-    if let Ok(mut g) = SERVER_PID.lock() { *g = None; }
+    if let Ok(mut g) = SERVER_PID.lock() {
+        *g = None;
+    }
 
     // Find a genuinely free port (20-port window: 7874..7893)
     let port = find_free_port();
@@ -235,16 +248,18 @@ pub async fn start_bee_tts_server(app: AppHandle) -> Result<(), String> {
         return Err(
             "All ports 7874-7893 are blocked. Try restarting your computer to \
              clear ghost sockets, or check for other software using these ports."
-            .to_string()
+                .to_string(),
         );
     }
     SERVER_PORT_ACTUAL.store(port, Ordering::SeqCst);
     if port != PREFERRED_PORT {
-        tracing::warn!("[BeeTTS] Preferred port {PREFERRED_PORT} blocked — using {port} this session");
+        tracing::warn!(
+            "[BeeTTS] Preferred port {PREFERRED_PORT} blocked — using {port} this session"
+        );
     }
 
     let script = extract_server_script(&app)?;
-    let py     = get_python(&app).await?;
+    let py = get_python(&app).await?;
     launch_server(&script, &py, port)?;
 
     // Poll /health — bee_server.py may need a moment to start uvicorn
@@ -254,7 +269,9 @@ pub async fn start_bee_tts_server(app: AppHandle) -> Result<(), String> {
             tracing::info!("[BeeTTS] Server ready on port {port} (after {}s)", i + 1);
             // Register with the central port registry
             crate::commands::port_registry::register(
-                "Bee TTS", PREFERRED_PORT, port,
+                "Bee TTS",
+                PREFERRED_PORT,
+                port,
                 "Bee Bot neural TTS server (edge-tts + Piper offline)",
             );
             return Ok(());

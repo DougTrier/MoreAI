@@ -13,7 +13,7 @@ interface MergeConflict {
 }
 
 interface MergeSession {
-  our_branch_path: string;
+  session_id: string;  // opaque server-issued ID — never supply raw paths
   conflicts: MergeConflict[];
 }
 
@@ -55,7 +55,7 @@ export const P2PMergeWorkspace: React.FC = () => {
     
     try {
       await invoke('apply_merge_resolution', {
-        ourBranchPath: session.our_branch_path,
+        sessionId: session.session_id,
         filePath: conflict.file_path,
         resolvedContent: content,
       });
@@ -75,8 +75,7 @@ export const P2PMergeWorkspace: React.FC = () => {
     if (!session) return;
     try {
       await invoke('finalize_merge', {
-        ourBranchPath: session.our_branch_path,
-        myLocalPath: 'C:\\dummy\\local\\path',
+        sessionId: session.session_id,
       });
       alert('Merge Finalized! Our Branch synced to local.');
     } catch (e: any) {

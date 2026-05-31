@@ -84,7 +84,7 @@ export default function WorkflowInbox() {
           let steps = [];
           try {
             steps = JSON.parse(p.suggested_pipeline_json);
-          } catch (e) {
+          } catch (_e) {
             steps = [{ content: 'Invalid JSON pipeline data' }];
           }
 
@@ -126,4 +126,3 @@ export default function WorkflowInbox() {
     </div>
   );
 }
-

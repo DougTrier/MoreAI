@@ -87,10 +87,15 @@ fn score_cheapest(row: &ModelScoreRow) -> f64 {
 
 /// Composite "quality" score: reasoning × 0.5 + coding × 0.3 + acceptance × 0.2.
 fn score_quality(row: &ModelScoreRow, task_type: &str) -> f64 {
-    let quality = if task_type.contains("cod") || task_type.contains("debug") || task_type.contains("refactor") {
+    let quality = if task_type.contains("cod")
+        || task_type.contains("debug")
+        || task_type.contains("refactor")
+    {
         row.coding_quality_score * 0.6 + row.reasoning_quality_score * 0.4
     } else {
-        row.reasoning_quality_score * 0.6 + row.coding_quality_score * 0.2 + row.acceptance_rate * 0.2
+        row.reasoning_quality_score * 0.6
+            + row.coding_quality_score * 0.2
+            + row.acceptance_rate * 0.2
     };
     quality
 }
@@ -106,7 +111,10 @@ fn score_balanced(row: &ModelScoreRow, task_type: &str) -> f64 {
     let cost = row.cost_efficiency_score;
     // Harmonic mean of three values
     let vals = [latency_norm, quality, cost];
-    let sum_recip: f64 = vals.iter().map(|v| if *v > 0.0 { 1.0 / v } else { 1e6 }).sum();
+    let sum_recip: f64 = vals
+        .iter()
+        .map(|v| if *v > 0.0 { 1.0 / v } else { 1e6 })
+        .sum();
     3.0 / sum_recip
 }
 
@@ -155,23 +163,27 @@ pub async fn route_internal(
                 latency_p95_ms: row.try_get::<f64, _>("latency_p95_ms").unwrap_or(1000.0),
                 token_efficiency: row.try_get::<f64, _>("token_efficiency").unwrap_or(0.5),
                 acceptance_rate: row.try_get::<f64, _>("acceptance_rate").unwrap_or(0.8),
-                cost_efficiency_score: row.try_get::<f64, _>("cost_efficiency_score").unwrap_or(0.5),
-                reasoning_quality_score: row.try_get::<f64, _>("reasoning_quality_score").unwrap_or(0.7),
+                cost_efficiency_score: row
+                    .try_get::<f64, _>("cost_efficiency_score")
+                    .unwrap_or(0.5),
+                reasoning_quality_score: row
+                    .try_get::<f64, _>("reasoning_quality_score")
+                    .unwrap_or(0.7),
                 coding_quality_score: row.try_get::<f64, _>("coding_quality_score").unwrap_or(0.7),
-                source_class: row.try_get::<String, _>("source_class").unwrap_or_else(|_| "cloud".to_string()),
+                source_class: row
+                    .try_get::<String, _>("source_class")
+                    .unwrap_or_else(|_| "cloud".to_string()),
                 sample_count: row.try_get::<i64, _>("sample_count").unwrap_or(0),
             })
         })
         .collect();
 
     // Apply user behavior preference boost (+15% to preferred models)
-    let profile_row = sqlx::query(
-        "SELECT preferred_models FROM user_behavior_profile LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let profile_row = sqlx::query("SELECT preferred_models FROM user_behavior_profile LIMIT 1")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
 
     let preferred: std::collections::HashMap<String, f64> = profile_row
         .and_then(|r| r.try_get::<String, _>("preferred_models").ok())
@@ -199,9 +211,8 @@ pub async fn route_internal(
         });
     }
 
-    let preference_boost = |model_id: &str| -> f64 {
-        preferred.get(model_id).copied().unwrap_or(1.0).min(2.0) * 0.15
-    };
+    let preference_boost =
+        |model_id: &str| -> f64 { preferred.get(model_id).copied().unwrap_or(1.0).min(2.0) * 0.15 };
 
     // Score and sort by routing mode
     let mut scored: Vec<(f64, &ModelScoreRow)> = rows
@@ -227,12 +238,27 @@ pub async fn route_internal(
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
     let selected_models: Vec<String> = match routing_mode {
-        RoutingMode::Consensus => scored.iter().take(5).map(|(_, r)| r.model_id.clone()).collect(),
-        RoutingMode::RedTeam => scored.iter().take(5).map(|(_, r)| r.model_id.clone()).collect(),
-        _ => scored.iter().take(1).map(|(_, r)| r.model_id.clone()).collect(),
+        RoutingMode::Consensus => scored
+            .iter()
+            .take(5)
+            .map(|(_, r)| r.model_id.clone())
+            .collect(),
+        RoutingMode::RedTeam => scored
+            .iter()
+            .take(5)
+            .map(|(_, r)| r.model_id.clone())
+            .collect(),
+        _ => scored
+            .iter()
+            .take(1)
+            .map(|(_, r)| r.model_id.clone())
+            .collect(),
     };
 
-    let top_model = scored.first().map(|(_, r)| r.model_id.as_str()).unwrap_or("unknown");
+    let top_model = scored
+        .first()
+        .map(|(_, r)| r.model_id.as_str())
+        .unwrap_or("unknown");
     let reasoning = format!(
         "Mode={} task_type={} → selected {} model(s), top={}",
         routing_mode.as_str(),
@@ -273,13 +299,16 @@ pub async fn route_request(
         reasoning: String,
         is_local_only: bool,
     }
-    let _ = app.emit("router:decision", RouterDecisionPayload {
-        timestamp: Utc::now().to_rfc3339(),
-        mode: decision.mode.clone(),
-        selected_models: decision.selected_models.clone(),
-        reasoning: decision.reasoning.clone(),
-        is_local_only: decision.is_local_only,
-    });
+    let _ = app.emit(
+        "router:decision",
+        RouterDecisionPayload {
+            timestamp: Utc::now().to_rfc3339(),
+            mode: decision.mode.clone(),
+            selected_models: decision.selected_models.clone(),
+            reasoning: decision.reasoning.clone(),
+            is_local_only: decision.is_local_only,
+        },
+    );
 
     Ok(decision)
 }
@@ -299,7 +328,13 @@ pub async fn reroute_if_low_confidence(
         return Ok(None); // No rerouting needed
     }
     let pool = &*state.pool;
-    let result = route_internal(&intent_json, &mode, &serde_json::json!([]).to_string(), pool).await?;
+    let result = route_internal(
+        &intent_json,
+        &mode,
+        &serde_json::json!([]).to_string(),
+        pool,
+    )
+    .await?;
     let escalation = result
         .selected_models
         .into_iter()
@@ -308,12 +343,19 @@ pub async fn reroute_if_low_confidence(
 
     if let Some(ref new_model) = escalation {
         #[derive(Clone, serde::Serialize)]
-        struct ReroutePayload { confidence_score: f64, from_model: String, to_model: String }
-        let _ = app.emit("router:confidence_reroute", ReroutePayload {
-            confidence_score,
-            from_model: current_model_id,
-            to_model: new_model.clone(),
-        });
+        struct ReroutePayload {
+            confidence_score: f64,
+            from_model: String,
+            to_model: String,
+        }
+        let _ = app.emit(
+            "router:confidence_reroute",
+            ReroutePayload {
+                confidence_score,
+                from_model: current_model_id,
+                to_model: new_model.clone(),
+            },
+        );
     }
     Ok(escalation)
 }
@@ -327,7 +369,13 @@ pub async fn get_escalation_model(
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     let pool = &*state.pool;
-    let result = route_internal(&intent_json, &mode, &serde_json::json!([]).to_string(), pool).await?;
+    let result = route_internal(
+        &intent_json,
+        &mode,
+        &serde_json::json!([]).to_string(),
+        pool,
+    )
+    .await?;
 
     // Return the first model that isn't the current one
     let escalation = result
@@ -347,6 +395,16 @@ pub async fn get_local_fallback_model(
 ) -> Result<String, String> {
     let pool = &*state.pool;
     let intent_json = serde_json::json!({ "task_type": task_type }).to_string();
-    let result = route_internal(&intent_json, "local_only", &serde_json::json!([]).to_string(), pool).await?;
-    Ok(result.selected_models.into_iter().next().unwrap_or_else(|| "llama-3.1-8b".to_string()))
+    let result = route_internal(
+        &intent_json,
+        "local_only",
+        &serde_json::json!([]).to_string(),
+        pool,
+    )
+    .await?;
+    Ok(result
+        .selected_models
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "llama-3.1-8b".to_string()))
 }

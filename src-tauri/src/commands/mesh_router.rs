@@ -15,7 +15,7 @@
 //! When a command arrives with an unresolved target, the router picks the best
 //! available agent using the **three-level fallback chain**:
 //!
-//! ```
+//! ```text
 //! Request: capability = "code-review"
 //! Router checks mesh:
 //!   → @more-ai/skills: code-review ✓ (local, always lowest latency)
@@ -57,39 +57,39 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityAnnouncement {
     /// Stable identifier for this agent. Examples: "@more-ai/swarm", "claude-desktop-01"
-    pub agent_id:     String,
+    pub agent_id: String,
     /// Human-readable display label.
-    pub agent_label:  String,
+    pub agent_label: String,
     /// Transport through which this agent is reachable: internal|websocket|mcp|pipe|p2p
-    pub transport:    String,
+    pub transport: String,
     /// Trust domain this agent operates in: internal|operator|external|p2p|federated
     pub trust_domain: String,
     /// Operating mode: passive|cooperative|delegated|federated
-    pub mode:         String,
+    pub mode: String,
     /// Capabilities this agent offers. Examples: ["code-review", "reasoning", "chat"]
     pub capabilities: Vec<String>,
     /// Host (default "127.0.0.1" for local agents).
-    pub host:         String,
+    pub host: String,
     /// Transport port, or None for in-process agents.
-    pub port:         Option<u16>,
+    pub port: Option<u16>,
     /// Current measured round-trip latency in ms, or None if unknown.
-    pub latency_ms:   Option<i64>,
+    pub latency_ms: Option<i64>,
 }
 
 /// A registered mesh participant with current connectivity status.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshAgent {
-    pub id:           String,
-    pub agent_id:     String,
-    pub agent_label:  String,
-    pub transport:    String,
+    pub id: String,
+    pub agent_id: String,
+    pub agent_label: String,
+    pub transport: String,
     pub trust_domain: String,
-    pub mode:         String,
+    pub mode: String,
     pub capabilities: Vec<String>,
-    pub host:         String,
-    pub port:         Option<i64>,
-    pub online:       bool,
-    pub latency_ms:   Option<i64>,
+    pub host: String,
+    pub port: Option<i64>,
+    pub online: bool,
+    pub latency_ms: Option<i64>,
     pub last_seen_at: Option<String>,
     pub announced_at: String,
 }
@@ -99,55 +99,55 @@ pub struct MeshAgent {
 pub struct MeshRoute {
     /// Resolved agent_id that should handle the command.
     pub resolved_target: String,
-    pub agent_label:     String,
-    pub trust_domain:    String,
-    pub transport:       String,
+    pub agent_label: String,
+    pub trust_domain: String,
+    pub transport: String,
     /// Why this target was selected (logged and surfaced in the Simulation panel).
-    pub routing_reason:  String,
+    pub routing_reason: String,
     /// How many preferred agents were tried before this one.
-    pub fallback_count:  u32,
-    pub latency_ms:      Option<i64>,
+    pub fallback_count: u32,
+    pub latency_ms: Option<i64>,
 }
 
 /// One row from the routing log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoutingLogEntry {
-    pub id:               String,
-    pub trace_id:         String,
+    pub id: String,
+    pub trace_id: String,
     pub requested_target: String,
-    pub resolved_target:  String,
-    pub capability_used:  String,
-    pub routing_reason:   String,
-    pub fallback_count:   i64,
-    pub latency_ms:       Option<i64>,
-    pub routed_at:        String,
+    pub resolved_target: String,
+    pub capability_used: String,
+    pub routing_reason: String,
+    pub fallback_count: i64,
+    pub latency_ms: Option<i64>,
+    pub routed_at: String,
 }
 
 /// Full mesh topology — agents grouped for display in the Settings → CLI panel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MeshTopology {
     /// Online internal + operator agents (in-process, zero-approval path).
-    pub local:    Vec<MeshAgent>,
+    pub local: Vec<MeshAgent>,
     /// Online external agents (MCP, WebSocket, pipe).
     pub external: Vec<MeshAgent>,
     /// Online P2P and federated peers.
-    pub p2p:      Vec<MeshAgent>,
+    pub p2p: Vec<MeshAgent>,
     /// All agents that are currently offline.
-    pub offline:  Vec<MeshAgent>,
-    pub total:    usize,
-    pub online:   usize,
+    pub offline: Vec<MeshAgent>,
+    pub total: usize,
+    pub online: usize,
 }
 
 // ─── Trust priority (lower = higher priority in routing) ──────────────────────
 
 fn trust_priority(domain: &str) -> u8 {
     match domain {
-        "internal"  => 0,
-        "operator"  => 1,
-        "external"  => 2,
-        "p2p"       => 3,
+        "internal" => 0,
+        "operator" => 1,
+        "external" => 2,
+        "p2p" => 3,
         "federated" => 4,
-        _           => 5,
+        _ => 5,
     }
 }
 
@@ -157,12 +157,11 @@ fn trust_priority(domain: &str) -> u8 {
 /// Returns the row `id` (stable UUID of the first insert).
 async fn upsert_agent(
     pool: &sqlx::SqlitePool,
-    ann:  &CapabilityAnnouncement,
+    ann: &CapabilityAnnouncement,
 ) -> Result<String, String> {
-    let id   = Uuid::new_v4().to_string();
-    let caps = serde_json::to_string(&ann.capabilities)
-        .unwrap_or_else(|_| "[]".into());
-    let now  = chrono::Utc::now().to_rfc3339();
+    let id = Uuid::new_v4().to_string();
+    let caps = serde_json::to_string(&ann.capabilities).unwrap_or_else(|_| "[]".into());
+    let now = chrono::Utc::now().to_rfc3339();
     let port = ann.port.map(|p| p as i64);
 
     sqlx::query(
@@ -180,7 +179,7 @@ async fn upsert_agent(
            port              = excluded.port,
            online            = 1,
            latency_ms        = excluded.latency_ms,
-           last_seen_at      = excluded.last_seen_at"
+           last_seen_at      = excluded.last_seen_at",
     )
     .bind(&id)
     .bind(&ann.agent_id)
@@ -203,8 +202,21 @@ async fn upsert_agent(
 
 /// Load agents from the database, optionally filtering to online-only.
 async fn load_agents(pool: &sqlx::SqlitePool, online_only: bool) -> Vec<MeshAgent> {
-    type Row = (String, String, String, String, String, String,
-                String, String, Option<i64>, i64, Option<i64>, Option<String>, String);
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        i64,
+        Option<i64>,
+        Option<String>,
+        String,
+    );
 
     let rows: Vec<Row> = if online_only {
         sqlx::query_as(
@@ -228,38 +240,53 @@ async fn load_agents(pool: &sqlx::SqlitePool, online_only: bool) -> Vec<MeshAgen
     .unwrap_or_default();
 
     rows.into_iter()
-        .map(|(id, agent_id, agent_label, transport, trust_domain, mode,
-               caps_json, host, port, online_i, latency_ms, last_seen_at, announced_at)| {
-            let capabilities =
-                serde_json::from_str::<Vec<String>>(&caps_json).unwrap_or_default();
-            MeshAgent {
+        .map(
+            |(
                 id,
                 agent_id,
                 agent_label,
                 transport,
                 trust_domain,
                 mode,
-                capabilities,
+                caps_json,
                 host,
                 port,
-                online: online_i != 0,
+                online_i,
                 latency_ms,
                 last_seen_at,
                 announced_at,
-            }
-        })
+            )| {
+                let capabilities =
+                    serde_json::from_str::<Vec<String>>(&caps_json).unwrap_or_default();
+                MeshAgent {
+                    id,
+                    agent_id,
+                    agent_label,
+                    transport,
+                    trust_domain,
+                    mode,
+                    capabilities,
+                    host,
+                    port,
+                    online: online_i != 0,
+                    latency_ms,
+                    last_seen_at,
+                    announced_at,
+                }
+            },
+        )
         .collect()
 }
 
 /// Append a routing decision to the audit log.
 async fn log_routing(
-    pool:        &sqlx::SqlitePool,
-    trace_id:    &str,
-    requested:   &str,
-    route:       &MeshRoute,
-    capability:  &str,
+    pool: &sqlx::SqlitePool,
+    trace_id: &str,
+    requested: &str,
+    route: &MeshRoute,
+    capability: &str,
 ) {
-    let id  = Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "INSERT INTO cli_mesh_routing_log
@@ -292,7 +319,7 @@ async fn log_routing(
 #[tauri::command]
 pub async fn mesh_announce(
     announcement: CapabilityAnnouncement,
-    state:        State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<String, String> {
     let pool = &*state.pool;
 
@@ -305,17 +332,17 @@ pub async fn mesh_announce(
     // Log discovery event for audit trail
     let discovery_route = MeshRoute {
         resolved_target: announcement.agent_id.clone(),
-        agent_label:     announcement.agent_label.clone(),
-        trust_domain:    announcement.trust_domain.clone(),
-        transport:       announcement.transport.clone(),
-        routing_reason:  format!(
+        agent_label: announcement.agent_label.clone(),
+        trust_domain: announcement.trust_domain.clone(),
+        transport: announcement.transport.clone(),
+        routing_reason: format!(
             "Agent '{}' announced {} capabilities via {}",
             announcement.agent_label,
             announcement.capabilities.len(),
             announcement.transport,
         ),
         fallback_count: 0,
-        latency_ms:     announcement.latency_ms,
+        latency_ms: announcement.latency_ms,
     };
     log_routing(
         pool,
@@ -341,10 +368,10 @@ pub async fn mesh_announce(
 /// Returns an error if no online agent can handle the request.
 #[tauri::command]
 pub async fn mesh_route(
-    capability:       String,
+    capability: String,
     preferred_target: Option<String>,
-    trace_id:         String,
-    state:            State<'_, AppState>,
+    trace_id: String,
+    state: State<'_, AppState>,
 ) -> Result<MeshRoute, String> {
     let pool = &*state.pool;
 
@@ -381,15 +408,14 @@ pub async fn mesh_route(
 
     // ── 2. Capability-based routing (fallback chain: internal → external → p2p) ──
     let all_online = load_agents(pool, true).await;
-    let cap_lower  = capability.to_lowercase();
+    let cap_lower = capability.to_lowercase();
 
     let mut candidates: Vec<&MeshAgent> = all_online
         .iter()
         .filter(|a| {
             cap_lower.is_empty()
                 || a.capabilities.iter().any(|c| {
-                    c.to_lowercase().contains(&cap_lower)
-                        || cap_lower.contains(&c.to_lowercase())
+                    c.to_lowercase().contains(&cap_lower) || cap_lower.contains(&c.to_lowercase())
                 })
         })
         .collect();
@@ -397,22 +423,34 @@ pub async fn mesh_route(
     // Sort by trust priority so internal agents always win
     candidates.sort_by_key(|a| trust_priority(&a.trust_domain));
 
-    let fallback_count = if preferred_target.is_some() { 1u32 } else { 0u32 };
+    let fallback_count = if preferred_target.is_some() {
+        1u32
+    } else {
+        0u32
+    };
 
     if let Some(agent) = candidates.first() {
         let original = preferred_target.as_deref().unwrap_or(capability.as_str());
         let route = MeshRoute {
             resolved_target: agent.agent_id.clone(),
-            agent_label:     agent.agent_label.clone(),
-            trust_domain:    agent.trust_domain.clone(),
-            transport:       agent.transport.clone(),
-            routing_reason:  format!(
+            agent_label: agent.agent_label.clone(),
+            trust_domain: agent.trust_domain.clone(),
+            transport: agent.transport.clone(),
+            routing_reason: format!(
                 "Best match for capability '{}': '{}' via {} ({}{})",
-                if capability.is_empty() { "any" } else { &capability },
+                if capability.is_empty() {
+                    "any"
+                } else {
+                    &capability
+                },
                 agent.agent_label,
                 agent.transport,
                 agent.trust_domain,
-                if fallback_count > 0 { ", preferred agent was offline" } else { "" },
+                if fallback_count > 0 {
+                    ", preferred agent was offline"
+                } else {
+                    ""
+                },
             ),
             fallback_count,
             latency_ms: agent.latency_ms,
@@ -436,16 +474,14 @@ pub async fn mesh_route(
 /// Return the full mesh topology grouped by trust domain.
 /// Useful for rendering the Settings → CLI → Mesh panel.
 #[tauri::command]
-pub async fn mesh_get_topology(
-    state: State<'_, AppState>,
-) -> Result<MeshTopology, String> {
+pub async fn mesh_get_topology(state: State<'_, AppState>) -> Result<MeshTopology, String> {
     let pool = &*state.pool;
-    let all  = load_agents(pool, false).await;
+    let all = load_agents(pool, false).await;
 
-    let mut local    = Vec::new();
+    let mut local = Vec::new();
     let mut external = Vec::new();
-    let mut p2p      = Vec::new();
-    let mut offline  = Vec::new();
+    let mut p2p = Vec::new();
+    let mut offline = Vec::new();
 
     for agent in all {
         if !agent.online {
@@ -453,24 +489,31 @@ pub async fn mesh_get_topology(
             continue;
         }
         match agent.trust_domain.as_str() {
-            "internal" | "operator"   => local.push(agent),
-            "external"                => external.push(agent),
-            "p2p" | "federated"       => p2p.push(agent),
-            _                         => external.push(agent),
+            "internal" | "operator" => local.push(agent),
+            "external" => external.push(agent),
+            "p2p" | "federated" => p2p.push(agent),
+            _ => external.push(agent),
         }
     }
 
     let online = local.len() + external.len() + p2p.len();
-    let total  = online + offline.len();
+    let total = online + offline.len();
 
-    Ok(MeshTopology { local, external, p2p, offline, total, online })
+    Ok(MeshTopology {
+        local,
+        external,
+        p2p,
+        offline,
+        total,
+        online,
+    })
 }
 
 /// List all mesh agents. Pass `online_only = true` to show only reachable agents.
 #[tauri::command]
 pub async fn mesh_get_agents(
     online_only: bool,
-    state:       State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<MeshAgent>, String> {
     let pool = &*state.pool;
     Ok(load_agents(pool, online_only).await)
@@ -480,13 +523,13 @@ pub async fn mesh_get_agents(
 /// Called by transport layers on connect/disconnect events.
 #[tauri::command]
 pub async fn mesh_set_online(
-    agent_id:   String,
-    online:     bool,
+    agent_id: String,
+    online: bool,
     latency_ms: Option<i64>,
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
 
     sqlx::query(
         "UPDATE cli_mesh_agents
@@ -507,10 +550,7 @@ pub async fn mesh_set_online(
 /// Permanently remove an agent from the mesh registry.
 /// Use `mesh_set_online(agent_id, false)` to mark it offline instead of deleting.
 #[tauri::command]
-pub async fn mesh_remove_agent(
-    agent_id: String,
-    state:    State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn mesh_remove_agent(agent_id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM cli_mesh_agents WHERE agent_id = ?")
         .bind(&agent_id)
@@ -524,9 +564,7 @@ pub async fn mesh_remove_agent(
 /// Also marks external/P2P agents offline until their transports re-announce.
 /// Returns the count of agents seeded or updated.
 #[tauri::command]
-pub async fn mesh_discover(
-    state: State<'_, AppState>,
-) -> Result<usize, String> {
+pub async fn mesh_discover(state: State<'_, AppState>) -> Result<usize, String> {
     let pool = &*state.pool;
 
     // External / P2P agents need to re-announce through their transports
@@ -547,9 +585,19 @@ pub async fn mesh_get_routing_log(
     state: State<'_, AppState>,
 ) -> Result<Vec<RoutingLogEntry>, String> {
     let pool = &*state.pool;
-    let n    = limit.unwrap_or(50).min(500).max(1);
+    let n = limit.unwrap_or(50).min(500).max(1);
 
-    type Row = (String, String, String, String, String, String, i64, Option<i64>, String);
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        String,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, trace_id, requested_target, resolved_target, capability_used,
                 routing_reason, fallback_count, latency_ms, routed_at
@@ -563,18 +611,29 @@ pub async fn mesh_get_routing_log(
 
     Ok(rows
         .into_iter()
-        .map(|(id, trace_id, requested_target, resolved_target, capability_used,
-               routing_reason, fallback_count, latency_ms, routed_at)| RoutingLogEntry {
-            id,
-            trace_id,
-            requested_target,
-            resolved_target,
-            capability_used,
-            routing_reason,
-            fallback_count,
-            latency_ms,
-            routed_at,
-        })
+        .map(
+            |(
+                id,
+                trace_id,
+                requested_target,
+                resolved_target,
+                capability_used,
+                routing_reason,
+                fallback_count,
+                latency_ms,
+                routed_at,
+            )| RoutingLogEntry {
+                id,
+                trace_id,
+                requested_target,
+                resolved_target,
+                capability_used,
+                routing_reason,
+                fallback_count,
+                latency_ms,
+                routed_at,
+            },
+        )
         .collect())
 }
 
@@ -586,163 +645,179 @@ pub async fn mesh_get_routing_log(
 pub async fn seed_internal_agents(pool: &sqlx::SqlitePool) -> Result<usize, String> {
     let agents: &[CapabilityAnnouncement] = &[
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/swarm".into(),
-            agent_label:  "More AI Swarm".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/swarm".into(),
+            agent_label: "More AI Swarm".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "multi-model-task".into(), "code-review".into(),
-                "code-generation".into(), "reasoning".into(),
-                "summarization".into(), "analysis".into(),
+                "multi-model-task".into(),
+                "code-review".into(),
+                "code-generation".into(),
+                "reasoning".into(),
+                "summarization".into(),
+                "analysis".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/ide".into(),
-            agent_label:  "More AI IDE".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/ide".into(),
+            agent_label: "More AI IDE".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "compile".into(), "code-edit".into(), "code-review".into(),
-                "file-read".into(), "build".into(),
+                "compile".into(),
+                "code-edit".into(),
+                "code-review".into(),
+                "file-read".into(),
+                "build".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/skills".into(),
-            agent_label:  "More AI Skill Executor".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/skills".into(),
+            agent_label: "More AI Skill Executor".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "skill-execution".into(), "code-review".into(),
-                "workflow".into(), "task-planning".into(),
+                "skill-execution".into(),
+                "code-review".into(),
+                "workflow".into(),
+                "task-planning".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/knowledge".into(),
-            agent_label:  "More AI Knowledge Base".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/knowledge".into(),
+            agent_label: "More AI Knowledge Base".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "knowledge-query".into(), "rag-chat".into(),
-                "document-search".into(), "context-retrieval".into(),
+                "knowledge-query".into(),
+                "rag-chat".into(),
+                "document-search".into(),
+                "context-retrieval".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/translate".into(),
-            agent_label:  "More AI Translation".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/translate".into(),
+            agent_label: "More AI Translation".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec!["translation".into(), "language-detection".into()],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/orchestra".into(),
-            agent_label:  "More AI Orchestra Mode".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/orchestra".into(),
+            agent_label: "More AI Orchestra Mode".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "orchestration".into(), "multi-agent-coordination".into(),
+                "orchestration".into(),
+                "multi-agent-coordination".into(),
                 "workflow-planning".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/scheduler".into(),
-            agent_label:  "More AI Scheduler".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/scheduler".into(),
+            agent_label: "More AI Scheduler".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec!["scheduled-jobs".into(), "cron".into(), "automation".into()],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/voice".into(),
-            agent_label:  "More AI Voice (TTS/Voice Studio)".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/voice".into(),
+            agent_label: "More AI Voice (TTS/Voice Studio)".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "text-to-speech".into(), "voice-cloning".into(),
+                "text-to-speech".into(),
+                "voice-cloning".into(),
                 "speech-synthesis".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       Some(7864),
+            host: "127.0.0.1".into(),
+            port: Some(7864),
             latency_ms: Some(5),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/music".into(),
-            agent_label:  "More AI Music Generator".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/music".into(),
+            agent_label: "More AI Music Generator".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec!["music-generation".into(), "audio-generation".into()],
-            host:       "127.0.0.1".into(),
-            port:       Some(7861),
+            host: "127.0.0.1".into(),
+            port: Some(7861),
             latency_ms: Some(5),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/browser".into(),
-            agent_label:  "More AI Browser Agent".into(),
-            transport:    "websocket".into(),
+            agent_id: "@more-ai/browser".into(),
+            agent_label: "More AI Browser Agent".into(),
+            transport: "websocket".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "web-browse".into(), "page-extract".into(),
-                "navigate".into(), "screenshot".into(),
+                "web-browse".into(),
+                "page-extract".into(),
+                "navigate".into(),
+                "screenshot".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(10),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/mcp".into(),
-            agent_label:  "More AI MCP Server".into(),
-            transport:    "mcp".into(),
+            agent_id: "@more-ai/mcp".into(),
+            agent_label: "More AI MCP Server".into(),
+            transport: "mcp".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "mcp-server".into(), "external-client-bridge".into(),
+                "mcp-server".into(),
+                "external-client-bridge".into(),
                 "tool-exposure".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       Some(7875),
+            host: "127.0.0.1".into(),
+            port: Some(7875),
             latency_ms: Some(2),
         },
         CapabilityAnnouncement {
-            agent_id:     "@more-ai/context".into(),
-            agent_label:  "More AI Context Broker".into(),
-            transport:    "internal".into(),
+            agent_id: "@more-ai/context".into(),
+            agent_label: "More AI Context Broker".into(),
+            transport: "internal".into(),
             trust_domain: "internal".into(),
-            mode:         "cooperative".into(),
+            mode: "cooperative".into(),
             capabilities: vec![
-                "context-export".into(), "context-packet".into(),
+                "context-export".into(),
+                "context-packet".into(),
                 "workspace-context".into(),
             ],
-            host:       "127.0.0.1".into(),
-            port:       None,
+            host: "127.0.0.1".into(),
+            port: None,
             latency_ms: Some(0),
         },
     ];
@@ -771,7 +846,7 @@ pub async fn init_mesh_router(pool: &sqlx::SqlitePool) {
     .await;
 
     match seed_internal_agents(pool).await {
-        Ok(n)  => eprintln!("[Mesh Router] Seeded {n} internal agents"),
+        Ok(n) => eprintln!("[Mesh Router] Seeded {n} internal agents"),
         Err(e) => eprintln!("[Mesh Router] Seed error: {e}"),
     }
 }

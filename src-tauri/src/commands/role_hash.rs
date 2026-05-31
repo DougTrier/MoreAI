@@ -1,8 +1,8 @@
+use crate::AppState;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use uuid::Uuid;
-use chrono::Utc;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, sqlx::FromRow)]
 pub struct RoleLibraryEntry {
@@ -33,33 +33,41 @@ pub async fn get_role_library(state: State<'_, AppState>) -> Result<Vec<RoleLibr
 }
 
 #[tauri::command]
-pub async fn get_role_manifest(session_id: String, state: State<'_, AppState>) -> Result<Vec<RoleManifest>, String> {
-    let rows = sqlx::query_as::<_, RoleManifest>("SELECT * FROM role_manifest WHERE session_id = ?")
-        .bind(session_id)
-        .fetch_all(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn get_role_manifest(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<RoleManifest>, String> {
+    let rows =
+        sqlx::query_as::<_, RoleManifest>("SELECT * FROM role_manifest WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_all(&*state.pool)
+            .await
+            .map_err(|e| e.to_string())?;
     Ok(rows)
 }
 
 #[tauri::command]
-pub async fn run_role_hash(session_id: String, active_model_ids: Vec<String>, state: State<'_, AppState>) -> Result<Vec<RoleManifest>, String> {
+pub async fn run_role_hash(
+    session_id: String,
+    active_model_ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<RoleManifest>, String> {
     let library = get_role_library(state.clone()).await?;
     let num_models = active_model_ids.len();
     if num_models == 0 {
         return Err("No active models".to_string());
     }
-    
+
     // Clear existing manifest for this session
     sqlx::query("DELETE FROM role_manifest WHERE session_id = ?")
         .bind(&session_id)
         .execute(&*state.pool)
         .await
         .map_err(|e| e.to_string())?;
-        
+
     let mut manifests = Vec::new();
     let locked_at = Utc::now().to_rfc3339();
-    
+
     if num_models == 1 {
         // 1 model = all roles sequential
         let roles: Vec<String> = library.iter().map(|r| r.name.clone()).collect();
@@ -75,8 +83,13 @@ pub async fn run_role_hash(session_id: String, active_model_ids: Vec<String>, st
     } else if num_models == 2 {
         // split 3+3
         let roles1: Vec<String> = library.iter().take(3).map(|r| r.name.clone()).collect();
-        let roles2: Vec<String> = library.iter().skip(3).take(3).map(|r| r.name.clone()).collect();
-        
+        let roles2: Vec<String> = library
+            .iter()
+            .skip(3)
+            .take(3)
+            .map(|r| r.name.clone())
+            .collect();
+
         manifests.push(RoleManifest {
             id: Uuid::new_v4().to_string(),
             session_id: session_id.clone(),
@@ -129,7 +142,7 @@ pub async fn run_role_hash(session_id: String, active_model_ids: Vec<String>, st
             });
         }
     }
-    
+
     // Save to DB
     for m in &manifests {
         sqlx::query(
@@ -145,18 +158,22 @@ pub async fn run_role_hash(session_id: String, active_model_ids: Vec<String>, st
         .await
         .map_err(|e| e.to_string())?;
     }
-    
+
     Ok(manifests)
 }
 
 #[tauri::command]
-pub async fn update_role_manifest(session_id: String, manifest_updates: Vec<RoleManifest>, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn update_role_manifest(
+    session_id: String,
+    manifest_updates: Vec<RoleManifest>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     sqlx::query("DELETE FROM role_manifest WHERE session_id = ?")
         .bind(&session_id)
         .execute(&*state.pool)
         .await
         .map_err(|e| e.to_string())?;
-        
+
     for m in &manifest_updates {
         sqlx::query(
             "INSERT INTO role_manifest (id, session_id, model_id, roles, confidence, locked_at) VALUES (?, ?, ?, ?, ?, ?)"

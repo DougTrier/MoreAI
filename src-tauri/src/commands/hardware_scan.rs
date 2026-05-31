@@ -30,15 +30,15 @@ use sysinfo::{Disks, System};
 /// Fields match the system_profiles migration schema exactly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemProfile {
-    pub id:                 Option<i64>, // None before DB insert
-    pub vram_total_mb:      u32,
-    pub vram_available_mb:  u32,
-    pub ram_total_mb:       u32,
-    pub cpu_cores:          u32,
-    pub disk_free_gb:       u32,
-    pub has_gpu:            bool,
-    pub gpu_name:           Option<String>,
-    pub scanned_at:         String,
+    pub id: Option<i64>, // None before DB insert
+    pub vram_total_mb: u32,
+    pub vram_available_mb: u32,
+    pub ram_total_mb: u32,
+    pub cpu_cores: u32,
+    pub disk_free_gb: u32,
+    pub has_gpu: bool,
+    pub gpu_name: Option<String>,
+    pub scanned_at: String,
 }
 
 // ─── Detection Helpers ────────────────────────────────────────────────────────
@@ -123,9 +123,8 @@ pub fn read_gpu_info() -> (u32, u32, bool, Option<String>) {
                 let mb = (bytes / 1024 / 1024) as u32;
                 // Filter out Microsoft Basic Display and Intel integrated
                 let nl = name.to_lowercase();
-                let is_discrete = mb >= 512
-                    && !nl.contains("microsoft")
-                    && !nl.contains("basic display");
+                let is_discrete =
+                    mb >= 512 && !nl.contains("microsoft") && !nl.contains("basic display");
                 if mb > 0 && !name.is_empty() && is_discrete {
                     // WMI doesn't report free VRAM reliably — approximate as 80% of total
                     let free_approx = (mb as f32 * 0.8) as u32;

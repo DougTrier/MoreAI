@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, State, Emitter};
+use tauri::{AppHandle, Emitter, State};
 
 #[cfg(windows)]
 use windows::{
@@ -15,17 +15,15 @@ use windows::{
     Win32::{
         Foundation::RECT,
         Graphics::Gdi::{
-            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-            GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-            DIB_RGB_COLORS,
+            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+            ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
         },
         Media::MediaFoundation::{
-            IMFMediaType, IMFSinkWriter, MFCreateMediaType, MFCreateMemoryBuffer,
-            MFCreateSample, MFCreateSinkWriterFromURL, MFShutdown, MFStartup,
+            IMFMediaType, IMFSinkWriter, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+            MFCreateSinkWriterFromURL, MFMediaType_Video, MFShutdown, MFStartup,
             MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-            MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+            MFSTARTUP_NOSOCKET, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
             MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION,
-            MFSTARTUP_NOSOCKET, MFMediaType_Video,
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
@@ -69,8 +67,7 @@ impl RecordState {
 }
 
 lazy_static! {
-    static ref RECORD_STATE: Arc<Mutex<RecordState>> =
-        Arc::new(Mutex::new(RecordState::new()));
+    static ref RECORD_STATE: Arc<Mutex<RecordState>> = Arc::new(Mutex::new(RecordState::new()));
 }
 
 // ── Windows screen capture + H264 encoding ────────────────────────────────────
@@ -95,10 +92,10 @@ unsafe fn capture_screen() -> Option<(Vec<u8>, u32, u32)> {
     if GetClientRect(hwnd, &mut rect).is_err() {
         return None;
     }
-    let raw_w = rect.right  - rect.left;
+    let raw_w = rect.right - rect.left;
     let raw_h = rect.bottom - rect.top;
     // H.264 requires even dimensions
-    let width  = (raw_w & !1) as u32;
+    let width = (raw_w & !1) as u32;
     let height = (raw_h & !1) as u32;
     if width == 0 || height == 0 {
         return None;
@@ -109,8 +106,8 @@ unsafe fn capture_screen() -> Option<(Vec<u8>, u32, u32)> {
         return None;
     }
 
-    let mem_dc     = CreateCompatibleDC(screen_dc);
-    let bitmap     = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
+    let mem_dc = CreateCompatibleDC(screen_dc);
+    let bitmap = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
     let old_bitmap = SelectObject(mem_dc, bitmap);
 
     // PW_CLIENTONLY (1) | PW_RENDERFULLCONTENT (2) = 3
@@ -119,13 +116,13 @@ unsafe fn capture_screen() -> Option<(Vec<u8>, u32, u32)> {
 
     let mut bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
-            biSize:        std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth:       width as i32,
-            biHeight:      -(height as i32), // negative = top-down scan order
-            biPlanes:      1,
-            biBitCount:    32,
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32), // negative = top-down scan order
+            biPlanes: 1,
+            biBitCount: 32,
             biCompression: 0,
-            biSizeImage:   width * height * 4,
+            biSizeImage: width * height * 4,
             ..Default::default()
         },
         ..Default::default()
@@ -133,7 +130,10 @@ unsafe fn capture_screen() -> Option<(Vec<u8>, u32, u32)> {
 
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     GetDIBits(
-        mem_dc, bitmap, 0, height,
+        mem_dc,
+        bitmap,
+        0,
+        height,
         Some(pixels.as_mut_ptr() as *mut _),
         &mut bmi,
         DIB_RGB_COLORS,
@@ -156,7 +156,7 @@ fn bgra_to_nv12(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
     for row in 0..height {
         for col in 0..width {
             let src = (row * width + col) * 4;
-            let b = bgra[src]     as f32;
+            let b = bgra[src] as f32;
             let g = bgra[src + 1] as f32;
             let r = bgra[src + 2] as f32;
             nv12[row * width + col] =
@@ -169,13 +169,13 @@ fn bgra_to_nv12(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
     for row in (0..height).step_by(2) {
         for col in (0..width).step_by(2) {
             let src = (row * width + col) * 4;
-            let b = bgra[src]     as f32;
+            let b = bgra[src] as f32;
             let g = bgra[src + 1] as f32;
             let r = bgra[src + 2] as f32;
             let u = (128.0 - 0.148 * r - 0.291 * g + 0.439 * b).clamp(16.0, 240.0) as u8;
             let v = (128.0 + 0.439 * r - 0.368 * g - 0.071 * b).clamp(16.0, 240.0) as u8;
             let idx = uv_base + (row / 2) * width + col;
-            nv12[idx]     = u;
+            nv12[idx] = u;
             nv12[idx + 1] = v;
         }
     }
@@ -192,41 +192,51 @@ unsafe fn create_sink_writer(
     height: u32,
     fps: u32,
 ) -> Result<(IMFSinkWriter, u32), String> {
-    MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)
-        .map_err(|e| format!("MFStartup failed: {e}"))?;
+    MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
 
     let sink: IMFSinkWriter = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, None)
         .map_err(|e| format!("MFCreateSinkWriterFromURL failed: {e}"))?;
 
     // Output media type: H264
-    let out_type: IMFMediaType = MFCreateMediaType()
-        .map_err(|e| format!("MFCreateMediaType (out) failed: {e}"))?;
-    out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+    let out_type: IMFMediaType =
+        MFCreateMediaType().map_err(|e| format!("MFCreateMediaType (out) failed: {e}"))?;
+    out_type
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
         .map_err(|e| e.to_string())?;
-    out_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+    out_type
+        .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
         .map_err(|e| e.to_string())?;
-    out_type.SetUINT32(&MF_MT_AVG_BITRATE, 4_000_000)
+    out_type
+        .SetUINT32(&MF_MT_AVG_BITRATE, 4_000_000)
         .map_err(|e| e.to_string())?;
-    out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack64(width, height))
+    out_type
+        .SetUINT64(&MF_MT_FRAME_SIZE, pack64(width, height))
         .map_err(|e| e.to_string())?;
-    out_type.SetUINT64(&MF_MT_FRAME_RATE, pack64(fps, 1))
+    out_type
+        .SetUINT64(&MF_MT_FRAME_RATE, pack64(fps, 1))
         .map_err(|e| e.to_string())?;
-    out_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+    out_type
+        .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
         .map_err(|e| e.to_string())?;
 
-    let stream_idx = sink.AddStream(&out_type)
+    let stream_idx = sink
+        .AddStream(&out_type)
         .map_err(|e| format!("AddStream failed: {e}"))?;
 
     // Input media type: NV12
-    let in_type: IMFMediaType = MFCreateMediaType()
-        .map_err(|e| format!("MFCreateMediaType (in) failed: {e}"))?;
-    in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+    let in_type: IMFMediaType =
+        MFCreateMediaType().map_err(|e| format!("MFCreateMediaType (in) failed: {e}"))?;
+    in_type
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
         .map_err(|e| e.to_string())?;
-    in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
+    in_type
+        .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
         .map_err(|e| e.to_string())?;
-    in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack64(width, height))
+    in_type
+        .SetUINT64(&MF_MT_FRAME_SIZE, pack64(width, height))
         .map_err(|e| e.to_string())?;
-    in_type.SetUINT64(&MF_MT_FRAME_RATE, pack64(fps, 1))
+    in_type
+        .SetUINT64(&MF_MT_FRAME_RATE, pack64(fps, 1))
         .map_err(|e| e.to_string())?;
 
     sink.SetInputMediaType(stream_idx, &in_type, None)
@@ -253,14 +263,19 @@ unsafe fn write_frame(
     buf.Lock(&mut ptr, None, None)
         .map_err(|e| format!("Buffer lock failed: {e}"))?;
     std::ptr::copy_nonoverlapping(nv12.as_ptr(), ptr, nv12.len());
-    buf.Unlock().map_err(|e| format!("Buffer unlock failed: {e}"))?;
+    buf.Unlock()
+        .map_err(|e| format!("Buffer unlock failed: {e}"))?;
     buf.SetCurrentLength(nv12.len() as u32)
         .map_err(|e| e.to_string())?;
 
     let sample = MFCreateSample().map_err(|e| format!("MFCreateSample failed: {e}"))?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
-    sample.SetSampleTime(timestamp_100ns).map_err(|e| e.to_string())?;
-    sample.SetSampleDuration(duration_100ns).map_err(|e| e.to_string())?;
+    sample
+        .SetSampleTime(timestamp_100ns)
+        .map_err(|e| e.to_string())?;
+    sample
+        .SetSampleDuration(duration_100ns)
+        .map_err(|e| e.to_string())?;
 
     sink.WriteSample(stream_idx, &sample)
         .map_err(|e| format!("WriteSample failed: {e}"))?;
@@ -322,7 +337,8 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
                 if w == width && h == height {
                     let nv12 = bgra_to_nv12(&pixels, width as usize, height as usize);
                     let ts = frame_idx * frame_duration_100ns;
-                    if let Err(e) = write_frame(&sink, stream_idx, &nv12, ts, frame_duration_100ns) {
+                    if let Err(e) = write_frame(&sink, stream_idx, &nv12, ts, frame_duration_100ns)
+                    {
                         eprintln!("[recording] frame write error: {e}");
                         break;
                     }
@@ -351,10 +367,7 @@ fn run_recorder(_save_path: String, _stop_flag: Arc<AtomicBool>, _fps: u32) {
 
 /// Begin screen recording. `save_path` is chosen by the frontend save-dialog before calling this.
 #[tauri::command]
-pub async fn start_recording(
-    app: AppHandle,
-    save_path: String,
-) -> Result<(), String> {
+pub async fn start_recording(app: AppHandle, save_path: String) -> Result<(), String> {
     let mut st = RECORD_STATE.lock().unwrap();
     if st.active {
         return Err("Recording already active".to_string());
@@ -368,31 +381,31 @@ pub async fn start_recording(
         run_recorder(path_clone, flag_clone, 15); // 15 fps — good balance of size vs smoothness
     });
 
-    st.active          = true;
-    st.start_time      = Some(std::time::Instant::now());
-    st.file_path       = Some(save_path.clone());
-    st.stop_flag       = Some(stop_flag);
+    st.active = true;
+    st.start_time = Some(std::time::Instant::now());
+    st.file_path = Some(save_path.clone());
+    st.stop_flag = Some(stop_flag);
     st.recorder_thread = Some(thread);
 
-    let _ = app.emit("recording:started", serde_json::json!({ "file_path": save_path }));
+    let _ = app.emit(
+        "recording:started",
+        serde_json::json!({ "file_path": save_path }),
+    );
     Ok(())
 }
 
 #[tauri::command]
-pub async fn stop_recording(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn stop_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (file_path, duration_s, stop_flag, recorder_thread);
     {
         let mut st = RECORD_STATE.lock().unwrap();
         if !st.active {
             return Ok(());
         }
-        st.active    = false;
-        file_path    = st.file_path.take().unwrap_or_default();
-        duration_s   = st.start_time.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-        stop_flag    = st.stop_flag.take();
+        st.active = false;
+        file_path = st.file_path.take().unwrap_or_default();
+        duration_s = st.start_time.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        stop_flag = st.stop_flag.take();
         recorder_thread = st.recorder_thread.take();
         st.start_time = None;
     }
@@ -402,7 +415,11 @@ pub async fn stop_recording(
         flag.store(true, Ordering::Relaxed);
     }
     if let Some(t) = recorder_thread {
-        tokio::task::spawn_blocking(move || { let _ = t.join(); }).await.ok();
+        tokio::task::spawn_blocking(move || {
+            let _ = t.join();
+        })
+        .await
+        .ok();
     }
 
     // Real file size from disk
@@ -411,7 +428,7 @@ pub async fn stop_recording(
         .unwrap_or(0);
 
     let recording_id = uuid::Uuid::new_v4().to_string();
-    let now_str      = chrono::Utc::now().to_rfc3339();
+    let now_str = chrono::Utc::now().to_rfc3339();
 
     sqlx::query(
         "INSERT INTO p2p_recordings (recording_id, file_path, session_id, duration_s, size_bytes, created_at, edited)
@@ -428,11 +445,14 @@ pub async fn stop_recording(
     .await
     .map_err(|e| format!("DB error: {e}"))?;
 
-    let _ = app.emit("recording:stopped", serde_json::json!({
-        "file_path": file_path,
-        "duration_s": duration_s,
-        "size_bytes": size_bytes,
-    }));
+    let _ = app.emit(
+        "recording:stopped",
+        serde_json::json!({
+            "file_path": file_path,
+            "duration_s": duration_s,
+            "size_bytes": size_bytes,
+        }),
+    );
     Ok(())
 }
 
@@ -467,7 +487,7 @@ pub async fn import_video_file(
     let duration_s = probe_video_duration(&file_path).await.unwrap_or(0);
 
     let recording_id = uuid::Uuid::new_v4().to_string();
-    let created_at   = chrono::Local::now().to_rfc3339();
+    let created_at = chrono::Local::now().to_rfc3339();
 
     sqlx::query(
         "INSERT INTO p2p_recordings (recording_id, file_path, session_id, duration_s, size_bytes, created_at, edited)
@@ -485,13 +505,13 @@ pub async fn import_video_file(
     Ok(RecordingInfo {
         recording_id,
         file_path,
-        session_id:   None,
+        session_id: None,
         duration_s,
         size_bytes,
         created_at,
-        edited:       false,
-        transcript:   None,
-        ai_analysis:  None,
+        edited: false,
+        transcript: None,
+        ai_analysis: None,
     })
 }
 
@@ -499,15 +519,20 @@ pub async fn import_video_file(
 async fn probe_video_duration(file_path: &str) -> Option<i64> {
     let ffmpeg = find_ffmpeg()?;
     // Use ffprobe if available; fall back to ffmpeg -i
-    let probe_exe = ffmpeg.parent()?.join(
-        if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }
-    );
+    let probe_exe = ffmpeg.parent()?.join(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    });
 
     let args = if probe_exe.exists() {
         vec![
-            "-v".to_string(), "quiet".to_string(),
-            "-show_entries".to_string(), "format=duration".to_string(),
-            "-of".to_string(), "csv=p=0".to_string(),
+            "-v".to_string(),
+            "quiet".to_string(),
+            "-show_entries".to_string(),
+            "format=duration".to_string(),
+            "-of".to_string(),
+            "csv=p=0".to_string(),
             file_path.to_string(),
         ]
     } else {
@@ -525,7 +550,10 @@ async fn probe_video_duration(file_path: &str) -> Option<i64> {
     s.parse::<f64>().ok().map(|f| f as i64)
 }
 
-async fn probe_duration_via_ffmpeg_stderr(ffmpeg: &std::path::Path, file_path: &str) -> Option<i64> {
+async fn probe_duration_via_ffmpeg_stderr(
+    ffmpeg: &std::path::Path,
+    file_path: &str,
+) -> Option<i64> {
     let out = tokio::process::Command::new(ffmpeg)
         .args(["-i", file_path])
         .output()
@@ -547,9 +575,7 @@ async fn probe_duration_via_ffmpeg_stderr(ffmpeg: &std::path::Path, file_path: &
 }
 
 #[tauri::command]
-pub async fn list_recordings(
-    state: State<'_, AppState>,
-) -> Result<Vec<RecordingInfo>, String> {
+pub async fn list_recordings(state: State<'_, AppState>) -> Result<Vec<RecordingInfo>, String> {
     let rows = sqlx::query(
         "SELECT recording_id, file_path, session_id, duration_s, size_bytes, created_at, edited, transcript, ai_analysis
          FROM p2p_recordings ORDER BY created_at DESC"
@@ -559,17 +585,20 @@ pub async fn list_recordings(
     .map_err(|e| format!("DB error: {e}"))?;
 
     use sqlx::Row;
-    Ok(rows.into_iter().map(|r| RecordingInfo {
-        recording_id: r.get("recording_id"),
-        file_path:    r.get("file_path"),
-        session_id:   r.get("session_id"),
-        duration_s:   r.get("duration_s"),
-        size_bytes:   r.get("size_bytes"),
-        created_at:   r.get("created_at"),
-        edited:       r.get::<i64, _>("edited") != 0,
-        transcript:   r.get("transcript"),
-        ai_analysis:  r.get("ai_analysis"),
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| RecordingInfo {
+            recording_id: r.get("recording_id"),
+            file_path: r.get("file_path"),
+            session_id: r.get("session_id"),
+            duration_s: r.get("duration_s"),
+            size_bytes: r.get("size_bytes"),
+            created_at: r.get("created_at"),
+            edited: r.get::<i64, _>("edited") != 0,
+            transcript: r.get("transcript"),
+            ai_analysis: r.get("ai_analysis"),
+        })
+        .collect())
 }
 
 /// Remove a recording from the list without touching the file on disk.
@@ -600,11 +629,16 @@ fn managed_ffmpeg_exe() -> Option<std::path::PathBuf> {
 fn find_ffmpeg() -> Option<std::path::PathBuf> {
     // 1. Managed download location (installed by ensure_ffmpeg_ready)
     if let Some(p) = managed_ffmpeg_exe() {
-        if p.exists() { return Some(p); }
+        if p.exists() {
+            return Some(p);
+        }
     }
     // 2. System PATH
-    if std::process::Command::new("ffmpeg").arg("-version").output()
-        .map(|o| o.status.success()).unwrap_or(false)
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
     {
         return Some(std::path::PathBuf::from("ffmpeg"));
     }
@@ -628,14 +662,15 @@ const FFMPEG_ZIP_URL: &str =
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 
 fn emit_ffmpeg(app: &AppHandle, msg: impl Into<String>) {
-    let _ = app.emit("editor:ffmpeg_status", serde_json::json!({ "msg": msg.into() }));
+    let _ = app.emit(
+        "editor:ffmpeg_status",
+        serde_json::json!({ "msg": msg.into() }),
+    );
 }
 
 async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
-    let dir = managed_ffmpeg_dir()
-        .ok_or("Cannot resolve home directory")?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Cannot create ffmpeg dir: {e}"))?;
+    let dir = managed_ffmpeg_dir().ok_or("Cannot resolve home directory")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create ffmpeg dir: {e}"))?;
 
     let zip_path = dir.join("ffmpeg_download.zip");
 
@@ -649,7 +684,10 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     // GitHub redirects to CDN — follow redirects
-    let resp = client.get(FFMPEG_ZIP_URL).send().await
+    let resp = client
+        .get(FFMPEG_ZIP_URL)
+        .send()
+        .await
         .map_err(|e| format!("FFmpeg download failed: {e}"))?;
 
     if !resp.status().is_success() {
@@ -658,7 +696,8 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
 
     let total = resp.content_length().unwrap_or(0);
     let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(&zip_path).await
+    let mut file = tokio::fs::File::create(&zip_path)
+        .await
         .map_err(|e| format!("Cannot create zip file: {e}"))?;
 
     let mut done = 0u64;
@@ -667,7 +706,9 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
     use tokio::io::AsyncWriteExt;
     while let Some(chunk) = stream.next().await {
         let data = chunk.map_err(|e| format!("Download stream error: {e}"))?;
-        file.write_all(&data).await.map_err(|e| format!("Write error: {e}"))?;
+        file.write_all(&data)
+            .await
+            .map_err(|e| format!("Write error: {e}"))?;
         done += data.len() as u64;
         if total > 0 {
             let pct = (done * 100 / total) as u32;
@@ -677,7 +718,9 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
             }
         }
     }
-    file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
+    file.flush()
+        .await
+        .map_err(|e| format!("Flush error: {e}"))?;
     drop(file);
 
     // ── Extract ffmpeg.exe + ffprobe.exe from zip ──────────────────────────────
@@ -686,19 +729,20 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
     let zip_path_c = zip_path.clone();
     let dir_c = dir.clone();
     tokio::task::spawn_blocking(move || {
-        let f = std::fs::File::open(&zip_path_c)
-            .map_err(|e| format!("Cannot open zip: {e}"))?;
-        let mut archive = zip::ZipArchive::new(f)
-            .map_err(|e| format!("Zip open failed: {e}"))?;
+        let f = std::fs::File::open(&zip_path_c).map_err(|e| format!("Cannot open zip: {e}"))?;
+        let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("Zip open failed: {e}"))?;
 
         for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)
+            let mut entry = archive
+                .by_index(i)
                 .map_err(|e| format!("Zip entry error: {e}"))?;
             let raw_name = entry.name().to_string();
             // Match any path ending in /bin/ffmpeg.exe or /bin/ffprobe.exe
-            let is_ffmpeg  = raw_name.ends_with("/bin/ffmpeg.exe")  || raw_name == "ffmpeg.exe";
+            let is_ffmpeg = raw_name.ends_with("/bin/ffmpeg.exe") || raw_name == "ffmpeg.exe";
             let is_ffprobe = raw_name.ends_with("/bin/ffprobe.exe") || raw_name == "ffprobe.exe";
-            if !is_ffmpeg && !is_ffprobe { continue; }
+            if !is_ffmpeg && !is_ffprobe {
+                continue;
+            }
 
             let filename = std::path::Path::new(&raw_name)
                 .file_name()
@@ -706,8 +750,7 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
             let dest = dir_c.join(filename);
             let mut out = std::fs::File::create(&dest)
                 .map_err(|e| format!("Cannot create {}: {e}", dest.display()))?;
-            std::io::copy(&mut entry, &mut out)
-                .map_err(|e| format!("Extract error: {e}"))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("Extract error: {e}"))?;
         }
         Ok::<(), String>(())
     })
@@ -736,12 +779,12 @@ pub async fn ensure_ffmpeg_available(app: AppHandle) -> Result<String, String> {
 
 fn preset_params(preset: &str, edits: &serde_json::Value) -> (i64, i64, i64) {
     match preset {
-        "youtube_hd"     => (1920, 1080, 8000),
-        "youtube_4k"     => (3840, 2160, 35000),
-        "tiktok"         => (1080, 1920, 6000),
+        "youtube_hd" => (1920, 1080, 8000),
+        "youtube_4k" => (3840, 2160, 35000),
+        "tiktok" => (1080, 1920, 6000),
         "instagram_reel" => (1080, 1920, 6000),
-        "linkedin"       => (1920, 1080, 5000),
-        "twitter_x"      => (1280,  720, 5000),
+        "linkedin" => (1920, 1080, 5000),
+        "twitter_x" => (1280, 720, 5000),
         "custom" => {
             let w = edits["width"].as_i64().unwrap_or(1920);
             let h = edits["height"].as_i64().unwrap_or(1080);
@@ -755,7 +798,9 @@ fn preset_params(preset: &str, edits: &serde_json::Value) -> (i64, i64, i64) {
 fn parse_ffmpeg_time_secs(time_str: &str) -> Option<f64> {
     // Parses "HH:MM:SS.FF" from FFmpeg progress line
     let parts: Vec<&str> = time_str.split(':').collect();
-    if parts.len() != 3 { return None; }
+    if parts.len() != 3 {
+        return None;
+    }
     let h: f64 = parts[0].parse().ok()?;
     let m: f64 = parts[1].parse().ok()?;
     let s: f64 = parts[2].parse().ok()?;
@@ -787,14 +832,21 @@ async fn run_ffmpeg_with_progress(
                 let rest = &line[idx + 5..];
                 let ts = rest.split_whitespace().next().unwrap_or("");
                 if let Some(elapsed) = parse_ffmpeg_time_secs(ts) {
-                    let pct = if total_f > 0.0 { (elapsed / total_f * 100.0).min(99.0) } else { 0.0 };
+                    let pct = if total_f > 0.0 {
+                        (elapsed / total_f * 100.0).min(99.0)
+                    } else {
+                        0.0
+                    };
                     let _ = app_c.emit("editor:progress", serde_json::json!({ "percent": pct }));
                 }
             }
         }
     });
 
-    let status = child.wait().await.map_err(|e| format!("FFmpeg wait error: {e}"))?;
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("FFmpeg wait error: {e}"))?;
     let _ = reader.await;
 
     if !status.success() {
@@ -863,7 +915,8 @@ fn build_ffmpeg_args(
     }
     let fade_out = edits["fade_out_s"].as_f64().unwrap_or(0.0);
     if fade_out > 0.0 {
-        let effective = edits["trim_end_s"].as_f64()
+        let effective = edits["trim_end_s"]
+            .as_f64()
             .map(|e| e - trim_start)
             .unwrap_or(duration_s as f64);
         let st = (effective - fade_out).max(0.0);
@@ -872,15 +925,21 @@ fn build_ffmpeg_args(
 
     // Text overlays (12-D-3)
     for ov in edits["text_overlays"].as_array().unwrap_or(&vec![]) {
-        let text = ov["text"].as_str().unwrap_or("").replace('\'', "\\'").replace(':', "\\:");
-        if text.is_empty() { continue; }
+        let text = ov["text"]
+            .as_str()
+            .unwrap_or("")
+            .replace('\'', "\\'")
+            .replace(':', "\\:");
+        if text.is_empty() {
+            continue;
+        }
         let start = ov["start_s"].as_f64().unwrap_or(0.0);
-        let end   = ov["end_s"].as_f64().unwrap_or(3.0);
-        let pos   = ov["position"].as_str().unwrap_or("bottom");
+        let end = ov["end_s"].as_f64().unwrap_or(3.0);
+        let pos = ov["position"].as_str().unwrap_or("bottom");
         let y_expr = match pos {
-            "top"    => "80",
+            "top" => "80",
             "center" => "(h-text_h)/2",
-            _        => "h-80",
+            _ => "h-80",
         };
         vf.push(format!(
             "drawtext=text='{text}':fontsize=40:fontcolor=white:x=(w-text_w)/2:y={y_expr}:enable='between(t\\,{start:.2}\\,{end:.2})':box=1:boxcolor=black@0.5:boxborderw=8"
@@ -890,7 +949,9 @@ fn build_ffmpeg_args(
     // Plugin video filters (12-F-4)
     for flt in edits["plugin_vf_filters"].as_array().unwrap_or(&vec![]) {
         if let Some(s) = flt.as_str() {
-            if !s.is_empty() { vf.push(s.to_string()); }
+            if !s.is_empty() {
+                vf.push(s.to_string());
+            }
         }
     }
 
@@ -909,10 +970,14 @@ fn build_ffmpeg_args(
 
     // ── Output encoding ────────────────────────────────────────────────────────
     args.extend([
-        "-c:v".into(), "libx264".into(),
-        "-b:v".into(), format!("{bitrate_kbps}k"),
-        "-c:a".into(), "aac".into(),
-        "-movflags".into(), "+faststart".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-b:v".into(),
+        format!("{bitrate_kbps}k"),
+        "-c:a".into(),
+        "aac".into(),
+        "-movflags".into(),
+        "+faststart".into(),
         "-y".into(),
         output_path.to_string_lossy().to_string(),
     ]);
@@ -922,12 +987,12 @@ fn build_ffmpeg_args(
 
 #[allow(dead_code)]
 fn exports_dir() -> std::path::PathBuf {
-    let base = dirs::video_dir()
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(
-                std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Public".into())
-            ).join("Videos")
-        });
+    let base = dirs::video_dir().unwrap_or_else(|| {
+        std::path::PathBuf::from(
+            std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Public".into()),
+        )
+        .join("Videos")
+    });
     base.join("MoreAI").join("exports")
 }
 
@@ -951,34 +1016,44 @@ pub async fn transcribe_recording(
     let file_path: String = row.get("file_path");
 
     // Try OpenAI Whisper API
-    let api_key = crate::key_store::retrieve_key("direct_key_openai").await.unwrap_or_default();
+    let api_key = crate::key_store::retrieve_key("direct_key_openai")
+        .await
+        .unwrap_or_default();
     if api_key.is_empty() {
         return Err("Transcription requires an OpenAI API key. Add your OpenAI key in Settings → Services to enable auto-captions.".to_string());
     }
 
-    let audio_bytes = tokio::fs::read(&file_path).await
+    let audio_bytes = tokio::fs::read(&file_path)
+        .await
         .map_err(|e| format!("Cannot read recording file: {e}"))?;
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
-        .build().map_err(|e| e.to_string())?;
+        .build()
+        .map_err(|e| e.to_string())?;
 
     // Use OpenAI Whisper API via multipart form
     let file_name = std::path::Path::new(&file_path)
-        .file_name().unwrap_or_default()
-        .to_string_lossy().to_string();
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let part = reqwest::multipart::Part::bytes(audio_bytes)
         .file_name(file_name)
-        .mime_str("audio/mpeg").map_err(|e| e.to_string())?;
+        .mime_str("audio/mpeg")
+        .map_err(|e| e.to_string())?;
     let form = reqwest::multipart::Form::new()
         .part("file", part)
         .text("model", "whisper-1")
         .text("response_format", "text");
 
-    let resp = client.post("https://api.openai.com/v1/audio/transcriptions")
+    let resp = client
+        .post("https://api.openai.com/v1/audio/transcriptions")
         .bearer_auth(&api_key)
         .multipart(form)
-        .send().await.map_err(|e| format!("Whisper API error: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("Whisper API error: {e}"))?;
 
     if !resp.status().is_success() {
         let err = resp.text().await.unwrap_or_default();
@@ -994,8 +1069,11 @@ pub async fn transcribe_recording(
 
     // Store transcript in the recording
     sqlx::query("UPDATE p2p_recordings SET transcript = ? WHERE recording_id = ?")
-        .bind(&transcript).bind(&recording_id)
-        .execute(&*state.pool).await.map_err(|e| e.to_string())?;
+        .bind(&transcript)
+        .bind(&recording_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -1008,30 +1086,38 @@ pub async fn analyze_recording(
     recording_id: String,
 ) -> Result<(), String> {
     use sqlx::Row;
-    let row = sqlx::query(
-        "SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?"
-    )
-    .bind(&recording_id)
-    .fetch_one(&*state.pool)
-    .await
-    .map_err(|e| format!("Recording not found: {e}"))?;
+    let row =
+        sqlx::query("SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?")
+            .bind(&recording_id)
+            .fetch_one(&*state.pool)
+            .await
+            .map_err(|e| format!("Recording not found: {e}"))?;
 
     let input_path: String = row.get("file_path");
-    let duration_s: i64   = row.get("duration_s");
+    let duration_s: i64 = row.get("duration_s");
 
     let ffmpeg = find_ffmpeg()
         .ok_or("FFmpeg not found. Install it (scoop install ffmpeg / winget install ffmpeg) and restart the app.")?;
 
     let input = std::path::PathBuf::from(&input_path);
-    let stem  = input.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let stem = input
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let polished = input.with_file_name(format!("{stem}_polished.mp4"));
 
     let args = vec![
-        "-i".into(), input_path,
-        "-vf".into(), "eq=contrast=1.05:saturation=1.1:brightness=0.01".into(),
-        "-af".into(), "loudnorm".into(),
-        "-c:v".into(), "libx264".into(),
-        "-c:a".into(), "aac".into(),
+        "-i".into(),
+        input_path,
+        "-vf".into(),
+        "eq=contrast=1.05:saturation=1.1:brightness=0.01".into(),
+        "-af".into(),
+        "loudnorm".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-c:a".into(),
+        "aac".into(),
         "-y".into(),
         polished.to_string_lossy().to_string(),
     ];
@@ -1039,7 +1125,7 @@ pub async fn analyze_recording(
     run_ffmpeg_with_progress(&app, ffmpeg, args, duration_s).await?;
 
     let _ = sqlx::query(
-        "UPDATE p2p_recordings SET ai_analysis = 'polished', edited = 1 WHERE recording_id = ?"
+        "UPDATE p2p_recordings SET ai_analysis = 'polished', edited = 1 WHERE recording_id = ?",
     )
     .bind(&recording_id)
     .execute(&*state.pool)
@@ -1060,21 +1146,25 @@ pub async fn generate_instrumental_track(
     // Check if music server is alive
     let health_url = "http://127.0.0.1:7861/";
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3)).build()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
         .map_err(|e| e.to_string())?;
 
     if client.get(health_url).send().await.is_err() {
-        return Err("Music server is not running. Open the Music Studio tab to start it, then try again.".to_string());
+        return Err(
+            "Music server is not running. Open the Music Studio tab to start it, then try again."
+                .to_string(),
+        );
     }
 
     // Generate instrumental via music server
     let duration = duration_s.unwrap_or(30);
-    let prompt = format!(
-        "{mood} instrumental, {tempo} BPM, no vocals, background music, high quality"
-    );
+    let prompt =
+        format!("{mood} instrumental, {tempo} BPM, no vocals, background music, high quality");
 
     let gen_client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7200)).build()
+        .timeout(std::time::Duration::from_secs(7200))
+        .build()
         .map_err(|e| e.to_string())?;
 
     let body = serde_json::json!({
@@ -1087,8 +1177,11 @@ pub async fn generate_instrumental_track(
         "mastering_preset": "stream",
     });
 
-    let resp = gen_client.post("http://127.0.0.1:7861/generate")
-        .json(&body).send().await
+    let resp = gen_client
+        .post("http://127.0.0.1:7861/generate")
+        .json(&body)
+        .send()
+        .await
         .map_err(|e| format!("Music server unreachable: {e}"))?;
 
     if !resp.status().is_success() {
@@ -1097,9 +1190,12 @@ pub async fn generate_instrumental_track(
     }
 
     #[derive(serde::Deserialize)]
-    struct GenResp { mp3_path: Option<String> }
+    struct GenResp {
+        mp3_path: Option<String>,
+    }
     let gen: GenResp = resp.json().await.map_err(|e| e.to_string())?;
-    gen.mp3_path.ok_or("Music server returned no file path.".to_string())
+    gen.mp3_path
+        .ok_or("Music server returned no file path.".to_string())
 }
 
 /// Full export with edits applied (12-A-1, 12-B-1, 12-C, 12-D).
@@ -1112,16 +1208,15 @@ pub async fn apply_video_edits(
     save_path: String,
 ) -> Result<String, String> {
     use sqlx::Row;
-    let row = sqlx::query(
-        "SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?"
-    )
-    .bind(&recording_id)
-    .fetch_one(&*state.pool)
-    .await
-    .map_err(|e| format!("Recording not found: {e}"))?;
+    let row =
+        sqlx::query("SELECT file_path, duration_s FROM p2p_recordings WHERE recording_id = ?")
+            .bind(&recording_id)
+            .fetch_one(&*state.pool)
+            .await
+            .map_err(|e| format!("Recording not found: {e}"))?;
 
     let input_path: String = row.get("file_path");
-    let duration_s: i64   = row.get("duration_s");
+    let duration_s: i64 = row.get("duration_s");
 
     let ffmpeg = find_ffmpeg()
         .ok_or("FFmpeg not found. Open the Video Editor and wait for FFmpeg to download.")?;
@@ -1136,12 +1231,10 @@ pub async fn apply_video_edits(
 
     run_ffmpeg_with_progress(&app, ffmpeg, args, duration_s).await?;
 
-    let _ = sqlx::query(
-        "UPDATE p2p_recordings SET edited = 1 WHERE recording_id = ?"
-    )
-    .bind(&recording_id)
-    .execute(&*state.pool)
-    .await;
+    let _ = sqlx::query("UPDATE p2p_recordings SET edited = 1 WHERE recording_id = ?")
+        .bind(&recording_id)
+        .execute(&*state.pool)
+        .await;
 
     Ok(output_path.to_string_lossy().to_string())
 }

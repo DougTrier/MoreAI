@@ -35,29 +35,29 @@ pub struct SwarmTemplate {
 
 #[derive(Debug, Serialize, Clone)]
 pub struct SwarmPresetSummary {
-    pub id:           String,
-    pub name:         String,
+    pub id: String,
+    pub name: String,
     pub member_count: i64,
-    pub created_at:   String,
-    pub updated_at:   String,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
 pub struct SwarmPresetMember {
-    pub model_id:       String,
-    pub display_name:   String,
-    pub provider_type:  String,
-    pub source_class:   String,
+    pub model_id: String,
+    pub display_name: String,
+    pub provider_type: String,
+    pub source_class: String,
     pub instance_count: i64,
-    pub sort_order:     i64,
-    pub missing:        bool,
+    pub sort_order: i64,
+    pub missing: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
 pub struct SwarmPresetDetail {
-    pub id:         String,
-    pub name:       String,
-    pub members:    Vec<SwarmPresetMember>,
+    pub id: String,
+    pub name: String,
+    pub members: Vec<SwarmPresetMember>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -66,9 +66,9 @@ pub struct SwarmPresetDetail {
 
 #[derive(Debug, Deserialize)]
 pub struct PresetMemberInput {
-    pub model_id:       String,
+    pub model_id: String,
     pub instance_count: i64,
-    pub sort_order:     i64,
+    pub sort_order: i64,
 }
 
 // ── Commands ─────────────────────────────────────────────────────────────────
@@ -92,11 +92,11 @@ pub async fn list_swarm_presets(
     Ok(rows
         .into_iter()
         .map(|r| SwarmPresetSummary {
-            id:           r.get("id"),
-            name:         r.get("name"),
+            id: r.get("id"),
+            name: r.get("name"),
             member_count: r.get::<i64, _>("member_count"),
-            created_at:   r.get("created_at"),
-            updated_at:   r.get("updated_at"),
+            created_at: r.get("created_at"),
+            updated_at: r.get("updated_at"),
         })
         .collect())
 }
@@ -129,8 +129,8 @@ pub async fn get_swarm_preset(
     .map_err(|e| format!("get_swarm_preset members failed: {e}"))?;
 
     Ok(SwarmPresetDetail {
-        id:         preset.get("id"),
-        name:       preset.get("name"),
+        id: preset.get("id"),
+        name: preset.get("name"),
         created_at: preset.get("created_at"),
         updated_at: preset.get("updated_at"),
         members: members
@@ -138,13 +138,17 @@ pub async fn get_swarm_preset(
             .map(|r| {
                 let display_name: Option<String> = r.get("display_name");
                 SwarmPresetMember {
-                    model_id:       r.get("model_id"),
-                    missing:        display_name.is_none(),
-                    display_name:   display_name.unwrap_or_else(|| "(deleted model)".into()),
-                    provider_type:  r.get::<Option<String>, _>("provider_type").unwrap_or_default(),
-                    source_class:   r.get::<Option<String>, _>("source_class").unwrap_or_default(),
+                    model_id: r.get("model_id"),
+                    missing: display_name.is_none(),
+                    display_name: display_name.unwrap_or_else(|| "(deleted model)".into()),
+                    provider_type: r
+                        .get::<Option<String>, _>("provider_type")
+                        .unwrap_or_default(),
+                    source_class: r
+                        .get::<Option<String>, _>("source_class")
+                        .unwrap_or_default(),
                     instance_count: r.get("instance_count"),
-                    sort_order:     r.get("sort_order"),
+                    sort_order: r.get("sort_order"),
                 }
             })
             .collect(),
@@ -165,7 +169,7 @@ pub async fn save_swarm_preset(
         return Err("A swarm must have at least one model".into());
     }
 
-    let id  = uuid::Uuid::new_v4().to_string();
+    let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
     sqlx::query(
@@ -211,15 +215,13 @@ pub async fn update_swarm_preset(
 
     let now = chrono::Utc::now().to_rfc3339();
 
-    let rows = sqlx::query(
-        "UPDATE named_swarm_presets SET updated_at = ? WHERE id = ?",
-    )
-    .bind(&now)
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("update_swarm_preset failed: {e}"))?
-    .rows_affected();
+    let rows = sqlx::query("UPDATE named_swarm_presets SET updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| format!("update_swarm_preset failed: {e}"))?
+        .rows_affected();
 
     if rows == 0 {
         return Err(format!("Swarm preset not found: {id}"));
@@ -246,8 +248,8 @@ pub async fn update_swarm_preset(
         id,
         name,
         member_count: members.len() as i64,
-        created_at:   String::new(),
-        updated_at:   now,
+        created_at: String::new(),
+        updated_at: now,
     })
 }
 
@@ -264,21 +266,19 @@ pub async fn rename_swarm_preset(
 
     let now = chrono::Utc::now().to_rfc3339();
 
-    sqlx::query(
-        "UPDATE named_swarm_presets SET name = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(&name)
-    .bind(&now)
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| {
-        if e.to_string().contains("UNIQUE") {
-            format!("A swarm named \"{name}\" already exists")
-        } else {
-            format!("rename_swarm_preset failed: {e}")
-        }
-    })?;
+    sqlx::query("UPDATE named_swarm_presets SET name = ?, updated_at = ? WHERE id = ?")
+        .bind(&name)
+        .bind(&now)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| {
+            if e.to_string().contains("UNIQUE") {
+                format!("A swarm named \"{name}\" already exists")
+            } else {
+                format!("rename_swarm_preset failed: {e}")
+            }
+        })?;
 
     let _ = app.emit("swarms:updated", ());
     Ok(())
@@ -331,10 +331,11 @@ async fn insert_members(
 }
 
 pub async fn ensure_swarm_templates_seeded(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    let count: i64 = sqlx::query("SELECT COUNT(*) as count FROM swarm_configurations WHERE is_template = 1")
-        .fetch_one(pool)
-        .await?
-        .get("count");
+    let count: i64 =
+        sqlx::query("SELECT COUNT(*) as count FROM swarm_configurations WHERE is_template = 1")
+            .fetch_one(pool)
+            .await?
+            .get("count");
 
     if count == 0 {
         let seed_sql = include_str!("../../migrations/0210_swarm_template_seeds.sql");
@@ -350,9 +351,7 @@ pub async fn ensure_swarm_templates_seeded(pool: &SqlitePool) -> Result<(), sqlx
 }
 
 #[tauri::command]
-pub async fn get_swarm_templates(
-    state: State<'_, AppState>,
-) -> Result<Vec<SwarmTemplate>, String> {
+pub async fn get_swarm_templates(state: State<'_, AppState>) -> Result<Vec<SwarmTemplate>, String> {
     let rows = sqlx::query(
         r#"SELECT id, name, description, lanes_json, created_at
            FROM swarm_configurations
@@ -366,11 +365,11 @@ pub async fn get_swarm_templates(
     Ok(rows
         .into_iter()
         .map(|r| SwarmTemplate {
-            id:          r.get("id"),
-            name:        r.get("name"),
+            id: r.get("id"),
+            name: r.get("name"),
             description: r.get("description"),
-            lanes_json:  r.get("lanes_json"),
-            created_at:  r.get("created_at"),
+            lanes_json: r.get("lanes_json"),
+            created_at: r.get("created_at"),
         })
         .collect())
 }

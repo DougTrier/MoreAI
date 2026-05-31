@@ -1,12 +1,11 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use sysinfo::System;
-use tauri::{AppHandle, Manager, Emitter};
-use tokio::time::sleep;
-use std::time::Duration;
-use serde::Serialize;
 use crate::commands::engine::EngineState;
-
+use serde::Serialize;
+use std::time::Duration;
+use sysinfo::System;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::time::sleep;
 
 #[derive(Serialize, Clone)]
 pub struct ModelThroughput {
@@ -51,20 +50,21 @@ pub fn start_telemetry_poller(app_handle: AppHandle) {
 
             // Temperature reading via sysinfo::Components is disabled on Windows — see note above.
             let cpu_temp: Option<f32> = None;
-            
+
             let mut active_streams = 0;
             if let Some(engine_state) = app_handle.try_state::<EngineState>() {
                 active_streams = engine_state.cancel_tokens.lock().await.len() as u32;
             }
-            
+
             // To keep it simple, we track active streams. Task count can mirror streams for now or be queried from DB.
             let active_tasks = active_streams;
-            
+
             // Calculate token throughput per model
             let mut model_throughputs = Vec::new();
             if let Some(app_state) = app_handle.try_state::<crate::AppState>() {
                 let pool = &*app_state.pool;
-                let five_mins_ago = (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339();
+                let five_mins_ago =
+                    (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339();
                 if let Ok(rows) = sqlx::query!(
                     r#"SELECT m.id, m.display_name, m.provider_type, SUM(e.token_estimate_out) as total_out, SUM(e.latency_ms) as total_ms 
                        FROM execution_metrics e 
@@ -90,19 +90,24 @@ pub fn start_telemetry_poller(app_handle: AppHandle) {
             }
 
             let mut recommendations = Vec::new();
-            
+
             if cpu_usage > 85.0 {
-                recommendations.push("High CPU usage detected — consider switching to a cloud model".to_string());
+                recommendations.push(
+                    "High CPU usage detected — consider switching to a cloud model".to_string(),
+                );
             }
             if memory_total_mb > 0 && (memory_used_mb as f32 / memory_total_mb as f32) > 0.9 {
-                recommendations.push("System near memory capacity — large context may fail".to_string());
+                recommendations
+                    .push("System near memory capacity — large context may fail".to_string());
             }
             if let Some(t) = cpu_temp {
                 if t > 85.0 {
-                    recommendations.push("Thermal limit approaching — sustained performance may degrade".to_string());
+                    recommendations.push(
+                        "Thermal limit approaching — sustained performance may degrade".to_string(),
+                    );
                 }
             }
-            
+
             let mut max_local_tps = 0.0;
             let mut max_bridge_tps = 0.0;
             let mut best_bridge_name = String::new();
@@ -115,9 +120,12 @@ pub fn start_telemetry_poller(app_handle: AppHandle) {
                     best_bridge_name = m.display_name.clone();
                 }
             }
-            
+
             if max_bridge_tps > max_local_tps && max_local_tps > 0.0 {
-                recommendations.push(format!("Bridge node '{}' is currently faster than local execution", best_bridge_name));
+                recommendations.push(format!(
+                    "Bridge node '{}' is currently faster than local execution",
+                    best_bridge_name
+                ));
             }
 
             let event = TelemetryEvent {
@@ -131,7 +139,7 @@ pub fn start_telemetry_poller(app_handle: AppHandle) {
                 gpu_temp: None, // Not strictly implemented to avoid crash/WMI issues, graceful fallback
                 recommendations,
             };
-            
+
             let _ = app_handle.emit("telemetry:update", event);
         }
     });

@@ -15,16 +15,16 @@
 //!   swarm_gate_require_approval→ "true"/"false"  (on destructive ops)
 //!   swarm_gate_active          → "true"/"false"
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SwarmGateConfig {
-    pub project_root:        Option<String>,
-    pub active:              bool,
+    pub project_root: Option<String>,
+    pub active: bool,
     pub require_compile_check: bool,
-    pub patch_only:          bool,
+    pub patch_only: bool,
     pub block_migration_edits: bool,
     pub require_human_approval_on_delete: bool,
 }
@@ -32,10 +32,10 @@ pub struct SwarmGateConfig {
 impl Default for SwarmGateConfig {
     fn default() -> Self {
         Self {
-            project_root:        None,
-            active:              false,
+            project_root: None,
+            active: false,
             require_compile_check: true,
-            patch_only:          true,
+            patch_only: true,
             block_migration_edits: true,
             require_human_approval_on_delete: true,
         }
@@ -65,12 +65,24 @@ async fn set_config_value(pool: &sqlx::SqlitePool, key: &str, value: &str) -> Re
 pub async fn get_swarm_gate_config(state: State<'_, AppState>) -> Result<SwarmGateConfig, String> {
     let pool = &*state.pool;
     Ok(SwarmGateConfig {
-        project_root:        get_config_value(pool, "swarm_project_root").await,
-        active:              get_config_value(pool, "swarm_gate_active").await.as_deref() == Some("true"),
-        require_compile_check: get_config_value(pool, "swarm_gate_compile_check").await.as_deref() != Some("false"),
-        patch_only:          get_config_value(pool, "swarm_gate_patch_only").await.as_deref() != Some("false"),
-        block_migration_edits: get_config_value(pool, "swarm_gate_block_migrations").await.as_deref() != Some("false"),
-        require_human_approval_on_delete: get_config_value(pool, "swarm_gate_require_approval").await.as_deref() != Some("false"),
+        project_root: get_config_value(pool, "swarm_project_root").await,
+        active: get_config_value(pool, "swarm_gate_active").await.as_deref() == Some("true"),
+        require_compile_check: get_config_value(pool, "swarm_gate_compile_check")
+            .await
+            .as_deref()
+            != Some("false"),
+        patch_only: get_config_value(pool, "swarm_gate_patch_only")
+            .await
+            .as_deref()
+            != Some("false"),
+        block_migration_edits: get_config_value(pool, "swarm_gate_block_migrations")
+            .await
+            .as_deref()
+            != Some("false"),
+        require_human_approval_on_delete: get_config_value(pool, "swarm_gate_require_approval")
+            .await
+            .as_deref()
+            != Some("false"),
     })
 }
 
@@ -96,7 +108,10 @@ pub async fn set_swarm_project_root(
         .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
         .unwrap_or_default();
     if exe_dir.starts_with(&canonical_str) || canonical_str.starts_with(&exe_dir) {
-        return Err("Cannot set swarm project root to the running application directory. Use a copy.".to_string());
+        return Err(
+            "Cannot set swarm project root to the running application directory. Use a copy."
+                .to_string(),
+        );
     }
 
     set_config_value(pool, "swarm_project_root", &canonical_str).await?;
@@ -114,10 +129,42 @@ pub async fn update_swarm_gate_flags(
     require_human_approval_on_delete: bool,
 ) -> Result<SwarmGateConfig, String> {
     let pool = &*state.pool;
-    set_config_value(pool, "swarm_gate_compile_check", if require_compile_check { "true" } else { "false" }).await?;
-    set_config_value(pool, "swarm_gate_patch_only",    if patch_only { "true" } else { "false" }).await?;
-    set_config_value(pool, "swarm_gate_block_migrations", if block_migration_edits { "true" } else { "false" }).await?;
-    set_config_value(pool, "swarm_gate_require_approval", if require_human_approval_on_delete { "true" } else { "false" }).await?;
+    set_config_value(
+        pool,
+        "swarm_gate_compile_check",
+        if require_compile_check {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    .await?;
+    set_config_value(
+        pool,
+        "swarm_gate_patch_only",
+        if patch_only { "true" } else { "false" },
+    )
+    .await?;
+    set_config_value(
+        pool,
+        "swarm_gate_block_migrations",
+        if block_migration_edits {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    .await?;
+    set_config_value(
+        pool,
+        "swarm_gate_require_approval",
+        if require_human_approval_on_delete {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    .await?;
     get_swarm_gate_config(state).await
 }
 
@@ -139,7 +186,8 @@ pub async fn validate_swarm_path(
         return Ok(target_path); // gate is off — passthrough
     }
 
-    let root = get_config_value(pool, "swarm_project_root").await
+    let root = get_config_value(pool, "swarm_project_root")
+        .await
         .ok_or("Swarm gate is active but no project root is configured.")?;
 
     let root_path = std::fs::canonicalize(&root)
@@ -155,7 +203,10 @@ pub async fn validate_swarm_path(
     }
 
     // Block migration edits if configured
-    let block_migrations = get_config_value(pool, "swarm_gate_block_migrations").await.as_deref() != Some("false");
+    let block_migrations = get_config_value(pool, "swarm_gate_block_migrations")
+        .await
+        .as_deref()
+        != Some("false");
     if block_migrations {
         let path_str = target.to_string_lossy().to_lowercase();
         if path_str.contains("migrations") && path_str.ends_with(".sql") {
@@ -173,7 +224,9 @@ pub async fn get_swarm_gate_status(state: State<'_, AppState>) -> Result<String,
     if !config.active {
         return Ok("Swarm gate inactive — agents have no directory restriction.".to_string());
     }
-    let root = config.project_root.unwrap_or_else(|| "(not set)".to_string());
+    let root = config
+        .project_root
+        .unwrap_or_else(|| "(not set)".to_string());
     Ok(format!(
         "ACTIVE → {root} | compile-check:{} | patch-only:{} | block-migrations:{} | approval-on-delete:{}",
         config.require_compile_check,

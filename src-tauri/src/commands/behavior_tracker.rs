@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! commands/behavior_tracker.rs — User Behavior Profile Tracker
 //! =============================================================
@@ -44,7 +44,8 @@ pub async fn get_user_behavior_profile(
         r#"SELECT id, preferred_models, preferred_task_types, peak_usage_hours,
                   avg_session_length_mins, quality_threshold, cost_sensitivity,
                   total_sessions, total_tokens_used, last_updated
-           FROM user_behavior_profile LIMIT 1"#)
+           FROM user_behavior_profile LIMIT 1"#
+    )
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -76,10 +77,14 @@ pub(crate) async fn update_behavior_from_session_inner(
     let cr = sqlx::query!(
         r#"SELECT id, preferred_models, preferred_task_types, peak_usage_hours,
                   avg_session_length_mins, quality_threshold, total_sessions, total_tokens_used
-           FROM user_behavior_profile LIMIT 1"#)
+           FROM user_behavior_profile LIMIT 1"#
+    )
     .fetch_one(pool)
     .await;
-    let cr = match cr { Ok(r) => r, Err(_) => return };
+    let cr = match cr {
+        Ok(r) => r,
+        Err(_) => return,
+    };
 
     let mut model_freq: std::collections::HashMap<String, u32> =
         serde_json::from_str(&cr.preferred_models).unwrap_or_default();
@@ -115,7 +120,9 @@ pub(crate) async fn update_behavior_from_session_inner(
 
     let new_sessions = cr.total_sessions + 1;
     let new_tokens = cr.total_tokens_used + tokens_used.unwrap_or(0);
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let _ = sqlx::query!(
         r#"UPDATE user_behavior_profile
@@ -123,9 +130,14 @@ pub(crate) async fn update_behavior_from_session_inner(
                avg_session_length_mins = ?, quality_threshold = ?,
                total_sessions = ?, total_tokens_used = ?, last_updated = ?
            WHERE id = ?"#,
-        preferred_models, preferred_task_types, peak_usage_hours,
-        avg_session_length_mins, quality_threshold,
-        new_sessions, new_tokens, now,
+        preferred_models,
+        preferred_task_types,
+        peak_usage_hours,
+        avg_session_length_mins,
+        quality_threshold,
+        new_sessions,
+        new_tokens,
+        now,
         cr.id
     )
     .execute(pool)
@@ -146,7 +158,8 @@ pub async fn update_behavior_from_session(
         r#"SELECT id, preferred_models, preferred_task_types, peak_usage_hours,
                   avg_session_length_mins, quality_threshold, cost_sensitivity,
                   total_sessions, total_tokens_used, last_updated
-           FROM user_behavior_profile LIMIT 1"#)
+           FROM user_behavior_profile LIMIT 1"#
+    )
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -203,7 +216,9 @@ pub async fn update_behavior_from_session(
 
     let new_sessions = current.total_sessions + 1;
     let new_tokens = current.total_tokens_used + input.tokens_used.unwrap_or(0);
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     sqlx::query!(
         r#"UPDATE user_behavior_profile
@@ -211,9 +226,14 @@ pub async fn update_behavior_from_session(
                avg_session_length_mins = ?, quality_threshold = ?,
                total_sessions = ?, total_tokens_used = ?, last_updated = ?
            WHERE id = ?"#,
-        preferred_models, preferred_task_types, peak_usage_hours,
-        avg_session_length_mins, quality_threshold,
-        new_sessions, new_tokens, now,
+        preferred_models,
+        preferred_task_types,
+        peak_usage_hours,
+        avg_session_length_mins,
+        quality_threshold,
+        new_sessions,
+        new_tokens,
+        now,
         current.id
     )
     .execute(pool)
@@ -242,31 +262,46 @@ pub async fn set_behavior_preference(
     cost_sensitivity: Option<String>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     if let Some(qt) = quality_threshold {
-        sqlx::query!("UPDATE user_behavior_profile SET quality_threshold = ?, last_updated = ?", qt, now)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+        sqlx::query!(
+            "UPDATE user_behavior_profile SET quality_threshold = ?, last_updated = ?",
+            qt,
+            now
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     }
     if let Some(cs) = cost_sensitivity {
-        sqlx::query!("UPDATE user_behavior_profile SET cost_sensitivity = ?, last_updated = ?", cs, now)
-            .execute(pool).await.map_err(|e| e.to_string())?;
+        sqlx::query!(
+            "UPDATE user_behavior_profile SET cost_sensitivity = ?, last_updated = ?",
+            cs,
+            now
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn reset_behavior_profile(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_behavior_profile(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query!(
         r#"UPDATE user_behavior_profile SET
              preferred_models = '{}', preferred_task_types = '{}', peak_usage_hours = '{}',
              avg_session_length_mins = 5.0, quality_threshold = 0.7, cost_sensitivity = 'balanced',
              total_sessions = 0, total_tokens_used = 0, last_updated = ?"#,
-        now)
+        now
+    )
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;

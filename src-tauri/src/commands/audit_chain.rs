@@ -2,11 +2,25 @@
 // Phase 37 — Cryptographic Audit Chain
 // SHA-256 hash chain stored in SQLite; EU AI Act Art. 12/13/14/17 compliance.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use tauri::State;
-use crate::AppState;
+
+/// AUD-CRIT-008: Resolve the current verified governance pack hash from app_config.
+/// Returns the stored hash, or "not-computed" if it has not been set yet.
+/// Callers must pass this to every audit append — an empty hash breaks the audit chain.
+pub async fn resolve_governance_hash(pool: &sqlx::SqlitePool) -> String {
+    sqlx::query_scalar::<_, String>(
+        "SELECT value FROM app_config WHERE key = 'governance_hash' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "not-computed".into())
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -80,18 +94,18 @@ fn compute_entry_hash(
 
 fn map_entry(row: &sqlx::sqlite::SqliteRow) -> AuditEntry {
     AuditEntry {
-        id:              row.get("id"),
-        chain_position:  row.get("chain_position"),
-        previous_hash:   row.get("previous_hash"),
-        entry_hash:      row.get("entry_hash"),
-        session_id:      row.get("session_id"),
-        entry_type:      row.get("entry_type"),
-        payload_hash:    row.get("payload_hash"),
-        payload_ref:     row.get("payload_ref"),
+        id: row.get("id"),
+        chain_position: row.get("chain_position"),
+        previous_hash: row.get("previous_hash"),
+        entry_hash: row.get("entry_hash"),
+        session_id: row.get("session_id"),
+        entry_type: row.get("entry_type"),
+        payload_hash: row.get("payload_hash"),
+        payload_ref: row.get("payload_ref"),
         payload_preview: row.get("payload_preview"),
-        actor:           row.get("actor"),
+        actor: row.get("actor"),
         governance_hash: row.get("governance_hash"),
-        timestamp:       row.get("timestamp"),
+        timestamp: row.get("timestamp"),
     }
 }
 
@@ -110,17 +124,20 @@ pub async fn append_internal(
     input: AppendEntryInput,
 ) -> Result<AuditEntry, String> {
     let id = uuid::Uuid::new_v4().to_string();
-    let timestamp = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let timestamp = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let payload_hash = sha256(&input.payload);
 
-    // AUDIT-CRIT-009: governance_hash is now required. Log a warning when missing so the
-    // governance wiring problem is visible without breaking callers during the transition period.
+    // AUD-CRIT-008: Reject empty governance hashes on executable production audit paths.
+    // Use resolve_governance_hash() to obtain the hash before calling append_internal.
     if input.governance_hash.is_empty() {
-        eprintln!(
-            "[AUDIT-WARN] append_internal: governance_hash is empty for entry_type='{}' actor='{}'. \
-             Callers should pass the current governance pack hash. Proceeding without it.",
+        return Err(format!(
+            "audit_chain: governance_hash is required for entry_type='{}' actor='{}'. \
+             Call audit_chain::resolve_governance_hash(pool).await before appending. \
+             This prevents audit entries from being created without verified governance evidence.",
             input.entry_type, input.actor
-        );
+        ));
     }
 
     // AUDIT-HIGH-010 fix: Wrap head-read + entry-insert + head-update in a single transaction.
@@ -130,8 +147,11 @@ pub async fn append_internal(
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
     let head = sqlx::query(
-        "SELECT last_position, last_hash FROM audit_chain_head WHERE chain_id='global'"
-    ).fetch_one(&mut *tx).await.map_err(|e| e.to_string())?;
+        "SELECT last_position, last_hash FROM audit_chain_head WHERE chain_id='global'",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let chain_position: i64 = head.get::<i64, _>("last_position") + 1;
     let previous_hash: String = head.get("last_hash");
@@ -155,13 +175,23 @@ pub async fn append_internal(
         r#"INSERT INTO audit_entries
            (id, chain_position, previous_hash, entry_hash, session_id, entry_type,
             payload_hash, payload_ref, payload_preview, actor, governance_hash, timestamp)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"#
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"#,
     )
-    .bind(&id).bind(chain_position).bind(&previous_hash).bind(&entry_hash)
-    .bind(&input.session_id).bind(&input.entry_type).bind(&payload_hash)
-    .bind(&input.payload_ref).bind(&input.payload_preview).bind(&input.actor)
-    .bind(&input.governance_hash).bind(&timestamp)
-    .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    .bind(&id)
+    .bind(chain_position)
+    .bind(&previous_hash)
+    .bind(&entry_hash)
+    .bind(&input.session_id)
+    .bind(&input.entry_type)
+    .bind(&payload_hash)
+    .bind(&input.payload_ref)
+    .bind(&input.payload_preview)
+    .bind(&input.actor)
+    .bind(&input.governance_hash)
+    .bind(&timestamp)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
     sqlx::query(
         "UPDATE audit_chain_head SET last_position=?, last_hash=?, last_updated=datetime('now') WHERE chain_id='global'"
@@ -171,11 +201,18 @@ pub async fn append_internal(
     tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(AuditEntry {
-        id, chain_position, previous_hash, entry_hash,
-        session_id: input.session_id, entry_type: input.entry_type,
-        payload_hash, payload_ref: input.payload_ref,
-        payload_preview: input.payload_preview, actor: input.actor,
-        governance_hash: input.governance_hash, timestamp,
+        id,
+        chain_position,
+        previous_hash,
+        entry_hash,
+        session_id: input.session_id,
+        entry_type: input.entry_type,
+        payload_hash,
+        payload_ref: input.payload_ref,
+        payload_preview: input.payload_preview,
+        actor: input.actor,
+        governance_hash: input.governance_hash,
+        timestamp,
     })
 }
 
@@ -216,13 +253,13 @@ pub async fn list_audit_entries(
 }
 
 #[tauri::command]
-pub async fn get_audit_stats(
-    state: State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
+pub async fn get_audit_stats(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
 
     let total: i64 = sqlx::query("SELECT COUNT(*) as cnt FROM audit_entries")
-        .fetch_one(pool).await.map_err(|e| e.to_string())?
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?
         .get("cnt");
 
     let head = sqlx::query(
@@ -233,8 +270,14 @@ pub async fn get_audit_stats(
         "SELECT entry_type, COUNT(*) as cnt FROM audit_entries GROUP BY entry_type ORDER BY cnt DESC"
     ).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    let by_type: serde_json::Map<String, serde_json::Value> = type_rows.iter()
-        .map(|r| (r.get::<String, _>("entry_type"), serde_json::json!(r.get::<i64, _>("cnt"))))
+    let by_type: serde_json::Map<String, serde_json::Value> = type_rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("entry_type"),
+                serde_json::json!(r.get::<i64, _>("cnt")),
+            )
+        })
         .collect();
 
     let last_hash: String = head.get("last_hash");
@@ -257,11 +300,15 @@ pub async fn export_audit_chain(
 
     let rows = if let Some(ref sid) = session_id {
         sqlx::query("SELECT * FROM audit_entries WHERE session_id=? ORDER BY chain_position ASC")
-            .bind(sid).fetch_all(pool).await
+            .bind(sid)
+            .fetch_all(pool)
+            .await
     } else {
         sqlx::query("SELECT * FROM audit_entries ORDER BY chain_position ASC")
-            .fetch_all(pool).await
-    }.map_err(|e| e.to_string())?;
+            .fetch_all(pool)
+            .await
+    }
+    .map_err(|e| e.to_string())?;
 
     let entries: Vec<AuditEntry> = rows.iter().map(map_entry).collect();
     let verification = verify_internal(pool).await?;
@@ -272,11 +319,14 @@ pub async fn export_audit_chain(
             "session_filter": session_id,
             "chain_verification": verification,
             "entries": entries,
-        })).map_err(|e| e.to_string());
+        }))
+        .map_err(|e| e.to_string());
     }
 
     // Markdown
-    let date = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    let date = chrono::Utc::now()
+        .format("%Y-%m-%d %H:%M:%S UTC")
+        .to_string();
     let mut md = format!("# Cryptographic Audit Chain\n\n_Generated: {date}_\n\n");
 
     if let Some(ref sid) = session_id {
@@ -285,7 +335,10 @@ pub async fn export_audit_chain(
 
     md.push_str("## Chain Integrity\n\n");
     if verification.chain_valid {
-        md.push_str(&format!("✅ **VALID** — {} entries verified\n\n", verification.total_entries));
+        md.push_str(&format!(
+            "✅ **VALID** — {} entries verified\n\n",
+            verification.total_entries
+        ));
     } else {
         md.push_str(&format!(
             "❌ **TAMPER DETECTED** — {} entries, first broken at position {}\n\n",
@@ -302,11 +355,20 @@ pub async fn export_audit_chain(
     md.push_str("| # | Timestamp | Type | Actor | Preview | Hash |\n");
     md.push_str("|---|-----------|------|-------|---------|------|\n");
     for e in &entries {
-        let preview = e.payload_preview.as_deref().unwrap_or("").replace('|', "\\|");
+        let preview = e
+            .payload_preview
+            .as_deref()
+            .unwrap_or("")
+            .replace('|', "\\|");
         let hash_short = &e.entry_hash[..12.min(e.entry_hash.len())];
         md.push_str(&format!(
             "| {} | {} | `{}` | {} | {} | `{}…` |\n",
-            e.chain_position, &e.timestamp[..19], e.entry_type, e.actor, preview, hash_short
+            e.chain_position,
+            &e.timestamp[..19],
+            e.entry_type,
+            e.actor,
+            preview,
+            hash_short
         ));
     }
 
@@ -321,12 +383,20 @@ async fn verify_internal(pool: &sqlx::SqlitePool) -> Result<ChainVerificationRes
     let rows = sqlx::query(
         "SELECT chain_position, previous_hash, entry_hash, session_id, actor, \
          entry_type, payload_hash, payload_ref, governance_hash, timestamp \
-         FROM audit_entries ORDER BY chain_position ASC"
-    ).fetch_all(pool).await.map_err(|e| e.to_string())?;
+         FROM audit_entries ORDER BY chain_position ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let total = rows.len() as i64;
     if total == 0 {
-        return Ok(ChainVerificationResult { total_entries: 0, chain_valid: true, first_broken_link: None, tamper_evidence: vec![] });
+        return Ok(ChainVerificationResult {
+            total_entries: 0,
+            chain_valid: true,
+            first_broken_link: None,
+            tamper_evidence: vec![],
+        });
     }
 
     let mut evidence: Vec<String> = vec![];
@@ -359,12 +429,18 @@ async fn verify_internal(pool: &sqlx::SqlitePool) -> Result<ChainVerificationRes
         );
 
         if row_prev != prev_hash {
-            if first_broken.is_none() { first_broken = Some(pos); }
+            if first_broken.is_none() {
+                first_broken = Some(pos);
+            }
             evidence.push(format!("Position {pos}: previous_hash chain break"));
         }
         if row_hash != expected {
-            if first_broken.is_none() { first_broken = Some(pos); }
-            evidence.push(format!("Position {pos}: entry_hash mismatch — possible tamper"));
+            if first_broken.is_none() {
+                first_broken = Some(pos);
+            }
+            evidence.push(format!(
+                "Position {pos}: entry_hash mismatch — possible tamper"
+            ));
         }
         prev_hash = row_hash;
     }

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! semantic_cache.rs — Multi-Tier Semantic Cache Layer
 //! ====================================================
@@ -54,7 +54,8 @@ pub async fn query_semantic_cache(
            FROM semantic_cache
            WHERE cache_type = ? AND key_hash = ?
              AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')"#,
-        cache_type, key_hash
+        cache_type,
+        key_hash
     )
     .fetch_optional(pool)
     .await
@@ -66,7 +67,8 @@ pub async fn query_semantic_cache(
             r#"UPDATE semantic_cache SET hit_count = hit_count + 1,
                last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                WHERE cache_type = ? AND key_hash = ?"#,
-            cache_type, key_hash
+            cache_type,
+            key_hash
         )
         .execute(pool)
         .await;
@@ -129,7 +131,12 @@ pub async fn store_semantic_cache(
                value = excluded.value,
                expires_at = excluded.expires_at,
                last_hit_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"#,
-        id, cache_type, key_hash, value_json, model_id, expires_at
+        id,
+        cache_type,
+        key_hash,
+        value_json,
+        model_id,
+        expires_at
     )
     .execute(pool)
     .await
@@ -148,7 +155,8 @@ pub async fn invalidate_cache_entry(
     let pool = &*state.pool;
     sqlx::query!(
         "DELETE FROM semantic_cache WHERE cache_type = ? AND key_hash = ?",
-        cache_type, key_hash
+        cache_type,
+        key_hash
     )
     .execute(pool)
     .await
@@ -158,9 +166,7 @@ pub async fn invalidate_cache_entry(
 
 /// Remove all expired entries.
 #[tauri::command]
-pub async fn evict_expired_cache(
-    state: State<'_, AppState>,
-) -> Result<u64, String> {
+pub async fn evict_expired_cache(state: State<'_, AppState>) -> Result<u64, String> {
     let pool = &*state.pool;
     let r = sqlx::query!(
         "DELETE FROM semantic_cache WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -173,9 +179,7 @@ pub async fn evict_expired_cache(
 
 /// Get cache statistics for Run Intel.
 #[tauri::command]
-pub async fn get_cache_stats(
-    state: State<'_, AppState>,
-) -> Result<CacheStats, String> {
+pub async fn get_cache_stats(state: State<'_, AppState>) -> Result<CacheStats, String> {
     let pool = &*state.pool;
 
     let row = sqlx::query!(

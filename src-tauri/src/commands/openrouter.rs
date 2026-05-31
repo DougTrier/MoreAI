@@ -15,8 +15,8 @@
 //!   OpenRouter is OpenAI-compatible, so models are added as `custom_openai`
 //!   provider type pointing at `https://openrouter.ai/api/v1`.
 
-use serde::{Deserialize, Serialize};
 use crate::AppState;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
 
@@ -29,12 +29,12 @@ struct OrApiResponse {
 
 #[derive(Deserialize)]
 struct OrApiModel {
-    id:             String,
-    name:           String,
-    description:    Option<String>,
+    id: String,
+    name: String,
+    description: Option<String>,
     context_length: Option<i64>,
-    architecture:   Option<OrArchitecture>,
-    pricing:        Option<OrPricing>,
+    architecture: Option<OrArchitecture>,
+    pricing: Option<OrPricing>,
 }
 
 #[derive(Deserialize)]
@@ -44,7 +44,7 @@ struct OrArchitecture {
 
 #[derive(Deserialize)]
 struct OrPricing {
-    prompt:     Option<String>,
+    prompt: Option<String>,
     completion: Option<String>,
 }
 
@@ -52,16 +52,16 @@ struct OrPricing {
 
 #[derive(Serialize, Clone, sqlx::FromRow)]
 pub struct OrModelRow {
-    pub id:                 String,
-    pub name:               String,
-    pub description:        Option<String>,
-    pub context_length:     Option<i64>,
-    pub has_vision:         bool,
-    pub has_video:          bool,
-    pub pricing_prompt:     Option<String>,
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub context_length: Option<i64>,
+    pub has_vision: bool,
+    pub has_video: bool,
+    pub pricing_prompt: Option<String>,
     pub pricing_completion: Option<String>,
-    pub provider:           Option<String>,
-    pub last_synced_at:     String,
+    pub provider: Option<String>,
+    pub last_synced_at: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -72,14 +72,14 @@ pub struct OrSyncResult {
 
 #[derive(Serialize, Clone)]
 pub struct SmokeTestSummary {
-    pub tested:  usize,
-    pub ok:      usize,
-    pub failed:  usize,
+    pub tested: usize,
+    pub ok: usize,
+    pub failed: usize,
 }
 
 #[derive(sqlx::FromRow)]
 struct ModelToTest {
-    id:         String,
+    id: String,
     model_name: String,
 }
 
@@ -87,21 +87,30 @@ struct ModelToTest {
 
 /// Convert per-token OR pricing strings to cost_tier + per-million cost floats.
 fn or_pricing_tier(
-    prompt:     Option<&str>,
+    prompt: Option<&str>,
     completion: Option<&str>,
 ) -> (String, Option<f64>, Option<f64>) {
-    let input_per_tok  = prompt.and_then(|p| p.parse::<f64>().ok());
+    let input_per_tok = prompt.and_then(|p| p.parse::<f64>().ok());
     let output_per_tok = completion.and_then(|p| p.parse::<f64>().ok());
     let tier = input_per_tok
         .map(|price| {
-            if price == 0.0      { "free"    }
-            else if price < 1e-6 { "cheap"   }
-            else if price < 5e-6 { "mid"     }
-            else                 { "premium" }
+            if price == 0.0 {
+                "free"
+            } else if price < 1e-6 {
+                "cheap"
+            } else if price < 5e-6 {
+                "mid"
+            } else {
+                "premium"
+            }
         })
         .unwrap_or("mid")
         .to_string();
-    (tier, input_per_tok.map(|p| p * 1_000_000.0), output_per_tok.map(|p| p * 1_000_000.0))
+    (
+        tier,
+        input_per_tok.map(|p| p * 1_000_000.0),
+        output_per_tok.map(|p| p * 1_000_000.0),
+    )
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -125,20 +134,24 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
         .await
         .map_err(|e| format!("Parse error: {e}"))?;
 
-    let pool         = &*state.pool;
-    let now          = chrono::Utc::now().to_rfc3339();
-    let or_endpoint  = "https://openrouter.ai/api/v1";
-    let or_key_ref   = "openrouter_api_key";
-    let mut catalog_synced  = 0usize;
+    let pool = &*state.pool;
+    let now = chrono::Utc::now().to_rfc3339();
+    let or_endpoint = "https://openrouter.ai/api/v1";
+    let or_key_ref = "credential:marketplace:openrouter:default";
+    let mut catalog_synced = 0usize;
     let mut models_imported = 0usize;
 
     for m in &resp.data {
-        let modality   = m.architecture.as_ref().and_then(|a| a.modality.as_deref()).unwrap_or("");
+        let modality = m
+            .architecture
+            .as_ref()
+            .and_then(|a| a.modality.as_deref())
+            .unwrap_or("");
         let has_vision = if modality.contains("image") { 1i64 } else { 0 };
-        let has_video  = if modality.contains("video") { 1i64 } else { 0 };
-        let provider   = m.id.split('/').next().map(|s| s.to_string());
-        let p_prompt   = m.pricing.as_ref().and_then(|p| p.prompt.clone());
-        let p_compl    = m.pricing.as_ref().and_then(|p| p.completion.clone());
+        let has_video = if modality.contains("video") { 1i64 } else { 0 };
+        let provider = m.id.split('/').next().map(|s| s.to_string());
+        let p_prompt = m.pricing.as_ref().and_then(|p| p.prompt.clone());
+        let p_compl = m.pricing.as_ref().and_then(|p| p.completion.clone());
 
         // ── 1. Update openrouter_catalog cache ───────────────────────────────
         sqlx::query!(
@@ -156,8 +169,16 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
                  pricing_completion = excluded.pricing_completion,
                  provider = excluded.provider,
                  last_synced_at = excluded.last_synced_at"#,
-            m.id, m.name, m.description, m.context_length,
-            has_vision, has_video, p_prompt, p_compl, provider, now
+            m.id,
+            m.name,
+            m.description,
+            m.context_length,
+            has_vision,
+            has_video,
+            p_prompt,
+            p_compl,
+            provider,
+            now
         )
         .execute(pool)
         .await
@@ -165,10 +186,8 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
         catalog_synced += 1;
 
         // ── 2. Auto-import into models table ─────────────────────────────────
-        let (cost_tier, input_cost, output_cost) = or_pricing_tier(
-            p_prompt.as_deref(),
-            p_compl.as_deref(),
-        );
+        let (cost_tier, input_cost, output_cost) =
+            or_pricing_tier(p_prompt.as_deref(), p_compl.as_deref());
 
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM models WHERE model_name = ? AND api_key_ref = 'openrouter_api_key'",
@@ -228,17 +247,20 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
         }
     }
 
-    Ok(OrSyncResult { catalog_synced, models_imported })
+    Ok(OrSyncResult {
+        catalog_synced,
+        models_imported,
+    })
 }
 
 /// Return catalog rows, optionally filtered by search text.
 #[tauri::command]
 pub async fn get_openrouter_catalog(
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
     search: Option<String>,
 ) -> Result<Vec<OrModelRow>, String> {
-    let pool   = &*state.pool;
-    let pat    = format!("%{}%", search.as_deref().unwrap_or("").to_lowercase());
+    let pool = &*state.pool;
+    let pat = format!("%{}%", search.as_deref().unwrap_or("").to_lowercase());
 
     let rows = sqlx::query_as!(
         OrModelRow,
@@ -254,7 +276,9 @@ pub async fn get_openrouter_catalog(
            WHERE lower(name) LIKE ? OR lower(id) LIKE ? OR lower(COALESCE(provider,'')) LIKE ?
            ORDER BY provider, name
            LIMIT 500"#,
-        pat, pat, pat
+        pat,
+        pat,
+        pat
     )
     .fetch_all(pool)
     .await
@@ -267,7 +291,7 @@ pub async fn get_openrouter_catalog(
 #[tauri::command]
 pub async fn get_openrouter_catalog_count(state: State<'_, AppState>) -> Result<i64, String> {
     let pool = &*state.pool;
-    let row  = sqlx::query!("SELECT COUNT(*) as n FROM openrouter_catalog")
+    let row = sqlx::query!("SELECT COUNT(*) as n FROM openrouter_catalog")
         .fetch_one(pool)
         .await
         .map_err(|e| format!("DB error: {e}"))?;
@@ -279,14 +303,14 @@ pub async fn get_openrouter_catalog_count(state: State<'_, AppState>) -> Result<
 /// Looks up real pricing + context from the catalog so IDE/Chat show accurate data.
 #[tauri::command]
 pub async fn add_openrouter_model(
-    state:        State<'_, AppState>,
-    model_id:     String,   // e.g. "anthropic/claude-opus-4"
-    display_name: String,   // e.g. "Claude Opus 4 (OpenRouter)"
+    state: State<'_, AppState>,
+    model_id: String,     // e.g. "anthropic/claude-opus-4"
+    display_name: String, // e.g. "Claude Opus 4 (OpenRouter)"
 ) -> Result<(), String> {
-    let pool     = &*state.pool;
+    let pool = &*state.pool;
     let endpoint = "https://openrouter.ai/api/v1".to_string();
-    let id       = uuid::Uuid::new_v4().to_string();
-    let now      = chrono::Utc::now().to_rfc3339();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
 
     // Pull pricing + context from catalog (populated by sync_openrouter_catalog).
     let catalog = sqlx::query!(
@@ -302,34 +326,46 @@ pub async fn add_openrouter_model(
     // Fallback to 'mid' (not 'paid') so unranked models don't sink below cheap ones
     // in swarm cost sorting.
     struct PricingData {
-        cost_tier:          String,
-        input_cost_per_mtok:  Option<f64>,
+        cost_tier: String,
+        input_cost_per_mtok: Option<f64>,
         output_cost_per_mtok: Option<f64>,
         max_context_tokens: Option<i64>,
     }
     let pricing = if let Some(row) = catalog {
-        let input_price_per_tok = row.pricing_prompt
+        let input_price_per_tok = row
+            .pricing_prompt
             .as_deref()
             .and_then(|p| p.parse::<f64>().ok());
-        let output_price_per_tok = row.pricing_completion
+        let output_price_per_tok = row
+            .pricing_completion
             .as_deref()
             .and_then(|p| p.parse::<f64>().ok());
         let tier = input_price_per_tok
             .map(|price| {
-                if price == 0.0      { "free"    }
-                else if price < 1e-6 { "cheap"   }
-                else if price < 5e-6 { "mid"     }
-                else                 { "premium" }
+                if price == 0.0 {
+                    "free"
+                } else if price < 1e-6 {
+                    "cheap"
+                } else if price < 5e-6 {
+                    "mid"
+                } else {
+                    "premium"
+                }
             })
             .unwrap_or("mid");
         PricingData {
             cost_tier: tier.to_string(),
-            input_cost_per_mtok:  input_price_per_tok.map(|p| p * 1_000_000.0),
+            input_cost_per_mtok: input_price_per_tok.map(|p| p * 1_000_000.0),
             output_cost_per_mtok: output_price_per_tok.map(|p| p * 1_000_000.0),
             max_context_tokens: row.context_length,
         }
     } else {
-        PricingData { cost_tier: "mid".to_string(), input_cost_per_mtok: None, output_cost_per_mtok: None, max_context_tokens: None }
+        PricingData {
+            cost_tier: "mid".to_string(),
+            input_cost_per_mtok: None,
+            output_cost_per_mtok: None,
+            max_context_tokens: None,
+        }
     };
 
     sqlx::query!(
@@ -353,7 +389,7 @@ pub async fn add_openrouter_model(
 /// Remove an OpenRouter model from the registry by model_name.
 #[tauri::command]
 pub async fn remove_openrouter_model(
-    state:    State<'_, AppState>,
+    state: State<'_, AppState>,
     model_id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
@@ -369,7 +405,9 @@ pub async fn remove_openrouter_model(
 
 /// IDs of OR models the user has already added to their registry.
 #[tauri::command]
-pub async fn get_added_openrouter_models(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn get_added_openrouter_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!(
         "SELECT model_name FROM models WHERE api_key_ref IN ('openrouter_key','openrouter_api_key')"
@@ -403,7 +441,9 @@ pub async fn save_openrouter_key(state: State<'_, AppState>, key: String) -> Res
 
 /// Return a masked hint for the stored OR key, or None if not set.
 #[tauri::command]
-pub async fn get_openrouter_key_hint(_state: State<'_, AppState>) -> Result<Option<String>, String> {
+pub async fn get_openrouter_key_hint(
+    _state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
     match crate::key_store::retrieve_key("openrouter_api_key").await {
         Ok(k) if !k.is_empty() => Ok(Some(crate::key_store::key_hint(&k))),
         _ => Ok(None),
@@ -416,11 +456,9 @@ pub async fn get_openrouter_key_hint(_state: State<'_, AppState>) -> Result<Opti
 pub async fn clear_openrouter_key(state: State<'_, AppState>) -> Result<(), String> {
     crate::key_store::delete_key("openrouter_api_key").await?;
 
-    let _ = sqlx::query(
-        "UPDATE models SET enabled = 0 WHERE api_key_ref = 'openrouter_api_key'",
-    )
-    .execute(&*state.pool)
-    .await;
+    let _ = sqlx::query("UPDATE models SET enabled = 0 WHERE api_key_ref = 'openrouter_api_key'")
+        .execute(&*state.pool)
+        .await;
 
     Ok(())
 }
@@ -458,24 +496,38 @@ pub async fn refresh_openrouter_pricing(state: State<'_, AppState>) -> Result<us
         .map_err(|e| format!("DB error: {e}"))?;
 
         if let Some(c) = catalog {
-            let input_per_tok = c.pricing_prompt.as_deref().and_then(|p| p.parse::<f64>().ok());
-            let output_per_tok = c.pricing_completion.as_deref().and_then(|p| p.parse::<f64>().ok());
+            let input_per_tok = c
+                .pricing_prompt
+                .as_deref()
+                .and_then(|p| p.parse::<f64>().ok());
+            let output_per_tok = c
+                .pricing_completion
+                .as_deref()
+                .and_then(|p| p.parse::<f64>().ok());
             let tier = input_per_tok
                 .map(|price| {
-                    if price == 0.0      { "free"    }
-                    else if price < 1e-6 { "cheap"   }
-                    else if price < 5e-6 { "mid"     }
-                    else                 { "premium" }
+                    if price == 0.0 {
+                        "free"
+                    } else if price < 1e-6 {
+                        "cheap"
+                    } else if price < 5e-6 {
+                        "mid"
+                    } else {
+                        "premium"
+                    }
                 })
                 .unwrap_or("mid");
-            let input_mtok  = input_per_tok.map(|p| p * 1_000_000.0);
+            let input_mtok = input_per_tok.map(|p| p * 1_000_000.0);
             let output_mtok = output_per_tok.map(|p| p * 1_000_000.0);
 
             sqlx::query!(
                 r#"UPDATE models SET
                    cost_tier = ?, input_cost_per_mtok = ?, output_cost_per_mtok = ?
                    WHERE id = ?"#,
-                tier, input_mtok, output_mtok, m.id
+                tier,
+                input_mtok,
+                output_mtok,
+                m.id
             )
             .execute(pool)
             .await
@@ -493,9 +545,7 @@ pub async fn refresh_openrouter_pricing(state: State<'_, AppState>) -> Result<us
 /// Sets health_status = 'offline' for non-responding models so they are excluded
 /// from swarm dropdowns. Returns a summary: tested / ok / failed.
 #[tauri::command]
-pub async fn smoke_test_my_models(
-    state: State<'_, AppState>,
-) -> Result<SmokeTestSummary, String> {
+pub async fn smoke_test_my_models(state: State<'_, AppState>) -> Result<SmokeTestSummary, String> {
     let pool = &*state.pool;
 
     let ids: Vec<String> = sqlx::query_scalar(
@@ -506,7 +556,11 @@ pub async fn smoke_test_my_models(
     .map_err(|e| format!("DB error: {e}"))?;
 
     if ids.is_empty() {
-        return Ok(SmokeTestSummary { tested: 0, ok: 0, failed: 0 });
+        return Ok(SmokeTestSummary {
+            tested: 0,
+            ok: 0,
+            failed: 0,
+        });
     }
 
     // health_check_models already handles per-provider logic and updates DB.
@@ -518,7 +572,13 @@ pub async fn smoke_test_my_models(
     // vec and calling the actual command logic (reusing the shared client).
 
     // Build the same config vec that health_check_models would build.
-    struct MC { id: String, endpoint_url: String, model_name: String, api_key_ref: String, provider_type: String }
+    struct MC {
+        id: String,
+        endpoint_url: String,
+        model_name: String,
+        api_key_ref: String,
+        provider_type: String,
+    }
     let mut configs: Vec<MC> = Vec::new();
     for mid in &ids {
         if let Ok(Some(row)) = sqlx::query!(
@@ -538,7 +598,9 @@ pub async fn smoke_test_my_models(
     let mut failed = 0usize;
 
     for cfg in &configs {
-        let api_key = crate::key_store::retrieve_key(&cfg.api_key_ref).await.unwrap_or_default();
+        let api_key = crate::key_store::retrieve_key(&cfg.api_key_ref)
+            .await
+            .unwrap_or_default();
 
         // Skip models with no key — absence of a key is not the same as the
         // model being offline. Don't pollute health_status; just omit from results.
@@ -548,52 +610,103 @@ pub async fn smoke_test_my_models(
 
         // Skip non-chat models — they can't be tested with chat completions.
         let lower = cfg.model_name.to_lowercase();
-        let is_nonchat = lower.contains("lyria") || lower.contains("imagen")
-            || lower.contains("veo") || lower.contains("tts")
-            || lower.contains("whisper") || lower.contains("dall-e")
+        let is_nonchat = lower.contains("lyria")
+            || lower.contains("imagen")
+            || lower.contains("veo")
+            || lower.contains("tts")
+            || lower.contains("whisper")
+            || lower.contains("dall-e")
             || lower.contains("embedding");
-        if is_nonchat { ok += 1; continue; }
+        if is_nonchat {
+            ok += 1;
+            continue;
+        }
 
         let healthy = if cfg.provider_type == "anthropic" {
             let body = serde_json::json!({"model": cfg.model_name, "messages": [{"role":"user","content":"hi"}], "max_tokens": 1});
-            match client.post(format!("{}/v1/messages", cfg.endpoint_url.trim_end_matches('/')))
+            match client
+                .post(format!(
+                    "{}/v1/messages",
+                    cfg.endpoint_url.trim_end_matches('/')
+                ))
                 .header("x-api-key", &api_key)
                 .header("anthropic-version", "2023-06-01")
-                .json(&body).send().await {
-                Ok(r) => { let s = r.status().as_u16(); s == 200 || s == 400 }
+                .json(&body)
+                .send()
+                .await
+            {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    s == 200 || s == 400
+                }
                 Err(_) => false,
             }
         } else if cfg.provider_type == "google" {
-            let model_path = if cfg.model_name.starts_with("models/") { cfg.model_name.clone() } else { format!("models/{}", cfg.model_name) };
-            let google_base = cfg.endpoint_url.trim_end_matches('/').trim_end_matches("/v1beta/openai").trim_end_matches('/');
+            let model_path = if cfg.model_name.starts_with("models/") {
+                cfg.model_name.clone()
+            } else {
+                format!("models/{}", cfg.model_name)
+            };
+            let google_base = cfg
+                .endpoint_url
+                .trim_end_matches('/')
+                .trim_end_matches("/v1beta/openai")
+                .trim_end_matches('/');
             let body = serde_json::json!({"contents": [{"parts": [{"text": "hi"}]}]});
-            match client.post(format!("{google_base}/v1beta/{model_path}:generateContent?key={api_key}"))
-                .json(&body).send().await {
-                Ok(r) => { let s = r.status().as_u16(); s == 200 || s == 400 }
+            match client
+                .post(format!(
+                    "{google_base}/v1beta/{model_path}:generateContent?key={api_key}"
+                ))
+                .json(&body)
+                .send()
+                .await
+            {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    s == 200 || s == 400
+                }
                 Err(_) => false,
             }
         } else {
             let base = cfg.endpoint_url.trim_end_matches('/');
             let body = serde_json::json!({"model": cfg.model_name, "messages": [{"role":"user","content":"hi"}], "max_tokens": 1});
-            match client.post(format!("{base}/chat/completions"))
+            match client
+                .post(format!("{base}/chat/completions"))
                 .header("Authorization", format!("Bearer {api_key}"))
                 .header("HTTP-Referer", "https://more-ai.trier.os")
                 .header("X-Title", "More AI by Trier OS")
-                .json(&body).send().await {
-                Ok(r) => { let s = r.status().as_u16(); s != 404 && s < 500 }
+                .json(&body)
+                .send()
+                .await
+            {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    s != 404 && s < 500
+                }
                 Err(_) => false,
             }
         };
 
-        if healthy { ok += 1; } else { failed += 1; }
+        if healthy {
+            ok += 1;
+        } else {
+            failed += 1;
+        }
         let status = if healthy { "ok" } else { "offline" };
         let _ = sqlx::query("UPDATE models SET health_status = ? WHERE id = ?")
-            .bind(status).bind(&cfg.id).execute(pool).await;
+            .bind(status)
+            .bind(&cfg.id)
+            .execute(pool)
+            .await;
 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    Ok(SmokeTestSummary { tested: configs.len(), ok, failed })
+    Ok(SmokeTestSummary {
+        tested: configs.len(),
+        ok,
+        failed,
+    })
 }
 
 /// Run lightweight smoke tests on untested OpenRouter models.
@@ -612,7 +725,7 @@ pub async fn smoke_test_openrouter(
         return Err("No OpenRouter API key configured".to_string());
     }
 
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
     let limit = limit.unwrap_or(40) as i64;
 
     // Priority: free first, then cheap, then mid. Skip premium to avoid spend.
@@ -635,7 +748,7 @@ pub async fn smoke_test_openrouter(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 
-    let mut ok     = 0usize;
+    let mut ok = 0usize;
     let mut failed = 0usize;
 
     for m in &models {
@@ -662,12 +775,21 @@ pub async fn smoke_test_openrouter(
                     // 2xx = ok, 4xx = auth/model issue but server responded
                     // 429 = rate limited = key works
                     // 404 = model not available with this key/plan → offline
-                    if status == 404 { "offline" } else { ok += 1; "ok" }
+                    if status == 404 {
+                        "offline"
+                    } else {
+                        ok += 1;
+                        "ok"
+                    }
                 } else {
-                    failed += 1; "offline"
+                    failed += 1;
+                    "offline"
                 }
             }
-            Err(_) => { failed += 1; "offline" }
+            Err(_) => {
+                failed += 1;
+                "offline"
+            }
         };
 
         let _ = sqlx::query("UPDATE models SET health_status = ? WHERE id = ?")
@@ -680,7 +802,11 @@ pub async fn smoke_test_openrouter(
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
 
-    Ok(SmokeTestSummary { tested: models.len(), ok, failed })
+    Ok(SmokeTestSummary {
+        tested: models.len(),
+        ok,
+        failed,
+    })
 }
 
 /// Pre-flight health check for a list of model IDs.
@@ -690,14 +816,14 @@ pub async fn smoke_test_openrouter(
 /// can show which ones were dropped before the swarm activates.
 #[derive(serde::Serialize, Clone)]
 pub struct ModelHealthResult {
-    pub model_id:    String,
-    pub healthy:     bool,
-    pub error:       Option<String>,
+    pub model_id: String,
+    pub healthy: bool,
+    pub error: Option<String>,
 }
 
 #[tauri::command]
 pub async fn health_check_models(
-    state:     State<'_, AppState>,
+    state: State<'_, AppState>,
     model_ids: Vec<String>,
 ) -> Result<Vec<ModelHealthResult>, String> {
     use futures::future::join_all;
@@ -706,10 +832,10 @@ pub async fn health_check_models(
 
     // Fetch model configs for all requested IDs.
     struct ModelConfig {
-        id:            String,
-        endpoint_url:  String,
-        model_name:    String,
-        api_key_ref:   String,
+        id: String,
+        endpoint_url: String,
+        model_name: String,
+        api_key_ref: String,
         provider_type: String,
     }
     let mut configs: Vec<ModelConfig> = Vec::new();
@@ -731,134 +857,164 @@ pub async fn health_check_models(
     // Run checks in parallel — one fresh reqwest::Client per model so there is
     // no shared H2 connection pool that can suffer stream-exhaustion errors when
     // many checks hit the same host simultaneously in join_all.
-    let futures_vec: Vec<_> = configs.into_iter().map(|cfg| {
-        async move {
-            // Per-model client: isolated connection, no cross-model interference.
-            let client = match reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-            {
-                Ok(c) => c,
-                Err(e) => return ModelHealthResult {
-                    model_id: cfg.id,
-                    healthy:  false,
-                    error:    Some(format!("HTTP client error: {e}")),
-                },
-            };
-
-            // Models added via add_model/ProviderMatrix store api_key_ref = ''
-            // and key under the model UUID. Fall back to UUID lookup if ref is empty.
-            let key_lookup = if cfg.api_key_ref.is_empty() { &cfg.id } else { &cfg.api_key_ref };
-            let api_key = crate::key_store::retrieve_key(key_lookup)
-                .await.unwrap_or_default();
-
-            // No key → not testable; report as unhealthy for the caller but
-            // do NOT write health_status = 'offline' to the DB. Missing key is
-            // a configuration gap, not evidence the model endpoint is down.
-            if api_key.is_empty() {
-                return ModelHealthResult {
-                    model_id: cfg.id,
-                    healthy:  false,
-                    error:    Some("No API key configured".to_string()),
+    let futures_vec: Vec<_> = configs
+        .into_iter()
+        .map(|cfg| {
+            async move {
+                // Per-model client: isolated connection, no cross-model interference.
+                let client = match reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return ModelHealthResult {
+                            model_id: cfg.id,
+                            healthy: false,
+                            error: Some(format!("HTTP client error: {e}")),
+                        }
+                    }
                 };
-            }
 
-            let result: Result<(), String> = async {
-                let base = cfg.endpoint_url.trim_end_matches('/');
-                let provider = cfg.provider_type.as_str();
-
-                if provider == "anthropic" {
-                    let body = serde_json::json!({
-                        "model": cfg.model_name,
-                        "messages": [{"role": "user", "content": "hi"}],
-                        "max_tokens": 1
-                    });
-                    let resp = client.post(format!("{base}/v1/messages"))
-                        .header("x-api-key", &api_key)
-                        .header("anthropic-version", "2023-06-01")
-                        .header("Content-Type", "application/json")
-                        .json(&body).send().await
-                        .map_err(|e| format!("Request failed: {e}"))?;
-                    let status = resp.status().as_u16();
-                    // 200 or 400 both mean the endpoint is alive
-                    if status == 200 || status == 400 { Ok(()) }
-                    else {
-                        let text = resp.text().await.unwrap_or_default();
-                        Err(format!("HTTP {status}: {text}"))
-                    }
-                } else if provider == "google" {
-                    // Media generation models can't do text — treat as healthy
-                    let lower = cfg.model_name.to_lowercase();
-                    if lower.contains("imagen") || lower.contains("veo") || lower.contains("lyria") {
-                        return Ok(());
-                    }
-                    let model_path = if cfg.model_name.starts_with("models/") {
-                        cfg.model_name.clone()
-                    } else {
-                        format!("models/{}", cfg.model_name)
-                    };
-                    let body = serde_json::json!({"contents": [{"parts": [{"text": "hi"}]}]});
-                    // Strip OpenAI-compat suffix (/v1beta/openai) so native Gemini URL is correct
-                    let google_base = base.trim_end_matches("/v1beta/openai").trim_end_matches('/');
-                    let resp = client.post(format!("{google_base}/v1beta/{model_path}:generateContent?key={api_key}"))
-                        .header("Content-Type", "application/json")
-                        .json(&body).send().await
-                        .map_err(|e| format!("Request failed: {e}"))?;
-                    let status = resp.status().as_u16();
-                    if status == 200 || status == 400 { Ok(()) }
-                    else {
-                        let text = resp.text().await.unwrap_or_default();
-                        Err(format!("HTTP {status}: {text}"))
-                    }
+                // Models added via add_model/ProviderMatrix store api_key_ref = ''
+                // and key under the model UUID. Fall back to UUID lookup if ref is empty.
+                let key_lookup = if cfg.api_key_ref.is_empty() {
+                    &cfg.id
                 } else {
-                    // OpenAI-compatible (OpenRouter, custom_openai, deepseek, groq, etc.)
-                    // Non-chat media models (audio, image, video generation) routed through
-                    // OpenRouter have provider_type='custom_openai' but are not chat models.
-                    // Sending a chat completion to them always 400s — treat them as healthy.
-                    let lower_name = cfg.model_name.to_lowercase();
-                    let is_nonchat = lower_name.contains("lyria")
-                        || lower_name.contains("imagen")
-                        || lower_name.contains("veo")
-                        || lower_name.contains("tts")
-                        || lower_name.contains("whisper")
-                        || lower_name.contains("dall-e")
-                        || lower_name.contains("stable-diffusion")
-                        || lower_name.contains("sora")
-                        || lower_name.contains("/audio")
-                        || lower_name.contains("/image")
-                        || lower_name.contains("embedding");
-                    if is_nonchat {
-                        return Ok(());
-                    }
+                    &cfg.api_key_ref
+                };
+                let api_key = crate::key_store::retrieve_key(key_lookup)
+                    .await
+                    .unwrap_or_default();
 
-                    let body = serde_json::json!({
-                        "model": cfg.model_name,
-                        "messages": [{"role": "user", "content": "hi"}],
-                        "max_tokens": 1
-                    });
-                    let resp = client.post(format!("{base}/chat/completions"))
-                        .header("Authorization", format!("Bearer {api_key}"))
-                        .header("Content-Type", "application/json")
-                        .header("HTTP-Referer", "https://more-ai.trier.os")
-                        .header("X-Title", "More AI by Trier OS")
-                        .json(&body).send().await
-                        .map_err(|e| format!("Request failed: {e}"))?;
-                    let status = resp.status().as_u16();
-                    if status == 200 || status == 400 { Ok(()) }
-                    else {
-                        let text = resp.text().await.unwrap_or_default();
-                        Err(format!("HTTP {status}: {text}"))
+                // No key → not testable; report as unhealthy for the caller but
+                // do NOT write health_status = 'offline' to the DB. Missing key is
+                // a configuration gap, not evidence the model endpoint is down.
+                if api_key.is_empty() {
+                    return ModelHealthResult {
+                        model_id: cfg.id,
+                        healthy: false,
+                        error: Some("No API key configured".to_string()),
+                    };
+                }
+
+                let result: Result<(), String> = async {
+                    let base = cfg.endpoint_url.trim_end_matches('/');
+                    let provider = cfg.provider_type.as_str();
+
+                    if provider == "anthropic" {
+                        let body = serde_json::json!({
+                            "model": cfg.model_name,
+                            "messages": [{"role": "user", "content": "hi"}],
+                            "max_tokens": 1
+                        });
+                        let resp = client
+                            .post(format!("{base}/v1/messages"))
+                            .header("x-api-key", &api_key)
+                            .header("anthropic-version", "2023-06-01")
+                            .header("Content-Type", "application/json")
+                            .json(&body)
+                            .send()
+                            .await
+                            .map_err(|e| format!("Request failed: {e}"))?;
+                        let status = resp.status().as_u16();
+                        // 200 or 400 both mean the endpoint is alive
+                        if status == 200 || status == 400 {
+                            Ok(())
+                        } else {
+                            let text = resp.text().await.unwrap_or_default();
+                            Err(format!("HTTP {status}: {text}"))
+                        }
+                    } else if provider == "google" {
+                        // Media generation models can't do text — treat as healthy
+                        let lower = cfg.model_name.to_lowercase();
+                        if lower.contains("imagen")
+                            || lower.contains("veo")
+                            || lower.contains("lyria")
+                        {
+                            return Ok(());
+                        }
+                        let model_path = if cfg.model_name.starts_with("models/") {
+                            cfg.model_name.clone()
+                        } else {
+                            format!("models/{}", cfg.model_name)
+                        };
+                        let body = serde_json::json!({"contents": [{"parts": [{"text": "hi"}]}]});
+                        // Strip OpenAI-compat suffix (/v1beta/openai) so native Gemini URL is correct
+                        let google_base = base
+                            .trim_end_matches("/v1beta/openai")
+                            .trim_end_matches('/');
+                        let resp = client
+                            .post(format!(
+                                "{google_base}/v1beta/{model_path}:generateContent?key={api_key}"
+                            ))
+                            .header("Content-Type", "application/json")
+                            .json(&body)
+                            .send()
+                            .await
+                            .map_err(|e| format!("Request failed: {e}"))?;
+                        let status = resp.status().as_u16();
+                        if status == 200 || status == 400 {
+                            Ok(())
+                        } else {
+                            let text = resp.text().await.unwrap_or_default();
+                            Err(format!("HTTP {status}: {text}"))
+                        }
+                    } else {
+                        // OpenAI-compatible (OpenRouter, custom_openai, deepseek, groq, etc.)
+                        // Non-chat media models (audio, image, video generation) routed through
+                        // OpenRouter have provider_type='custom_openai' but are not chat models.
+                        // Sending a chat completion to them always 400s — treat them as healthy.
+                        let lower_name = cfg.model_name.to_lowercase();
+                        let is_nonchat = lower_name.contains("lyria")
+                            || lower_name.contains("imagen")
+                            || lower_name.contains("veo")
+                            || lower_name.contains("tts")
+                            || lower_name.contains("whisper")
+                            || lower_name.contains("dall-e")
+                            || lower_name.contains("stable-diffusion")
+                            || lower_name.contains("sora")
+                            || lower_name.contains("/audio")
+                            || lower_name.contains("/image")
+                            || lower_name.contains("embedding");
+                        if is_nonchat {
+                            return Ok(());
+                        }
+
+                        let body = serde_json::json!({
+                            "model": cfg.model_name,
+                            "messages": [{"role": "user", "content": "hi"}],
+                            "max_tokens": 1
+                        });
+                        let resp = client
+                            .post(format!("{base}/chat/completions"))
+                            .header("Authorization", format!("Bearer {api_key}"))
+                            .header("Content-Type", "application/json")
+                            .header("HTTP-Referer", "https://more-ai.trier.os")
+                            .header("X-Title", "More AI by Trier OS")
+                            .json(&body)
+                            .send()
+                            .await
+                            .map_err(|e| format!("Request failed: {e}"))?;
+                        let status = resp.status().as_u16();
+                        if status == 200 || status == 400 {
+                            Ok(())
+                        } else {
+                            let text = resp.text().await.unwrap_or_default();
+                            Err(format!("HTTP {status}: {text}"))
+                        }
                     }
                 }
-            }.await;
+                .await;
 
-            ModelHealthResult {
-                model_id: cfg.id,
-                healthy:  result.is_ok(),
-                error:    result.err(),
+                ModelHealthResult {
+                    model_id: cfg.id,
+                    healthy: result.is_ok(),
+                    error: result.err(),
+                }
             }
-        }
-    }).collect();
+        })
+        .collect();
 
     let results = join_all(futures_vec).await;
 
@@ -875,12 +1031,16 @@ pub async fn health_check_models(
             let _ = sqlx::query!(
                 "UPDATE models SET health_status = NULL WHERE id = ?",
                 r.model_id
-            ).execute(pool).await;
+            )
+            .execute(pool)
+            .await;
         } else {
             let _ = sqlx::query!(
                 "UPDATE models SET health_status = 'offline' WHERE id = ?",
                 r.model_id
-            ).execute(pool).await;
+            )
+            .execute(pool)
+            .await;
         }
     }
 
@@ -897,21 +1057,31 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
     #[derive(serde::Deserialize)]
-    struct ApiResp { data: Vec<OrApiModel> }
+    struct ApiResp {
+        data: Vec<OrApiModel>,
+    }
     let resp: ApiResp = client
         .get("https://openrouter.ai/api/v1/models")
         .header("User-Agent", "More-AI-by-Trier-OS/1.0")
-        .send().await.map_err(|e| format!("OpenRouter unreachable: {e}"))?
-        .json().await.map_err(|e| format!("Parse error: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("OpenRouter unreachable: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Parse error: {e}"))?;
 
     let now = chrono::Utc::now().to_rfc3339();
     for m in &resp.data {
-        let modality   = m.architecture.as_ref().and_then(|a| a.modality.as_deref()).unwrap_or("");
+        let modality = m
+            .architecture
+            .as_ref()
+            .and_then(|a| a.modality.as_deref())
+            .unwrap_or("");
         let has_vision = if modality.contains("image") { 1i64 } else { 0 };
-        let has_video  = if modality.contains("video") { 1i64 } else { 0 };
-        let provider   = m.id.split('/').next().map(|s| s.to_string());
-        let p_prompt   = m.pricing.as_ref().and_then(|p| p.prompt.clone());
-        let p_compl    = m.pricing.as_ref().and_then(|p| p.completion.clone());
+        let has_video = if modality.contains("video") { 1i64 } else { 0 };
+        let provider = m.id.split('/').next().map(|s| s.to_string());
+        let p_prompt = m.pricing.as_ref().and_then(|p| p.prompt.clone());
+        let p_compl = m.pricing.as_ref().and_then(|p| p.completion.clone());
         let _ = sqlx::query!(
             r#"INSERT INTO openrouter_catalog
                (id, name, description, context_length, has_vision, has_video,
@@ -925,9 +1095,19 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
                  pricing_completion = excluded.pricing_completion,
                  provider = excluded.provider,
                  last_synced_at = excluded.last_synced_at"#,
-            m.id, m.name, m.description, m.context_length,
-            has_vision, has_video, p_prompt, p_compl, provider, now
-        ).execute(pool).await;
+            m.id,
+            m.name,
+            m.description,
+            m.context_length,
+            has_vision,
+            has_video,
+            p_prompt,
+            p_compl,
+            provider,
+            now
+        )
+        .execute(pool)
+        .await;
     }
 
     // 2. Update all registered models that route through openrouter.ai.
@@ -940,11 +1120,32 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         if let Ok(Some(c)) = sqlx::query!(
             "SELECT pricing_prompt, pricing_completion FROM openrouter_catalog WHERE id = ?",
             m.model_name
-        ).fetch_optional(pool).await {
-            let in_tok  = c.pricing_prompt.as_deref().and_then(|p| p.parse::<f64>().ok());
-            let out_tok = c.pricing_completion.as_deref().and_then(|p| p.parse::<f64>().ok());
-            let tier = in_tok.map(|p| if p == 0.0 { "free" } else if p < 1e-6 { "cheap" } else if p < 5e-6 { "mid" } else { "premium" }).unwrap_or("mid");
-            let in_mtok  = in_tok.map(|p| p * 1_000_000.0);
+        )
+        .fetch_optional(pool)
+        .await
+        {
+            let in_tok = c
+                .pricing_prompt
+                .as_deref()
+                .and_then(|p| p.parse::<f64>().ok());
+            let out_tok = c
+                .pricing_completion
+                .as_deref()
+                .and_then(|p| p.parse::<f64>().ok());
+            let tier = in_tok
+                .map(|p| {
+                    if p == 0.0 {
+                        "free"
+                    } else if p < 1e-6 {
+                        "cheap"
+                    } else if p < 5e-6 {
+                        "mid"
+                    } else {
+                        "premium"
+                    }
+                })
+                .unwrap_or("mid");
+            let in_mtok = in_tok.map(|p| p * 1_000_000.0);
             let out_mtok = out_tok.map(|p| p * 1_000_000.0);
             let _ = sqlx::query!(
                 "UPDATE models SET cost_tier = ?, input_cost_per_mtok = ?, output_cost_per_mtok = ? WHERE id = ?",
@@ -974,10 +1175,18 @@ pub async fn test_model_key(
     .map_err(|e| format!("DB error: {e}"))?
     .ok_or_else(|| "Model not found".to_string())?;
 
-    let key_ref = if !row.api_key_ref.is_empty() { &row.api_key_ref } else { &model_id };
-    let api_key = crate::key_store::retrieve_key(key_ref).await.unwrap_or_default();
+    let key_ref = if !row.api_key_ref.is_empty() {
+        &row.api_key_ref
+    } else {
+        &model_id
+    };
+    let api_key = crate::key_store::retrieve_key(key_ref)
+        .await
+        .unwrap_or_default();
     if api_key.is_empty() {
-        return Err("No API key stored for this model. Add a key in Settings → Services.".to_string());
+        return Err(
+            "No API key stored for this model. Add a key in Settings → Services.".to_string(),
+        );
     }
 
     let client = reqwest::Client::builder()
@@ -1027,7 +1236,9 @@ pub async fn test_model_key(
             "contents": [{ "parts": [{ "text": "hi" }] }]
         });
         client
-            .post(format!("{base}/v1beta/{model_path}:generateContent?key={api_key}"))
+            .post(format!(
+                "{base}/v1beta/{model_path}:generateContent?key={api_key}"
+            ))
             .header("Content-Type", "application/json")
             .json(&body)
             .send()

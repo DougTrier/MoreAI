@@ -17,7 +17,7 @@ pub struct ContextSuggestion {
 #[tauri::command]
 pub fn suggest_context_files(active_file: String) -> Result<Vec<ContextSuggestion>, String> {
     let mut suggestions = Vec::new();
-    
+
     if active_file.ends_with("user.ts") {
         suggestions.push(ContextSuggestion {
             file_path: "src/schema.sql".to_string(),
@@ -37,6 +37,6 @@ pub fn suggest_context_files(active_file: String) -> Result<Vec<ContextSuggestio
             confidence: 0.40,
         });
     }
-    
+
     Ok(suggestions)
 }

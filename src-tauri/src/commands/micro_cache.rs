@@ -79,17 +79,12 @@ pub fn make_input_hash(
 
 /// Look up a cached result by input_hash.
 /// Updates last_hit and hit_count on a hit (async fire-and-forget).
-pub async fn lookup(
-    pool: &sqlx::SqlitePool,
-    input_hash: &str,
-) -> Option<String> {
-    let row = sqlx::query(
-        "SELECT result FROM inference_micro_cache WHERE input_hash = ?",
-    )
-    .bind(input_hash)
-    .fetch_optional(pool)
-    .await
-    .ok()??;
+pub async fn lookup(pool: &sqlx::SqlitePool, input_hash: &str) -> Option<String> {
+    let row = sqlx::query("SELECT result FROM inference_micro_cache WHERE input_hash = ?")
+        .bind(input_hash)
+        .fetch_optional(pool)
+        .await
+        .ok()??;
 
     let result: String = row.try_get("result").ok()?;
 
@@ -147,12 +142,11 @@ pub async fn store(
 /// Evict the least-recently-hit entries until total size_bytes is within the limit.
 async fn evict_lru_if_needed(pool: &sqlx::SqlitePool) {
     loop {
-        let total: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(size_bytes), 0) FROM inference_micro_cache",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        let total: i64 =
+            sqlx::query_scalar("SELECT COALESCE(SUM(size_bytes), 0) FROM inference_micro_cache")
+                .fetch_one(pool)
+                .await
+                .unwrap_or(0);
 
         if total <= MAX_CACHE_BYTES {
             break;
@@ -185,27 +179,27 @@ async fn evict_lru_if_needed(pool: &sqlx::SqlitePool) {
 
 #[derive(Serialize)]
 pub struct MicroCacheStats {
-    pub total_entries:   i64,
-    pub total_hits:      i64,
+    pub total_entries: i64,
+    pub total_hits: i64,
     pub total_size_bytes: i64,
-    pub max_size_bytes:  i64,
-    pub fill_pct:        f64,
-    pub unique_models:   i64,
-    pub hit_rate_pct:    f64,   // hits / (hits + 1 per entry as initial miss) — approximation
+    pub max_size_bytes: i64,
+    pub fill_pct: f64,
+    pub unique_models: i64,
+    pub hit_rate_pct: f64, // hits / (hits + 1 per entry as initial miss) — approximation
     pub oldest_entry_at: Option<String>,
     pub newest_entry_at: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct MicroCacheEntry {
-    pub id:          String,
-    pub input_hash:  String,
-    pub model_id:    String,
-    pub task_type:   String,
-    pub hit_count:   i64,
-    pub size_bytes:  i64,
-    pub created_at:  String,
-    pub last_hit:    String,
+    pub id: String,
+    pub input_hash: String,
+    pub model_id: String,
+    pub task_type: String,
+    pub hit_count: i64,
+    pub size_bytes: i64,
+    pub created_at: String,
+    pub last_hit: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -213,9 +207,7 @@ pub struct MicroCacheEntry {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub async fn get_micro_cache_stats(
-    state: State<'_, AppState>,
-) -> Result<MicroCacheStats, String> {
+pub async fn get_micro_cache_stats(state: State<'_, AppState>) -> Result<MicroCacheStats, String> {
     let pool = &*state.pool;
 
     let (total_entries, total_hits, total_size_bytes, unique_models) = {
@@ -300,15 +292,20 @@ pub async fn get_micro_cache_entries(
     let out = rows
         .iter()
         .map(|r| MicroCacheEntry {
-            id:         r.try_get("id").unwrap_or_default(),
-            input_hash: r.try_get::<String, _>("input_hash").unwrap_or_default()
-                          .chars().take(12).collect::<String>() + "…",
-            model_id:   r.try_get("model_id").unwrap_or_default(),
-            task_type:  r.try_get("task_type").unwrap_or_default(),
-            hit_count:  r.try_get("hit_count").unwrap_or(0),
+            id: r.try_get("id").unwrap_or_default(),
+            input_hash: r
+                .try_get::<String, _>("input_hash")
+                .unwrap_or_default()
+                .chars()
+                .take(12)
+                .collect::<String>()
+                + "…",
+            model_id: r.try_get("model_id").unwrap_or_default(),
+            task_type: r.try_get("task_type").unwrap_or_default(),
+            hit_count: r.try_get("hit_count").unwrap_or(0),
             size_bytes: r.try_get("size_bytes").unwrap_or(0),
             created_at: r.try_get("created_at").unwrap_or_default(),
-            last_hit:   r.try_get("last_hit").unwrap_or_default(),
+            last_hit: r.try_get("last_hit").unwrap_or_default(),
         })
         .collect();
 
@@ -316,9 +313,7 @@ pub async fn get_micro_cache_entries(
 }
 
 #[tauri::command]
-pub async fn clear_micro_cache(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn clear_micro_cache(state: State<'_, AppState>) -> Result<(), String> {
     sqlx::query("DELETE FROM inference_micro_cache")
         .execute(&*state.pool)
         .await
@@ -337,13 +332,11 @@ pub async fn invalidate_micro_cache_source(
     if source_hash.is_empty() {
         return Ok(0);
     }
-    let result = sqlx::query(
-        "DELETE FROM inference_micro_cache WHERE source_hash = ?",
-    )
-    .bind(&source_hash)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("DB error: {e}"))?;
+    let result = sqlx::query("DELETE FROM inference_micro_cache WHERE source_hash = ?")
+        .bind(&source_hash)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| format!("DB error: {e}"))?;
 
     Ok(result.rows_affected() as i64)
 }

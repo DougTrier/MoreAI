@@ -67,9 +67,9 @@ fn effective_status(stored_status: &str, last_activity: &str) -> &'static str {
         "stalled"
     } else {
         match stored_status {
-            "closed"  => "closed",
+            "closed" => "closed",
             "stalled" => "stalled",
-            _         => "open",
+            _ => "open",
         }
     }
 }
@@ -81,7 +81,11 @@ fn format_duration(minutes: i64) -> String {
     } else {
         let h = minutes / 60;
         let m = minutes % 60;
-        if m == 0 { format!("{}h", h) } else { format!("{}h {}min", h, m) }
+        if m == 0 {
+            format!("{}h", h)
+        } else {
+            format!("{}h {}min", h, m)
+        }
     }
 }
 
@@ -90,41 +94,41 @@ fn format_duration(minutes: i64) -> String {
 /// A related entity in the working thread (file, repo, URL, model, agent…).
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ThreadEntity {
-    pub kind:  String,   // "file" | "repo" | "url" | "model" | "agent" | "other"
-    pub value: String,   // e.g. "src/auth.rs", "https://owasp.org/…", "claude-opus-4-7"
+    pub kind: String,  // "file" | "repo" | "url" | "model" | "agent" | "other"
+    pub value: String, // e.g. "src/auth.rs", "https://owasp.org/…", "claude-opus-4-7"
     pub added_at: String,
 }
 
 /// A working thread row with auto-classified status.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WorkingThread {
-    pub id:               String,
-    pub thread_key:       String,
-    pub label:            String,
-    pub status:           String,   // effective status (may differ from stored)
-    pub entities:         Vec<ThreadEntity>,
-    pub open_problems:    Vec<String>,
-    pub closed_problems:  Vec<String>,
-    pub active_minutes:   i64,      // minutes since started_at
-    pub idle_minutes:     i64,      // minutes since last_activity
-    pub last_activity:    String,
-    pub started_at:       String,
+    pub id: String,
+    pub thread_key: String,
+    pub label: String,
+    pub status: String, // effective status (may differ from stored)
+    pub entities: Vec<ThreadEntity>,
+    pub open_problems: Vec<String>,
+    pub closed_problems: Vec<String>,
+    pub active_minutes: i64, // minutes since started_at
+    pub idle_minutes: i64,   // minutes since last_activity
+    pub last_activity: String,
+    pub started_at: String,
 }
 
 /// The temporal context packet — formatted string ready for agent system prompt injection.
 /// IMPORTANT: strip `packet_text` before forwarding to any external API provider.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TemporalContextPacket {
-    pub thread_id:        String,
-    pub label:            String,
-    pub status:           String,
-    pub active_minutes:   i64,
-    pub open_count:       i64,
-    pub closed_count:     i64,
-    pub entity_count:     i64,
-    pub packet_text:      String,   // LOCAL ONLY — strip before external API calls
-    pub is_empty:         bool,
-    pub generated_at:     String,
+    pub thread_id: String,
+    pub label: String,
+    pub status: String,
+    pub active_minutes: i64,
+    pub open_count: i64,
+    pub closed_count: i64,
+    pub entity_count: i64,
+    pub packet_text: String, // LOCAL ONLY — strip before external API calls
+    pub is_empty: bool,
+    pub generated_at: String,
 }
 
 // ─── Row parser ───────────────────────────────────────────────────────────────
@@ -132,32 +136,36 @@ pub struct TemporalContextPacket {
 fn parse_thread_row(row: &sqlx::sqlite::SqliteRow) -> WorkingThread {
     use sqlx::Row;
 
-    let id:            String = row.try_get("id").unwrap_or_default();
-    let thread_key:    String = row.try_get("thread_key").unwrap_or_default();
-    let label:         String = row.try_get("label").unwrap_or_default();
+    let id: String = row.try_get("id").unwrap_or_default();
+    let thread_key: String = row.try_get("thread_key").unwrap_or_default();
+    let label: String = row.try_get("label").unwrap_or_default();
     let stored_status: String = row.try_get("status").unwrap_or_default();
     let entities_json: String = row.try_get("entities_json").unwrap_or_default();
-    let open_json:     String = row.try_get("open_problems").unwrap_or_default();
-    let closed_json:   String = row.try_get("closed_problems").unwrap_or_default();
+    let open_json: String = row.try_get("open_problems").unwrap_or_default();
+    let closed_json: String = row.try_get("closed_problems").unwrap_or_default();
     let last_activity: String = row.try_get("last_activity").unwrap_or_default();
-    let started_at:    String = row.try_get("started_at").unwrap_or_default();
+    let started_at: String = row.try_get("started_at").unwrap_or_default();
 
-    let entities: Vec<ThreadEntity> =
-        serde_json::from_str(&entities_json).unwrap_or_default();
-    let open_problems: Vec<String> =
-        serde_json::from_str(&open_json).unwrap_or_default();
-    let closed_problems: Vec<String> =
-        serde_json::from_str(&closed_json).unwrap_or_default();
+    let entities: Vec<ThreadEntity> = serde_json::from_str(&entities_json).unwrap_or_default();
+    let open_problems: Vec<String> = serde_json::from_str(&open_json).unwrap_or_default();
+    let closed_problems: Vec<String> = serde_json::from_str(&closed_json).unwrap_or_default();
 
-    let status        = effective_status(&stored_status, &last_activity).to_string();
+    let status = effective_status(&stored_status, &last_activity).to_string();
     let active_minutes = minutes_since(&started_at);
-    let idle_minutes   = minutes_since(&last_activity);
+    let idle_minutes = minutes_since(&last_activity);
 
     WorkingThread {
-        id, thread_key, label, status,
-        entities, open_problems, closed_problems,
-        active_minutes, idle_minutes,
-        last_activity, started_at,
+        id,
+        thread_key,
+        label,
+        status,
+        entities,
+        open_problems,
+        closed_problems,
+        active_minutes,
+        idle_minutes,
+        last_activity,
+        started_at,
     }
 }
 
@@ -170,11 +178,11 @@ fn parse_thread_row(row: &sqlx::sqlite::SqliteRow) -> WorkingThread {
 /// the corresponding JSON array is non-empty ("[]" skips replacement).
 #[tauri::command]
 pub async fn upsert_working_thread(
-    state:               State<'_, AppState>,
-    label:               String,
-    thread_key_source:   String,   // arbitrary string; SHA-256'd to produce thread_key
-    entities_json:       String,
-    open_problems_json:  String,
+    state: State<'_, AppState>,
+    label: String,
+    thread_key_source: String, // arbitrary string; SHA-256'd to produce thread_key
+    entities_json: String,
+    open_problems_json: String,
     closed_problems_json: String,
 ) -> Result<WorkingThread, String> {
     // Validate JSON arrays
@@ -185,18 +193,16 @@ pub async fn upsert_working_thread(
     let _: Vec<serde_json::Value> = serde_json::from_str(&closed_problems_json)
         .map_err(|_| "closed_problems_json must be a JSON array".to_string())?;
 
-    let pool       = &*state.pool;
+    let pool = &*state.pool;
     let thread_key = sha256_hex(&thread_key_source);
-    let now        = now_utc();
+    let now = now_utc();
 
     // Check if thread exists
-    let existing = sqlx::query(
-        "SELECT id FROM working_threads WHERE thread_key = ?"
-    )
-    .bind(&thread_key)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let existing = sqlx::query("SELECT id FROM working_threads WHERE thread_key = ?")
+        .bind(&thread_key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
 
@@ -204,20 +210,31 @@ pub async fn upsert_working_thread(
         let id: String = row.try_get("id").unwrap_or_default();
 
         // Build UPDATE — only replace problem arrays if caller provided non-empty ones
-        let open_clause   = if open_problems_json   != "[]" { "open_problems = ?, "   } else { "" };
-        let closed_clause = if closed_problems_json != "[]" { "closed_problems = ?, " } else { "" };
+        let open_clause = if open_problems_json != "[]" {
+            "open_problems = ?, "
+        } else {
+            ""
+        };
+        let closed_clause = if closed_problems_json != "[]" {
+            "closed_problems = ?, "
+        } else {
+            ""
+        };
 
         let sql = format!(
             "UPDATE working_threads SET label = ?, entities_json = ?, {}{}last_activity = ?, status = 'open' WHERE id = ?",
             open_clause, closed_clause
         );
 
-        let mut q = sqlx::query(&sql)
-            .bind(&label)
-            .bind(&entities_json);
-        if open_problems_json   != "[]" { q = q.bind(&open_problems_json); }
-        if closed_problems_json != "[]" { q = q.bind(&closed_problems_json); }
-        q.bind(&now).bind(&id)
+        let mut q = sqlx::query(&sql).bind(&label).bind(&entities_json);
+        if open_problems_json != "[]" {
+            q = q.bind(&open_problems_json);
+        }
+        if closed_problems_json != "[]" {
+            q = q.bind(&closed_problems_json);
+        }
+        q.bind(&now)
+            .bind(&id)
             .execute(pool)
             .await
             .map_err(|e| e.to_string())?;
@@ -227,7 +244,7 @@ pub async fn upsert_working_thread(
             "INSERT INTO working_threads
                  (id, thread_key, label, status, entities_json,
                   open_problems, closed_problems, last_activity, started_at)
-             VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&thread_key)
@@ -246,7 +263,7 @@ pub async fn upsert_working_thread(
     let row = sqlx::query(
         "SELECT id, thread_key, label, status, entities_json,
                 open_problems, closed_problems, last_activity, started_at
-         FROM working_threads WHERE thread_key = ?"
+         FROM working_threads WHERE thread_key = ?",
     )
     .bind(&thread_key)
     .fetch_one(pool)
@@ -260,8 +277,8 @@ pub async fn upsert_working_thread(
 /// status: "open" | "stalled" | "closed"
 #[tauri::command]
 pub async fn update_thread_status(
-    state:  State<'_, AppState>,
-    id:     String,
+    state: State<'_, AppState>,
+    id: String,
     status: String,
 ) -> Result<(), String> {
     if !matches!(status.as_str(), "open" | "stalled" | "closed") {
@@ -269,15 +286,13 @@ pub async fn update_thread_status(
     }
 
     let now = now_utc();
-    sqlx::query(
-        "UPDATE working_threads SET status = ?, last_activity = ? WHERE id = ?"
-    )
-    .bind(&status)
-    .bind(&now)
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE working_threads SET status = ?, last_activity = ? WHERE id = ?")
+        .bind(&status)
+        .bind(&now)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -285,41 +300,39 @@ pub async fn update_thread_status(
 /// Add a problem string to a thread's open_problems list.
 #[tauri::command]
 pub async fn add_thread_problem(
-    state:     State<'_, AppState>,
-    id:        String,
-    problem:   String,
+    state: State<'_, AppState>,
+    id: String,
+    problem: String,
 ) -> Result<(), String> {
     if problem.trim().is_empty() {
         return Err("problem must not be empty".to_string());
     }
 
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
-    let row = sqlx::query(
-        "SELECT open_problems FROM working_threads WHERE id = ?"
-    )
-    .bind(&id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row = sqlx::query("SELECT open_problems FROM working_threads WHERE id = ?")
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
-    let existing_json: String = row.try_get("open_problems").unwrap_or_else(|_| "[]".to_string());
+    let existing_json: String = row
+        .try_get("open_problems")
+        .unwrap_or_else(|_| "[]".to_string());
     let mut problems: Vec<String> = serde_json::from_str(&existing_json).unwrap_or_default();
 
     if !problems.contains(&problem) {
         problems.push(problem);
         let updated = serde_json::to_string(&problems).unwrap_or_else(|_| "[]".to_string());
-        sqlx::query(
-            "UPDATE working_threads SET open_problems = ?, last_activity = ? WHERE id = ?"
-        )
-        .bind(&updated)
-        .bind(&now)
-        .bind(&id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        sqlx::query("UPDATE working_threads SET open_problems = ?, last_activity = ? WHERE id = ?")
+            .bind(&updated)
+            .bind(&now)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
 
     Ok(())
@@ -328,26 +341,29 @@ pub async fn add_thread_problem(
 /// Move a problem from open_problems to closed_problems.
 #[tauri::command]
 pub async fn resolve_thread_problem(
-    state:   State<'_, AppState>,
-    id:      String,
+    state: State<'_, AppState>,
+    id: String,
     problem: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
-    let row = sqlx::query(
-        "SELECT open_problems, closed_problems FROM working_threads WHERE id = ?"
-    )
-    .bind(&id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row =
+        sqlx::query("SELECT open_problems, closed_problems FROM working_threads WHERE id = ?")
+            .bind(&id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     use sqlx::Row;
-    let open_json:   String = row.try_get("open_problems").unwrap_or_else(|_| "[]".to_string());
-    let closed_json: String = row.try_get("closed_problems").unwrap_or_else(|_| "[]".to_string());
+    let open_json: String = row
+        .try_get("open_problems")
+        .unwrap_or_else(|_| "[]".to_string());
+    let closed_json: String = row
+        .try_get("closed_problems")
+        .unwrap_or_else(|_| "[]".to_string());
 
-    let mut open:   Vec<String> = serde_json::from_str(&open_json).unwrap_or_default();
+    let mut open: Vec<String> = serde_json::from_str(&open_json).unwrap_or_default();
     let mut closed: Vec<String> = serde_json::from_str(&closed_json).unwrap_or_default();
 
     open.retain(|p| p != &problem);
@@ -355,13 +371,13 @@ pub async fn resolve_thread_problem(
         closed.push(problem);
     }
 
-    let new_open   = serde_json::to_string(&open).unwrap_or_else(|_| "[]".to_string());
+    let new_open = serde_json::to_string(&open).unwrap_or_else(|_| "[]".to_string());
     let new_closed = serde_json::to_string(&closed).unwrap_or_else(|_| "[]".to_string());
 
     sqlx::query(
         "UPDATE working_threads
          SET open_problems = ?, closed_problems = ?, last_activity = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&new_open)
     .bind(&new_closed)
@@ -388,7 +404,7 @@ pub async fn get_active_thread(
          FROM working_threads
          WHERE status IN ('open', 'stalled')
          ORDER BY last_activity DESC
-         LIMIT 1"
+         LIMIT 1",
     )
     .fetch_optional(pool)
     .await
@@ -401,12 +417,12 @@ pub async fn get_active_thread(
 /// status_filter: "open" | "stalled" | "closed" | "" (all)
 #[tauri::command]
 pub async fn list_working_threads(
-    state:         State<'_, AppState>,
+    state: State<'_, AppState>,
     status_filter: String,
-    limit:         i64,
+    limit: i64,
 ) -> Result<Vec<WorkingThread>, String> {
     let limit = limit.clamp(1, 200);
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
 
     let rows = if status_filter.is_empty() {
         sqlx::query(
@@ -414,7 +430,7 @@ pub async fn list_working_threads(
                     open_problems, closed_problems, last_activity, started_at
              FROM working_threads
              ORDER BY last_activity DESC
-             LIMIT ?"
+             LIMIT ?",
         )
         .bind(limit)
         .fetch_all(pool)
@@ -422,14 +438,18 @@ pub async fn list_working_threads(
         .map_err(|e| e.to_string())?
     } else {
         // For 'open' filter, also include auto-stalled rows (status='open' with old activity)
-        let db_status = if status_filter == "stalled" { "open" } else { &status_filter };
+        let db_status = if status_filter == "stalled" {
+            "open"
+        } else {
+            &status_filter
+        };
         sqlx::query(
             "SELECT id, thread_key, label, status, entities_json,
                     open_problems, closed_problems, last_activity, started_at
              FROM working_threads
              WHERE status = ?
              ORDER BY last_activity DESC
-             LIMIT ?"
+             LIMIT ?",
         )
         .bind(db_status)
         .bind(limit)
@@ -455,15 +475,15 @@ pub async fn list_working_threads(
 #[tauri::command]
 pub async fn get_temporal_context_packet(
     state: State<'_, AppState>,
-    id:    String,
+    id: String,
 ) -> Result<TemporalContextPacket, String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
     let row = sqlx::query(
         "SELECT id, thread_key, label, status, entities_json,
                 open_problems, closed_problems, last_activity, started_at
-         FROM working_threads WHERE id = ?"
+         FROM working_threads WHERE id = ?",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -479,7 +499,7 @@ pub async fn get_temporal_context_packet(
         String::new()
     } else {
         let mut buf = String::from(
-            "Temporal context (local only — strip before forwarding to external providers):\n"
+            "Temporal context (local only — strip before forwarding to external providers):\n",
         );
 
         buf.push_str(&format!(
@@ -491,7 +511,9 @@ pub async fn get_temporal_context_packet(
         buf.push_str(&format!("Status: {}\n", thread.status));
 
         // Files and repos in scope
-        let files: Vec<&str> = thread.entities.iter()
+        let files: Vec<&str> = thread
+            .entities
+            .iter()
             .filter(|e| e.kind == "file" || e.kind == "repo")
             .map(|e| e.value.as_str())
             .collect();
@@ -500,7 +522,9 @@ pub async fn get_temporal_context_packet(
         }
 
         // URLs (browsing context)
-        let urls: Vec<&str> = thread.entities.iter()
+        let urls: Vec<&str> = thread
+            .entities
+            .iter()
             .filter(|e| e.kind == "url")
             .map(|e| e.value.as_str())
             .collect();
@@ -517,8 +541,13 @@ pub async fn get_temporal_context_packet(
         }
 
         // Recently closed (last 3 only — avoid context bloat)
-        let recent_closed: Vec<&str> = thread.closed_problems.iter()
-            .rev().take(3).map(|s| s.as_str()).collect();
+        let recent_closed: Vec<&str> = thread
+            .closed_problems
+            .iter()
+            .rev()
+            .take(3)
+            .map(|s| s.as_str())
+            .collect();
         if !recent_closed.is_empty() {
             buf.push_str("Recently resolved:\n");
             for p in recent_closed {
@@ -530,16 +559,16 @@ pub async fn get_temporal_context_packet(
     };
 
     Ok(TemporalContextPacket {
-        thread_id:      thread.id,
-        label:          thread.label,
-        status:         thread.status,
+        thread_id: thread.id,
+        label: thread.label,
+        status: thread.status,
         active_minutes: thread.active_minutes,
-        open_count:     thread.open_problems.len() as i64,
-        closed_count:   thread.closed_problems.len() as i64,
-        entity_count:   thread.entities.len() as i64,
+        open_count: thread.open_problems.len() as i64,
+        closed_count: thread.closed_problems.len() as i64,
+        entity_count: thread.entities.len() as i64,
         packet_text,
         is_empty,
-        generated_at:   now,
+        generated_at: now,
     })
 }
 
@@ -548,14 +577,14 @@ pub async fn get_temporal_context_packet(
 /// Default: 7 days (configurable by caller).
 #[tauri::command]
 pub async fn prune_inactive_threads(
-    state:         State<'_, AppState>,
+    state: State<'_, AppState>,
     days_inactive: i64,
 ) -> Result<i64, String> {
     let days = days_inactive.clamp(1, 365);
 
     let result = sqlx::query(
         "DELETE FROM working_threads
-         WHERE (julianday('now') - julianday(last_activity)) >= ?"
+         WHERE (julianday('now') - julianday(last_activity)) >= ?",
     )
     .bind(days)
     .execute(&*state.pool)

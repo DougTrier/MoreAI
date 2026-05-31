@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { type ModelRecord } from '../types/models';
+import RouteAwareModelSelect from './RouteAwareModelSelect';
+import type { ModelOffering, ProviderAccount, RouteRecord as RouteRecordType, VendorRecord } from '../types/apiStandards';
 import './CatalogWorkspace.css';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -91,10 +93,18 @@ const CATEGORY_ORDER = ['Reasoning', 'Vision', 'Code', 'General', 'Embeddings'];
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-type SourceTab = 'my_models' | 'openrouter';
+type SourceTab = 'my_models' | 'openrouter' | 'route_aware';
 
 export default function CatalogWorkspace() {
   const [sourceTab, setSourceTab] = useState<SourceTab>('my_models');
+
+  // Route-aware catalog (Phase 6 / 0300 schema)
+  const [raOfferings, setRaOfferings]   = useState<ModelOffering[]>([]);
+  const [raAccounts, setRaAccounts]     = useState<ProviderAccount[]>([]);
+  const [raRoutes, setRaRoutes]         = useState<RouteRecordType[]>([]);
+  const [raVendors, setRaVendors]       = useState<VendorRecord[]>([]);
+  const [raSelected, setRaSelected]     = useState('');
+  const [raLoading, setRaLoading]       = useState(false);
 
   // My models (local registry)
   const [myModels, setMyModels]   = useState<ModelRecord[]>([]);
@@ -170,6 +180,24 @@ export default function CatalogWorkspace() {
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orSearch]);
+
+  // Load route-aware catalog when tab is selected
+  useEffect(() => {
+    if (sourceTab !== 'route_aware') return;
+    setRaLoading(true);
+    Promise.all([
+      invoke<ModelOffering[]>('list_model_offerings').catch(() => []),
+      invoke<ProviderAccount[]>('list_provider_accounts').catch(() => []),
+      invoke<RouteRecordType[]>('list_routes').catch(() => []),
+      invoke<VendorRecord[]>('list_vendors').catch(() => []),
+    ]).then(([offerings, accounts, routes, vendors]) => {
+      setRaOfferings(offerings);
+      setRaAccounts(accounts);
+      setRaRoutes(routes);
+      setRaVendors(vendors);
+    }).finally(() => setRaLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceTab]);
 
   // Load provider key hints on mount
   const loadKeyHints = () => {
@@ -315,6 +343,14 @@ export default function CatalogWorkspace() {
           >
             OpenRouter Catalog
             <span className="catalog-src-count">{orCount > 0 ? orCount : '—'}</span>
+          </button>
+          <button
+            className={`catalog-src-tab ${sourceTab === 'route_aware' ? 'active' : ''}`}
+            onClick={() => setSourceTab('route_aware')}
+            title="Phase 6 normalized route/offering catalog (vendors, routes, offerings)"
+          >
+            Route Catalog
+            <span className="catalog-src-count">{raOfferings.length > 0 ? raOfferings.length : '—'}</span>
           </button>
         </div>
 
@@ -589,6 +625,45 @@ export default function CatalogWorkspace() {
             </div>
           );
         })()
+      )}
+
+      {/* ── Route-Aware catalog (Phase 6 / 0300 schema) ──────────────────────── */}
+      {sourceTab === 'route_aware' && (
+        <div style={{ padding: '16px' }}>
+          {raLoading ? (
+            <div className="catalog-loading">Loading route catalog…</div>
+          ) : raOfferings.length === 0 ? (
+            <div className="catalog-or-empty">
+              <div className="catalog-or-empty-icon">🗂️</div>
+              <div className="catalog-or-empty-title">No route-aware offerings yet</div>
+              <div className="catalog-or-empty-body">
+                Configure provider accounts and routes to populate this view.
+                The normalized catalog schema (migration 0300) is ready.
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div style={{ marginBottom: 12, fontSize: 13, color: 'var(--color-muted)' }}>
+                {raOfferings.length} offerings across {raRoutes.length} routes from {raVendors.length} vendors
+              </div>
+              <RouteAwareModelSelect
+                offerings={raOfferings}
+                accounts={raAccounts}
+                routes={raRoutes}
+                vendors={raVendors}
+                value={raSelected}
+                onChange={setRaSelected}
+                placeholder="— browse offerings —"
+              />
+              {raSelected && (
+                <div style={{ marginTop: 12, padding: 10, background: 'rgba(255,255,255,0.04)',
+                              borderRadius: 6, fontSize: 12, color: 'var(--color-text)' }}>
+                  Selected offering: <code>{raSelected}</code>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

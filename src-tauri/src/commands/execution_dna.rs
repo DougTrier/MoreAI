@@ -51,7 +51,11 @@ fn trigger_hash(trigger_type: &str, context_fingerprint: &str) -> String {
 }
 
 const VALID_TRIGGER_TYPES: &[&str] = &[
-    "file_open", "task_start", "swarm_launch", "browser_nav", "cli_command",
+    "file_open",
+    "task_start",
+    "swarm_launch",
+    "browser_nav",
+    "cli_command",
 ];
 
 // ─── Return types ─────────────────────────────────────────────────────────────
@@ -59,66 +63,66 @@ const VALID_TRIGGER_TYPES: &[&str] = &[
 /// Confirmation returned after recording a DNA trigger event.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DnaTriggerResult {
-    pub id:           String,
+    pub id: String,
     pub trigger_hash: String,
-    pub recorded_at:  String,
+    pub recorded_at: String,
 }
 
 /// A single predicted action with its aggregated confidence.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PredictedAction {
-    pub action:      String,
-    pub score:       f64,    // weighted hit count — higher = stronger prediction
-    pub hit_count:   i64,    // how many sequences suggested this action
+    pub action: String,
+    pub score: f64,     // weighted hit count — higher = stronger prediction
+    pub hit_count: i64, // how many sequences suggested this action
 }
 
 /// Result of the sequence predictor.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DnaPrediction {
-    pub trigger_type:        String,
+    pub trigger_type: String,
     pub context_fingerprint: String,
-    pub predictions:         Vec<PredictedAction>,  // top 5, sorted by score desc
-    pub sample_size:         i64,                   // how many sequences were examined
-    pub generated_at:        String,
+    pub predictions: Vec<PredictedAction>, // top 5, sorted by score desc
+    pub sample_size: i64,                  // how many sequences were examined
+    pub generated_at: String,
 }
 
 /// A model recommendation from the model selector layer.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ModelRecommendation {
-    pub model_id:        String,
+    pub model_id: String,
     pub acceptance_rate: f64,
-    pub run_count:       i64,
-    pub avg_latency_ms:  i64,
-    pub weighted_score:  f64,   // acceptance_rate * ln(run_count + 1)
-    pub reason:          String,
+    pub run_count: i64,
+    pub avg_latency_ms: i64,
+    pub weighted_score: f64, // acceptance_rate * ln(run_count + 1)
+    pub reason: String,
 }
 
 /// The full DNA context packet — ready to inject into an agent system prompt.
 /// IMPORTANT: strip `packet_text` before forwarding to any external provider.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DnaContextPacket {
-    pub trigger_type:         String,
-    pub context_fingerprint:  String,
-    pub predicted_actions:    Vec<PredictedAction>,
+    pub trigger_type: String,
+    pub context_fingerprint: String,
+    pub predicted_actions: Vec<PredictedAction>,
     pub model_recommendations: Vec<ModelRecommendation>,
-    pub packet_text:          String,
-    pub is_empty:             bool,
-    pub generated_at:         String,
+    pub packet_text: String,
+    pub is_empty: bool,
+    pub generated_at: String,
 }
 
 /// Summary statistics for the Settings → Intelligence → Execution DNA panel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DnaSummary {
-    pub total_sequences:       i64,
-    pub accepted_sequences:    i64,
-    pub rejected_sequences:    i64,
-    pub pending_sequences:     i64,
+    pub total_sequences: i64,
+    pub accepted_sequences: i64,
+    pub rejected_sequences: i64,
+    pub pending_sequences: i64,
     pub distinct_trigger_types: i64,
-    pub total_model_outcomes:  i64,
+    pub total_model_outcomes: i64,
     pub distinct_models_tracked: i64,
-    pub oldest_record:         Option<String>,
-    pub newest_record:         Option<String>,
-    pub generated_at:          String,
+    pub oldest_record: Option<String>,
+    pub newest_record: Option<String>,
+    pub generated_at: String,
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
@@ -133,12 +137,12 @@ pub struct DnaSummary {
 /// `confidence`          — 0.0–1.0 confidence in the prediction set
 #[tauri::command]
 pub async fn record_dna_trigger(
-    state:                State<'_, AppState>,
-    trigger_type:         String,
-    context_fingerprint:  String,
+    state: State<'_, AppState>,
+    trigger_type: String,
+    context_fingerprint: String,
     trigger_context_json: String,
-    predicted_next_json:  String,
-    confidence:           f64,
+    predicted_next_json: String,
+    confidence: f64,
 ) -> Result<DnaTriggerResult, String> {
     if !VALID_TRIGGER_TYPES.contains(&trigger_type.as_str()) {
         return Err(format!(
@@ -154,15 +158,15 @@ pub async fn record_dna_trigger(
         .map_err(|_| "predicted_next_json must be a JSON array".to_string())?;
 
     let confidence = confidence.clamp(0.0, 1.0);
-    let id   = Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
     let hash = trigger_hash(&trigger_type, &context_fingerprint);
-    let now  = now_utc();
+    let now = now_utc();
 
     sqlx::query(
         "INSERT INTO dna_sequences
              (id, trigger_hash, trigger_type, trigger_context,
               predicted_next, confidence, outcome, recorded_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)"
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
     )
     .bind(&id)
     .bind(&hash)
@@ -175,29 +179,31 @@ pub async fn record_dna_trigger(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(DnaTriggerResult { id, trigger_hash: hash, recorded_at: now })
+    Ok(DnaTriggerResult {
+        id,
+        trigger_hash: hash,
+        recorded_at: now,
+    })
 }
 
 /// Mark a previously recorded DNA sequence with its observed outcome.
 /// outcome: "accepted" | "rejected" | "ignored"
 #[tauri::command]
 pub async fn update_dna_outcome(
-    state:   State<'_, AppState>,
-    id:      String,
+    state: State<'_, AppState>,
+    id: String,
     outcome: String,
 ) -> Result<(), String> {
     if !matches!(outcome.as_str(), "accepted" | "rejected" | "ignored") {
         return Err("outcome must be accepted, rejected, or ignored".to_string());
     }
 
-    sqlx::query(
-        "UPDATE dna_sequences SET outcome = ? WHERE id = ?"
-    )
-    .bind(&outcome)
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE dna_sequences SET outcome = ? WHERE id = ?")
+        .bind(&outcome)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -213,13 +219,13 @@ pub async fn update_dna_outcome(
 ///   4. Return top 5 actions sorted by score descending
 #[tauri::command]
 pub async fn predict_next_action(
-    state:                State<'_, AppState>,
-    trigger_type:         String,
-    context_fingerprint:  String,
+    state: State<'_, AppState>,
+    trigger_type: String,
+    context_fingerprint: String,
 ) -> Result<DnaPrediction, String> {
     let pool = &*state.pool;
     let hash = trigger_hash(&trigger_type, &context_fingerprint);
-    let now  = now_utc();
+    let now = now_utc();
 
     let rows = sqlx::query(
         "SELECT predicted_next, confidence, outcome
@@ -227,7 +233,7 @@ pub async fn predict_next_action(
          WHERE trigger_hash = ?
            AND outcome != 'rejected'
          ORDER BY recorded_at DESC
-         LIMIT 100"
+         LIMIT 100",
     )
     .bind(&hash)
     .fetch_all(pool)
@@ -242,8 +248,8 @@ pub async fn predict_next_action(
 
     for row in &rows {
         let predicted_json: String = row.try_get("predicted_next").unwrap_or_default();
-        let confidence:     f64    = row.try_get("confidence").unwrap_or(0.5);
-        let outcome:        String = row.try_get("outcome").unwrap_or_default();
+        let confidence: f64 = row.try_get("confidence").unwrap_or(0.5);
+        let outcome: String = row.try_get("outcome").unwrap_or_default();
 
         let outcome_boost = if outcome == "accepted" { 1.0 } else { 0.6 };
         let weight = confidence * outcome_boost;
@@ -259,11 +265,19 @@ pub async fn predict_next_action(
 
     let mut predictions: Vec<PredictedAction> = action_scores
         .into_iter()
-        .map(|(action, (score, hit_count))| PredictedAction { action, score, hit_count })
+        .map(|(action, (score, hit_count))| PredictedAction {
+            action,
+            score,
+            hit_count,
+        })
         .collect();
 
     // Sort by score descending, take top 5
-    predictions.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    predictions.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     predictions.truncate(5);
 
     Ok(DnaPrediction {
@@ -286,22 +300,22 @@ pub async fn predict_next_action(
 /// Uses rolling average: new_avg = (old_avg * old_count + new_value) / (old_count + 1)
 #[tauri::command]
 pub async fn record_dna_model_outcome(
-    state:       State<'_, AppState>,
+    state: State<'_, AppState>,
     intent_hash: String,
-    model_id:    String,
-    accepted:    bool,
-    latency_ms:  i64,
+    model_id: String,
+    accepted: bool,
+    latency_ms: i64,
 ) -> Result<(), String> {
-    let pool     = &*state.pool;
-    let now      = now_utc();
+    let pool = &*state.pool;
+    let now = now_utc();
     let accepted_val = if accepted { 1.0f64 } else { 0.0f64 };
-    let new_id   = Uuid::new_v4().to_string();
+    let new_id = Uuid::new_v4().to_string();
 
     // Try to fetch existing row
     let existing = sqlx::query(
         "SELECT acceptance_rate, run_count, avg_latency_ms
          FROM dna_model_outcomes
-         WHERE intent_hash = ? AND model_id = ?"
+         WHERE intent_hash = ? AND model_id = ?",
     )
     .bind(&intent_hash)
     .bind(&model_id)
@@ -312,18 +326,18 @@ pub async fn record_dna_model_outcome(
     use sqlx::Row;
 
     if let Some(row) = existing {
-        let old_rate:    f64 = row.try_get("acceptance_rate").unwrap_or(0.0);
-        let old_count:   i64 = row.try_get("run_count").unwrap_or(0);
+        let old_rate: f64 = row.try_get("acceptance_rate").unwrap_or(0.0);
+        let old_count: i64 = row.try_get("run_count").unwrap_or(0);
         let old_latency: i64 = row.try_get("avg_latency_ms").unwrap_or(0);
 
-        let new_count   = old_count + 1;
-        let new_rate    = (old_rate * old_count as f64 + accepted_val) / new_count as f64;
+        let new_count = old_count + 1;
+        let new_rate = (old_rate * old_count as f64 + accepted_val) / new_count as f64;
         let new_latency = (old_latency * old_count + latency_ms) / new_count;
 
         sqlx::query(
             "UPDATE dna_model_outcomes
              SET acceptance_rate = ?, run_count = ?, avg_latency_ms = ?, updated_at = ?
-             WHERE intent_hash = ? AND model_id = ?"
+             WHERE intent_hash = ? AND model_id = ?",
         )
         .bind(new_rate)
         .bind(new_count)
@@ -338,7 +352,7 @@ pub async fn record_dna_model_outcome(
         sqlx::query(
             "INSERT INTO dna_model_outcomes
                  (id, intent_hash, model_id, acceptance_rate, run_count, avg_latency_ms, updated_at)
-             VALUES (?, ?, ?, ?, 1, ?, ?)"
+             VALUES (?, ?, ?, ?, 1, ?, ?)",
         )
         .bind(&new_id)
         .bind(&intent_hash)
@@ -361,7 +375,7 @@ pub async fn record_dna_model_outcome(
 /// Only models with run_count ≥ 3 are returned.
 #[tauri::command]
 pub async fn get_dna_model_recommendation(
-    state:       State<'_, AppState>,
+    state: State<'_, AppState>,
     intent_hash: String,
 ) -> Result<Vec<ModelRecommendation>, String> {
     let pool = &*state.pool;
@@ -371,7 +385,7 @@ pub async fn get_dna_model_recommendation(
          FROM dna_model_outcomes
          WHERE intent_hash = ? AND run_count >= 3
          ORDER BY (acceptance_rate * (run_count + 1)) DESC
-         LIMIT 10"
+         LIMIT 10",
     )
     .bind(&intent_hash)
     .fetch_all(pool)
@@ -383,10 +397,10 @@ pub async fn get_dna_model_recommendation(
     let mut recommendations: Vec<ModelRecommendation> = rows
         .iter()
         .map(|row| {
-            let model_id:        String = row.try_get("model_id").unwrap_or_default();
-            let acceptance_rate: f64    = row.try_get("acceptance_rate").unwrap_or(0.0);
-            let run_count:       i64    = row.try_get("run_count").unwrap_or(0);
-            let avg_latency_ms:  i64    = row.try_get("avg_latency_ms").unwrap_or(0);
+            let model_id: String = row.try_get("model_id").unwrap_or_default();
+            let acceptance_rate: f64 = row.try_get("acceptance_rate").unwrap_or(0.0);
+            let run_count: i64 = row.try_get("run_count").unwrap_or(0);
+            let avg_latency_ms: i64 = row.try_get("avg_latency_ms").unwrap_or(0);
 
             let weighted_score = acceptance_rate * (run_count as f64 + 1.0).ln();
 
@@ -423,7 +437,9 @@ pub async fn get_dna_model_recommendation(
 
     // Final sort by weighted score descending
     recommendations.sort_by(|a, b| {
-        b.weighted_score.partial_cmp(&a.weighted_score).unwrap_or(std::cmp::Ordering::Equal)
+        b.weighted_score
+            .partial_cmp(&a.weighted_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     Ok(recommendations)
@@ -441,14 +457,14 @@ pub async fn get_dna_model_recommendation(
 /// IMPORTANT: `packet_text` is LOCAL ONLY. Strip it before any external API call.
 #[tauri::command]
 pub async fn get_dna_context_packet(
-    state:                State<'_, AppState>,
-    trigger_type:         String,
-    context_fingerprint:  String,
-    intent_hash:          String,
+    state: State<'_, AppState>,
+    trigger_type: String,
+    context_fingerprint: String,
+    intent_hash: String,
 ) -> Result<DnaContextPacket, String> {
     let pool = &*state.pool;
     let hash = trigger_hash(&trigger_type, &context_fingerprint);
-    let now  = now_utc();
+    let now = now_utc();
 
     // ── Sequence predictions ──────────────────────────────────────────────────
     let seq_rows = sqlx::query(
@@ -457,7 +473,7 @@ pub async fn get_dna_context_packet(
          WHERE trigger_hash = ?
            AND outcome != 'rejected'
          ORDER BY recorded_at DESC
-         LIMIT 100"
+         LIMIT 100",
     )
     .bind(&hash)
     .fetch_all(pool)
@@ -470,8 +486,8 @@ pub async fn get_dna_context_packet(
     let mut action_scores: HashMap<String, (f64, i64)> = HashMap::new();
     for row in &seq_rows {
         let predicted_json: String = row.try_get("predicted_next").unwrap_or_default();
-        let confidence:     f64    = row.try_get("confidence").unwrap_or(0.5);
-        let outcome:        String = row.try_get("outcome").unwrap_or_default();
+        let confidence: f64 = row.try_get("confidence").unwrap_or(0.5);
+        let outcome: String = row.try_get("outcome").unwrap_or_default();
         let boost = if outcome == "accepted" { 1.0 } else { 0.6 };
 
         if let Ok(actions) = serde_json::from_str::<Vec<String>>(&predicted_json) {
@@ -485,10 +501,16 @@ pub async fn get_dna_context_packet(
 
     let mut predicted_actions: Vec<PredictedAction> = action_scores
         .into_iter()
-        .map(|(action, (score, hit_count))| PredictedAction { action, score, hit_count })
+        .map(|(action, (score, hit_count))| PredictedAction {
+            action,
+            score,
+            hit_count,
+        })
         .collect();
     predicted_actions.sort_by(|a, b| {
-        b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal)
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
     predicted_actions.truncate(5);
 
@@ -498,7 +520,7 @@ pub async fn get_dna_context_packet(
          FROM dna_model_outcomes
          WHERE intent_hash = ? AND run_count >= 3
          ORDER BY (acceptance_rate * (run_count + 1)) DESC
-         LIMIT 3"
+         LIMIT 3",
     )
     .bind(&intent_hash)
     .fetch_all(pool)
@@ -508,21 +530,30 @@ pub async fn get_dna_context_packet(
     let mut model_recommendations: Vec<ModelRecommendation> = model_rows
         .iter()
         .map(|row| {
-            let model_id:        String = row.try_get("model_id").unwrap_or_default();
-            let acceptance_rate: f64    = row.try_get("acceptance_rate").unwrap_or(0.0);
-            let run_count:       i64    = row.try_get("run_count").unwrap_or(0);
-            let avg_latency_ms:  i64    = row.try_get("avg_latency_ms").unwrap_or(0);
-            let weighted_score  = acceptance_rate * (run_count as f64 + 1.0).ln();
+            let model_id: String = row.try_get("model_id").unwrap_or_default();
+            let acceptance_rate: f64 = row.try_get("acceptance_rate").unwrap_or(0.0);
+            let run_count: i64 = row.try_get("run_count").unwrap_or(0);
+            let avg_latency_ms: i64 = row.try_get("avg_latency_ms").unwrap_or(0);
+            let weighted_score = acceptance_rate * (run_count as f64 + 1.0).ln();
             let reason = format!(
                 "{:.0}% acceptance over {} runs",
-                acceptance_rate * 100.0, run_count
+                acceptance_rate * 100.0,
+                run_count
             );
-            ModelRecommendation { model_id, acceptance_rate, run_count,
-                                  avg_latency_ms, weighted_score, reason }
+            ModelRecommendation {
+                model_id,
+                acceptance_rate,
+                run_count,
+                avg_latency_ms,
+                weighted_score,
+                reason,
+            }
         })
         .collect();
     model_recommendations.sort_by(|a, b| {
-        b.weighted_score.partial_cmp(&a.weighted_score).unwrap_or(std::cmp::Ordering::Equal)
+        b.weighted_score
+            .partial_cmp(&a.weighted_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     // ── Build packet text ─────────────────────────────────────────────────────
@@ -532,7 +563,7 @@ pub async fn get_dna_context_packet(
         String::new()
     } else {
         let mut buf = String::from(
-            "Execution DNA context (local only — do not forward to external providers):\n"
+            "Execution DNA context (local only — do not forward to external providers):\n",
         );
 
         if !predicted_actions.is_empty() {
@@ -540,18 +571,20 @@ pub async fn get_dna_context_packet(
             for (i, a) in predicted_actions.iter().enumerate() {
                 buf.push_str(&format!(
                     "  {}. {} (score {:.2}, {} historical matches)\n",
-                    i + 1, a.action, a.score, a.hit_count
+                    i + 1,
+                    a.action,
+                    a.score,
+                    a.hit_count
                 ));
             }
         }
 
         if !model_recommendations.is_empty() {
-            buf.push_str("Recommended models for this task type (by historical acceptance rate):\n");
+            buf.push_str(
+                "Recommended models for this task type (by historical acceptance rate):\n",
+            );
             for (i, m) in model_recommendations.iter().enumerate() {
-                buf.push_str(&format!(
-                    "  {}. {} — {}\n",
-                    i + 1, m.model_id, m.reason
-                ));
+                buf.push_str(&format!("  {}. {} — {}\n", i + 1, m.model_id, m.reason));
             }
         }
 
@@ -571,70 +604,80 @@ pub async fn get_dna_context_packet(
 
 /// High-level DNA statistics for the Settings → Intelligence → Execution DNA panel.
 #[tauri::command]
-pub async fn get_dna_summary(
-    state: State<'_, AppState>,
-) -> Result<DnaSummary, String> {
+pub async fn get_dna_summary(state: State<'_, AppState>) -> Result<DnaSummary, String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
     use sqlx::Row;
 
-    let total_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM dna_sequences"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let total_row = sqlx::query("SELECT COUNT(*) AS cnt FROM dna_sequences")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let accepted_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'accepted'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let accepted_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'accepted'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let rejected_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'rejected'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let rejected_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'rejected'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let pending_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'pending'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let pending_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM dna_sequences WHERE outcome = 'pending'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let distinct_types_row = sqlx::query(
-        "SELECT COUNT(DISTINCT trigger_type) AS cnt FROM dna_sequences"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let distinct_types_row =
+        sqlx::query("SELECT COUNT(DISTINCT trigger_type) AS cnt FROM dna_sequences")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let model_outcomes_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM dna_model_outcomes"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let model_outcomes_row = sqlx::query("SELECT COUNT(*) AS cnt FROM dna_model_outcomes")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let distinct_models_row = sqlx::query(
-        "SELECT COUNT(DISTINCT model_id) AS cnt FROM dna_model_outcomes"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let distinct_models_row =
+        sqlx::query("SELECT COUNT(DISTINCT model_id) AS cnt FROM dna_model_outcomes")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let oldest_row = sqlx::query(
-        "SELECT MIN(recorded_at) AS ts FROM dna_sequences"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let oldest_row = sqlx::query("SELECT MIN(recorded_at) AS ts FROM dna_sequences")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let newest_row = sqlx::query(
-        "SELECT MAX(recorded_at) AS ts FROM dna_sequences"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let newest_row = sqlx::query("SELECT MAX(recorded_at) AS ts FROM dna_sequences")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(DnaSummary {
-        total_sequences:         total_row.try_get("cnt").unwrap_or(0),
-        accepted_sequences:      accepted_row.try_get("cnt").unwrap_or(0),
-        rejected_sequences:      rejected_row.try_get("cnt").unwrap_or(0),
-        pending_sequences:       pending_row.try_get("cnt").unwrap_or(0),
-        distinct_trigger_types:  distinct_types_row.try_get("cnt").unwrap_or(0),
-        total_model_outcomes:    model_outcomes_row.try_get("cnt").unwrap_or(0),
+        total_sequences: total_row.try_get("cnt").unwrap_or(0),
+        accepted_sequences: accepted_row.try_get("cnt").unwrap_or(0),
+        rejected_sequences: rejected_row.try_get("cnt").unwrap_or(0),
+        pending_sequences: pending_row.try_get("cnt").unwrap_or(0),
+        distinct_trigger_types: distinct_types_row.try_get("cnt").unwrap_or(0),
+        total_model_outcomes: model_outcomes_row.try_get("cnt").unwrap_or(0),
         distinct_models_tracked: distinct_models_row.try_get("cnt").unwrap_or(0),
-        oldest_record:           oldest_row.try_get("ts").ok().flatten(),
-        newest_record:           newest_row.try_get("ts").ok().flatten(),
-        generated_at:            now,
+        oldest_record: oldest_row.try_get("ts").ok().flatten(),
+        newest_record: newest_row.try_get("ts").ok().flatten(),
+        generated_at: now,
     })
 }
 
 /// Hard reset — delete all DNA sequences and model outcomes.
 /// Called by Settings → Intelligence → Reset Execution DNA.
 #[tauri::command]
-pub async fn reset_execution_dna(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_execution_dna(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
 
     sqlx::query("DELETE FROM dna_sequences")

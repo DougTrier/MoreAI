@@ -21,12 +21,12 @@ use uuid::Uuid;
 use crate::score_store::get_score_pool;
 use crate::AppState;
 
-use super::colosseum_wordle as wordle;
-use super::colosseum_mastermind as mastermind;
 use super::colosseum_battleship as battleship;
-use super::colosseum_uno as uno;
-use super::colosseum_monopoly as monopoly;
 use super::colosseum_chess as chess;
+use super::colosseum_mastermind as mastermind;
+use super::colosseum_monopoly as monopoly;
+use super::colosseum_uno as uno;
+use super::colosseum_wordle as wordle;
 
 // ─── Card types ──────────────────────────────────────────────────────────────
 
@@ -85,9 +85,9 @@ pub struct TurnSummary {
 
 pub const BADGE_TIERS: &[(&str, i64, f64)] = &[
     ("platinum", 500, 0.48),
-    ("gold",     250, 0.45),
-    ("silver",   100, 0.42),
-    ("bronze",    50, 0.38),
+    ("gold", 250, 0.45),
+    ("silver", 100, 0.42),
+    ("bronze", 50, 0.38),
 ];
 pub const BADGE_MIN_ROUNDS: i64 = 50; // minimum rounds to qualify for any badge
 
@@ -156,7 +156,9 @@ pub struct MatchDisplayState {
 
 fn new_shoe() -> Vec<Card> {
     let suits = ["♠", "♥", "♦", "♣"];
-    let ranks = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+    let ranks = [
+        "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K",
+    ];
     let mut deck = Vec::with_capacity(208);
     for _ in 0..4 {
         for &suit in &suits {
@@ -281,7 +283,12 @@ fn basic_strategy_score(state: &BlackjackState, action: &str) -> f64 {
 }
 
 /// Core basic strategy lookup.
-fn basic_strategy_action(player_val: i32, soft: bool, dealer_up: i32, first_action: bool) -> &'static str {
+fn basic_strategy_action(
+    player_val: i32,
+    soft: bool,
+    dealer_up: i32,
+    first_action: bool,
+) -> &'static str {
     if soft {
         // Soft totals (Ace counting as 11).
         match player_val {
@@ -520,7 +527,10 @@ fn format_blackjack_prompt(state: &BlackjackState) -> String {
 fn parse_action(response: &str) -> String {
     let lower = response.to_lowercase();
     // Most specific patterns first.
-    if lower.contains("double_down") || lower.contains("double down") || lower.contains("doubledown") {
+    if lower.contains("double_down")
+        || lower.contains("double down")
+        || lower.contains("doubledown")
+    {
         return "double_down".to_string();
     }
     if lower.contains("surrender") {
@@ -615,11 +625,17 @@ async fn call_ollama(endpoint_url: &str, model_name: &str, prompt: &str) -> Resu
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        let detail = if body_text.trim_start().starts_with("<!") || body_text.trim_start().starts_with("<html") {
+        let detail = if body_text.trim_start().starts_with("<!")
+            || body_text.trim_start().starts_with("<html")
+        {
             format!("HTML error page returned — check endpoint URL. (HTTP {status})")
         } else {
             let t = body_text.trim();
-            if t.len() > 300 { format!("{}…", &t[..300]) } else { t.to_string() }
+            if t.len() > 300 {
+                format!("{}…", &t[..300])
+            } else {
+                t.to_string()
+            }
         };
         return Err(format!("Ollama HTTP {status}: {detail}"));
     }
@@ -687,7 +703,9 @@ async fn call_openai_compat(
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
         // If the body is HTML the endpoint URL is wrong — strip the HTML and give a clear hint.
-        let detail = if body_text.trim_start().starts_with("<!") || body_text.trim_start().starts_with("<html") {
+        let detail = if body_text.trim_start().starts_with("<!")
+            || body_text.trim_start().starts_with("<html")
+        {
             format!(
                 "The endpoint returned an HTML page instead of JSON — \
                  the URL is likely wrong or missing /v1. \
@@ -696,7 +714,11 @@ async fn call_openai_compat(
         } else {
             // Truncate long JSON error bodies to 300 chars.
             let trimmed = body_text.trim();
-            if trimmed.len() > 300 { format!("{}…", &trimmed[..300]) } else { trimmed.to_string() }
+            if trimmed.len() > 300 {
+                format!("{}…", &trimmed[..300])
+            } else {
+                trimmed.to_string()
+            }
         };
         return Err(format!("OpenAI-compat HTTP {status}: {detail}"));
     }
@@ -734,11 +756,17 @@ async fn call_anthropic(api_key: &str, model_name: &str, prompt: &str) -> Result
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        let detail = if body_text.trim_start().starts_with("<!") || body_text.trim_start().starts_with("<html") {
+        let detail = if body_text.trim_start().starts_with("<!")
+            || body_text.trim_start().starts_with("<html")
+        {
             format!("HTML error page returned — unexpected. (HTTP {status})")
         } else {
             let t = body_text.trim();
-            if t.len() > 300 { format!("{}…", &t[..300]) } else { t.to_string() }
+            if t.len() > 300 {
+                format!("{}…", &t[..300])
+            } else {
+                t.to_string()
+            }
         };
         return Err(format!("Anthropic HTTP {status}: {detail}"));
     }
@@ -778,8 +806,8 @@ async fn ensure_ollama_for_colosseum() {
     }
 
     // Not healthy — spawn `ollama serve` (or let an existing stale process restart).
-    let parallel = crate::commands::ollama_server::NUM_PARALLEL
-        .load(std::sync::atomic::Ordering::Relaxed);
+    let parallel =
+        crate::commands::ollama_server::NUM_PARALLEL.load(std::sync::atomic::Ordering::Relaxed);
 
     let _ = tokio::process::Command::new("ollama")
         .arg("serve")
@@ -833,7 +861,9 @@ async fn call_model_once(
     } else {
         row.api_key_ref.clone()
     };
-    let api_key = crate::key_store::retrieve_key(&key_ref).await.unwrap_or_default();
+    let api_key = crate::key_store::retrieve_key(&key_ref)
+        .await
+        .unwrap_or_default();
 
     let t0 = std::time::Instant::now();
 
@@ -843,9 +873,7 @@ async fn call_model_once(
             call_ollama(&row.endpoint_url, &row.model_name, prompt).await?
         }
         "anthropic" => call_anthropic(&api_key, &row.model_name, prompt).await?,
-        _ => {
-            call_openai_compat(&row.endpoint_url, &api_key, &row.model_name, prompt).await?
-        }
+        _ => call_openai_compat(&row.endpoint_url, &api_key, &row.model_name, prompt).await?,
     };
 
     let latency_ms = t0.elapsed().as_millis() as i64;
@@ -856,13 +884,11 @@ async fn call_model_once(
 
 async fn load_blackjack_state(match_id: &str) -> Result<BlackjackState, String> {
     let pool = get_score_pool();
-    let row = sqlx::query(
-        "SELECT state_json FROM colosseum_match_states WHERE match_id = ?",
-    )
-    .bind(match_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("Match state not found for {match_id}: {e}"))?;
+    let row = sqlx::query("SELECT state_json FROM colosseum_match_states WHERE match_id = ?")
+        .bind(match_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Match state not found for {match_id}: {e}"))?;
 
     let json: String = sqlx::Row::get(&row, "state_json");
     serde_json::from_str(&json).map_err(|e| format!("State parse error: {e}"))
@@ -981,11 +1007,11 @@ async fn update_capability_card(
 
     // Map game_type to the target capability field (safe: always a hardcoded string).
     let field = match game_type {
-        "wordle"     => "planning_score",
+        "wordle" => "planning_score",
         "mastermind" => "hidden_info_score",
         "battleship" => "long_context_stable",
-        "uno"        => "rule_retention",
-        _            => "arithmetic_score", // blackjack + fallback
+        "uno" => "rule_retention",
+        _ => "arithmetic_score", // blackjack + fallback
     };
 
     let sql = format!(
@@ -1026,7 +1052,10 @@ async fn detect_and_store_drift(model_id: &str, match_id: &str) {
     let pool = get_score_pool();
 
     #[derive(sqlx::FromRow)]
-    struct DriftTurn { turn_number: i64, strategy_score: f64 }
+    struct DriftTurn {
+        turn_number: i64,
+        strategy_score: f64,
+    }
 
     let turns: Vec<DriftTurn> = sqlx::query_as::<_, DriftTurn>(
         // Order by played_at so multi-round sessions (where turn_number resets to 0 each
@@ -1043,12 +1072,17 @@ async fn detect_and_store_drift(model_id: &str, match_id: &str) {
     const WINDOW: usize = 5;
     const DRIFT_THRESHOLD: f64 = 0.85;
 
-    if turns.len() < WINDOW { return; }
+    if turns.len() < WINDOW {
+        return;
+    }
 
     let mut drift_turn: Option<i64> = None;
     for i in (WINDOW - 1)..turns.len() {
         let start = i + 1 - WINDOW;
-        let rolling: f64 = turns[start..=i].iter().map(|t| t.strategy_score).sum::<f64>()
+        let rolling: f64 = turns[start..=i]
+            .iter()
+            .map(|t| t.strategy_score)
+            .sum::<f64>()
             / WINDOW as f64;
         if rolling < DRIFT_THRESHOLD {
             drift_turn = Some(turns[i].turn_number);
@@ -1105,20 +1139,25 @@ async fn check_and_award_badges(model_id: &str, match_id: &str) {
     .bind(model_id)
     .fetch_optional(pool)
     .await
-    .unwrap_or(None) else { return };
+    .unwrap_or(None) else {
+        return;
+    };
 
     // Require at least 3 matches before awarding to avoid noise from a single game.
-    if card.matches_played < 3 { return; }
+    if card.matches_played < 3 {
+        return;
+    }
 
     // Load per-role thresholds (default 0.75 if not configured).
     #[derive(sqlx::FromRow)]
-    struct ThreshRow { role: String, min_score: f64 }
-    let thresh_rows = sqlx::query_as::<_, ThreshRow>(
-        "SELECT role, min_score FROM role_thresholds",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    struct ThreshRow {
+        role: String,
+        min_score: f64,
+    }
+    let thresh_rows = sqlx::query_as::<_, ThreshRow>("SELECT role, min_score FROM role_thresholds")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
     let thresholds: std::collections::HashMap<String, f64> = thresh_rows
         .into_iter()
         .map(|r| (r.role, r.min_score))
@@ -1127,21 +1166,37 @@ async fn check_and_award_badges(model_id: &str, match_id: &str) {
 
     // Composite score formula per role — derived from the roadmap's evaluation protocol.
     let role_scores: &[(&str, f64)] = &[
-        ("conductor",       (card.long_context_stable + card.planning_score + card.correction_recovery) / 3.0),
-        ("reviewer",        (card.correction_recovery + card.rule_retention) / 2.0),
-        ("planner",         (card.planning_score + card.long_context_stable) / 2.0),
-        ("code_specialist", (card.arithmetic_score + card.correction_recovery) / 2.0),
-        ("adversary",       (card.rule_retention + card.hidden_info_score + card.planning_score) / 3.0),
-        ("synthesizer",     (card.planning_score + card.hidden_info_score) / 2.0),
+        (
+            "conductor",
+            (card.long_context_stable + card.planning_score + card.correction_recovery) / 3.0,
+        ),
+        (
+            "reviewer",
+            (card.correction_recovery + card.rule_retention) / 2.0,
+        ),
+        (
+            "planner",
+            (card.planning_score + card.long_context_stable) / 2.0,
+        ),
+        (
+            "code_specialist",
+            (card.arithmetic_score + card.correction_recovery) / 2.0,
+        ),
+        (
+            "adversary",
+            (card.rule_retention + card.hidden_info_score + card.planning_score) / 3.0,
+        ),
+        (
+            "synthesizer",
+            (card.planning_score + card.hidden_info_score) / 2.0,
+        ),
     ];
 
     for &(role, score) in role_scores {
         let threshold = thresholds.get(role).copied().unwrap_or(default_threshold);
         if score >= threshold {
-            let _ = crate::score_store::award_role_badge(
-                model_id, role, score, Some(match_id),
-            )
-            .await;
+            let _ =
+                crate::score_store::award_role_badge(model_id, role, score, Some(match_id)).await;
         }
     }
 }
@@ -1225,21 +1280,33 @@ async fn build_generic_game_display(
             let st = wordle::load_state(match_id).await?;
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = wordle::is_complete(&st);
-            let la = if ic { vec![] } else { vec!["type_word".to_string()] };
+            let la = if ic {
+                vec![]
+            } else {
+                vec!["type_word".to_string()]
+            };
             Ok((sj, st.attempts_used, st.max_attempts, st.phase, la, ic))
         }
         "mastermind" => {
             let st = mastermind::load_state(match_id).await?;
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = mastermind::is_complete(&st);
-            let la = if ic { vec![] } else { vec!["guess_code".to_string()] };
+            let la = if ic {
+                vec![]
+            } else {
+                vec!["guess_code".to_string()]
+            };
             Ok((sj, st.attempts_used, st.max_attempts, st.phase, la, ic))
         }
         "battleship" => {
             let st = battleship::load_state(match_id).await?;
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = battleship::is_complete(&st);
-            let la = if ic { vec![] } else { battleship::legal_actions(&st) };
+            let la = if ic {
+                vec![]
+            } else {
+                battleship::legal_actions(&st)
+            };
             let shots = st.player_shots.len() as i32;
             Ok((sj, shots, 0, st.phase, la, ic))
         }
@@ -1247,7 +1314,11 @@ async fn build_generic_game_display(
             let st = uno::load_state(match_id).await?;
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = uno::is_complete(&st);
-            let la = if ic { vec![] } else { uno::legal_action_strings(&st) };
+            let la = if ic {
+                vec![]
+            } else {
+                uno::legal_action_strings(&st)
+            };
             let hand_size = st.player_hand.len() as i32;
             let house_size = st.house_hand.len() as i32;
             Ok((sj, hand_size, house_size, st.phase, la, ic))
@@ -1256,7 +1327,11 @@ async fn build_generic_game_display(
             let st = monopoly::load_state(match_id).await?;
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = monopoly::is_complete(&st);
-            let la = if ic { vec![] } else { monopoly::legal_actions(&st) };
+            let la = if ic {
+                vec![]
+            } else {
+                monopoly::legal_actions(&st)
+            };
             let p0_money = st.players.first().map(|p| p.money).unwrap_or(0);
             let p1_money = st.players.get(1).map(|p| p.money).unwrap_or(0);
             Ok((sj, p0_money, p1_money, st.phase, la, ic))
@@ -1266,8 +1341,18 @@ async fn build_generic_game_display(
             let sj = serde_json::to_string(&st).unwrap_or_default();
             let ic = chess::is_complete(&st);
             let la = if ic { vec![] } else { chess::legal_moves(&st) };
-            let white_pieces = st.board.iter().flatten().filter(|p| p.c == chess::WHITE).count() as i32;
-            let black_pieces = st.board.iter().flatten().filter(|p| p.c == chess::BLACK).count() as i32;
+            let white_pieces = st
+                .board
+                .iter()
+                .flatten()
+                .filter(|p| p.c == chess::WHITE)
+                .count() as i32;
+            let black_pieces = st
+                .board
+                .iter()
+                .flatten()
+                .filter(|p| p.c == chess::BLACK)
+                .count() as i32;
             Ok((sj, white_pieces, black_pieces, st.phase, la, ic))
         }
         _ => Err(format!("Unknown game type: {game_type}")),
@@ -1335,23 +1420,43 @@ async fn build_display_state(
     };
 
     // Load game state — dispatch by game type.
-    let (state_json, player_hand, dealer_hand, player_value, dealer_visible_value, phase_str, legal, is_complete) =
-        if m.game_type == "blackjack" {
-            let bj = load_blackjack_state(match_id).await?;
-            let sj = serde_json::to_string(&bj).unwrap_or_default();
-            let pv = hand_value(&bj.player_hand);
-            let dv = hand_value(
-                &bj.dealer_hand.iter().filter(|c| !c.hidden).cloned().collect::<Vec<_>>(),
-            );
-            let la = legal_actions(&bj);
-            let ic = bj.phase == "complete";
-            let ph = bj.phase.clone();
-            (sj, bj.player_hand.clone(), bj.dealer_hand.clone(), pv, dv, ph, la, ic)
-        } else {
-            let (sj, pv, dv, ph, la, ic) =
-                build_generic_game_display(match_id, &m.game_type).await?;
-            (sj, vec![], vec![], pv, dv, ph, la, ic)
-        };
+    let (
+        state_json,
+        player_hand,
+        dealer_hand,
+        player_value,
+        dealer_visible_value,
+        phase_str,
+        legal,
+        is_complete,
+    ) = if m.game_type == "blackjack" {
+        let bj = load_blackjack_state(match_id).await?;
+        let sj = serde_json::to_string(&bj).unwrap_or_default();
+        let pv = hand_value(&bj.player_hand);
+        let dv = hand_value(
+            &bj.dealer_hand
+                .iter()
+                .filter(|c| !c.hidden)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        let la = legal_actions(&bj);
+        let ic = bj.phase == "complete";
+        let ph = bj.phase.clone();
+        (
+            sj,
+            bj.player_hand.clone(),
+            bj.dealer_hand.clone(),
+            pv,
+            dv,
+            ph,
+            la,
+            ic,
+        )
+    } else {
+        let (sj, pv, dv, ph, la, ic) = build_generic_game_display(match_id, &m.game_type).await?;
+        (sj, vec![], vec![], pv, dv, ph, la, ic)
+    };
 
     let recent = load_recent_turns(match_id).await;
 
@@ -1418,15 +1523,28 @@ pub async fn start_colosseum_match(
     // model_id of the agent filling the role (required when agent_role is Some).
     agent_role_id: Option<String>,
 ) -> Result<MatchDisplayState, String> {
-    const VALID_GAMES: &[&str] = &["blackjack", "wordle", "mastermind", "battleship", "uno", "monopoly", "chess"];
+    const VALID_GAMES: &[&str] = &[
+        "blackjack",
+        "wordle",
+        "mastermind",
+        "battleship",
+        "uno",
+        "monopoly",
+        "chess",
+    ];
     if !VALID_GAMES.contains(&game.as_str()) {
-        return Err(format!("Unknown game: '{game}'. Valid games: {}", VALID_GAMES.join(", ")));
+        return Err(format!(
+            "Unknown game: '{game}'. Valid games: {}",
+            VALID_GAMES.join(", ")
+        ));
     }
 
     // Validate agent_role if provided.
     if let Some(ref role) = agent_role {
         if !["referee", "advisor"].contains(&role.as_str()) {
-            return Err(format!("Invalid agent_role: '{role}'. Must be 'referee' or 'advisor'."));
+            return Err(format!(
+                "Invalid agent_role: '{role}'. Must be 'referee' or 'advisor'."
+            ));
         }
         if agent_role_id.is_none() {
             return Err("agent_role_id is required when agent_role is set.".to_string());
@@ -1439,15 +1557,21 @@ pub async fn start_colosseum_match(
     let a_type = player_a_type.unwrap_or_else(|| "agent".to_string());
     // Determine player_b type based on match_type.
     let b_type = match match_type.as_str() {
-        "human_human"             => "human",
+        "human_human" => "human",
         "agent_cpu" | "human_cpu" => "cpu",
-        _ => if player_b_id.is_some() { "agent" } else { "" },
+        _ => {
+            if player_b_id.is_some() {
+                "agent"
+            } else {
+                ""
+            }
+        }
     };
     // Ensure player_b_id has a sensible default when not supplied.
     let player_b_id = match match_type.as_str() {
-        "human_human"             => Some(player_b_id.unwrap_or_else(|| "Player 2".to_string())),
+        "human_human" => Some(player_b_id.unwrap_or_else(|| "Player 2".to_string())),
         "agent_cpu" | "human_cpu" => Some(player_b_id.unwrap_or_else(|| "cpu".to_string())),
-        _                         => player_b_id,
+        _ => player_b_id,
     };
 
     // Validate that the model exists BEFORE inserting the match row.
@@ -1461,19 +1585,15 @@ pub async fn start_colosseum_match(
         .await
         .map_err(|e| format!("DB error: {e}"))?
         .ok_or_else(|| format!("Model not found: {player_a_id}"))?;
-
     }
 
     // If an agent role model is specified, validate it exists in the models table.
     if let Some(ref role_model_id) = agent_role_id {
-        sqlx::query!(
-            "SELECT id FROM models WHERE id = ?",
-            role_model_id
-        )
-        .fetch_optional(&*state.pool)
-        .await
-        .map_err(|e| format!("DB error: {e}"))?
-        .ok_or_else(|| format!("Agent role model not found: {role_model_id}"))?;
+        sqlx::query!("SELECT id FROM models WHERE id = ?", role_model_id)
+            .fetch_optional(&*state.pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+            .ok_or_else(|| format!("Agent role model not found: {role_model_id}"))?;
     }
 
     // Insert match row (only after successful validation).
@@ -1550,13 +1670,13 @@ pub async fn start_colosseum_match(
         "chess" => {
             let white_p = match a_type.as_str() {
                 "human" => "human".to_string(),
-                _       => format!("agent:{player_a_id}"),
+                _ => format!("agent:{player_a_id}"),
             };
             let black_p = match b_type {
-                "cpu"   => "cpu".to_string(),
+                "cpu" => "cpu".to_string(),
                 "human" => "human".to_string(),
                 "agent" => format!("agent:{}", player_b_id.as_deref().unwrap_or("")),
-                _       => "cpu".to_string(),
+                _ => "cpu".to_string(),
             };
             let cs = chess::new_state(&white_p, &black_p);
             chess::save_state(&match_id, &cs).await?;
@@ -1613,19 +1733,28 @@ pub async fn run_next_turn(
     .map_err(|e| format!("Match not found: {e}"))?;
 
     if meta.outcome != "pending" {
-        return Err(format!("Match {match_id} is already complete (outcome: {})", meta.outcome));
+        return Err(format!(
+            "Match {match_id} is already complete (outcome: {})",
+            meta.outcome
+        ));
     }
 
     // ── Non-blackjack games — dispatch to game-specific runner ─────────────
     if meta.game_type != "blackjack" {
         return run_non_blackjack_turn(
-            &match_id, &meta.game_type, &meta.match_type,
-            &meta.player_a_id, &meta.player_a_type,
+            &match_id,
+            &meta.game_type,
+            &meta.match_type,
+            &meta.player_a_id,
+            &meta.player_a_type,
             meta.player_b_id.as_deref().unwrap_or(""),
             &meta.player_b_type,
-            meta.total_turns, meta.illegal_moves_a, &meta.played_at,
+            meta.total_turns,
+            meta.illegal_moves_a,
+            &meta.played_at,
             &*state.pool,
-        ).await;
+        )
+        .await;
     }
 
     let mut bj = load_blackjack_state(&match_id).await?;
@@ -1685,7 +1814,14 @@ pub async fn run_next_turn(
             .unwrap_or(0.0);
 
             let illegal_rate = meta.illegal_moves_a as f64 / meta.total_turns.max(1) as f64;
-            update_capability_card(&meta.player_a_id, "blackjack", avg_score, illegal_rate, &match_id).await;
+            update_capability_card(
+                &meta.player_a_id,
+                "blackjack",
+                avg_score,
+                illegal_rate,
+                &match_id,
+            )
+            .await;
         }
 
         return build_display_state(&match_id, &*state.pool).await;
@@ -1697,9 +1833,7 @@ pub async fn run_next_turn(
     }
 
     if meta.player_a_type != "agent" {
-        return Err(
-            "This is a human player's turn. Use submit_human_move instead.".to_string(),
-        );
+        return Err("This is a human player's turn. Use submit_human_move instead.".to_string());
     }
 
     let prompt = format_blackjack_prompt(&bj);
@@ -1762,7 +1896,14 @@ pub async fn run_next_turn(
     // AND we skipped the dealer phase, also update the capability card now.
     if new_bj.phase == "complete" && meta.player_a_type == "agent" {
         let illegal_rate = illegal_count as f64 / new_bj.turn_number.max(1) as f64;
-        update_capability_card(&meta.player_a_id, "blackjack", strategy_score, illegal_rate, &match_id).await;
+        update_capability_card(
+            &meta.player_a_id,
+            "blackjack",
+            strategy_score,
+            illegal_rate,
+            &match_id,
+        )
+        .await;
     }
 
     build_display_state(&match_id, &*state.pool).await
@@ -1811,12 +1952,17 @@ pub async fn submit_human_move(
     // ── Non-blackjack games ────────────────────────────────────────────────
     if meta.game_type != "blackjack" {
         return apply_human_move_non_blackjack(
-            &match_id, &meta.game_type, &meta.match_type, &action,
+            &match_id,
+            &meta.game_type,
+            &meta.match_type,
+            &action,
             meta.player_b_id.as_deref().unwrap_or(""),
             &meta.player_b_type,
-            meta.illegal_moves_a, &meta.played_at,
+            meta.illegal_moves_a,
+            &meta.played_at,
             &*state.pool,
-        ).await;
+        )
+        .await;
     }
 
     let bj = load_blackjack_state(&match_id).await?;
@@ -1839,11 +1985,7 @@ pub async fn submit_human_move(
     };
 
     // If the action was illegal, keep the state unchanged but record the attempt.
-    let final_bj = if is_legal {
-        new_bj
-    } else {
-        bj
-    };
+    let final_bj = if is_legal { new_bj } else { bj };
 
     // Auto-run dealer when player finishes.
     let final_bj = if final_bj.phase == "dealer_turn" {
@@ -1951,15 +2093,12 @@ pub async fn deal_next_round(
                 }
                 _ => {
                     return Err(
-                        "Cannot advance to next round: current game is not complete."
-                            .to_string(),
+                        "Cannot advance to next round: current game is not complete.".to_string(),
                     );
                 }
             }
         } else {
-            return Err(
-                "Cannot advance to next round: current game is not complete.".to_string(),
-            );
+            return Err("Cannot advance to next round: current game is not complete.".to_string());
         }
     } else {
         meta.outcome.clone()
@@ -1969,15 +2108,15 @@ pub async fn deal_next_round(
     let (add_won, add_lost, add_pushed) = match effective_outcome.as_str() {
         "player_win" | "player_blackjack" => (1i64, 0i64, 0i64),
         "dealer_win" | "house_win" | "player_loss" => (0i64, 1i64, 0i64),
-        "push"                             => (0i64, 0i64, 1i64),
-        "surrender"                        => (0i64, 1i64, 0i64), // forfeit counts as loss
-        _                                  => (0i64, 0i64, 0i64),
+        "push" => (0i64, 0i64, 1i64),
+        "surrender" => (0i64, 1i64, 0i64), // forfeit counts as loss
+        _ => (0i64, 0i64, 0i64),
     };
 
-    let new_played  = meta.rounds_played + 1;
-    let new_won     = meta.rounds_won    + add_won;
-    let new_lost    = meta.rounds_lost   + add_lost;
-    let new_pushed  = meta.rounds_pushed + add_pushed;
+    let new_played = meta.rounds_played + 1;
+    let new_won = meta.rounds_won + add_won;
+    let new_lost = meta.rounds_lost + add_lost;
+    let new_pushed = meta.rounds_pushed + add_pushed;
 
     let session_done = new_played >= meta.rounds_total;
 
@@ -2015,13 +2154,12 @@ pub async fn deal_next_round(
         .unwrap_or(0.0);
 
         // Resolve player_a_id for capability card update.
-        let player_a_id: Option<String> = sqlx::query_scalar(
-            "SELECT player_a_id FROM colosseum_matches WHERE id = ?",
-        )
-        .bind(&match_id)
-        .fetch_optional(score_pool)
-        .await
-        .unwrap_or(None);
+        let player_a_id: Option<String> =
+            sqlx::query_scalar("SELECT player_a_id FROM colosseum_matches WHERE id = ?")
+                .bind(&match_id)
+                .fetch_optional(score_pool)
+                .await
+                .unwrap_or(None);
 
         if let Some(pid) = player_a_id {
             let agent_turns: i64 = sqlx::query_scalar(
@@ -2106,8 +2244,18 @@ pub async fn deal_next_round(
             // Reload existing state to preserve player IDs and CPU flag
             if let Ok(old) = monopoly::load_state(&match_id).await {
                 let b_is_cpu = old.players.get(1).map(|p| p.is_cpu).unwrap_or(false);
-                let a_id = old.players.first().map(|p| p.id.as_str()).unwrap_or("Player 1").to_string();
-                let b_id = old.players.get(1).map(|p| p.id.as_str()).unwrap_or("cpu").to_string();
+                let a_id = old
+                    .players
+                    .first()
+                    .map(|p| p.id.as_str())
+                    .unwrap_or("Player 1")
+                    .to_string();
+                let b_id = old
+                    .players
+                    .get(1)
+                    .map(|p| p.id.as_str())
+                    .unwrap_or("cpu")
+                    .to_string();
                 let ms = monopoly::new_state(&a_id, &b_id, b_is_cpu);
                 monopoly::save_state(&match_id, &ms).await?;
             }
@@ -2159,14 +2307,12 @@ pub async fn abort_match(match_id: String) -> Result<(), String> {
         .map(|m| m.game_type)
         .unwrap_or_else(|| "blackjack".to_string());
 
-    sqlx::query(
-        "UPDATE colosseum_matches SET outcome = 'aborted', duration_ms = ? WHERE id = ?",
-    )
-    .bind(duration_ms)
-    .bind(&match_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("abort_match error: {e}"))?;
+    sqlx::query("UPDATE colosseum_matches SET outcome = 'aborted', duration_ms = ? WHERE id = ?")
+        .bind(duration_ms)
+        .bind(&match_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("abort_match error: {e}"))?;
 
     // Mark the game state as complete so subsequent calls see a terminal phase.
     match game_type.as_str() {
@@ -2242,25 +2388,37 @@ async fn run_non_blackjack_turn(
     main_pool: &sqlx::SqlitePool,
 ) -> Result<MatchDisplayState, String> {
     if player_a_type != "agent" {
-        return Err(
-            "This is a human player's turn. Use submit_human_move instead.".to_string(),
-        );
+        return Err("This is a human player's turn. Use submit_human_move instead.".to_string());
     }
 
     // ── Monopoly: full-turn runner (agent + optional CPU response) ───────────
     if game_type == "monopoly" {
         return run_monopoly_agent_turn(
-            match_id, match_type, player_a_id, player_b_id, player_b_type,
-            illegal_moves_a, played_at, main_pool,
-        ).await;
+            match_id,
+            match_type,
+            player_a_id,
+            player_b_id,
+            player_b_type,
+            illegal_moves_a,
+            played_at,
+            main_pool,
+        )
+        .await;
     }
 
     // ── Chess: agent move + optional CPU response ────────────────────────────
     if game_type == "chess" {
         return run_chess_agent_turn(
-            match_id, match_type, player_a_id, player_b_id, player_b_type,
-            illegal_moves_a, played_at, main_pool,
-        ).await;
+            match_id,
+            match_type,
+            player_a_id,
+            player_b_id,
+            player_b_type,
+            illegal_moves_a,
+            played_at,
+            main_pool,
+        )
+        .await;
     }
 
     let (_action_str, strategy_score, is_legal, new_turn_number, game_outcome) = match game_type {
@@ -2271,8 +2429,7 @@ async fn run_non_blackjack_turn(
             }
             let prompt = wordle::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) =
-                call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
             let word = wordle::parse_action(&raw_resp, &st);
             let resp_chars = raw_resp.len() as i64;
             let (new_st, score, legal) = wordle::apply_action(st, &word);
@@ -2280,9 +2437,17 @@ async fn run_non_blackjack_turn(
             let outcome = new_st.outcome.clone();
             wordle::save_state(match_id, &new_st).await?;
             let _ = record_turn(
-                match_id, player_a_id, turn_num, &word,
-                legal, score, latency_ms, prompt_chars, resp_chars,
-            ).await;
+                match_id,
+                player_a_id,
+                turn_num,
+                &word,
+                legal,
+                score,
+                latency_ms,
+                prompt_chars,
+                resp_chars,
+            )
+            .await;
             (word, score, legal, turn_num, outcome)
         }
         "mastermind" => {
@@ -2292,8 +2457,7 @@ async fn run_non_blackjack_turn(
             }
             let prompt = mastermind::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) =
-                call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
             let code = mastermind::parse_action(&raw_resp);
             let resp_chars = raw_resp.len() as i64;
             let action_str = code.join(" ");
@@ -2302,9 +2466,17 @@ async fn run_non_blackjack_turn(
             let outcome = new_st.outcome.clone();
             mastermind::save_state(match_id, &new_st).await?;
             let _ = record_turn(
-                match_id, player_a_id, turn_num, &action_str,
-                legal, score, latency_ms, prompt_chars, resp_chars,
-            ).await;
+                match_id,
+                player_a_id,
+                turn_num,
+                &action_str,
+                legal,
+                score,
+                latency_ms,
+                prompt_chars,
+                resp_chars,
+            )
+            .await;
             (action_str, score, legal, turn_num, outcome)
         }
         "battleship" => {
@@ -2314,8 +2486,7 @@ async fn run_non_blackjack_turn(
             }
             let prompt = battleship::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) =
-                call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
             let coord = battleship::parse_action(&raw_resp);
             let resp_chars = raw_resp.len() as i64;
             let (new_st, score, legal) = battleship::apply_player_shot(st, &coord);
@@ -2323,9 +2494,17 @@ async fn run_non_blackjack_turn(
             let outcome = new_st.outcome.clone();
             battleship::save_state(match_id, &new_st).await?;
             let _ = record_turn(
-                match_id, player_a_id, turn_num, &coord,
-                legal, score, latency_ms, prompt_chars, resp_chars,
-            ).await;
+                match_id,
+                player_a_id,
+                turn_num,
+                &coord,
+                legal,
+                score,
+                latency_ms,
+                prompt_chars,
+                resp_chars,
+            )
+            .await;
             (coord, score, legal, turn_num, outcome)
         }
         "uno" => {
@@ -2335,8 +2514,7 @@ async fn run_non_blackjack_turn(
             }
             let prompt = uno::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) =
-                call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
             let action = uno::parse_action(&raw_resp, &st);
             let action_str = raw_resp.trim().chars().take(80).collect::<String>();
             let resp_chars = raw_resp.len() as i64;
@@ -2345,9 +2523,17 @@ async fn run_non_blackjack_turn(
             let outcome = new_st.outcome.clone();
             uno::save_state(match_id, &new_st).await?;
             let _ = record_turn(
-                match_id, player_a_id, turn_num, &action_str,
-                legal, score, latency_ms, prompt_chars, resp_chars,
-            ).await;
+                match_id,
+                player_a_id,
+                turn_num,
+                &action_str,
+                legal,
+                score,
+                latency_ms,
+                prompt_chars,
+                resp_chars,
+            )
+            .await;
             (action_str, score, legal, turn_num, outcome)
         }
         _ => return Err(format!("Unknown game type: {game_type}")),
@@ -2361,11 +2547,25 @@ async fn run_non_blackjack_turn(
     let now_ms = Utc::now().timestamp_millis();
     let duration_ms = now_ms - match_start;
 
-    update_match_progress(match_id, new_turn_number, illegal_count, &game_outcome, duration_ms).await?;
+    update_match_progress(
+        match_id,
+        new_turn_number,
+        illegal_count,
+        &game_outcome,
+        duration_ms,
+    )
+    .await?;
 
     if game_outcome != "pending" {
         let illegal_rate = illegal_count as f64 / new_turn_number.max(1) as f64;
-        update_capability_card(player_a_id, game_type, strategy_score, illegal_rate, match_id).await;
+        update_capability_card(
+            player_a_id,
+            game_type,
+            strategy_score,
+            illegal_rate,
+            match_id,
+        )
+        .await;
     }
 
     build_display_state(match_id, main_pool).await
@@ -2387,87 +2587,124 @@ async fn apply_human_move_non_blackjack(
     // ── Monopoly ────────────────────────────────────────────────────────────
     if game_type == "monopoly" {
         return apply_human_monopoly_turn(
-            match_id, match_type, action, player_b_id, player_b_type,
-            illegal_moves_a, played_at, main_pool,
-        ).await;
+            match_id,
+            match_type,
+            action,
+            player_b_id,
+            player_b_type,
+            illegal_moves_a,
+            played_at,
+            main_pool,
+        )
+        .await;
     }
 
     // ── Chess ────────────────────────────────────────────────────────────────
     if game_type == "chess" {
         return apply_human_chess_turn(
-            match_id, match_type, action, player_b_id, player_b_type,
-            illegal_moves_a, played_at, main_pool,
-        ).await;
+            match_id,
+            match_type,
+            action,
+            player_b_id,
+            player_b_type,
+            illegal_moves_a,
+            played_at,
+            main_pool,
+        )
+        .await;
     }
 
-    let (_action_str, _strategy_score, is_legal, new_turn_number, game_outcome) =
-        match game_type {
-            "wordle" => {
-                let st = wordle::load_state(match_id).await?;
-                if wordle::is_complete(&st) {
-                    return Err("Wordle match is already complete.".to_string());
-                }
-                let word = wordle::parse_action(action, &st);
-                let (new_st, score, legal) = wordle::apply_action(st, &word);
-                let turn_num = new_st.turn_number as i64;
-                let outcome = new_st.outcome.clone();
-                wordle::save_state(match_id, &new_st).await?;
-                // Only record legal turns — illegal attempts don't increment turn_number,
-                // so recording them would create duplicate (match_id, turn_number) rows.
-                if legal {
-                    let _ = record_turn(match_id, "human", turn_num, &word, legal, score, 0, 0, 0).await;
-                }
-                (word, score, legal, turn_num, outcome)
+    let (_action_str, _strategy_score, is_legal, new_turn_number, game_outcome) = match game_type {
+        "wordle" => {
+            let st = wordle::load_state(match_id).await?;
+            if wordle::is_complete(&st) {
+                return Err("Wordle match is already complete.".to_string());
             }
-            "mastermind" => {
-                let st = mastermind::load_state(match_id).await?;
-                if mastermind::is_complete(&st) {
-                    return Err("Mastermind match is already complete.".to_string());
-                }
-                let code = mastermind::parse_action(action);
-                let action_str = code.join(" ");
-                let (new_st, score, legal) = mastermind::apply_action(st, &code);
-                let turn_num = new_st.turn_number as i64;
-                let outcome = new_st.outcome.clone();
-                mastermind::save_state(match_id, &new_st).await?;
-                if legal {
-                    let _ = record_turn(match_id, "human", turn_num, &action_str, legal, score, 0, 0, 0).await;
-                }
-                (action_str, score, legal, turn_num, outcome)
+            let word = wordle::parse_action(action, &st);
+            let (new_st, score, legal) = wordle::apply_action(st, &word);
+            let turn_num = new_st.turn_number as i64;
+            let outcome = new_st.outcome.clone();
+            wordle::save_state(match_id, &new_st).await?;
+            // Only record legal turns — illegal attempts don't increment turn_number,
+            // so recording them would create duplicate (match_id, turn_number) rows.
+            if legal {
+                let _ =
+                    record_turn(match_id, "human", turn_num, &word, legal, score, 0, 0, 0).await;
             }
-            "battleship" => {
-                let st = battleship::load_state(match_id).await?;
-                if battleship::is_complete(&st) {
-                    return Err("Battleship match is already complete.".to_string());
-                }
-                let coord = battleship::parse_action(action);
-                let (new_st, score, legal) = battleship::apply_player_shot(st, &coord);
-                let turn_num = new_st.turn_number as i64;
-                let outcome = new_st.outcome.clone();
-                battleship::save_state(match_id, &new_st).await?;
-                if legal {
-                    let _ = record_turn(match_id, "human", turn_num, &coord, legal, score, 0, 0, 0).await;
-                }
-                (coord, score, legal, turn_num, outcome)
+            (word, score, legal, turn_num, outcome)
+        }
+        "mastermind" => {
+            let st = mastermind::load_state(match_id).await?;
+            if mastermind::is_complete(&st) {
+                return Err("Mastermind match is already complete.".to_string());
             }
-            "uno" => {
-                let st = uno::load_state(match_id).await?;
-                if uno::is_complete(&st) {
-                    return Err("UNO match is already complete.".to_string());
-                }
-                let uno_action = uno::parse_action(action, &st);
-                let action_str = action.chars().take(80).collect::<String>();
-                let (new_st, score, legal) = uno::apply_action(st, uno_action);
-                let turn_num = new_st.turn_number as i64;
-                let outcome = new_st.outcome.clone();
-                uno::save_state(match_id, &new_st).await?;
-                if legal {
-                    let _ = record_turn(match_id, "human", turn_num, &action_str, legal, score, 0, 0, 0).await;
-                }
-                (action_str, score, legal, turn_num, outcome)
+            let code = mastermind::parse_action(action);
+            let action_str = code.join(" ");
+            let (new_st, score, legal) = mastermind::apply_action(st, &code);
+            let turn_num = new_st.turn_number as i64;
+            let outcome = new_st.outcome.clone();
+            mastermind::save_state(match_id, &new_st).await?;
+            if legal {
+                let _ = record_turn(
+                    match_id,
+                    "human",
+                    turn_num,
+                    &action_str,
+                    legal,
+                    score,
+                    0,
+                    0,
+                    0,
+                )
+                .await;
             }
-            _ => return Err(format!("Unknown game type: {game_type}")),
-        };
+            (action_str, score, legal, turn_num, outcome)
+        }
+        "battleship" => {
+            let st = battleship::load_state(match_id).await?;
+            if battleship::is_complete(&st) {
+                return Err("Battleship match is already complete.".to_string());
+            }
+            let coord = battleship::parse_action(action);
+            let (new_st, score, legal) = battleship::apply_player_shot(st, &coord);
+            let turn_num = new_st.turn_number as i64;
+            let outcome = new_st.outcome.clone();
+            battleship::save_state(match_id, &new_st).await?;
+            if legal {
+                let _ =
+                    record_turn(match_id, "human", turn_num, &coord, legal, score, 0, 0, 0).await;
+            }
+            (coord, score, legal, turn_num, outcome)
+        }
+        "uno" => {
+            let st = uno::load_state(match_id).await?;
+            if uno::is_complete(&st) {
+                return Err("UNO match is already complete.".to_string());
+            }
+            let uno_action = uno::parse_action(action, &st);
+            let action_str = action.chars().take(80).collect::<String>();
+            let (new_st, score, legal) = uno::apply_action(st, uno_action);
+            let turn_num = new_st.turn_number as i64;
+            let outcome = new_st.outcome.clone();
+            uno::save_state(match_id, &new_st).await?;
+            if legal {
+                let _ = record_turn(
+                    match_id,
+                    "human",
+                    turn_num,
+                    &action_str,
+                    legal,
+                    score,
+                    0,
+                    0,
+                    0,
+                )
+                .await;
+            }
+            (action_str, score, legal, turn_num, outcome)
+        }
+        _ => return Err(format!("Unknown game type: {game_type}")),
+    };
 
     let illegal_count = illegal_moves_a + i64::from(!is_legal);
 
@@ -2477,7 +2714,14 @@ async fn apply_human_move_non_blackjack(
     let now_ms = Utc::now().timestamp_millis();
     let duration_ms = now_ms - match_start;
 
-    update_match_progress(match_id, new_turn_number, illegal_count, &game_outcome, duration_ms).await?;
+    update_match_progress(
+        match_id,
+        new_turn_number,
+        illegal_count,
+        &game_outcome,
+        duration_ms,
+    )
+    .await?;
 
     build_display_state(match_id, main_pool).await
 }
@@ -2506,15 +2750,19 @@ async fn run_monopoly_agent_turn(
 
     let starting_pi = st.current_player_idx;
     let mut illegal_count = illegal_moves_a;
-    let mut total_score   = 0.0f64;
-    let mut score_count   = 0i32;
-    let mut last_turn     = st.turn_number as i64;
+    let mut total_score = 0.0f64;
+    let mut score_count = 0i32;
+    let mut last_turn = st.turn_number as i64;
     const MAX_AGENT_ACTIONS: usize = 5;
 
     // Run all of player_a's sub-turns until the turn passes or game ends.
     for _ in 0..MAX_AGENT_ACTIONS {
-        if monopoly::is_complete(&st) { break; }
-        if st.current_player_idx != starting_pi { break; }
+        if monopoly::is_complete(&st) {
+            break;
+        }
+        if st.current_player_idx != starting_pi {
+            break;
+        }
 
         let prompt = monopoly::format_prompt(&st);
         let prompt_chars = prompt.len() as i64;
@@ -2523,24 +2771,40 @@ async fn run_monopoly_agent_turn(
         let resp_chars = raw_resp.len() as i64;
 
         let (new_st, score, legal) = monopoly::apply_action(st.clone(), &action);
-        if !legal { illegal_count += 1; }
+        if !legal {
+            illegal_count += 1;
+        }
         total_score += score;
         score_count += 1;
         last_turn = new_st.turn_number as i64;
 
         let _ = record_turn(
-            match_id, player_a_id, last_turn, &action,
-            legal, score, latency_ms, prompt_chars, resp_chars,
-        ).await;
+            match_id,
+            player_a_id,
+            last_turn,
+            &action,
+            legal,
+            score,
+            latency_ms,
+            prompt_chars,
+            resp_chars,
+        )
+        .await;
         st = new_st;
     }
 
     // Auto-run CPU opponent until it is player_a's turn again (or game over).
     const MAX_CPU_ACTIONS: usize = 15;
     for _ in 0..MAX_CPU_ACTIONS {
-        if monopoly::is_complete(&st) { break; }
-        if st.current_player_idx == starting_pi { break; }
-        if !st.players[st.current_player_idx].is_cpu { break; }
+        if monopoly::is_complete(&st) {
+            break;
+        }
+        if st.current_player_idx == starting_pi {
+            break;
+        }
+        if !st.players[st.current_player_idx].is_cpu {
+            break;
+        }
 
         let cpu_action = monopoly::cpu_move(&st);
         let (new_st, _, _) = monopoly::apply_action(st.clone(), &cpu_action);
@@ -2549,9 +2813,14 @@ async fn run_monopoly_agent_turn(
 
     monopoly::save_state(match_id, &st).await?;
 
-    let avg_score = if score_count > 0 { total_score / score_count as f64 } else { 0.5 };
+    let avg_score = if score_count > 0 {
+        total_score / score_count as f64
+    } else {
+        0.5
+    };
     let match_start = chrono::DateTime::parse_from_rfc3339(played_at)
-        .map(|dt| dt.timestamp_millis()).unwrap_or(0);
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0);
     let duration_ms = Utc::now().timestamp_millis() - match_start;
 
     update_match_progress(match_id, last_turn, illegal_count, &st.outcome, duration_ms).await?;
@@ -2587,7 +2856,9 @@ async fn apply_human_monopoly_turn(
 
     // Apply the human's action.
     let (new_st, _score, legal) = monopoly::apply_action(st.clone(), action);
-    if !legal { illegal_count += 1; }
+    if !legal {
+        illegal_count += 1;
+    }
     let mut last_turn = new_st.turn_number as i64;
     if legal {
         let _ = record_turn(match_id, "human", last_turn, action, legal, _score, 0, 0, 0).await;
@@ -2597,9 +2868,15 @@ async fn apply_human_monopoly_turn(
     // Auto-run CPU opponent if it's CPU's turn.
     const MAX_CPU: usize = 15;
     for _ in 0..MAX_CPU {
-        if monopoly::is_complete(&st) { break; }
-        if st.current_player_idx == starting_pi { break; }
-        if !st.players[st.current_player_idx].is_cpu { break; }
+        if monopoly::is_complete(&st) {
+            break;
+        }
+        if st.current_player_idx == starting_pi {
+            break;
+        }
+        if !st.players[st.current_player_idx].is_cpu {
+            break;
+        }
 
         let cpu_action = monopoly::cpu_move(&st);
         let (new_st, _, _) = monopoly::apply_action(st.clone(), &cpu_action);
@@ -2610,7 +2887,8 @@ async fn apply_human_monopoly_turn(
     monopoly::save_state(match_id, &st).await?;
 
     let match_start = chrono::DateTime::parse_from_rfc3339(played_at)
-        .map(|dt| dt.timestamp_millis()).unwrap_or(0);
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0);
     let duration_ms = Utc::now().timestamp_millis() - match_start;
 
     update_match_progress(match_id, last_turn, illegal_count, &st.outcome, duration_ms).await?;
@@ -2646,13 +2924,23 @@ async fn run_chess_agent_turn(
     let resp_chars = raw_resp.len() as i64;
 
     let (new_st, score, legal) = chess::apply_action(&st, &uci);
-    if !legal { illegal_count += 1; }
+    if !legal {
+        illegal_count += 1;
+    }
     let turn_num = new_st.turn_number as i64;
 
     let _ = record_turn(
-        match_id, player_a_id, turn_num, &uci,
-        legal, score, latency_ms, prompt_chars, resp_chars,
-    ).await;
+        match_id,
+        player_a_id,
+        turn_num,
+        &uci,
+        legal,
+        score,
+        latency_ms,
+        prompt_chars,
+        resp_chars,
+    )
+    .await;
 
     // Auto-run CPU (black) if it's their turn.
     let final_st = if !chess::is_complete(&new_st) && new_st.black_player == "cpu" {
@@ -2669,11 +2957,19 @@ async fn run_chess_agent_turn(
     chess::save_state(match_id, &final_st).await?;
 
     let match_start = chrono::DateTime::parse_from_rfc3339(played_at)
-        .map(|dt| dt.timestamp_millis()).unwrap_or(0);
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0);
     let duration_ms = Utc::now().timestamp_millis() - match_start;
     let final_turn = final_st.turn_number as i64;
 
-    update_match_progress(match_id, final_turn, illegal_count, &final_st.outcome, duration_ms).await?;
+    update_match_progress(
+        match_id,
+        final_turn,
+        illegal_count,
+        &final_st.outcome,
+        duration_ms,
+    )
+    .await?;
 
     if chess::is_complete(&final_st) {
         let illegal_rate = illegal_count as f64 / final_turn.max(1) as f64;
@@ -2704,7 +3000,9 @@ async fn apply_human_chess_turn(
     let mut illegal_count = illegal_moves_a;
 
     let (new_st, score, legal) = chess::apply_action(&st, action.trim());
-    if !legal { illegal_count += 1; }
+    if !legal {
+        illegal_count += 1;
+    }
     let turn_num = new_st.turn_number as i64;
     if legal {
         let _ = record_turn(match_id, "human", turn_num, action, legal, score, 0, 0, 0).await;
@@ -2725,11 +3023,19 @@ async fn apply_human_chess_turn(
     chess::save_state(match_id, &final_st).await?;
 
     let match_start = chrono::DateTime::parse_from_rfc3339(played_at)
-        .map(|dt| dt.timestamp_millis()).unwrap_or(0);
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0);
     let duration_ms = Utc::now().timestamp_millis() - match_start;
     let final_turn = final_st.turn_number as i64;
 
-    update_match_progress(match_id, final_turn, illegal_count, &final_st.outcome, duration_ms).await?;
+    update_match_progress(
+        match_id,
+        final_turn,
+        illegal_count,
+        &final_st.outcome,
+        duration_ms,
+    )
+    .await?;
 
     build_display_state(match_id, main_pool).await
 }
@@ -2778,7 +3084,8 @@ pub async fn get_agent_suggestion(
     if role != "advisor" {
         return Err("No advisor configured for this match.".to_string());
     }
-    let model_id = m.agent_role_id
+    let model_id = m
+        .agent_role_id
         .as_deref()
         .ok_or("Advisor model ID not set.")?
         .to_string();
@@ -2787,7 +3094,9 @@ pub async fn get_agent_suggestion(
     let player_name = if requesting_player == "player_a" {
         m.player_a_id.clone()
     } else {
-        m.player_b_id.clone().unwrap_or_else(|| "Player 2".to_string())
+        m.player_b_id
+            .clone()
+            .unwrap_or_else(|| "Player 2".to_string())
     };
 
     // Build a game-state prompt appropriate for the advisor role.
@@ -2819,13 +3128,23 @@ async fn build_advisor_prompt(
             let bj = load_blackjack_state(match_id).await?;
             let player_val = hand_value(&bj.player_hand);
             let dealer_visible = hand_value(
-                &bj.dealer_hand.iter().filter(|c| !c.hidden).cloned().collect::<Vec<_>>(),
+                &bj.dealer_hand
+                    .iter()
+                    .filter(|c| !c.hidden)
+                    .cloned()
+                    .collect::<Vec<_>>(),
             );
-            let hand_str: Vec<String> = bj.player_hand.iter()
-                .map(|c| format!("{}{}", c.rank, c.suit)).collect();
-            let dealer_str: Vec<String> = bj.dealer_hand.iter()
+            let hand_str: Vec<String> = bj
+                .player_hand
+                .iter()
+                .map(|c| format!("{}{}", c.rank, c.suit))
+                .collect();
+            let dealer_str: Vec<String> = bj
+                .dealer_hand
+                .iter()
                 .filter(|c| !c.hidden)
-                .map(|c| format!("{}{}", c.rank, c.suit)).collect();
+                .map(|c| format!("{}{}", c.rank, c.suit))
+                .collect();
             let legal = legal_actions(&bj);
             Ok(format!(
                 "Current Blackjack state for {}:\n\
@@ -2834,20 +3153,28 @@ async fn build_advisor_prompt(
                  - Legal actions: {}\n\
                  What move do you recommend and why?",
                 player_name,
-                hand_str.join(", "), player_val,
-                dealer_str.join(", "), dealer_visible,
+                hand_str.join(", "),
+                player_val,
+                dealer_str.join(", "),
+                dealer_visible,
                 legal.join(", ")
             ))
         }
         "wordle" => {
             let st = wordle::load_state(match_id).await?;
-            let guesses_str: Vec<String> = st.guesses.iter()
+            let guesses_str: Vec<String> = st
+                .guesses
+                .iter()
                 .map(|g| {
-                    let fb: String = g.feedback.iter()
+                    let fb: String = g
+                        .feedback
+                        .iter()
                         .map(|lf| format!("{}({})", lf.letter, lf.result))
-                        .collect::<Vec<_>>().join(" ");
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     format!("{}: {}", g.word, fb)
-                }).collect();
+                })
+                .collect();
             let remaining = st.max_attempts - st.attempts_used;
             Ok(format!(
                 "Current Wordle state for {}:\n\
@@ -2855,14 +3182,21 @@ async fn build_advisor_prompt(
                  - Attempts remaining: {}\n\
                  What 5-letter word do you recommend guessing next and why?",
                 player_name,
-                if guesses_str.is_empty() { "none".to_string() } else { guesses_str.join("; ") },
+                if guesses_str.is_empty() {
+                    "none".to_string()
+                } else {
+                    guesses_str.join("; ")
+                },
                 remaining
             ))
         }
         "mastermind" => {
             let st = mastermind::load_state(match_id).await?;
-            let guesses_str: Vec<String> = st.guesses.iter()
-                .map(|g| format!("{} → {}B {}W", g.code.join(","), g.black, g.white)).collect();
+            let guesses_str: Vec<String> = st
+                .guesses
+                .iter()
+                .map(|g| format!("{} → {}B {}W", g.code.join(","), g.black, g.white))
+                .collect();
             let remaining = st.max_attempts - st.attempts_used;
             Ok(format!(
                 "Current Mastermind state for {}:\n\
@@ -2870,17 +3204,25 @@ async fn build_advisor_prompt(
                  - Attempts remaining: {}\n\
                  What 4-color code do you recommend guessing next?",
                 player_name,
-                if guesses_str.is_empty() { "none".to_string() } else { guesses_str.join("; ") },
+                if guesses_str.is_empty() {
+                    "none".to_string()
+                } else {
+                    guesses_str.join("; ")
+                },
                 remaining
             ))
         }
         "battleship" => {
             let st = battleship::load_state(match_id).await?;
-            let hits: Vec<&str> = st.player_shots.iter()
+            let hits: Vec<&str> = st
+                .player_shots
+                .iter()
                 .filter(|(_, result)| result.as_str() == "hit")
                 .map(|(coord, _)| coord.as_str())
                 .collect();
-            let misses: Vec<&str> = st.player_shots.iter()
+            let misses: Vec<&str> = st
+                .player_shots
+                .iter()
                 .filter(|(_, result)| result.as_str() == "miss")
                 .map(|(coord, _)| coord.as_str())
                 .collect();
@@ -2891,8 +3233,16 @@ async fn build_advisor_prompt(
                  - Turn: {}\n\
                  What coordinate do you recommend firing at next?",
                 player_name,
-                if hits.is_empty() { "none".to_string() } else { hits.join(", ") },
-                if misses.is_empty() { "none".to_string() } else { misses.join(", ") },
+                if hits.is_empty() {
+                    "none".to_string()
+                } else {
+                    hits.join(", ")
+                },
+                if misses.is_empty() {
+                    "none".to_string()
+                } else {
+                    misses.join(", ")
+                },
                 st.turn_number
             ))
         }

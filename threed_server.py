@@ -2033,10 +2033,9 @@ async def remove_bg_stream(req: RemoveBgRequest):
     
     rmbg_dir = MODEL_DIR / "rmbg-1.4"
     if not rmbg_dir.exists():
-        # Fallback to mock for testing if weights not found so the pipeline can proceed in MVP
-        out_path = req.image_path + "_rgba.png"
-        mask_path = req.image_path + "_mask.png"
-        yield evt({"status": "done", "output_path": out_path, "mask_path": mask_path})
+        # AUD-CRIT-007: do not return invented output paths when weights are missing.
+        yield evt({"status": "error", "mode": "unavailable",
+                   "message": "RMBG-1.4 weights not found. Download the model to enable background removal."})
         return
         
     try:
@@ -2102,8 +2101,9 @@ async def validate_image(req: ValidateImageRequest):
             
         return {"valid": valid, "quality_score": score, "warnings": warnings}
     except Exception as e:
-        # Graceful fallback for mock testing without cv2/PIL
-        return {"valid": True, "quality_score": 85, "warnings": []}
+        # AUD-CRIT-007: validation failure must not return valid=True with a fake score.
+        return {"valid": False, "quality_score": 0, "warnings": [f"Validation unavailable: {e}"],
+                "mode": "unverified"}
 
 async def generate_i23d_stream(req: GenerateI23DRequest):
     def evt(data: dict):
@@ -2329,29 +2329,27 @@ async def generate_lods_stream(req: GenerateLODsRequest):
         src = Path(req.mesh_path)
         src_valid = src.exists() and src.stat().st_size > 0
 
-        # Write a single placeholder sphere once, then copy for all LODs
-        _lod_tmp = str(OUTPUT_DIR / f"{req.job_id}_lod_base.glb")
-        trimesh.creation.icosphere(subdivisions=1, radius=1.0).export(_lod_tmp)
+        # AUD-CRIT-007: real LOD reduction not yet implemented.
+        # Return unavailable instead of placeholder spheres labeled as production LODs.
+        if not src_valid:
+            yield evt({"status": "error", "mode": "unavailable",
+                       "message": "Source mesh not found or empty. Cannot generate LODs."})
+            return
 
-        yield evt({"status": "running", "message": "Generating LOD 0 (Full)..."})
+        # Source mesh exists but real LOD reduction is not implemented.
+        # Emit demo mode so Rust pipeline does not treat these as production artifacts.
         import shutil
-        shutil.copy2(str(src) if src_valid else _lod_tmp, lod0_path)
-        await asyncio.sleep(0.2)
+        shutil.copy2(str(src), lod0_path)
+        yield evt({"status": "running", "message": "LOD 0 (source copy) done.", "mode": "demo"})
+        await asyncio.sleep(0.1)
 
-        yield evt({"status": "running", "message": "Generating LOD 1 (50k triangles)..."})
-        shutil.copy2(_lod_tmp, lod1_path)
-        await asyncio.sleep(0.2)
+        yield evt({"status": "running",
+                   "message": "LOD 1-3 unavailable: real mesh reduction not implemented.",
+                   "mode": "unavailable"})
+        await asyncio.sleep(0.1)
 
-        yield evt({"status": "running", "message": "Generating LOD 2 (20k triangles)..."})
-        shutil.copy2(_lod_tmp, lod2_path)
-        await asyncio.sleep(0.2)
-
-        yield evt({"status": "running", "message": "Generating LOD 3 (5k triangles)..."})
-        shutil.copy2(_lod_tmp, lod3_path)
-        await asyncio.sleep(0.2)
-
-        yield evt({"status": "running", "message": "Generating collision mesh..."})
-        shutil.copy2(_lod_tmp, collision_path)
+        yield evt({"status": "running", "message": "Collision mesh unavailable.", "mode": "unavailable"})
+        shutil.copy2(str(src), collision_path)
         await asyncio.sleep(0.2)
         
         yield evt({

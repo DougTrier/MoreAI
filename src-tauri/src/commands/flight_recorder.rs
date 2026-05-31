@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! flight_recorder.rs — Unified Execution Timeline & Audit Package
 //! ================================================================
@@ -12,7 +12,7 @@ use tauri::State;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TimelineEvent {
     pub id: String,
-    pub event_type: String,   // model_call / swarm_branch / pipeline_step / agent_action
+    pub event_type: String, // model_call / swarm_branch / pipeline_step / agent_action
     pub label: String,
     pub session_id: Option<String>,
     pub model_id: Option<String>,
@@ -60,19 +60,22 @@ pub async fn get_flight_recorder_timeline(
     .await
     .map_err(|e| e.to_string())?;
 
-    let mut events: Vec<TimelineEvent> = model_events.into_iter().map(|r| TimelineEvent {
-        id: r.id,
-        event_type: "model_call".to_string(),
-        label: r.label,
-        session_id: Some(r.session_id),
-        model_id: Some(r.model_id),
-        status: r.status,
-        latency_ms: Some(r.latency_ms),
-        tokens_in: Some(r.tokens_in),
-        tokens_out: Some(r.tokens_out),
-        confidence_score: None,
-        timestamp: r.ts,
-    }).collect();
+    let mut events: Vec<TimelineEvent> = model_events
+        .into_iter()
+        .map(|r| TimelineEvent {
+            id: r.id,
+            event_type: "model_call".to_string(),
+            label: r.label,
+            session_id: Some(r.session_id),
+            model_id: Some(r.model_id),
+            status: r.status,
+            latency_ms: Some(r.latency_ms),
+            tokens_in: Some(r.tokens_in),
+            tokens_out: Some(r.tokens_out),
+            confidence_score: None,
+            timestamp: r.ts,
+        })
+        .collect();
 
     // Swarm branch events
     let swarm_events = sqlx::query!(
@@ -165,7 +168,10 @@ pub async fn get_flight_recorder_timeline(
 
     let total_latency: i64 = events.iter().filter_map(|e| e.latency_ms).sum();
     let total_tokens: i64 = events.iter().filter_map(|e| e.tokens_out).sum();
-    let error_count: i64 = events.iter().filter(|e| e.status == "error" || e.status == "failed").count() as i64;
+    let error_count: i64 = events
+        .iter()
+        .filter(|e| e.status == "error" || e.status == "failed")
+        .count() as i64;
     let total = events.len();
 
     Ok(FlightRecorderTimeline {
@@ -204,9 +210,7 @@ pub async fn record_agent_trace(
 
 /// Export audit package: a JSON dump of last 500 trace events.
 #[tauri::command]
-pub async fn export_audit_package(
-    state: State<'_, AppState>,
-) -> Result<String, String> {
+pub async fn export_audit_package(state: State<'_, AppState>) -> Result<String, String> {
     let timeline = get_flight_recorder_timeline(Some(500), state).await?;
     serde_json::to_string_pretty(&timeline).map_err(|e| e.to_string())
 }
@@ -256,18 +260,21 @@ pub async fn record_cli_dispatch(
 /// Uses `sqlx::query()` (not `sqlx::query!`) — see `record_cli_dispatch` note.
 pub async fn record_cli_completion(
     command_id: &str,
-    status: &str,          // "completed" | "error"
+    status: &str, // "completed" | "error"
     error_msg: Option<&str>,
-    dispatched_at: &str,   // original timestamp for latency calculation
+    dispatched_at: &str, // original timestamp for latency calculation
     pool: &sqlx::SqlitePool,
 ) {
     let now = chrono::Utc::now();
     let completed_at = now.to_rfc3339();
-    let latency_ms: Option<i64> =
-        chrono::DateTime::parse_from_rfc3339(dispatched_at).ok().map(|d| {
-            (now - d.with_timezone(&chrono::Utc)).num_milliseconds()
-        });
-    let final_status = if status == "completed" { "completed" } else { "error" };
+    let latency_ms: Option<i64> = chrono::DateTime::parse_from_rfc3339(dispatched_at)
+        .ok()
+        .map(|d| (now - d.with_timezone(&chrono::Utc)).num_milliseconds());
+    let final_status = if status == "completed" {
+        "completed"
+    } else {
+        "error"
+    };
     let _ = sqlx::query(
         r#"UPDATE flight_events
            SET event_type   = 'completion',

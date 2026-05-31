@@ -1,0 +1,357 @@
+/* RouteAwareModelSelect.css — Codex API Standards Phase 9 */
+/* ========================================================= */
+/* Route-aware model selector with account grouping.         */
+
+.rams-root {
+  position: relative;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  min-width: 200px;
+}
+
+.rams-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.rams-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #e2e8f0;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+  gap: 8px;
+}
+
+.rams-trigger:hover {
+  border-color: #3b82f6;
+}
+
+.rams-trigger-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rams-trigger-arrow {
+  font-size: 10px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+/* Dropdown */
+.rams-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 4px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  max-height: 480px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Search */
+.rams-search {
+  padding: 8px;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+
+.rams-search input {
+  width: 100%;
+  padding: 6px 10px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #e2e8f0;
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.rams-search input:focus {
+  border-color: #3b82f6;
+}
+
+.rams-search input::placeholder {
+  color: #64748b;
+}
+
+/* List */
+.rams-list {
+  overflow-y: auto;
+  flex: 1;
+}
+
+/* None option */
+.rams-none {
+  display: block;
+  width: 100%;
+  padding: 8px 16px;
+  background: none;
+  border: none;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  border-bottom: 1px solid #1e293b;
+}
+
+.rams-none:hover {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+/* Sections */
+.rams-section {
+  border-bottom: 1px solid #1e293b;
+}
+
+.rams-section:last-child {
+  border-bottom: none;
+}
+
+.rams-section-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px;
+  background: #162032;
+  border: none;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  gap: 8px;
+  text-align: left;
+}
+
+.rams-section-header:hover {
+  background: #1e293b;
+}
+
+.rams-section-caret {
+  font-size: 9px;
+  width: 12px;
+  flex-shrink: 0;
+  color: #64748b;
+}
+
+.rams-section-label {
+  flex: 1;
+}
+
+.rams-section-count {
+  font-size: 11px;
+  color: #475569;
+  background: #1e293b;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+/* Account headers */
+.rams-account-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px 8px 24px;
+  background: #0f172a;
+  border: none;
+  color: #cbd5e1;
+  font-size: 12px;
+  cursor: pointer;
+  gap: 8px;
+  text-align: left;
+  border-bottom: 1px solid #1e293b;
+}
+
+.rams-account-header:hover {
+  background: #1e293b;
+}
+
+.rams-account-caret {
+  font-size: 9px;
+  width: 12px;
+  flex-shrink: 0;
+  color: #64748b;
+}
+
+.rams-account-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.rams-account-name {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rams-account-label {
+  color: #64748b;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.rams-account-badge {
+  font-size: 9px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: #fff;
+  font-weight: 600;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.rams-account-count {
+  font-size: 11px;
+  color: #475569;
+}
+
+/* Offerings */
+.rams-offerings {
+  border-bottom: 1px solid #1e293b;
+}
+
+.rams-offering {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 12px 6px 36px;
+  background: #0f172a;
+  border: none;
+  color: #e2e8f0;
+  font-size: 12px;
+  cursor: pointer;
+  gap: 8px;
+  text-align: left;
+  flex-wrap: wrap;
+}
+
+.rams-offering:hover {
+  background: #1e293b;
+}
+
+.rams-selected {
+  background: #1e3a5f !important;
+  border-left: 3px solid #3b82f6;
+}
+
+.rams-blocked {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rams-offering-name {
+  font-weight: 500;
+  color: #e2e8f0;
+}
+
+.rams-offering-id {
+  color: #64748b;
+  font-size: 10px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+
+/* Route badge */
+.rams-route-badge {
+  font-size: 8px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #fff;
+  font-weight: 600;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+/* Status badges */
+.rams-status-badges {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rams-badge {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+.rams-badge-invalid { background: #7f1d1d; color: #fca5a5; }
+.rams-badge-missing { background: #78350f; color: #fcd34d; }
+.rams-badge-error { background: #7f1d1d; color: #fca5a5; }
+.rams-badge-timeout { background: #78350f; color: #fcd34d; }
+.rams-badge-offline { background: #334155; color: #94a3b8; }
+.rams-badge-blocked { background: #7f1d1d; color: #fca5a5; }
+.rams-badge-rate_limited { background: #78350f; color: #fcd34d; }
+.rams-badge-payment_required { background: #78350f; color: #fcd34d; }
+.rams-badge-forbidden { background: #7f1d1d; color: #fca5a5; }
+.rams-badge-deprecated { background: #4a044e; color: #d8b4fe; }
+.rams-badge-preview { background: #1e3a5f; color: #93c5fd; }
+.rams-badge-unknown { background: #1e293b; color: #64748b; }
+
+/* Price */
+.rams-price {
+  color: #94a3b8;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.rams-billing {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+.rams-billing-free_local { background: #064e3b; color: #6ee7b7; }
+.rams-billing-vendor_metered { background: #1e3a5f; color: #93c5fd; }
+.rams-billing-marketplace_metered { background: #4a044e; color: #d8b4fe; }
+.rams-billing-unknown { background: #1e293b; color: #64748b; }
+
+/* Capabilities */
+.rams-caps {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.rams-cap-tag {
+  font-size: 9px;
+  padding: 1px 4px;
+  background: #1e293b;
+  color: #64748b;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+
+/* Empty state */
+.rams-empty {
+  padding: 24px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}

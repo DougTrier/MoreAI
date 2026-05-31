@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 
 pub struct LanSdpState {
     pub port: u16,
-    pub offers: HashMap<String, String>,  // invite_code → sdp_offer
+    pub offers: HashMap<String, String>, // invite_code → sdp_offer
     pub answers: HashMap<String, String>, // invite_code → sdp_answer
 }
 
@@ -36,10 +36,7 @@ pub async fn start_lan_sdp_server(state: Arc<Mutex<LanSdpState>>) -> Result<u16,
         .await
         .map_err(|e| format!("Cannot start LAN SDP server: {}", e))?;
 
-    let port = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .port();
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
     state.lock().await.port = port;
 
@@ -178,7 +175,10 @@ pub async fn fetch_lan_sdp_offer(
     if let Some(body_start) = response.find("\r\n\r\n") {
         let body = &response[body_start + 4..];
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
-            return Ok(json.get("sdp").and_then(|v| v.as_str()).map(|s| s.to_string()));
+            return Ok(json
+                .get("sdp")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()));
         }
     }
     Ok(None)
@@ -208,7 +208,10 @@ pub async fn post_lan_sdp_answer(
         host,
         body.len()
     );
-    stream.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     stream.write_all(body).await.map_err(|e| e.to_string())?;
 
     let mut resp = vec![0u8; 64];

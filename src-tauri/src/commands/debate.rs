@@ -53,11 +53,7 @@ pub async fn create_debate_worktree(workspace_path: String) -> Result<String, St
     }
 
     // Unique path in system temp dir (short to avoid Windows MAX_PATH issues)
-    let short_id: String = uuid::Uuid::new_v4()
-        .to_string()
-        .chars()
-        .take(8)
-        .collect();
+    let short_id: String = uuid::Uuid::new_v4().to_string().chars().take(8).collect();
     let worktree_path = std::env::temp_dir().join(format!("maid_{short_id}"));
     let worktree_str = worktree_path
         .to_str()
@@ -105,7 +101,10 @@ pub async fn get_debate_diff(
 
     // Cap diff at 30 KB
     let diff = if diff_full.len() > 30_000 {
-        format!("{}…\n[diff truncated — showing first 30 KB]", &diff_full[..30_000])
+        format!(
+            "{}…\n[diff truncated — showing first 30 KB]",
+            crate::text_utils::truncate_bytes(&diff_full, 30_000)
+        )
     } else {
         diff_full
     };
@@ -175,8 +174,7 @@ pub async fn apply_debate_changes(
                 .map_err(|e| format!("Failed to create directories for '{}': {e}", rel))?;
         }
 
-        std::fs::copy(&src, &dst)
-            .map_err(|e| format!("Failed to copy '{}': {e}", rel))?;
+        std::fs::copy(&src, &dst).map_err(|e| format!("Failed to copy '{}': {e}", rel))?;
         applied.push(rel.clone());
     }
 

@@ -1,7 +1,7 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 use crate::AppState;
-use chrono::{Utc, Duration};
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -22,10 +22,10 @@ pub struct MatrixCell {
 #[tauri::command]
 pub async fn aggregate_router_quality(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
-    
+
     // Using simple approach: read all recent decisions, group, and upsert
     let cutoff = (Utc::now() - Duration::days(7)).to_rfc3339();
-    
+
     // Runtime query — SQLite aggregates return NULL for empty groups, so the
     // sqlx::query! macro can't infer types. Using sqlx::query lets us decode each
     // column explicitly with NULL-safe fallbacks.
@@ -53,15 +53,15 @@ pub async fn aggregate_router_quality(state: State<'_, AppState>) -> Result<(), 
     let now = Utc::now().to_rfc3339();
 
     for row in rows {
-        let capability: String   = row.try_get("capability").unwrap_or_default();
-        let complexity: i64      = row.try_get("complexity").unwrap_or(0);
-        let provider: String     = row.try_get("provider").unwrap_or_default();
-        let model: String        = row.try_get("model").unwrap_or_default();
-        let sample_count: i64    = row.try_get("sample_count").unwrap_or(0);
-        let avg_rating: Option<f64>   = row.try_get("avg_rating").ok();
+        let capability: String = row.try_get("capability").unwrap_or_default();
+        let complexity: i64 = row.try_get("complexity").unwrap_or(0);
+        let provider: String = row.try_get("provider").unwrap_or_default();
+        let model: String = row.try_get("model").unwrap_or_default();
+        let sample_count: i64 = row.try_get("sample_count").unwrap_or(0);
+        let avg_rating: Option<f64> = row.try_get("avg_rating").ok();
         let success_rate: Option<f64> = row.try_get("success_rate").ok();
-        let avg_latency: Option<f64>  = row.try_get("avg_latency").ok();
-        let avg_cost: Option<f64>     = row.try_get("avg_cost").ok();
+        let avg_latency: Option<f64> = row.try_get("avg_latency").ok();
+        let avg_cost: Option<f64> = row.try_get("avg_cost").ok();
         let last_used: Option<String> = row.try_get("last_used").ok();
         let last_used_val = last_used.unwrap_or_else(|| now.clone());
         let avg_latency_i64 = avg_latency.map(|f| f as i64);
@@ -92,7 +92,9 @@ pub async fn aggregate_router_quality(state: State<'_, AppState>) -> Result<(), 
 }
 
 #[tauri::command]
-pub async fn get_router_quality_matrix(state: State<'_, AppState>) -> Result<Vec<MatrixCell>, String> {
+pub async fn get_router_quality_matrix(
+    state: State<'_, AppState>,
+) -> Result<Vec<MatrixCell>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!(
         "SELECT * FROM router_quality_matrix ORDER BY capability, complexity, avg_user_rating DESC"
@@ -101,16 +103,19 @@ pub async fn get_router_quality_matrix(state: State<'_, AppState>) -> Result<Vec
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| MatrixCell {
-        capability: r.capability,
-        complexity: r.complexity as u8,
-        provider: r.provider,
-        model: r.model,
-        sample_count: r.sample_count as u32,
-        avg_user_rating: r.avg_user_rating,
-        success_rate: r.success_rate,
-        avg_latency_ms: r.avg_latency_ms.map(|v| v as u32),
-        avg_cost_usd: r.avg_cost_usd,
-        last_used_at: r.last_used_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| MatrixCell {
+            capability: r.capability,
+            complexity: r.complexity as u8,
+            provider: r.provider,
+            model: r.model,
+            sample_count: r.sample_count as u32,
+            avg_user_rating: r.avg_user_rating,
+            success_rate: r.success_rate,
+            avg_latency_ms: r.avg_latency_ms.map(|v| v as u32),
+            avg_cost_usd: r.avg_cost_usd,
+            last_used_at: r.last_used_at,
+        })
+        .collect())
 }

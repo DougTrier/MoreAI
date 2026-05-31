@@ -12,8 +12,8 @@ use sqlx::Row;
 use tauri::State;
 use uuid::Uuid;
 
-use crate::AppState;
 use crate::key_store;
+use crate::AppState;
 
 // ── Data Types ────────────────────────────────────────────────────────────────
 
@@ -66,21 +66,24 @@ pub async fn get_social_accounts(state: State<'_, AppState>) -> Result<Vec<Socia
     let pool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, platform, display_name, handle, last_synced_at, post_count, created_at
-         FROM social_accounts ORDER BY created_at DESC"
+         FROM social_accounts ORDER BY created_at DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    let accounts = rows.iter().map(|r| SocialAccount {
-        id:             r.get("id"),
-        platform:       r.get("platform"),
-        display_name:   r.get("display_name"),
-        handle:         r.get("handle"),
-        last_synced_at: r.get("last_synced_at"),
-        post_count:     r.get("post_count"),
-        created_at:     r.get("created_at"),
-    }).collect();
+    let accounts = rows
+        .iter()
+        .map(|r| SocialAccount {
+            id: r.get("id"),
+            platform: r.get("platform"),
+            display_name: r.get("display_name"),
+            handle: r.get("handle"),
+            last_synced_at: r.get("last_synced_at"),
+            post_count: r.get("post_count"),
+            created_at: r.get("created_at"),
+        })
+        .collect();
 
     Ok(accounts)
 }
@@ -104,7 +107,7 @@ pub async fn add_social_account(
 
     sqlx::query(
         "INSERT INTO social_accounts (id, platform, display_name, handle, token_key)
-         VALUES (?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&platform)
@@ -119,10 +122,7 @@ pub async fn add_social_account(
 }
 
 #[tauri::command]
-pub async fn remove_social_account(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn remove_social_account(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
 
     // Get token_key first so we can clean up keys.db
@@ -155,18 +155,16 @@ pub async fn sync_social_posts(
     state: State<'_, AppState>,
 ) -> Result<SyncResult, String> {
     let pool = &*state.pool;
-    let row = sqlx::query(
-        "SELECT platform, handle, token_key FROM social_accounts WHERE id = ?"
-    )
-    .bind(&account_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Account not found".to_string())?;
+    let row = sqlx::query("SELECT platform, handle, token_key FROM social_accounts WHERE id = ?")
+        .bind(&account_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Account not found".to_string())?;
 
-    let platform: String        = row.get("platform");
-    let handle: Option<String>  = row.get("handle");
-    let token_key: String       = row.get("token_key");
+    let platform: String = row.get("platform");
+    let handle: Option<String> = row.get("handle");
+    let token_key: String = row.get("token_key");
 
     let token = key_store::retrieve_key(&token_key)
         .await
@@ -174,8 +172,12 @@ pub async fn sync_social_posts(
 
     let result = match platform.as_str() {
         "twitter" => sync_twitter_posts(&account_id, &handle, &token, &state).await,
-        "manual"  => Ok(SyncResult { imported: 0, skipped: 0, error: None }),
-        _         => Err(format!("Unsupported platform: {platform}")),
+        "manual" => Ok(SyncResult {
+            imported: 0,
+            skipped: 0,
+            error: None,
+        }),
+        _ => Err(format!("Unsupported platform: {platform}")),
     }?;
 
     // Update last_synced_at and post_count
@@ -183,7 +185,7 @@ pub async fn sync_social_posts(
         "UPDATE social_accounts
          SET last_synced_at = datetime('now'),
              post_count = (SELECT COUNT(*) FROM social_posts WHERE account_id = ?)
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&account_id)
     .bind(&account_id)
@@ -210,7 +212,9 @@ async fn sync_twitter_posts(
 
     // Step 1: resolve user ID from handle
     let user_resp = client
-        .get(format!("https://api.twitter.com/2/users/by/username/{handle}"))
+        .get(format!(
+            "https://api.twitter.com/2/users/by/username/{handle}"
+        ))
         .bearer_auth(bearer_token)
         .send()
         .await
@@ -255,27 +259,36 @@ async fn sync_twitter_posts(
     let tweets_json: serde_json::Value = tweets_resp.json().await.map_err(|e| e.to_string())?;
     let tweets = match tweets_json["data"].as_array() {
         Some(t) => t.clone(),
-        None => return Ok(SyncResult { imported: 0, skipped: 0, error: None }),
+        None => {
+            return Ok(SyncResult {
+                imported: 0,
+                skipped: 0,
+                error: None,
+            })
+        }
     };
 
     let mut imported = 0usize;
-    let mut skipped  = 0usize;
+    let mut skipped = 0usize;
 
     for tweet in &tweets {
         let platform_post_id = tweet["id"].as_str().unwrap_or("").to_string();
-        let content          = tweet["text"].as_str().unwrap_or("").to_string();
-        let posted_at        = tweet["created_at"].as_str().map(String::from);
-        let metrics          = &tweet["public_metrics"];
-        let likes            = metrics["like_count"].as_i64().unwrap_or(0);
-        let retweets         = metrics["retweet_count"].as_i64().unwrap_or(0);
-        let engagement       = likes + retweets;
+        let content = tweet["text"].as_str().unwrap_or("").to_string();
+        let posted_at = tweet["created_at"].as_str().map(String::from);
+        let metrics = &tweet["public_metrics"];
+        let likes = metrics["like_count"].as_i64().unwrap_or(0);
+        let retweets = metrics["retweet_count"].as_i64().unwrap_or(0);
+        let engagement = likes + retweets;
 
-        if content.is_empty() { skipped += 1; continue; }
+        if content.is_empty() {
+            skipped += 1;
+            continue;
+        }
 
         // Skip if already imported
         let exists: bool = sqlx::query_scalar(
             "SELECT COUNT(*) > 0 FROM social_posts
-             WHERE account_id = ? AND platform_post_id = ?"
+             WHERE account_id = ? AND platform_post_id = ?",
         )
         .bind(account_id)
         .bind(&platform_post_id)
@@ -283,7 +296,10 @@ async fn sync_twitter_posts(
         .await
         .unwrap_or(false);
 
-        if exists { skipped += 1; continue; }
+        if exists {
+            skipped += 1;
+            continue;
+        }
 
         let post_id = Uuid::new_v4().to_string();
         let _ = sqlx::query(
@@ -302,7 +318,11 @@ async fn sync_twitter_posts(
         imported += 1;
     }
 
-    Ok(SyncResult { imported, skipped, error: None })
+    Ok(SyncResult {
+        imported,
+        skipped,
+        error: None,
+    })
 }
 
 #[tauri::command]
@@ -322,14 +342,12 @@ pub async fn import_manual_posts(
 
     for content in posts {
         let post_id = Uuid::new_v4().to_string();
-        let _ = sqlx::query(
-            "INSERT INTO social_posts (id, account_id, content) VALUES (?, ?, ?)"
-        )
-        .bind(&post_id)
-        .bind(&account_id)
-        .bind(content)
-        .execute(pool)
-        .await;
+        let _ = sqlx::query("INSERT INTO social_posts (id, account_id, content) VALUES (?, ?, ?)")
+            .bind(&post_id)
+            .bind(&account_id)
+            .bind(content)
+            .execute(pool)
+            .await;
         imported += 1;
     }
 
@@ -337,14 +355,18 @@ pub async fn import_manual_posts(
         "UPDATE social_accounts
          SET last_synced_at = datetime('now'),
              post_count = (SELECT COUNT(*) FROM social_posts WHERE account_id = ?)
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&account_id)
     .bind(&account_id)
     .execute(pool)
     .await;
 
-    Ok(SyncResult { imported, skipped: 0, error: None })
+    Ok(SyncResult {
+        imported,
+        skipped: 0,
+        error: None,
+    })
 }
 
 #[tauri::command]
@@ -358,7 +380,7 @@ pub async fn get_social_posts(
     let rows = sqlx::query(
         "SELECT id, account_id, platform_post_id, content, posted_at, engagement_score, imported_at
          FROM social_posts WHERE account_id = ?
-         ORDER BY COALESCE(posted_at, imported_at) DESC LIMIT ?"
+         ORDER BY COALESCE(posted_at, imported_at) DESC LIMIT ?",
     )
     .bind(&account_id)
     .bind(limit)
@@ -366,15 +388,18 @@ pub async fn get_social_posts(
     .await
     .map_err(|e| e.to_string())?;
 
-    let posts = rows.iter().map(|r| SocialPost {
-        id:               r.get("id"),
-        account_id:       r.get("account_id"),
-        platform_post_id: r.get("platform_post_id"),
-        content:          r.get("content"),
-        posted_at:        r.get("posted_at"),
-        engagement_score: r.get("engagement_score"),
-        imported_at:      r.get("imported_at"),
-    }).collect();
+    let posts = rows
+        .iter()
+        .map(|r| SocialPost {
+            id: r.get("id"),
+            account_id: r.get("account_id"),
+            platform_post_id: r.get("platform_post_id"),
+            content: r.get("content"),
+            posted_at: r.get("posted_at"),
+            engagement_score: r.get("engagement_score"),
+            imported_at: r.get("imported_at"),
+        })
+        .collect();
 
     Ok(posts)
 }
@@ -382,28 +407,33 @@ pub async fn get_social_posts(
 // ── Style Profile Commands ────────────────────────────────────────────────────
 
 #[tauri::command]
-pub async fn get_style_profiles(state: State<'_, AppState>) -> Result<Vec<StyleProfileRecord>, String> {
+pub async fn get_style_profiles(
+    state: State<'_, AppState>,
+) -> Result<Vec<StyleProfileRecord>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, name, account_ids, source_hash, version, is_active,
                 profile_json, user_notes, created_at
-         FROM style_profiles ORDER BY created_at DESC"
+         FROM style_profiles ORDER BY created_at DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    let profiles = rows.iter().map(|r| StyleProfileRecord {
-        id:           r.get("id"),
-        name:         r.get("name"),
-        account_ids:  r.get("account_ids"),
-        source_hash:  r.get("source_hash"),
-        version:      r.get("version"),
-        is_active:    r.get::<i64, _>("is_active") != 0,
-        profile_json: r.get("profile_json"),
-        user_notes:   r.get("user_notes"),
-        created_at:   r.get("created_at"),
-    }).collect();
+    let profiles = rows
+        .iter()
+        .map(|r| StyleProfileRecord {
+            id: r.get("id"),
+            name: r.get("name"),
+            account_ids: r.get("account_ids"),
+            source_hash: r.get("source_hash"),
+            version: r.get("version"),
+            is_active: r.get::<i64, _>("is_active") != 0,
+            profile_json: r.get("profile_json"),
+            user_notes: r.get("user_notes"),
+            created_at: r.get("created_at"),
+        })
+        .collect();
 
     Ok(profiles)
 }
@@ -420,7 +450,7 @@ pub async fn save_style_profile(
     let pool = &*state.pool;
 
     let version: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(version), 0) + 1 FROM style_profiles WHERE name = ?"
+        "SELECT COALESCE(MAX(version), 0) + 1 FROM style_profiles WHERE name = ?",
     )
     .bind(&name)
     .fetch_one(pool)
@@ -448,7 +478,10 @@ pub async fn save_style_profile(
 }
 
 #[tauri::command]
-pub async fn set_active_style_profile(id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn set_active_style_profile(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE style_profiles SET is_active = 0")
         .execute(pool)
@@ -465,27 +498,29 @@ pub async fn set_active_style_profile(id: String, state: State<'_, AppState>) ->
 }
 
 #[tauri::command]
-pub async fn get_active_style_profile(state: State<'_, AppState>) -> Result<Option<StyleProfileRecord>, String> {
+pub async fn get_active_style_profile(
+    state: State<'_, AppState>,
+) -> Result<Option<StyleProfileRecord>, String> {
     let pool = &*state.pool;
     let row = sqlx::query(
         "SELECT id, name, account_ids, source_hash, version, is_active,
                 profile_json, user_notes, created_at
-         FROM style_profiles WHERE is_active = 1 LIMIT 1"
+         FROM style_profiles WHERE is_active = 1 LIMIT 1",
     )
     .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;
 
     Ok(row.map(|r| StyleProfileRecord {
-        id:           r.get("id"),
-        name:         r.get("name"),
-        account_ids:  r.get("account_ids"),
-        source_hash:  r.get("source_hash"),
-        version:      r.get("version"),
-        is_active:    true,
+        id: r.get("id"),
+        name: r.get("name"),
+        account_ids: r.get("account_ids"),
+        source_hash: r.get("source_hash"),
+        version: r.get("version"),
+        is_active: true,
         profile_json: r.get("profile_json"),
-        user_notes:   r.get("user_notes"),
-        created_at:   r.get("created_at"),
+        user_notes: r.get("user_notes"),
+        created_at: r.get("created_at"),
     }))
 }
 

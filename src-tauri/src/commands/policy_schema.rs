@@ -40,29 +40,29 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PolicyTrigger {
-    pub event:     String,
+    pub event: String,
     pub condition: Option<String>,
-    pub values:    Option<Vec<String>>,
+    pub values: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PolicyAppliesTo {
     #[serde(default)]
-    pub source_class:  Vec<String>,
+    pub source_class: Vec<String>,
     #[serde(default)]
-    pub worker_types:  Vec<String>,
+    pub worker_types: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PolicyDefinition {
-    pub id:          String,
-    pub version:     Option<String>,
-    pub class:       String,   // "static" | "dynamic"
+    pub id: String,
+    pub version: Option<String>,
+    pub class: String, // "static" | "dynamic"
     pub description: Option<String>,
-    pub trigger:     PolicyTrigger,
-    pub action:      String,   // "block" | "warn" | "require_approval" | "reroute_to_local"
-    pub message:     String,
-    pub applies_to:  Option<PolicyAppliesTo>,
+    pub trigger: PolicyTrigger,
+    pub action: String, // "block" | "warn" | "require_approval" | "reroute_to_local"
+    pub message: String,
+    pub applies_to: Option<PolicyAppliesTo>,
 }
 
 #[derive(Deserialize)]
@@ -72,42 +72,53 @@ struct PolicyFile {
 
 #[derive(Serialize, Clone)]
 pub struct LoadedPolicy {
-    pub policy_id:   String,
-    pub class:       String,
-    pub action:      String,
-    pub message:     String,
+    pub policy_id: String,
+    pub class: String,
+    pub action: String,
+    pub message: String,
     pub description: Option<String>,
     pub source_file: String,
-    pub is_active:   bool,
-    pub loaded_at:   String,
+    pub is_active: bool,
+    pub loaded_at: String,
 }
 
 #[derive(Serialize, Clone)]
 pub struct PolicyLoadResult {
-    pub loaded:  Vec<LoadedPolicy>,
-    pub errors:  Vec<PolicyLoadError>,
+    pub loaded: Vec<LoadedPolicy>,
+    pub errors: Vec<PolicyLoadError>,
 }
 
 #[derive(Serialize, Clone)]
 pub struct PolicyLoadError {
-    pub file:    String,
+    pub file: String,
     pub message: String,
 }
 
 /// Result of a preflight or dynamic policy evaluation.
 #[derive(Serialize, Clone, Debug)]
 pub struct PolicyCheckResult {
-    pub allowed:      bool,
-    pub policy_id:    Option<String>,
-    pub action:       Option<String>,
-    pub message:      Option<String>,
+    pub allowed: bool,
+    pub policy_id: Option<String>,
+    pub action: Option<String>,
+    pub message: Option<String>,
 }
 
 impl PolicyCheckResult {
-    fn allow()  -> Self { Self { allowed: true,  policy_id: None, action: None, message: None } }
+    fn allow() -> Self {
+        Self {
+            allowed: true,
+            policy_id: None,
+            action: None,
+            message: None,
+        }
+    }
     fn block(id: &str, action: &str, msg: &str) -> Self {
-        Self { allowed: false, policy_id: Some(id.to_string()),
-               action: Some(action.to_string()), message: Some(msg.to_string()) }
+        Self {
+            allowed: false,
+            policy_id: Some(id.to_string()),
+            action: Some(action.to_string()),
+            message: Some(msg.to_string()),
+        }
     }
 }
 
@@ -131,14 +142,20 @@ fn file_sha256(path: &std::path::Path) -> String {
 }
 
 fn validate_policy(def: &PolicyDefinition) -> Result<(), String> {
-    let valid_classes  = ["static", "dynamic"];
-    let valid_actions  = ["block", "warn", "require_approval", "reroute_to_local"];
+    let valid_classes = ["static", "dynamic"];
+    let valid_actions = ["block", "warn", "require_approval", "reroute_to_local"];
 
     if !valid_classes.contains(&def.class.as_str()) {
-        return Err(format!("invalid class '{}'. Must be: static | dynamic", def.class));
+        return Err(format!(
+            "invalid class '{}'. Must be: static | dynamic",
+            def.class
+        ));
     }
     if !valid_actions.contains(&def.action.as_str()) {
-        return Err(format!("invalid action '{}'. Must be: block | warn | require_approval | reroute_to_local", def.action));
+        return Err(format!(
+            "invalid action '{}'. Must be: block | warn | require_approval | reroute_to_local",
+            def.action
+        ));
     }
     if def.id.is_empty() {
         return Err("policy id must not be empty".to_string());
@@ -160,14 +177,17 @@ pub async fn load_governance_policies(
     state: State<'_, AppState>,
 ) -> Result<PolicyLoadResult, String> {
     let pool = &*state.pool;
-    let dir  = governance_dir();
+    let dir = governance_dir();
 
     if !dir.exists() {
-        return Ok(PolicyLoadResult { loaded: vec![], errors: vec![] });
+        return Ok(PolicyLoadResult {
+            loaded: vec![],
+            errors: vec![],
+        });
     }
 
-    let entries = std::fs::read_dir(&dir)
-        .map_err(|e| format!("Cannot read governance dir: {e}"))?;
+    let entries =
+        std::fs::read_dir(&dir).map_err(|e| format!("Cannot read governance dir: {e}"))?;
 
     let mut loaded = vec![];
     let mut errors = vec![];
@@ -175,14 +195,25 @@ pub async fn load_governance_policies(
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") { continue; }
-        let fname = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if !fname.ends_with(".policy.json") { continue; }
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let fname = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if !fname.ends_with(".policy.json") {
+            continue;
+        }
 
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) => {
-                errors.push(PolicyLoadError { file: fname, message: e.to_string() });
+                errors.push(PolicyLoadError {
+                    file: fname,
+                    message: e.to_string(),
+                });
                 continue;
             }
         };
@@ -190,20 +221,28 @@ pub async fn load_governance_policies(
         let pf: PolicyFile = match serde_json::from_str(&content) {
             Ok(p) => p,
             Err(e) => {
-                errors.push(PolicyLoadError { file: fname, message: format!("JSON parse: {e}") });
+                errors.push(PolicyLoadError {
+                    file: fname,
+                    message: format!("JSON parse: {e}"),
+                });
                 continue;
             }
         };
 
         if let Err(e) = validate_policy(&pf.policy) {
-            errors.push(PolicyLoadError { file: fname.clone(), message: e });
+            errors.push(PolicyLoadError {
+                file: fname.clone(),
+                message: e,
+            });
             continue;
         }
 
         let def = &pf.policy;
         let hash = file_sha256(&path);
-        let trigger_json  = serde_json::to_string(&def.trigger).unwrap_or_default();
-        let applies_json  = def.applies_to.as_ref()
+        let trigger_json = serde_json::to_string(&def.trigger).unwrap_or_default();
+        let applies_json = def
+            .applies_to
+            .as_ref()
             .and_then(|a| serde_json::to_string(a).ok());
         let path_str = path.to_string_lossy().to_string();
 
@@ -218,23 +257,32 @@ pub async fn load_governance_policies(
                trigger_json=excluded.trigger_json, action=excluded.action,
                message=excluded.message, applies_to_json=excluded.applies_to_json,
                description=excluded.description, source_file=excluded.source_file,
-               file_hash=excluded.file_hash, loaded_at=excluded.loaded_at"
+               file_hash=excluded.file_hash, loaded_at=excluded.loaded_at",
         )
-        .bind(&def.id).bind(def.version.as_deref().unwrap_or("1.0"))
-        .bind(&def.class).bind(&trigger_json).bind(&def.action).bind(&def.message)
-        .bind(&applies_json).bind(&def.description).bind(&path_str).bind(&hash).bind(&now)
-        .execute(pool).await
+        .bind(&def.id)
+        .bind(def.version.as_deref().unwrap_or("1.0"))
+        .bind(&def.class)
+        .bind(&trigger_json)
+        .bind(&def.action)
+        .bind(&def.message)
+        .bind(&applies_json)
+        .bind(&def.description)
+        .bind(&path_str)
+        .bind(&hash)
+        .bind(&now)
+        .execute(pool)
+        .await
         .map_err(|e| format!("DB error caching policy: {e}"))?;
 
         loaded.push(LoadedPolicy {
-            policy_id:   def.id.clone(),
-            class:       def.class.clone(),
-            action:      def.action.clone(),
-            message:     def.message.clone(),
+            policy_id: def.id.clone(),
+            class: def.class.clone(),
+            action: def.action.clone(),
+            message: def.message.clone(),
             description: def.description.clone(),
             source_file: fname,
-            is_active:   true,
-            loaded_at:   now.clone(),
+            is_active: true,
+            loaded_at: now.clone(),
         });
     }
 
@@ -262,16 +310,19 @@ pub async fn list_active_policies(
     }
     .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.iter().map(|r| LoadedPolicy {
-        policy_id:   r.try_get("policy_id").unwrap_or_default(),
-        class:       r.try_get("class").unwrap_or_default(),
-        action:      r.try_get("action").unwrap_or_default(),
-        message:     r.try_get("message").unwrap_or_default(),
-        description: r.try_get("description").ok().flatten(),
-        source_file: r.try_get("source_file").unwrap_or_default(),
-        is_active:   r.try_get::<i64, _>("is_active").unwrap_or(0) != 0,
-        loaded_at:   r.try_get("loaded_at").unwrap_or_default(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| LoadedPolicy {
+            policy_id: r.try_get("policy_id").unwrap_or_default(),
+            class: r.try_get("class").unwrap_or_default(),
+            action: r.try_get("action").unwrap_or_default(),
+            message: r.try_get("message").unwrap_or_default(),
+            description: r.try_get("description").ok().flatten(),
+            source_file: r.try_get("source_file").unwrap_or_default(),
+            is_active: r.try_get::<i64, _>("is_active").unwrap_or(0) != 0,
+            loaded_at: r.try_get("loaded_at").unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// Run all static policies against a skill/workflow before execution begins.
@@ -285,25 +336,27 @@ pub async fn apply_static_preflight(
     let pool = &*state.pool;
     use sqlx::Row;
 
-    let context: serde_json::Value = serde_json::from_str(&context_json)
-        .map_err(|e| format!("Invalid context JSON: {e}"))?;
+    let context: serde_json::Value =
+        serde_json::from_str(&context_json).map_err(|e| format!("Invalid context JSON: {e}"))?;
 
     let rows = sqlx::query(
         "SELECT policy_id, action, message, trigger_json, applies_to_json
-         FROM governance_policies WHERE is_active=1 AND class='static'"
+         FROM governance_policies WHERE is_active=1 AND class='static'",
     )
-    .fetch_all(pool).await
+    .fetch_all(pool)
+    .await
     .map_err(|e| format!("DB error: {e}"))?;
 
     for row in &rows {
-        let policy_id: String  = row.try_get("policy_id").unwrap_or_default();
-        let action: String     = row.try_get("action").unwrap_or_default();
-        let message: String    = row.try_get("message").unwrap_or_default();
+        let policy_id: String = row.try_get("policy_id").unwrap_or_default();
+        let action: String = row.try_get("action").unwrap_or_default();
+        let message: String = row.try_get("message").unwrap_or_default();
         let trigger_str: String = row.try_get("trigger_json").unwrap_or_default();
         let applies_str: Option<String> = row.try_get("applies_to_json").ok().flatten();
 
         let trigger: PolicyTrigger = match serde_json::from_str(&trigger_str) {
-            Ok(t) => t, Err(_) => continue,
+            Ok(t) => t,
+            Err(_) => continue,
         };
 
         // Check applies_to scope — if policy specifies source_class, only fire if it matches
@@ -322,13 +375,17 @@ pub async fn apply_static_preflight(
         let triggered = match trigger.event.as_str() {
             "source_class_restriction" => {
                 let ctx_class = context["source_class"].as_str().unwrap_or("");
-                trigger.values.as_ref()
+                trigger
+                    .values
+                    .as_ref()
                     .map(|vs| vs.iter().any(|v| v == ctx_class))
                     .unwrap_or(false)
             }
             "budget_cap" => {
                 let estimated = context["estimated_cost_cents"].as_i64().unwrap_or(0);
-                let cap = trigger.values.as_ref()
+                let cap = trigger
+                    .values
+                    .as_ref()
                     .and_then(|vs| vs.first())
                     .and_then(|v| v.parse::<i64>().ok())
                     .unwrap_or(i64::MAX);
@@ -364,19 +421,21 @@ pub async fn apply_dynamic_check(
 
     let rows = sqlx::query(
         "SELECT policy_id, action, message, trigger_json
-         FROM governance_policies WHERE is_active=1 AND class='dynamic'"
+         FROM governance_policies WHERE is_active=1 AND class='dynamic'",
     )
-    .fetch_all(pool).await
+    .fetch_all(pool)
+    .await
     .map_err(|e| format!("DB error: {e}"))?;
 
     for row in &rows {
-        let policy_id: String  = row.try_get("policy_id").unwrap_or_default();
-        let action: String     = row.try_get("action").unwrap_or_default();
-        let message: String    = row.try_get("message").unwrap_or_default();
+        let policy_id: String = row.try_get("policy_id").unwrap_or_default();
+        let action: String = row.try_get("action").unwrap_or_default();
+        let message: String = row.try_get("message").unwrap_or_default();
         let trigger_str: String = row.try_get("trigger_json").unwrap_or_default();
 
         let trigger: PolicyTrigger = match serde_json::from_str(&trigger_str) {
-            Ok(t) => t, Err(_) => continue,
+            Ok(t) => t,
+            Err(_) => continue,
         };
 
         let triggered = match trigger.event.as_str() {
@@ -387,10 +446,15 @@ pub async fn apply_dynamic_check(
                         let ext = ctx["file_extension"].as_str().unwrap_or("");
                         let source_class = ctx["source_class"].as_str().unwrap_or("");
                         let values = trigger.values.as_deref().unwrap_or(&[]);
-                        !ext.is_empty() && source_class.contains("cloud")
+                        !ext.is_empty()
+                            && source_class.contains("cloud")
                             && values.iter().any(|v| v == ext)
-                    } else { false }
-                } else { false }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             }
             "secret_detection" => {
                 let content = ctx["content"].as_str().unwrap_or("");
@@ -401,7 +465,7 @@ pub async fn apply_dynamic_check(
             "sanitization_verification" => {
                 // Block generate_* that receives external data without a prior sanitize step
                 let action_str = ctx["action"].as_str().unwrap_or("");
-                let sanitized  = ctx["prior_sanitize_ran"].as_bool().unwrap_or(true);
+                let sanitized = ctx["prior_sanitize_ran"].as_bool().unwrap_or(true);
                 let has_external = ctx["has_external_input"].as_bool().unwrap_or(false);
                 action_str.starts_with("generate_") && has_external && !sanitized
             }
@@ -425,8 +489,10 @@ pub async fn set_policy_active(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE governance_policies SET is_active=? WHERE policy_id=?")
-        .bind(if active { 1i64 } else { 0i64 }).bind(&policy_id)
-        .execute(pool).await
+        .bind(if active { 1i64 } else { 0i64 })
+        .bind(&policy_id)
+        .execute(pool)
+        .await
         .map_err(|e| format!("DB error: {e}"))?;
     Ok(())
 }

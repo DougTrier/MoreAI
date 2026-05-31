@@ -30,9 +30,9 @@
 //   delete_failure_pattern(id)                    → ()
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
-use sha2::{Digest, Sha256};
 
 use crate::AppState;
 
@@ -41,37 +41,37 @@ use crate::AppState;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct FailurePattern {
-    pub id:            String,
-    pub pattern_hash:  String,
-    pub intent_type:   String,
-    pub failure_type:  String,
-    pub correction:    String,   // JSON string
-    pub confidence:    f64,
-    pub hit_count:     i64,
+    pub id: String,
+    pub pattern_hash: String,
+    pub intent_type: String,
+    pub failure_type: String,
+    pub correction: String, // JSON string
+    pub confidence: f64,
+    pub hit_count: i64,
     pub success_count: i64,
-    pub last_seen:     String,
-    pub dismissed:     bool,
-    pub created_at:    String,
+    pub last_seen: String,
+    pub dismissed: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
 pub struct FailureCorrection {
-    pub pattern_id:       String,
-    pub failure_type:     String,
-    pub confidence:       f64,
-    pub action:           String,
-    pub detail:           String,
+    pub pattern_id: String,
+    pub failure_type: String,
+    pub confidence: f64,
+    pub action: String,
+    pub detail: String,
     pub model_suggestion: Option<String>,
     pub depth_multiplier: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct FailurePatternReport {
-    pub patterns_found:           usize,
-    pub patterns_new:             usize,
-    pub window_days:              i64,
-    pub rejections_analyzed:      i64,
-    pub model_changes_analyzed:   i64,
+    pub patterns_found: usize,
+    pub patterns_new: usize,
+    pub window_days: i64,
+    pub rejections_analyzed: i64,
+    pub model_changes_analyzed: i64,
     pub approval_denials_analyzed: i64,
 }
 
@@ -79,11 +79,11 @@ pub struct FailurePatternReport {
 // Internal
 
 struct NewPattern {
-    pattern_hash:   String,
-    intent_type:    String,
-    failure_type:   String,
+    pattern_hash: String,
+    intent_type: String,
+    failure_type: String,
     correction_json: String,
-    confidence:     f64,
+    confidence: f64,
 }
 
 fn sha256_hex(input: &str) -> String {
@@ -98,12 +98,24 @@ fn pattern_hash(intent_type: &str, bucket: &str) -> String {
 
 fn model_bucket(model_id: &str) -> &'static str {
     let id = model_id.to_ascii_lowercase();
-    if id.contains("claude")                     { return "anthropic"; }
-    if id.contains("gpt") || id.contains("openai") { return "openai"; }
-    if id.contains("gemini")                     { return "google"; }
-    if id.contains("qwen")                       { return "qwen"; }
-    if id.contains("llama")                      { return "llama"; }
-    if id.contains("mistral") || id.contains("mixtral") { return "mistral"; }
+    if id.contains("claude") {
+        return "anthropic";
+    }
+    if id.contains("gpt") || id.contains("openai") {
+        return "openai";
+    }
+    if id.contains("gemini") {
+        return "google";
+    }
+    if id.contains("qwen") {
+        return "qwen";
+    }
+    if id.contains("llama") {
+        return "llama";
+    }
+    if id.contains("mistral") || id.contains("mixtral") {
+        return "mistral";
+    }
     "local"
 }
 
@@ -113,14 +125,16 @@ fn make_correction(
     model_suggestion: Option<&str>,
     depth_multiplier: Option<f64>,
 ) -> String {
-    let action_j  = serde_json::to_string(action).unwrap_or_default();
-    let detail_j   = serde_json::to_string(detail).unwrap_or_default();
+    let action_j = serde_json::to_string(action).unwrap_or_default();
+    let detail_j = serde_json::to_string(detail).unwrap_or_default();
     if let Some(ms) = model_suggestion {
         let ms_j = serde_json::to_string(ms).unwrap_or_default();
         return format!(r#"{{"action":{action_j},"detail":{detail_j},"model_suggestion":{ms_j}}}"#);
     }
     if let Some(dm) = depth_multiplier {
-        return format!(r#"{{"action":{action_j},"detail":{detail_j},"depth_multiplier":{dm:.2}}}"#);
+        return format!(
+            r#"{{"action":{action_j},"detail":{detail_j},"depth_multiplier":{dm:.2}}}"#
+        );
     }
     format!(r#"{{"action":{action_j},"detail":{detail_j}}}"#)
 }
@@ -144,10 +158,10 @@ pub async fn analyze_failure_patterns(
     {
         #[derive(sqlx::FromRow)]
         struct EditRow {
-            task_type:        String,
-            preference_key:   String,
+            task_type: String,
+            preference_key: String,
             preference_value: String,
-            cnt:              i64,
+            cnt: i64,
         }
 
         let q = format!(
@@ -168,11 +182,11 @@ pub async fn analyze_failure_patterns(
                     row.task_type, row.preference_key, row.preference_value
                 );
                 patterns.push(NewPattern {
-                    pattern_hash:   pattern_hash(&row.task_type, "any"),
-                    intent_type:    row.task_type.clone(),
-                    failure_type:   "format".to_string(),
+                    pattern_hash: pattern_hash(&row.task_type, "any"),
+                    intent_type: row.task_type.clone(),
+                    failure_type: "format".to_string(),
                     correction_json: make_correction("prepend_instruction", &detail, None, None),
-                    confidence:     (row.cnt as f64 / 10.0).min(0.9).max(0.3),
+                    confidence: (row.cnt as f64 / 10.0).min(0.9).max(0.3),
                 });
             }
         }
@@ -183,11 +197,11 @@ pub async fn analyze_failure_patterns(
     {
         #[derive(sqlx::FromRow)]
         struct DepthRow {
-            task_type:         String,
-            model_id:          String,
-            accepted_avg:      f64,
-            rejected_avg:      f64,
-            reject_count:      i64,
+            task_type: String,
+            model_id: String,
+            accepted_avg: f64,
+            rejected_avg: f64,
+            reject_count: i64,
         }
 
         let q = format!(
@@ -205,7 +219,9 @@ pub async fn analyze_failure_patterns(
         );
         if let Ok(rows) = sqlx::query_as::<_, DepthRow>(&q).fetch_all(pool).await {
             for row in &rows {
-                if row.accepted_avg < 1.0 { continue; }
+                if row.accepted_avg < 1.0 {
+                    continue;
+                }
                 let ratio = row.rejected_avg / row.accepted_avg;
                 let (detail, dm) = if ratio > 1.4 {
                     (format!(
@@ -221,11 +237,11 @@ pub async fn analyze_failure_patterns(
                     continue;
                 };
                 patterns.push(NewPattern {
-                    pattern_hash:   pattern_hash(&row.task_type, model_bucket(&row.model_id)),
-                    intent_type:    row.task_type.clone(),
-                    failure_type:   "depth".to_string(),
+                    pattern_hash: pattern_hash(&row.task_type, model_bucket(&row.model_id)),
+                    intent_type: row.task_type.clone(),
+                    failure_type: "depth".to_string(),
                     correction_json: make_correction("adjust_depth", &detail, None, Some(dm)),
-                    confidence:     (row.reject_count as f64 / 15.0).min(0.85).max(0.35),
+                    confidence: (row.reject_count as f64 / 15.0).min(0.85).max(0.35),
                 });
             }
         }
@@ -236,9 +252,9 @@ pub async fn analyze_failure_patterns(
     {
         #[derive(sqlx::FromRow)]
         struct CtxRow {
-            task_type:    String,
+            task_type: String,
             error_prefix: String,
-            cnt:          i64,
+            cnt: i64,
         }
 
         let q = format!(
@@ -260,11 +276,14 @@ pub async fn analyze_failure_patterns(
                     row.task_type, row.error_prefix.trim()
                 );
                 patterns.push(NewPattern {
-                    pattern_hash:   sha256_hex(&format!("context|{}|{}", row.task_type, row.error_prefix)),
-                    intent_type:    row.task_type.clone(),
-                    failure_type:   "context".to_string(),
+                    pattern_hash: sha256_hex(&format!(
+                        "context|{}|{}",
+                        row.task_type, row.error_prefix
+                    )),
+                    intent_type: row.task_type.clone(),
+                    failure_type: "context".to_string(),
                     correction_json: make_correction("add_context", &detail, None, None),
-                    confidence:     (row.cnt as f64 / 10.0).min(0.85).max(0.3),
+                    confidence: (row.cnt as f64 / 10.0).min(0.85).max(0.3),
                 });
             }
         }
@@ -275,9 +294,9 @@ pub async fn analyze_failure_patterns(
     {
         #[derive(sqlx::FromRow)]
         struct ModelRow {
-            task_type:       String,
+            task_type: String,
             preferred_model: String,
-            cnt:             i64,
+            cnt: i64,
         }
 
         let q = format!(
@@ -297,11 +316,19 @@ pub async fn analyze_failure_patterns(
                     row.preferred_model, row.task_type
                 );
                 patterns.push(NewPattern {
-                    pattern_hash:   sha256_hex(&format!("model|{}|{}", row.task_type, row.preferred_model)),
-                    intent_type:    row.task_type.clone(),
-                    failure_type:   "model".to_string(),
-                    correction_json: make_correction("swap_model", &detail, Some(&row.preferred_model), None),
-                    confidence:     (row.cnt as f64 / 8.0).min(0.90).max(0.40),
+                    pattern_hash: sha256_hex(&format!(
+                        "model|{}|{}",
+                        row.task_type, row.preferred_model
+                    )),
+                    intent_type: row.task_type.clone(),
+                    failure_type: "model".to_string(),
+                    correction_json: make_correction(
+                        "swap_model",
+                        &detail,
+                        Some(&row.preferred_model),
+                        None,
+                    ),
+                    confidence: (row.cnt as f64 / 8.0).min(0.90).max(0.40),
                 });
             }
         }
@@ -313,7 +340,7 @@ pub async fn analyze_failure_patterns(
         #[derive(sqlx::FromRow)]
         struct AmbigRow {
             task_type: String,
-            cnt:       i64,
+            cnt: i64,
         }
 
         let q_denied = format!(
@@ -344,11 +371,16 @@ pub async fn analyze_failure_patterns(
                         row.task_type
                     );
                     patterns.push(NewPattern {
-                        pattern_hash:   sha256_hex(&format!("ambiguity|{}", row.task_type)),
-                        intent_type:    row.task_type.clone(),
-                        failure_type:   "ambiguity".to_string(),
-                        correction_json: make_correction("request_clarification", &detail, None, None),
-                        confidence:     (row.cnt as f64 / 12.0).min(0.80).max(0.30),
+                        pattern_hash: sha256_hex(&format!("ambiguity|{}", row.task_type)),
+                        intent_type: row.task_type.clone(),
+                        failure_type: "ambiguity".to_string(),
+                        correction_json: make_correction(
+                            "request_clarification",
+                            &detail,
+                            None,
+                            None,
+                        ),
+                        confidence: (row.cnt as f64 / 12.0).min(0.80).max(0.30),
                     });
                 }
             }
@@ -357,7 +389,7 @@ pub async fn analyze_failure_patterns(
 
     // ── Upsert patterns ───────────────────────────────────────────────────────
     let mut patterns_new = 0usize;
-    let patterns_found   = patterns.len();
+    let patterns_found = patterns.len();
 
     for p in &patterns {
         let existing: Option<(String,)> = sqlx::query_as(
@@ -445,17 +477,17 @@ pub async fn get_failure_patterns(
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        id:            String,
-        pattern_hash:  String,
-        intent_type:   String,
-        failure_type:  String,
-        correction:    String,
-        confidence:    f64,
-        hit_count:     i64,
+        id: String,
+        pattern_hash: String,
+        intent_type: String,
+        failure_type: String,
+        correction: String,
+        confidence: f64,
+        hit_count: i64,
         success_count: i64,
-        last_seen:     String,
-        dismissed:     i64,
-        created_at:    String,
+        last_seen: String,
+        dismissed: i64,
+        created_at: String,
     }
 
     let rows = sqlx::query_as::<_, Row>(
@@ -471,17 +503,17 @@ pub async fn get_failure_patterns(
     Ok(rows
         .into_iter()
         .map(|r| FailurePattern {
-            id:            r.id,
-            pattern_hash:  r.pattern_hash,
-            intent_type:   r.intent_type,
-            failure_type:  r.failure_type,
-            correction:    r.correction,
-            confidence:    r.confidence,
-            hit_count:     r.hit_count,
+            id: r.id,
+            pattern_hash: r.pattern_hash,
+            intent_type: r.intent_type,
+            failure_type: r.failure_type,
+            correction: r.correction,
+            confidence: r.confidence,
+            hit_count: r.hit_count,
             success_count: r.success_count,
-            last_seen:     r.last_seen,
-            dismissed:     r.dismissed != 0,
-            created_at:    r.created_at,
+            last_seen: r.last_seen,
+            dismissed: r.dismissed != 0,
+            created_at: r.created_at,
         })
         .collect())
 }
@@ -496,10 +528,10 @@ pub async fn get_corrections_for_context(
 
     #[derive(sqlx::FromRow)]
     struct Row {
-        id:           String,
+        id: String,
         failure_type: String,
-        correction:   String,
-        confidence:   f64,
+        correction: String,
+        confidence: f64,
     }
 
     let rows = sqlx::query_as::<_, Row>(
@@ -521,12 +553,23 @@ pub async fn get_corrections_for_context(
         let v: serde_json::Value =
             serde_json::from_str(&r.correction).unwrap_or(serde_json::Value::Null);
         out.push(FailureCorrection {
-            pattern_id:       r.id,
-            failure_type:     r.failure_type,
-            confidence:       r.confidence,
-            action:           v.get("action").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            detail:           v.get("detail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            model_suggestion: v.get("model_suggestion").and_then(|x| x.as_str()).map(String::from),
+            pattern_id: r.id,
+            failure_type: r.failure_type,
+            confidence: r.confidence,
+            action: v
+                .get("action")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            detail: v
+                .get("detail")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            model_suggestion: v
+                .get("model_suggestion")
+                .and_then(|x| x.as_str())
+                .map(String::from),
             depth_multiplier: v.get("depth_multiplier").and_then(|x| x.as_f64()),
         });
     }
@@ -596,10 +639,7 @@ pub async fn record_pattern_outcome(
 
 /// Dismiss a failure pattern — no longer surfaces in corrections.
 #[tauri::command]
-pub async fn dismiss_failure_pattern(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn dismiss_failure_pattern(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE failure_patterns SET dismissed = 1 WHERE id = ?")
         .bind(&id)
@@ -611,10 +651,7 @@ pub async fn dismiss_failure_pattern(
 
 /// Permanently delete a failure pattern and all linked application records.
 #[tauri::command]
-pub async fn delete_failure_pattern(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn delete_failure_pattern(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM failure_patterns WHERE id = ?")
         .bind(&id)

@@ -7,7 +7,10 @@ async fn main() {
                 println!("Error: {:?}", state.error_message);
                 for file in state.files {
                     if !file.is_valid {
-                        println!("Invalid file: {}, error: {:?}", file.name, file.error_message);
+                        println!(
+                            "Invalid file: {}, error: {:?}",
+                            file.name, file.error_message
+                        );
                     }
                 }
             }

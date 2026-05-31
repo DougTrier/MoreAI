@@ -96,7 +96,7 @@ pub async fn check_solution_cache(
                 dx: 5.0,
                 type_safety: 5.0,
                 testability: 5.0,
-            }
+            },
         }))
     } else {
         Ok(None)
@@ -147,13 +147,13 @@ pub async fn scan_project_dna(
     project_path: String,
 ) -> Result<ProjectDnaProfile, String> {
     let pool = &*state.pool;
-    
+
     // In a real implementation, we would read the directory (e.g., package.json, Cargo.toml)
     // For now, we mock the DNA extraction:
     let path = PathBuf::from(&project_path);
     let mut primary_framework = None;
     let mut language = None;
-    
+
     if path.join("package.json").exists() {
         language = Some("TypeScript".to_string());
         // E.g., if we read package.json and found react:
@@ -162,9 +162,11 @@ pub async fn scan_project_dna(
         language = Some("Rust".to_string());
         primary_framework = Some("Tauri".to_string());
     }
-    
-    let package_versions = Some(r#"{"react": "18.2.0"}"#.to_string());
-    let dominant_patterns = Some(r#"["hooks", "singleton"]"#.to_string());
+
+    // AUD-HIGH-009: do not hardcode React 18.2.0 or dominant patterns.
+    // Only persist what was actually detected from the filesystem above.
+    let package_versions: Option<String> = None;
+    let dominant_patterns: Option<String> = None;
 
     let id = Uuid::new_v4().to_string();
 
@@ -177,7 +179,7 @@ pub async fn scan_project_dna(
             language = excluded.language,
             package_versions = excluded.package_versions,
             dominant_patterns = excluded.dominant_patterns,
-            last_scanned_at = CURRENT_TIMESTAMP"
+            last_scanned_at = CURRENT_TIMESTAMP",
     )
     .bind(&id)
     .bind(&project_path)
@@ -227,9 +229,9 @@ pub async fn trigger_dependency_obsolescence(
     if is_patch_update {
         return Ok(0);
     }
-    
+
     let pool = &*state.pool;
-    
+
     // We look for solutions that depend on this package name and flag them as DECAYING
     // In a real implementation we'd do JSON array checking on `associated_dependencies`
     // SQLite JSON1 extension allows this:
@@ -237,13 +239,13 @@ pub async fn trigger_dependency_obsolescence(
                  SET lifecycle_state = 'DECAYING', updated_at = CURRENT_TIMESTAMP 
                  WHERE lifecycle_state = 'ACTIVE' 
                  AND json_extract(associated_dependencies, '$.' || ?) IS NOT NULL";
-                 
+
     let result = sqlx::query(query)
         .bind(&package_name)
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
-        
+
     Ok(result.rows_affected() as i64)
 }
 
@@ -255,7 +257,7 @@ pub async fn get_descriptive_solutions(
     weights: Option<TradeOffWeights>,
 ) -> Result<Vec<CodeBrainSolution>, String> {
     let pool = &*state.pool;
-    
+
     let rows = sqlx::query_as::<_, (
         String, String, String, i64, f64, String, Option<String>, f64, Option<String>, Option<String>,
         f64, f64, f64, f64, f64, f64
@@ -271,51 +273,58 @@ pub async fn get_descriptive_solutions(
     .await
     .map_err(|e| e.to_string())?;
 
-    let mut solutions: Vec<CodeBrainSolution> = rows.into_iter().map(|r| CodeBrainSolution {
-        id: r.0,
-        fingerprint: r.1,
-        solution_code: r.2,
-        hit_count: r.3,
-        confidence_weight: r.4,
-        lifecycle_state: r.5,
-        truth_layer_immutable_id: r.6,
-        recommendation_score: r.7,
-        discourse_summary: r.8,
-        associated_dependencies: r.9,
-        tradeoff_matrix: TradeOffMatrix {
-            simplicity: r.10,
-            robustness: r.11,
-            bundle_size: r.12,
-            dx: r.13,
-            type_safety: r.14,
-            testability: r.15,
-        }
-    }).collect();
+    let mut solutions: Vec<CodeBrainSolution> = rows
+        .into_iter()
+        .map(|r| CodeBrainSolution {
+            id: r.0,
+            fingerprint: r.1,
+            solution_code: r.2,
+            hit_count: r.3,
+            confidence_weight: r.4,
+            lifecycle_state: r.5,
+            truth_layer_immutable_id: r.6,
+            recommendation_score: r.7,
+            discourse_summary: r.8,
+            associated_dependencies: r.9,
+            tradeoff_matrix: TradeOffMatrix {
+                simplicity: r.10,
+                robustness: r.11,
+                bundle_size: r.12,
+                dx: r.13,
+                type_safety: r.14,
+                testability: r.15,
+            },
+        })
+        .collect();
 
     // 7. Dynamic Trade-off Matrix Sorting
     if let Some(w) = weights {
         solutions.sort_by(|a, b| {
-            let score_a = 
-                a.tradeoff_matrix.simplicity * w.simplicity +
-                a.tradeoff_matrix.robustness * w.robustness +
-                a.tradeoff_matrix.bundle_size * w.bundle_size +
-                a.tradeoff_matrix.dx * w.dx +
-                a.tradeoff_matrix.type_safety * w.type_safety +
-                a.tradeoff_matrix.testability * w.testability;
-                
-            let score_b = 
-                b.tradeoff_matrix.simplicity * w.simplicity +
-                b.tradeoff_matrix.robustness * w.robustness +
-                b.tradeoff_matrix.bundle_size * w.bundle_size +
-                b.tradeoff_matrix.dx * w.dx +
-                b.tradeoff_matrix.type_safety * w.type_safety +
-                b.tradeoff_matrix.testability * w.testability;
-                
-            score_b.partial_cmp(&score_a).unwrap_or(std::cmp::Ordering::Equal)
+            let score_a = a.tradeoff_matrix.simplicity * w.simplicity
+                + a.tradeoff_matrix.robustness * w.robustness
+                + a.tradeoff_matrix.bundle_size * w.bundle_size
+                + a.tradeoff_matrix.dx * w.dx
+                + a.tradeoff_matrix.type_safety * w.type_safety
+                + a.tradeoff_matrix.testability * w.testability;
+
+            let score_b = b.tradeoff_matrix.simplicity * w.simplicity
+                + b.tradeoff_matrix.robustness * w.robustness
+                + b.tradeoff_matrix.bundle_size * w.bundle_size
+                + b.tradeoff_matrix.dx * w.dx
+                + b.tradeoff_matrix.type_safety * w.type_safety
+                + b.tradeoff_matrix.testability * w.testability;
+
+            score_b
+                .partial_cmp(&score_a)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
     } else {
         // Fallback default sort
-        solutions.sort_by(|a, b| b.recommendation_score.partial_cmp(&a.recommendation_score).unwrap_or(std::cmp::Ordering::Equal));
+        solutions.sort_by(|a, b| {
+            b.recommendation_score
+                .partial_cmp(&a.recommendation_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
     }
 
     Ok(solutions)
@@ -356,17 +365,23 @@ pub async fn report_pattern_failure(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let id = Uuid::new_v4().to_string();
-    
+
     // 9. Linter gate auto-classification
-    let is_lint_error = error_type.contains("lint") || symptom.clone().unwrap_or_default().contains("eslint");
-    let status = if is_lint_error { "IMPLEMENTATION_ERROR" } else { "UNVERIFIED" };
+    let is_lint_error =
+        error_type.contains("lint") || symptom.clone().unwrap_or_default().contains("eslint");
+    let status = if is_lint_error {
+        "IMPLEMENTATION_ERROR"
+    } else {
+        "UNVERIFIED"
+    };
 
     let proof_json = serde_json::json!({
         "pattern_id": pattern_fingerprint,
         "environment": environment,
         "repro_case": repro_case,
         "status": status
-    }).to_string();
+    })
+    .to_string();
 
     sqlx::query(
         "INSERT INTO code_brain_failures (
@@ -394,9 +409,9 @@ pub async fn get_pattern_velocity(
     pattern_fingerprint: String,
 ) -> Result<PatternVelocity, String> {
     let pool = &*state.pool;
-    
+
     let all_time_rows = sqlx::query_as::<_, (String,)>(
-        "SELECT outcome FROM code_brain_usage_logs WHERE pattern_fingerprint = ?"
+        "SELECT outcome FROM code_brain_usage_logs WHERE pattern_fingerprint = ?",
     )
     .bind(&pattern_fingerprint)
     .fetch_all(pool)
@@ -416,8 +431,13 @@ pub async fn get_pattern_velocity(
     .unwrap_or_default();
 
     let calc_rate = |rows: &Vec<(String,)>| -> f64 {
-        if rows.is_empty() { return 1.0; } // Default optimistic
-        let successes = rows.iter().filter(|r| r.0 == "SUCCESS" || r.0 == "PARTIAL").count() as f64;
+        if rows.is_empty() {
+            return 1.0;
+        } // Default optimistic
+        let successes = rows
+            .iter()
+            .filter(|r| r.0 == "SUCCESS" || r.0 == "PARTIAL")
+            .count() as f64;
         successes / rows.len() as f64
     };
 
@@ -448,10 +468,13 @@ pub fn local_ast_fingerprint(code_content: String) -> String {
     if code_content.contains("useState") && code_content.contains("fetch") {
         features.push("state-with-fetch");
     }
-    if code_content.contains("impl") && code_content.contains("for") && code_content.contains("trait") {
+    if code_content.contains("impl")
+        && code_content.contains("for")
+        && code_content.contains("trait")
+    {
         features.push("rust-trait-impl");
     }
-    
+
     if features.is_empty() {
         "unknown-structure".to_string()
     } else {
@@ -466,7 +489,7 @@ pub async fn get_contextual_failures(
     context_framework: String,
 ) -> Result<Vec<FailureRecord>, String> {
     let pool = &*state.pool;
-    
+
     // Only surface failures for this framework where frequency/k-anonymity >= 20
     let rows = sqlx::query_as::<_, (
         String, String, String, String, String, Option<String>, Option<String>, Option<String>, i64, Option<String>, Option<String>
@@ -480,10 +503,22 @@ pub async fn get_contextual_failures(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| FailureRecord {
-        id: r.0, pattern_fingerprint: r.1, proof_of_failure_json: r.2, status: r.3, error_type: r.4,
-        context_framework: r.5, context_bundler: r.6, symptom: r.7, frequency: r.8, workaround: r.9, resolution_method: r.10
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| FailureRecord {
+            id: r.0,
+            pattern_fingerprint: r.1,
+            proof_of_failure_json: r.2,
+            status: r.3,
+            error_type: r.4,
+            context_framework: r.5,
+            context_bundler: r.6,
+            symptom: r.7,
+            frequency: r.8,
+            workaround: r.9,
+            resolution_method: r.10,
+        })
+        .collect())
 }
 
 // 15. Passive failure capture & 16. Frictionless 30-sec reporting
@@ -502,7 +537,7 @@ pub async fn code_brain_record_usage(
     sqlx::query(
         "INSERT INTO code_brain_usage_logs (
             id, pattern_fingerprint, outcome, failure_cause, resolution_text, telemetry_opt_in
-        ) VALUES (?, ?, ?, ?, ?, ?)"
+        ) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(pattern_fingerprint)
@@ -582,7 +617,7 @@ pub async fn classify_failure_heuristic(
     let rules = sqlx::query_as::<_, (String, String, i64, String, Option<String>, f64)>(
         "SELECT id, pattern, is_regex, category, subcategory, confidence_initial
          FROM code_brain_heuristic_rules
-         ORDER BY confidence_initial DESC"
+         ORDER BY confidence_initial DESC",
     )
     .fetch_all(pool)
     .await
@@ -606,7 +641,12 @@ pub async fn classify_failure_heuristic(
             .await
             .ok();
 
-            return Ok(Some(HeuristicMatch { rule_id: id, category, subcategory, confidence }));
+            return Ok(Some(HeuristicMatch {
+                rule_id: id,
+                category,
+                subcategory,
+                confidence,
+            }));
         }
     }
 
@@ -625,7 +665,11 @@ pub async fn submit_community_classification(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     let id = Uuid::new_v4().to_string();
-    let action = if predicted_category == confirmed_category { "CONFIRM" } else { "CORRECT" };
+    let action = if predicted_category == confirmed_category {
+        "CONFIRM"
+    } else {
+        "CORRECT"
+    };
 
     sqlx::query(
         "INSERT INTO code_brain_community_classifications (
@@ -686,10 +730,15 @@ pub async fn get_classification_confidence(
         return Ok(None);
     }
 
-    let mut counts: std::collections::HashMap<String, (i64, i64)> = std::collections::HashMap::new();
+    let mut counts: std::collections::HashMap<String, (i64, i64)> =
+        std::collections::HashMap::new();
     for (action, cat) in &rows {
         let e = counts.entry(cat.clone()).or_insert((0, 0));
-        if action == "CONFIRM" { e.0 += 1; } else { e.1 += 1; }
+        if action == "CONFIRM" {
+            e.0 += 1;
+        } else {
+            e.1 += 1;
+        }
     }
     let (category, (confirmations, corrections)) = counts
         .into_iter()
@@ -697,7 +746,11 @@ pub async fn get_classification_confidence(
         .unwrap_or_default();
 
     let total = confirmations + corrections;
-    let rate = if total > 0 { confirmations as f64 / total as f64 } else { 0.0 };
+    let rate = if total > 0 {
+        confirmations as f64 / total as f64
+    } else {
+        0.0
+    };
 
     let band = if confirmations >= 5 && rate > 0.80 {
         "HIGH"
@@ -707,10 +760,12 @@ pub async fn get_classification_confidence(
         "LOW"
     } else {
         "VERY_LOW"
-    }.to_string();
+    }
+    .to_string();
 
     Ok(Some(ClassificationConfidence {
-        category, band,
+        category,
+        band,
         confirmation_count: confirmations,
         correction_count: corrections,
         confirmation_rate: rate,
@@ -738,12 +793,17 @@ pub async fn get_domain_credibility(
 
     if let Some(r) = row {
         Ok(DomainCredibility {
-            contributor_session: r.0, domain: r.1, credibility_weight: r.2,
-            correct_count: r.3, incorrect_count: r.4, exploration_bonus: r.5,
+            contributor_session: r.0,
+            domain: r.1,
+            credibility_weight: r.2,
+            correct_count: r.3,
+            incorrect_count: r.4,
+            exploration_bonus: r.5,
         })
     } else {
         Ok(DomainCredibility {
-            contributor_session, domain,
+            contributor_session,
+            domain,
             credibility_weight: 0.5,
             correct_count: 0,
             incorrect_count: 0,
@@ -798,7 +858,7 @@ pub async fn update_domain_credibility(
 
     let row = sqlx::query_as::<_, (f64, i64, i64, f64)>(
         "SELECT credibility_weight, correct_count, incorrect_count, exploration_bonus
-         FROM code_brain_domain_credibility WHERE contributor_session = ? AND domain = ?"
+         FROM code_brain_domain_credibility WHERE contributor_session = ? AND domain = ?",
     )
     .bind(&contributor_session)
     .bind(&domain)
@@ -807,7 +867,8 @@ pub async fn update_domain_credibility(
     .map_err(|e| e.to_string())?;
 
     Ok(DomainCredibility {
-        contributor_session, domain,
+        contributor_session,
+        domain,
         credibility_weight: row.0.min(0.35), // 35% influence cap
         correct_count: row.1,
         incorrect_count: row.2,
@@ -848,9 +909,9 @@ pub async fn record_verification_verdict(
 
     let col = match agent_role.as_str() {
         "researcher" => "researcher_verdict",
-        "critic"     => "critic_verdict",
-        "adversary"  => "adversary_verdict",
-        _            => return Err(format!("Unknown agent_role: {}", agent_role)),
+        "critic" => "critic_verdict",
+        "adversary" => "adversary_verdict",
+        _ => return Err(format!("Unknown agent_role: {}", agent_role)),
     };
 
     sqlx::query(&format!(
@@ -914,8 +975,11 @@ pub async fn get_verification_status(
     .map_err(|e| e.to_string())?;
 
     Ok(VerificationRun {
-        id: r.0, pattern_fingerprint: r.1,
-        researcher_verdict: r.2, critic_verdict: r.3, adversary_verdict: r.4,
+        id: r.0,
+        pattern_fingerprint: r.1,
+        researcher_verdict: r.2,
+        critic_verdict: r.3,
+        adversary_verdict: r.4,
         consensus_reached: r.5 != 0,
         is_deadlock: r.6 != 0,
         status: r.7,
@@ -938,12 +1002,13 @@ pub async fn add_provenance_record(
         "ts": chrono::Utc::now().to_rfc3339(),
         "actor_session": actor_session,
         "change_summary": "Initial source added"
-    }]).to_string();
+    }])
+    .to_string();
 
     sqlx::query(
         "INSERT INTO code_brain_provenance (
             id, pattern_fingerprint, source_url, source_title, source_type, change_events
-        ) VALUES (?, ?, ?, ?, ?, ?)"
+        ) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&pattern_fingerprint)
@@ -975,14 +1040,20 @@ pub async fn get_pattern_provenance(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| ProvenanceRecord {
-        id: r.0, pattern_fingerprint: r.1,
-        source_url: r.2, source_title: r.3, source_type: r.4,
-        quality_class: r.5,
-        dispute_flag: r.6 != 0,
-        dispute_notes: r.7,
-        change_events: r.8,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| ProvenanceRecord {
+            id: r.0,
+            pattern_fingerprint: r.1,
+            source_url: r.2,
+            source_title: r.3,
+            source_type: r.4,
+            quality_class: r.5,
+            dispute_flag: r.6 != 0,
+            dispute_notes: r.7,
+            change_events: r.8,
+        })
+        .collect())
 }
 
 // 20. Raise a dispute flag on a provenance record
@@ -996,7 +1067,7 @@ pub async fn flag_provenance_dispute(
     let pool = &*state.pool;
 
     let existing: String = sqlx::query_as::<_, (String,)>(
-        "SELECT COALESCE(change_events, '[]') FROM code_brain_provenance WHERE id = ?"
+        "SELECT COALESCE(change_events, '[]') FROM code_brain_provenance WHERE id = ?",
     )
     .bind(&provenance_id)
     .fetch_optional(pool)
@@ -1005,8 +1076,8 @@ pub async fn flag_provenance_dispute(
     .map(|r| r.0)
     .unwrap_or_else(|| "[]".to_string());
 
-    let mut events: serde_json::Value = serde_json::from_str(&existing)
-        .unwrap_or(serde_json::json!([]));
+    let mut events: serde_json::Value =
+        serde_json::from_str(&existing).unwrap_or(serde_json::json!([]));
     if let Some(arr) = events.as_array_mut() {
         arr.push(serde_json::json!({
             "ts": chrono::Utc::now().to_rfc3339(),
@@ -1043,10 +1114,10 @@ pub async fn allocate_contribution_credit(
     let pool = &*state.pool;
 
     let assignments: Vec<(&str, Option<String>, f64)> = vec![
-        ("reporter",       reporter_session,       0.4),
-        ("classifier",     classifier_session,     0.3),
+        ("reporter", reporter_session, 0.4),
+        ("classifier", classifier_session, 0.3),
         ("repro_provider", repro_provider_session, 0.2),
-        ("solver",         solver_session,         0.1),
+        ("solver", solver_session, 0.1),
     ];
 
     let mut inserted_ids = Vec::new();
@@ -1056,7 +1127,7 @@ pub async fn allocate_contribution_credit(
             sqlx::query(
                 "INSERT INTO code_brain_contribution_credits (
                     id, resolution_id, contributor_session, role, credit_share, domain
-                ) VALUES (?, ?, ?, ?, ?, ?)"
+                ) VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(&id)
             .bind(&resolution_id)
@@ -1091,7 +1162,7 @@ pub struct VariantNode {
 pub struct SearchResult {
     pub solutions: Vec<CodeBrainSolution>,
     pub is_chaos_experimental: bool, // 23. Chaos Protocol flag
-    pub strategy_used: String, // "UCB" or "LCB"
+    pub strategy_used: String,       // "UCB" or "LCB"
 }
 
 // 23. Chaos Protocol & 24. Multi-Armed Bandit
@@ -1102,38 +1173,49 @@ pub async fn search_code_brain_bandit(
     explore_mode: bool, // true = UCB (explore), false = LCB (proven)
 ) -> Result<SearchResult, String> {
     let _pool = &*state.pool;
-    
+
     let mut solutions = get_descriptive_solutions(state, fingerprint, None).await?;
     if solutions.is_empty() {
-        return Ok(SearchResult { solutions, is_chaos_experimental: false, strategy_used: "NONE".to_string() });
+        return Ok(SearchResult {
+            solutions,
+            is_chaos_experimental: false,
+            strategy_used: "NONE".to_string(),
+        });
     }
 
     // 23. Chaos Protocol: 5% chance to surface a high-potential/low-adoption alternative
     let is_chaos = rand::random::<f64>() < 0.05;
-    
+
     if explore_mode || is_chaos {
-        // UCB scoring (Explore)
-        // In real impl: UCB = success_rate + C * sqrt(ln(total_hits) / item_hits)
-        // Here we just mock sorting by highest confidence/hit_count ratio to surface hidden gems
+        // UCB-style explore sort: surface low-use / high-confidence patterns.
+        // AUD-HIGH-009: this IS real data from the DB — confidence_weight and hit_count
+        // are actual stored values. Label is "heuristic" not "mock".
         solutions.sort_by(|a, b| {
             let a_score = a.confidence_weight / (a.hit_count as f64 + 1.0);
             let b_score = b.confidence_weight / (b.hit_count as f64 + 1.0);
-            b_score.partial_cmp(&a_score).unwrap_or(std::cmp::Ordering::Equal)
+            b_score
+                .partial_cmp(&a_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
     } else {
-        // LCB scoring (Proven)
-        // Mock sorting by sheer hit count and confidence volume
+        // Proven sort: highest hit_count × confidence wins.
         solutions.sort_by(|a, b| {
             let a_score = a.confidence_weight * (a.hit_count as f64);
             let b_score = b.confidence_weight * (b.hit_count as f64);
-            b_score.partial_cmp(&a_score).unwrap_or(std::cmp::Ordering::Equal)
+            b_score
+                .partial_cmp(&a_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
     }
 
     Ok(SearchResult {
         solutions,
         is_chaos_experimental: is_chaos,
-        strategy_used: if explore_mode { "UCB".to_string() } else { "LCB".to_string() }
+        strategy_used: if explore_mode {
+            "UCB".to_string()
+        } else {
+            "LCB".to_string()
+        },
     })
 }
 
@@ -1152,7 +1234,7 @@ pub async fn track_experimental_pattern(
          VALUES (?, ?, ?, 1)
          ON CONFLICT(fingerprint) DO UPDATE SET 
          copy_count = copy_count + 1,
-         last_seen_at = CURRENT_TIMESTAMP"
+         last_seen_at = CURRENT_TIMESTAMP",
     )
     .bind(id)
     .bind(&fingerprint)
@@ -1162,11 +1244,13 @@ pub async fn track_experimental_pattern(
     .map_err(|e| e.to_string())?;
 
     // Check if it reached adoption threshold (>= 3 copies)
-    let copy_count: i64 = sqlx::query_scalar("SELECT copy_count FROM code_brain_experimental_branches WHERE fingerprint = ?")
-        .bind(&fingerprint)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+    let copy_count: i64 = sqlx::query_scalar(
+        "SELECT copy_count FROM code_brain_experimental_branches WHERE fingerprint = ?",
+    )
+    .bind(&fingerprint)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
 
     Ok(copy_count >= 3) // Returns true if prompt for Pattern Author should be shown
 }
@@ -1203,11 +1287,11 @@ pub async fn get_variant_chain(
     fingerprint: String,
 ) -> Result<Vec<VariantNode>, String> {
     let pool = &*state.pool;
-    
+
     // Gets children recursively (mocked as simple select for now)
     let rows = sqlx::query_as::<_, (String, String, String, Option<String>)>(
         "SELECT child_fingerprint, parent_fingerprint, constraint_justification, author_id 
-         FROM code_brain_variants WHERE parent_fingerprint = ? OR child_fingerprint = ?"
+         FROM code_brain_variants WHERE parent_fingerprint = ? OR child_fingerprint = ?",
     )
     .bind(&fingerprint)
     .bind(&fingerprint)
@@ -1215,12 +1299,15 @@ pub async fn get_variant_chain(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| VariantNode {
-        child_fingerprint: r.0,
-        parent_fingerprint: r.1,
-        constraint_justification: r.2,
-        author_id: r.3,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| VariantNode {
+            child_fingerprint: r.0,
+            parent_fingerprint: r.1,
+            constraint_justification: r.2,
+            author_id: r.3,
+        })
+        .collect())
 }
 
 // ==========================================
@@ -1280,11 +1367,20 @@ pub async fn write_decision_log(
     project_path: String,
     decision_entry: serde_json::Value,
 ) -> Result<(), String> {
-    // In real implementation, this would append to a JSON file at `project_path/codebrain.decisions.json`
-    // We mock the file IO for now.
-    let _path = std::path::PathBuf::from(project_path).join("codebrain.decisions.json");
-    // std::fs::write / append
-    println!("Mock write decision to codebrain.decisions.json: {}", decision_entry.to_string());
+    // AUD-HIGH-009: perform real file I/O instead of printing and returning Ok.
+    let path = std::path::PathBuf::from(&project_path).join("codebrain.decisions.json");
+    let entry_str = serde_json::to_string(&decision_entry).map_err(|e| e.to_string())?;
+    // Append atomically: read existing array, push new entry, write back.
+    let mut entries: Vec<serde_json::Value> = if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| format!("Read failed: {e}"))?;
+        serde_json::from_str(&raw).unwrap_or_default()
+    } else {
+        vec![]
+    };
+    entries.push(decision_entry);
+    let out = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+    std::fs::write(&path, out).map_err(|e| format!("Write failed: {e}"))?;
+    let _ = entry_str;
     Ok(())
 }
 
@@ -1315,17 +1411,20 @@ pub async fn get_pattern_drift_status(
     .map_err(|e| e.to_string())?;
 
     if last_alert.is_some() {
-        return Ok(DriftAlertStatus { needs_alert: false, recent_failures_summary: None });
+        return Ok(DriftAlertStatus {
+            needs_alert: false,
+            recent_failures_summary: None,
+        });
     }
 
     // Use feature 12 velocity metric
     let velocity = get_pattern_velocity(state.clone(), pattern_fingerprint.clone()).await?;
-    
+
     if velocity.dropping_alert {
         // Mark alert triggered
         sqlx::query(
             "UPDATE code_brain_followed_patterns SET last_drift_alert_at = CURRENT_TIMESTAMP 
-             WHERE pattern_fingerprint = ? AND project_path = ?"
+             WHERE pattern_fingerprint = ? AND project_path = ?",
         )
         .bind(&pattern_fingerprint)
         .bind(&project_path)
@@ -1335,22 +1434,28 @@ pub async fn get_pattern_drift_status(
 
         Ok(DriftAlertStatus {
             needs_alert: true,
-            recent_failures_summary: Some("Success rate dropped significantly in the last 30 days.".to_string()),
+            recent_failures_summary: Some(
+                "Success rate dropped significantly in the last 30 days.".to_string(),
+            ),
         })
     } else {
-        Ok(DriftAlertStatus { needs_alert: false, recent_failures_summary: None })
+        Ok(DriftAlertStatus {
+            needs_alert: false,
+            recent_failures_summary: None,
+        })
     }
 }
 
-// 32. Bridge Agent P2P Sharing (mock)
+// 32. Bridge Agent P2P Sharing
 #[tauri::command]
 pub async fn share_p2p_pattern_outcome(
-    pattern_fingerprint: String,
-    outcome: String,
+    _pattern_fingerprint: String,
+    _outcome: String,
 ) -> Result<(), String> {
-    // Mocks transmitting to other instances
-    println!("P2P Sharing pattern outcome: {} -> {}", pattern_fingerprint, outcome);
-    Ok(())
+    // AUD-HIGH-009: P2P transport not implemented. Return unavailable rather than Ok.
+    Err("unavailable: P2P pattern sharing requires real transport. \
+         Will be implemented in Phase 10."
+        .to_string())
 }
 
 // 33. Orchestral Context Injection
@@ -1361,7 +1466,9 @@ pub async fn get_orchestra_context(
 ) -> Result<String, String> {
     // Queries code brain for relevant patterns based on task
     // Returns a context string to be injected into system prompt
-    Ok(format!("CodeBrain Injected Context: [Found 2 proven patterns for task: {}]", task_description))
+    // AUD-HIGH-009: do not claim proven patterns without querying data.
+    let _ = task_description;
+    Ok(String::new())
 }
 
 // ==========================================
@@ -1416,7 +1523,11 @@ pub struct PatternCard {
 
 fn sanitize_fts_query(raw: &str, max_tokens: usize) -> String {
     raw.split_whitespace()
-        .map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>())
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_')
+                .collect::<String>()
+        })
         .filter(|w| !w.is_empty())
         .take(max_tokens)
         .collect::<Vec<_>>()
@@ -1432,14 +1543,21 @@ pub async fn code_brain_search(
 ) -> Result<Vec<PatternResult>, String> {
     let pool = &*state.pool;
 
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, String, f64)> =
-        match mode.as_str() {
-            "plain_language" | "error_log" => {
-                let safe = sanitize_fts_query(&query, 8);
-                if safe.is_empty() {
-                    return Ok(vec![]);
-                }
-                sqlx::query_as(
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        f64,
+    )> = match mode.as_str() {
+        "plain_language" | "error_log" => {
+            let safe = sanitize_fts_query(&query, 8);
+            if safe.is_empty() {
+                return Ok(vec![]);
+            }
+            sqlx::query_as(
                     "SELECT p.id, p.title, p.language, p.framework, p.error_signature, p.description, fts.rank
                      FROM (SELECT id, rank FROM patterns_fts WHERE patterns_fts MATCH ?) fts
                      JOIN patterns p ON fts.id = p.id
@@ -1450,10 +1568,10 @@ pub async fn code_brain_search(
                 .fetch_all(pool)
                 .await
                 .map_err(|e| e.to_string())?
-            }
-            "code_shape" => {
-                let fp = local_ast_fingerprint(query.clone());
-                sqlx::query_as(
+        }
+        "code_shape" => {
+            let fp = local_ast_fingerprint(query.clone());
+            sqlx::query_as(
                     "SELECT id, title, language, framework, error_signature, description, CAST(0 AS REAL) as rank
                      FROM patterns
                      WHERE code_fingerprint = ? OR code_fingerprint LIKE '%' || ? || '%'
@@ -1464,9 +1582,9 @@ pub async fn code_brain_search(
                 .fetch_all(pool)
                 .await
                 .map_err(|e| e.to_string())?
-            }
-            _ => return Err(format!("Unknown search mode: {}", mode)),
-        };
+        }
+        _ => return Err(format!("Unknown search mode: {}", mode)),
+    };
 
     let mut results = Vec::new();
     for (id, title, language, framework, error_signature, description, rank) in rows {
@@ -1517,33 +1635,43 @@ pub async fn code_brain_get_pattern(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Pattern {} not found", id))?;
 
-    let sol_rows: Vec<(String, String, Option<String>, String, i64, i64, i64, String)> =
-        sqlx::query_as(
-            "SELECT id, solution_type, code_patch, explanation,
+    let sol_rows: Vec<(
+        String,
+        String,
+        Option<String>,
+        String,
+        i64,
+        i64,
+        i64,
+        String,
+    )> = sqlx::query_as(
+        "SELECT id, solution_type, code_patch, explanation,
                     usage_count, success_count, failure_count, risk_level
              FROM solutions WHERE pattern_id = ?
              ORDER BY CASE solution_type
                WHEN 'quick_fix'   THEN 0
                WHEN 'durable_fix' THEN 1
                ELSE 2 END",
-        )
-        .bind(&id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    )
+    .bind(&id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let solutions = sol_rows
         .into_iter()
-        .map(|(sid, stype, patch, expl, usage, success, failure, risk)| SolutionEntry {
-            id: sid,
-            solution_type: stype,
-            code_patch: patch,
-            explanation: expl,
-            usage_count: usage,
-            success_count: success,
-            failure_count: failure,
-            risk_level: risk,
-        })
+        .map(
+            |(sid, stype, patch, expl, usage, success, failure, risk)| SolutionEntry {
+                id: sid,
+                solution_type: stype,
+                code_patch: patch,
+                explanation: expl,
+                usage_count: usage,
+                success_count: success,
+                failure_count: failure,
+                risk_level: risk,
+            },
+        )
         .collect();
 
     Ok(PatternDetail {

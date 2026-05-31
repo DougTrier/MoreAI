@@ -1,28 +1,28 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 use serde::{Deserialize, Serialize};
-use url::Url;
 use tauri::{AppHandle, Emitter};
+use url::Url;
 
 pub mod audio;
 pub mod chat;
 pub mod crdt;
 pub mod discovery;
+pub mod documents;
 pub mod encryption;
 pub mod handshake;
 pub mod identity;
+pub mod lan_server;
+pub mod merge;
 pub mod pooling;
 pub mod presence;
+pub mod recording;
 pub mod sandbox;
 pub mod session;
+pub mod snapshot;
+pub mod streaming;
 pub mod sync;
 pub mod transport;
-pub mod documents;
-pub mod snapshot;
-pub mod merge;
-pub mod streaming;
-pub mod recording;
-pub mod lan_server;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct BridgeInvite {
@@ -51,13 +51,14 @@ pub async fn generate_bridge_invite(
         .append_pair("fingerprint", &fingerprint)
         .append_pair("name", &display_name)
         .append_pair("token", &token);
-        
+
     if let Some(models) = allowed_models {
-        url.query_pairs_mut().append_pair("models", &models.join(","));
+        url.query_pairs_mut()
+            .append_pair("models", &models.join(","));
     }
-    
+
     let _ = app.emit("p2p:invite_generated", ());
-    
+
     Ok(url.to_string())
 }
 
@@ -71,7 +72,7 @@ pub async fn parse_bridge_invite(app: AppHandle, uri: String) -> Result<BridgeIn
         let _ = app.emit("p2p:invite_rejected:invalid_scheme", ());
         return Err("Invalid scheme. Expected bridge://".into());
     }
-    
+
     let mut endpoint = String::new();
     let mut fingerprint = String::new();
     let mut display_name = String::new();
@@ -93,7 +94,7 @@ pub async fn parse_bridge_invite(app: AppHandle, uri: String) -> Result<BridgeIn
             _ => {}
         }
     }
-    
+
     if endpoint.is_empty() || fingerprint.is_empty() || token.is_empty() {
         let _ = app.emit("p2p:invite_rejected:missing_fields", ());
         return Err("Missing required fields in invite URI".into());
@@ -107,7 +108,7 @@ pub async fn parse_bridge_invite(app: AppHandle, uri: String) -> Result<BridgeIn
         let _ = app.emit("p2p:invite_rejected:invalid_fingerprint", ());
         return Err("Fingerprint must be a 64-character hex SHA-256 string".into());
     }
-    
+
     Ok(BridgeInvite {
         endpoint,
         fingerprint,
@@ -126,9 +127,14 @@ pub async fn import_bridge_invite(
     uri: String,
 ) -> Result<crate::commands::models::ModelRecord, String> {
     let invite = parse_bridge_invite(app.clone(), uri).await?;
-    
-    let model_name = invite.allowed_models.unwrap_or_default().first().cloned().unwrap_or_else(|| "local_llm".to_string());
-    
+
+    let model_name = invite
+        .allowed_models
+        .unwrap_or_default()
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "local_llm".to_string());
+
     let input = crate::commands::models::ModelInput {
         display_name: invite.display_name,
         provider_type: "bridge".into(),
@@ -158,15 +164,17 @@ pub async fn revoke_bridge_pairing(
 ) -> Result<(), String> {
     // Delete token from keychain
     let _ = crate::key_store::delete_key(&model_id).await;
-    
+
     // Disable model and mark revoked
-    sqlx::query("UPDATE models SET enabled = 0, display_name = display_name || ' (Revoked)' WHERE id = ?")
-        .bind(&model_id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| format!("DB Error: {}", e))?;
-        
+    sqlx::query(
+        "UPDATE models SET enabled = 0, display_name = display_name || ' (Revoked)' WHERE id = ?",
+    )
+    .bind(&model_id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("DB Error: {}", e))?;
+
     let _ = app.emit("p2p:pair_revoked", ());
-        
+
     Ok(())
 }

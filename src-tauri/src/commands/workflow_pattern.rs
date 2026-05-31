@@ -1,9 +1,9 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use serde::{Deserialize, Serialize};
-use tauri::State;
 use chrono::Utc;
-use sha2::{Sha256, Digest};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::State;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -26,9 +26,11 @@ struct SimplifiedSession {
 }
 
 #[tauri::command]
-pub async fn get_pattern_suggestions(state: State<'_, AppState>) -> Result<Vec<SessionPattern>, String> {
+pub async fn get_pattern_suggestions(
+    state: State<'_, AppState>,
+) -> Result<Vec<SessionPattern>, String> {
     let pool = &*state.pool;
-    
+
     // Auto-detect patterns right before returning suggestions for simplicity
     detect_patterns_now(pool).await?;
 
@@ -37,14 +39,17 @@ pub async fn get_pattern_suggestions(state: State<'_, AppState>) -> Result<Vec<S
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| SessionPattern {
-        id: r.id.unwrap_or_default(),
-        sequence_hash: r.sequence_hash,
-        step_count: r.step_count as i32,
-        occurrence_count: r.occurrence_count as i32,
-        last_seen_at: r.last_seen_at,
-        suggested_pipeline_json: r.suggested_pipeline_json,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| SessionPattern {
+            id: r.id.unwrap_or_default(),
+            sequence_hash: r.sequence_hash,
+            step_count: r.step_count as i32,
+            occurrence_count: r.occurrence_count as i32,
+            last_seen_at: r.last_seen_at,
+            suggested_pipeline_json: r.suggested_pipeline_json,
+        })
+        .collect())
 }
 
 async fn detect_patterns_now(pool: &sqlx::SqlitePool) -> Result<(), String> {
@@ -70,7 +75,7 @@ async fn detect_patterns_now(pool: &sqlx::SqlitePool) -> Result<(), String> {
             // Just hash the first 10 characters or whole string if shorter to catch similar prompts
             let signature = if p.len() > 10 { &p[0..10] } else { p };
             hasher.update(signature.as_bytes());
-            
+
             pipeline_steps.push(serde_json::json!({
                 "type": "prompt",
                 "content": p
@@ -83,10 +88,13 @@ async fn detect_patterns_now(pool: &sqlx::SqlitePool) -> Result<(), String> {
         let now = Utc::now().to_rfc3339();
 
         // Upsert the pattern
-        let existing = sqlx::query!("SELECT id, occurrence_count FROM session_patterns WHERE sequence_hash = ?", hash_result)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let existing = sqlx::query!(
+            "SELECT id, occurrence_count FROM session_patterns WHERE sequence_hash = ?",
+            hash_result
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
         if let Some(row) = existing {
             let new_count = row.occurrence_count + 1;
@@ -110,10 +118,7 @@ async fn detect_patterns_now(pool: &sqlx::SqlitePool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn dismiss_pattern(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn dismiss_pattern(id: String, state: State<'_, AppState>) -> Result<(), String> {
     sqlx::query!("DELETE FROM session_patterns WHERE id = ?", id)
         .execute(&*state.pool)
         .await
@@ -127,15 +132,25 @@ pub async fn turn_pattern_into_pipeline(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let pool = &*state.pool;
-    
-    let pattern = sqlx::query!("SELECT suggested_pipeline_json FROM session_patterns WHERE id = ?", id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Pattern not found".to_string())?;
+
+    let pattern = sqlx::query!(
+        "SELECT suggested_pipeline_json FROM session_patterns WHERE id = ?",
+        id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "Pattern not found".to_string())?;
 
     let pipeline_id = Uuid::new_v4().to_string();
-    let name = format!("Auto-Pipeline {}", Uuid::new_v4().to_string().chars().take(4).collect::<String>());
+    let name = format!(
+        "Auto-Pipeline {}",
+        Uuid::new_v4()
+            .to_string()
+            .chars()
+            .take(4)
+            .collect::<String>()
+    );
     let now = Utc::now().to_rfc3339();
 
     // Insert into multi_app_pipelines (assuming that table exists per phase 31)

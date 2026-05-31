@@ -204,7 +204,9 @@ pub(crate) async fn verify_run_invariants_inner(
     pool: &sqlx::SqlitePool,
     context: &ExecutionContext,
 ) -> Result<(), String> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let rule_rows = sqlx::query(
         "SELECT id, name, description, rule_type, assertion_expr, severity, is_active, created_at, updated_at
@@ -278,7 +280,9 @@ pub async fn verify_run_invariants(
     context: ExecutionContext,
 ) -> Result<Vec<VerificationResult>, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let rule_rows = sqlx::query(
         "SELECT id, name, description, rule_type, assertion_expr, severity, is_active, created_at, updated_at
@@ -360,7 +364,10 @@ pub async fn verify_run_invariants(
             warning_violations: warnings,
             message: format!(
                 "Execution blocked: {} invariant rule(s) violated",
-                results.iter().filter(|r| !r.passed && r.severity == "block").count()
+                results
+                    .iter()
+                    .filter(|r| !r.passed && r.severity == "block")
+                    .count()
             ),
         };
         return Err(serde_json::to_string(&err).unwrap_or_else(|_| err.to_string()));
@@ -423,7 +430,9 @@ pub async fn add_invariant_rule(
 ) -> Result<InvariantRule, String> {
     let pool = &*state.pool;
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let sev = severity.unwrap_or_else(|| "block".to_string());
 
     sqlx::query(
@@ -464,18 +473,18 @@ pub async fn toggle_invariant_rule(
     active: bool,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let active_i64: i64 = if active { 1 } else { 0 };
 
-    sqlx::query(
-        "UPDATE invariant_rules SET is_active=?, updated_at=? WHERE id=?",
-    )
-    .bind(active_i64)
-    .bind(&now)
-    .bind(&rule_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE invariant_rules SET is_active=?, updated_at=? WHERE id=?")
+        .bind(active_i64)
+        .bind(&now)
+        .bind(&rule_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -522,16 +531,25 @@ pub async fn get_verification_stats(
     let pool = &*state.pool;
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM verification_results")
-        .fetch_one(pool).await.unwrap_or(0);
-    let violations: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM verification_results WHERE passed=0",
-    ).fetch_one(pool).await.unwrap_or(0);
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    let violations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM verification_results WHERE passed=0")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
     let blocking: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM verification_results WHERE passed=0 AND severity='block'",
-    ).fetch_one(pool).await.unwrap_or(0);
-    let active_rules: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM invariant_rules WHERE is_active=1",
-    ).fetch_one(pool).await.unwrap_or(0);
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    let active_rules: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM invariant_rules WHERE is_active=1")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
     Ok(serde_json::json!({
         "total_checks": total,

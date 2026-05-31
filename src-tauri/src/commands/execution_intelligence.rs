@@ -6,8 +6,8 @@
 //! write-only audit log into a queryable, comparable, provable record.
 
 use crate::AppState;
-use serde::{Deserialize, Serialize};
 use hex;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
@@ -88,11 +88,27 @@ pub async fn diff_workflow_runs(
     };
 
     let header_diffs = vec![
-        compare("status",               get(&row_a, "status"),               get(&row_b, "status")),
-        compare("execution_profile",    get(&row_a, "execution_profile"),    get(&row_b, "execution_profile")),
-        compare("cost_cents_actual",    get(&row_a, "cost_cents_actual"),    get(&row_b, "cost_cents_actual")),
-        compare("compilation_hash",     get(&row_a, "compilation_hash"),     get(&row_b, "compilation_hash")),
-        compare("model_fingerprint",    get(&row_a, "model_fingerprint_hash"), get(&row_b, "model_fingerprint_hash")),
+        compare("status", get(&row_a, "status"), get(&row_b, "status")),
+        compare(
+            "execution_profile",
+            get(&row_a, "execution_profile"),
+            get(&row_b, "execution_profile"),
+        ),
+        compare(
+            "cost_cents_actual",
+            get(&row_a, "cost_cents_actual"),
+            get(&row_b, "cost_cents_actual"),
+        ),
+        compare(
+            "compilation_hash",
+            get(&row_a, "compilation_hash"),
+            get(&row_b, "compilation_hash"),
+        ),
+        compare(
+            "model_fingerprint",
+            get(&row_a, "model_fingerprint_hash"),
+            get(&row_b, "model_fingerprint_hash"),
+        ),
     ];
 
     // Fetch steps for both runs
@@ -156,8 +172,8 @@ pub async fn diff_workflow_runs(
         })
         .collect();
 
-    let identical = header_diffs.iter().all(|d| !d.changed)
-        && step_diffs.iter().all(|d| !d.status_changed);
+    let identical =
+        header_diffs.iter().all(|d| !d.changed) && step_diffs.iter().all(|d| !d.status_changed);
 
     Ok(RunDiff {
         run_id_a,
@@ -233,12 +249,11 @@ pub async fn simulate_execution(
     let est_duration_secs = branch_count * 30;
 
     // Policy check: cost ceiling from governance_policies
-    let ceiling_row = sqlx::query(
-        "SELECT value FROM governance_policies WHERE key='cost_ceiling_cents' LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let ceiling_row =
+        sqlx::query("SELECT value FROM governance_policies WHERE key='cost_ceiling_cents' LIMIT 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     if let Some(r) = ceiling_row {
         use sqlx::Row;

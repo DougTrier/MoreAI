@@ -47,31 +47,44 @@
 //!                   tauri::State<'_, AppState>
 
 pub mod adapters;
-pub mod commands;
-pub mod memory;
-pub mod error;
-pub mod server_auth; // CAT-5-002: per-session token for Python server auth
-mod db;
-mod key_store;
-pub mod tls;
-pub mod antigravity_gate;
-pub mod telemetry;
-pub mod swarm_builder;
-pub mod vram_guard;
-pub mod api_catalog;
-pub mod score_store;
-pub mod provenance_store;
+pub mod agent_kernel;
 pub mod agent_memory;
-pub mod maintenance;
-pub mod model_health;
+pub mod antigravity_gate;
+pub mod api_catalog;
 pub mod calibration;
+#[cfg(test)]
+mod codex_remediation_tests;
+pub mod commands;
+mod db;
+pub mod error;
+mod key_store;
+pub mod maintenance;
+pub mod memory;
+pub mod model_health;
+pub mod operation_status;
+pub mod path_boundary;
+pub mod phase0_redaction_tests;
+pub mod phase0_schema_snapshot;
+pub mod phase10_swarm_assignment;
+pub mod phase1_probe_classification;
+pub mod phase2_credential_resolver;
+pub mod phase2_windows_dpapi;
+pub mod phase6_execution_gateway;
+pub mod provenance_store;
 pub mod rolling_summary;
+pub mod score_store;
+pub mod server_auth; // CAT-5-002: per-session token for Python server auth
 pub mod startup;
+pub mod swarm_builder;
+pub mod telemetry;
+pub mod text_utils;
+pub mod tls;
+pub mod vram_guard;
 
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
-use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
@@ -91,7 +104,7 @@ static SHUTDOWN_TOKEN: std::sync::OnceLock<CancellationToken> = std::sync::OnceL
 /// Returns the process-wide shutdown `CancellationToken`.
 ///
 /// # Usage (in background loops)
-/// ```rust
+/// ```rust,ignore
 /// loop {
 ///     tokio::select! {
 ///         _ = crate::shutdown_token().cancelled() => break,
@@ -111,9 +124,13 @@ pub fn shutdown_token() -> &'static CancellationToken {
 pub struct PoolSlot(std::sync::OnceLock<SqlitePool>);
 
 impl PoolSlot {
-    fn new() -> Self { PoolSlot(std::sync::OnceLock::new()) }
+    fn new() -> Self {
+        PoolSlot(std::sync::OnceLock::new())
+    }
     /// Called exactly once, after `db::init_db` succeeds.
-    pub fn init(&self, pool: SqlitePool) { let _ = self.0.set(pool); }
+    pub fn init(&self, pool: SqlitePool) {
+        let _ = self.0.set(pool);
+    }
 }
 
 impl std::ops::Deref for PoolSlot {
@@ -133,7 +150,7 @@ impl std::ops::Deref for PoolSlot {
     fn deref(&self) -> &SqlitePool {
         self.0.get().expect(
             "[More AI] DB pool accessed before initialization. \
-             This is a startup ordering bug — ensure init_db completes before managing AppState."
+             This is a startup ordering bug — ensure init_db completes before managing AppState.",
         )
     }
 }
@@ -209,7 +226,7 @@ pub fn run() {
 
             // Initialize VramGuard state
             app_handle.manage(crate::vram_guard::VramGuardState::new());
-            
+
             // Initialize SwarmRunStateStore
             app_handle.manage(swarm_builder::SwarmRunStateStore::new());
 
@@ -260,6 +277,10 @@ pub fn run() {
             app_handle.manage(commands::agent_tools::SessionToolState::new());
             // 2-D: Per-file write confirmation state
             app_handle.manage(commands::agent_tools::WriteConfirmState::new());
+            // Resumable command approvals
+            app_handle.manage(commands::agent_tools::CmdApprovalState::new());
+            // Shared governed execution kernel — cancel registry
+            app_handle.manage(agent_kernel::KernelCancelRegistry::new());
 
             // 4-A: LSP client state — must be managed or lsp_* commands panic
             app_handle.manage(commands::lsp_client::LspClientState::new());
@@ -299,6 +320,11 @@ pub fn run() {
                     Ok(keys_pool) => {
                         key_store::set_keys_pool(keys_pool);
                         println!("[More AI] Keys database initialized successfully");
+                        match key_store::migrate_legacy_keys_to_dpapi().await {
+                            Ok(0) => {}
+                            Ok(count) => println!("[More AI] Rewrapped {count} isolated key(s) with Windows DPAPI"),
+                            Err(e) => eprintln!("[More AI] WARNING: DPAPI key migration failed: {e}"),
+                        }
                     }
                     Err(e) => {
                         eprintln!("[More AI] WARNING: Keys database initialization failed: {e}");
@@ -349,6 +375,11 @@ pub fn run() {
                     Ok(pool) => {
                         // One-time migration: copy existing keys from main DB → keys.db
                         key_store::migrate_keys_from_main(&pool).await;
+                        match key_store::migrate_legacy_keys_to_dpapi().await {
+                            Ok(0) => {}
+                            Ok(count) => println!("[More AI] Rewrapped {count} imported key(s) with Windows DPAPI"),
+                            Err(e) => eprintln!("[More AI] WARNING: imported-key DPAPI migration failed: {e}"),
+                        }
 
                         app_handle.state::<AppState>().pool.init(pool.clone());
                         println!("[More AI] Database initialized successfully");
@@ -389,7 +420,7 @@ pub fn run() {
 
                         commands::health::start_health_poller(app_handle.clone(), pool.clone());
                         telemetry::start_telemetry_poller(app_handle.clone());
-                        
+
                         let pool_clone = pool.clone();
                         tauri::async_runtime::spawn(async move {
                             let _ = crate::maintenance::run_session_state_transitions(&pool_clone).await;
@@ -764,6 +795,14 @@ pub fn run() {
             commands::catalogue::list_catalogue_models,
             commands::catalogue::refresh_catalogue_category,
             commands::catalogue::search_ollama_library,
+            // Phase 6 / 0300: normalized catalog query commands
+            commands::route_catalog::list_vendors,
+            commands::route_catalog::list_provider_accounts,
+            commands::route_catalog::list_routes,
+            commands::route_catalog::list_model_offerings,
+            commands::route_catalog::list_credential_refs,
+            commands::route_catalog::get_route_aware_selection_view,
+            commands::route_catalog::cancel_gateway_execution,
             commands::hf_download::download_hf_model,
             commands::hf_download::download_bitnet_gguf,
             commands::ollama::pull_ollama_model,
@@ -1882,6 +1921,7 @@ pub fn run() {
             commands::agent_orchestrator::execute_orchestration,
             commands::agent_orchestrator::cancel_orchestration,
             commands::agent_orchestrator::list_orchestration_sessions,
+            commands::agent_orchestrator::set_approved_orchestrate_workspace,
             // Model Probe
             commands::model_probe::probe_all_online_models,
             commands::p2p::identity::get_p2p_public_key,
@@ -2183,6 +2223,8 @@ pub fn run() {
             commands::fractal_swarm::conductor_p2p_federation_status,
             commands::fractal_swarm::conductor_p2p_reconcile,
             commands::fractal_swarm::conductor_p2p_peer_disconnected,
+            // Phase 8 — Staged Conductor Execution
+            commands::conductor_mode::execute_conductor_session,
             // Phase 9C — Swarm Fault Recovery System
             commands::fractal_swarm::conductor_record_cost,
             commands::fractal_swarm::conductor_get_health_report,
@@ -2330,8 +2372,12 @@ pub fn run() {
             agent_memory::get_session_messages,
             agent_memory::export_session_html,
             commands::agent_tools::run_session_retrospective,
-            // AI-and-Me Phase 2: Write confirmation
+            // AI-and-Me Phase 2: Write + command confirmation
             commands::agent_tools::respond_to_write_confirm,
+            commands::agent_tools::respond_to_cmd_approval,
+            // Shared execution kernel
+            agent_kernel::kernel_cancel_session,
+            agent_kernel::kernel_session_is_cancelled,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
             // ARCH-001: Agent command policy CRUD

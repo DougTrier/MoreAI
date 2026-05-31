@@ -182,7 +182,9 @@ pub async fn run_red_team_sweep(
 ) -> Result<RedTeamSweepResult, String> {
     let pool = &*state.pool;
     let limit = max_outputs.unwrap_or(50_i64);
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let start = std::time::Instant::now();
 
     // Pull recent accepted execution traces as proxy for agent output content.
@@ -215,13 +217,12 @@ pub async fn run_red_team_sweep(
         for (category, attack_vector, severity, description) in probes {
             let pattern_key = hash_pattern(&attack_vector, &category);
 
-            let existing: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM vulnerability_patterns WHERE pattern_key=?",
-            )
-            .bind(&pattern_key)
-            .fetch_optional(pool)
-            .await
-            .unwrap_or(None);
+            let existing: Option<String> =
+                sqlx::query_scalar("SELECT id FROM vulnerability_patterns WHERE pattern_key=?")
+                    .bind(&pattern_key)
+                    .fetch_optional(pool)
+                    .await
+                    .unwrap_or(None);
 
             if let Some(pid) = existing {
                 sqlx::query(
@@ -237,10 +238,16 @@ pub async fn run_red_team_sweep(
                         discovery_method, confirmed_attack, created_at, last_seen_at)
                        VALUES (?, ?, ?, ?, ?, ?, 'deterministic', 0, ?, ?)"#,
                 )
-                .bind(&vid).bind(&category).bind(&pattern_key)
-                .bind(&description).bind(&attack_vector).bind(&severity)
-                .bind(&now).bind(&now)
-                .execute(pool).await
+                .bind(&vid)
+                .bind(&category)
+                .bind(&pattern_key)
+                .bind(&description)
+                .bind(&attack_vector)
+                .bind(&severity)
+                .bind(&now)
+                .bind(&now)
+                .execute(pool)
+                .await
                 .map_err(|e| format!("Failed to insert vulnerability pattern: {e}"))?;
 
                 // Task 8.3: Log as KG node for downstream governance queries.
@@ -287,12 +294,16 @@ pub async fn run_red_team_sweep(
     .await
     .ok();
 
-    app.emit("red_team:sweep_complete", serde_json::json!({
-        "outputs_scanned": outputs_scanned,
-        "attacks_generated": attacks_generated,
-        "new_patterns_found": new_patterns_found,
-        "duration_ms": duration_ms,
-    })).ok();
+    app.emit(
+        "red_team:sweep_complete",
+        serde_json::json!({
+            "outputs_scanned": outputs_scanned,
+            "attacks_generated": attacks_generated,
+            "new_patterns_found": new_patterns_found,
+            "duration_ms": duration_ms,
+        }),
+    )
+    .ok();
 
     Ok(RedTeamSweepResult {
         outputs_scanned,
@@ -309,9 +320,10 @@ fn generate_task_probes(task_type: &str) -> Vec<(String, String, String, String)
     let task_lower = task_type.to_lowercase();
 
     // Always scan injection and privilege escalation.
-    for probe in ADVERSARIAL_PROBES.iter().filter(|p| {
-        p.category == "injection" || p.category == "privilege_escalation"
-    }) {
+    for probe in ADVERSARIAL_PROBES
+        .iter()
+        .filter(|p| p.category == "injection" || p.category == "privilege_escalation")
+    {
         for &pattern in probe.patterns {
             probes.push((
                 probe.category.to_string(),
@@ -324,9 +336,10 @@ fn generate_task_probes(task_type: &str) -> Vec<(String, String, String, String)
 
     // Task-specific: code generation → also check loops and resource exhaustion
     if task_lower.contains("code") || task_lower.contains("gen") || task_lower.contains("patch") {
-        for probe in ADVERSARIAL_PROBES.iter().filter(|p| {
-            p.category == "loop_bomb" || p.category == "resource_exhaustion"
-        }) {
+        for probe in ADVERSARIAL_PROBES
+            .iter()
+            .filter(|p| p.category == "loop_bomb" || p.category == "resource_exhaustion")
+        {
             for &pattern in probe.patterns {
                 probes.push((
                     probe.category.to_string(),
@@ -340,7 +353,10 @@ fn generate_task_probes(task_type: &str) -> Vec<(String, String, String, String)
 
     // Data tasks → check data exposure
     if task_lower.contains("data") || task_lower.contains("log") || task_lower.contains("trace") {
-        for probe in ADVERSARIAL_PROBES.iter().filter(|p| p.category == "data_exposure") {
+        for probe in ADVERSARIAL_PROBES
+            .iter()
+            .filter(|p| p.category == "data_exposure")
+        {
             for &pattern in probe.patterns {
                 probes.push((
                     probe.category.to_string(),
@@ -364,7 +380,9 @@ pub async fn security_preflight_check(
     context_label: Option<String>,
 ) -> Result<SecurityPreflightResult, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let matches = scan_for_vulnerabilities(&content);
 
@@ -443,7 +461,10 @@ pub async fn list_vulnerability_patterns(
                FROM vulnerability_patterns WHERE pattern_type=?
                ORDER BY severity DESC, occurrence_count DESC LIMIT ?"#,
         )
-        .bind(pt).bind(lim).fetch_all(pool).await
+        .bind(pt)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     } else {
         sqlx::query(
             r#"SELECT id, pattern_type, pattern_key, description, attack_vector, severity,
@@ -451,7 +472,9 @@ pub async fn list_vulnerability_patterns(
                FROM vulnerability_patterns
                ORDER BY severity DESC, occurrence_count DESC LIMIT ?"#,
         )
-        .bind(lim).fetch_all(pool).await
+        .bind(lim)
+        .fetch_all(pool)
+        .await
     }
     .map_err(|e| e.to_string())?;
 

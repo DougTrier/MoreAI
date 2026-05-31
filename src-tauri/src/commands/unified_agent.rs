@@ -37,90 +37,189 @@ pub struct IntentPlan {
 
 /// Keyword → worker mappings.
 /// Each entry: (keywords, worker_name, tab_id, icon, task_template, local_only)
-type WorkerDef = (&'static [&'static str], &'static str, &'static str, &'static str, &'static str, bool);
+type WorkerDef = (
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+);
 
 const WORKER_DEFS: &[WorkerDef] = &[
     (
-        &["marketing", "campaign", "brand", "launch", "promote", "advertis"],
-        "Marketing Engine", "growth", "📣",
+        &[
+            "marketing",
+            "campaign",
+            "brand",
+            "launch",
+            "promote",
+            "advertis",
+        ],
+        "Marketing Engine",
+        "growth",
+        "📣",
         "Build marketing assets and copy for the goal",
         true,
     ),
     (
         &["seo", "keyword", "rank", "search engine", "organic"],
-        "SEO Worker", "growth", "🔍",
+        "SEO Worker",
+        "growth",
+        "🔍",
         "Research and optimize for search visibility",
         true,
     ),
     (
-        &["social", "post", "twitter", "linkedin", "instagram", "youtube", "content"],
-        "Social Content", "growth", "📲",
+        &[
+            "social",
+            "post",
+            "twitter",
+            "linkedin",
+            "instagram",
+            "youtube",
+            "content",
+        ],
+        "Social Content",
+        "growth",
+        "📲",
         "Create platform-specific social posts",
         true,
     ),
     (
-        &["video", "film", "animate", "footage", "reel", "clip", "movie"],
-        "Video Studio", "threed", "🎬",
+        &[
+            "video", "film", "animate", "footage", "reel", "clip", "movie",
+        ],
+        "Video Studio",
+        "threed",
+        "🎬",
         "Generate or animate video content",
         true,
     ),
     (
-        &["music", "audio", "song", "track", "beat", "sound", "compose", "melody"],
-        "Music Studio", "music", "🎵",
+        &[
+            "music", "audio", "song", "track", "beat", "sound", "compose", "melody",
+        ],
+        "Music Studio",
+        "music",
+        "🎵",
         "Generate a music track matching the goal",
         true,
     ),
     (
-        &["voice", "speech", "narrat", "podcast", "read aloud", "tts", "speak"],
-        "Voice Studio", "voice", "🎙️",
+        &[
+            "voice",
+            "speech",
+            "narrat",
+            "podcast",
+            "read aloud",
+            "tts",
+            "speak",
+        ],
+        "Voice Studio",
+        "voice",
+        "🎙️",
         "Generate speech or narration using a cloned voice",
         true,
     ),
     (
-        &["3d", "model", "mesh", "render", "object", "asset", "glb", "print"],
-        "3D Studio", "threed", "🧊",
+        &[
+            "3d", "model", "mesh", "render", "object", "asset", "glb", "print",
+        ],
+        "3D Studio",
+        "threed",
+        "🧊",
         "Generate a 3D model or asset",
         true,
     ),
     (
-        &["code", "build", "develop", "program", "app", "api", "function", "script", "rust", "typescript", "python"],
-        "AI IDE", "ide", "💻",
+        &[
+            "code",
+            "build",
+            "develop",
+            "program",
+            "app",
+            "api",
+            "function",
+            "script",
+            "rust",
+            "typescript",
+            "python",
+        ],
+        "AI IDE",
+        "ide",
+        "💻",
         "Write and refactor code for the goal",
         true,
     ),
     (
         &["skill", "pipeline", "workflow", "automat", "chain", "dag"],
-        "Skill Builder", "skills", "⚙️",
+        "Skill Builder",
+        "skills",
+        "⚙️",
         "Build a reusable AI skill or workflow",
         true,
     ),
     (
-        &["research", "analyz", "investigat", "find", "report", "summariz", "data"],
-        "Research Agent", "knowledge", "🔬",
+        &[
+            "research",
+            "analyz",
+            "investigat",
+            "find",
+            "report",
+            "summariz",
+            "data",
+        ],
+        "Research Agent",
+        "knowledge",
+        "🔬",
         "Research and synthesize information on the topic",
         true,
     ),
     (
-        &["write", "article", "blog", "essay", "long-form", "script", "story", "copy", "document"],
-        "Writing Studio", "writing", "✍️",
+        &[
+            "write",
+            "article",
+            "blog",
+            "essay",
+            "long-form",
+            "script",
+            "story",
+            "copy",
+            "document",
+        ],
+        "Writing Studio",
+        "writing",
+        "✍️",
         "Produce written content for the goal",
         true,
     ),
     (
         &["translat", "language", "multilingual", "localiz"],
-        "Translation", "translation", "🌐",
+        "Translation",
+        "translation",
+        "🌐",
         "Translate content to the target language",
         true,
     ),
     (
         &["swarm", "parallel", "multi-agent", "agent team", "agents"],
-        "Swarm Mode", "swarm", "🐝",
+        "Swarm Mode",
+        "swarm",
+        "🐝",
         "Decompose into parallel agent branches for speed",
         true,
     ),
     (
-        &["orchestrat", "sequenti", "researcher writer critic", "chain agents"],
-        "Orchestra", "orchestra", "🎼",
+        &[
+            "orchestrat",
+            "sequenti",
+            "researcher writer critic",
+            "chain agents",
+        ],
+        "Orchestra",
+        "orchestra",
+        "🎼",
         "Run a sequential Researcher → Writer → Critic pipeline",
         true,
     ),
@@ -134,10 +233,7 @@ pub fn resolve_intent_sync(goal: &str) -> Vec<WorkerSuggestion> {
     let mut scored: Vec<(u32, WorkerSuggestion)> = WORKER_DEFS
         .iter()
         .filter_map(|(keywords, worker, tab, icon, task_tmpl, local)| {
-            let score: u32 = keywords
-                .iter()
-                .filter(|kw| lower.contains(*kw))
-                .count() as u32;
+            let score: u32 = keywords.iter().filter(|kw| lower.contains(*kw)).count() as u32;
             if score == 0 {
                 return None;
             }
@@ -296,10 +392,7 @@ pub async fn approve_intent_plan(
 }
 
 #[tauri::command]
-pub async fn cancel_intent_plan(
-    state: State<'_, AppState>,
-    plan_id: String,
-) -> Result<(), String> {
+pub async fn cancel_intent_plan(state: State<'_, AppState>, plan_id: String) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE intent_plans SET status='cancelled' WHERE id=?")
         .bind(&plan_id)
@@ -384,12 +477,20 @@ pub async fn list_shared_assets(
             let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
             Ok(SharedAsset {
                 id: r.try_get("id").map_err(|e: sqlx::Error| e.to_string())?,
-                source_tab: r.try_get("source_tab").map_err(|e: sqlx::Error| e.to_string())?,
-                asset_type: r.try_get("asset_type").map_err(|e: sqlx::Error| e.to_string())?,
+                source_tab: r
+                    .try_get("source_tab")
+                    .map_err(|e: sqlx::Error| e.to_string())?,
+                asset_type: r
+                    .try_get("asset_type")
+                    .map_err(|e: sqlx::Error| e.to_string())?,
                 label: r.try_get("label").map_err(|e: sqlx::Error| e.to_string())?,
-                data_ref: r.try_get("data_ref").map_err(|e: sqlx::Error| e.to_string())?,
+                data_ref: r
+                    .try_get("data_ref")
+                    .map_err(|e: sqlx::Error| e.to_string())?,
                 tags,
-                created_at: r.try_get("created_at").map_err(|e: sqlx::Error| e.to_string())?,
+                created_at: r
+                    .try_get("created_at")
+                    .map_err(|e: sqlx::Error| e.to_string())?,
             })
         })
         .collect()
@@ -477,12 +578,15 @@ pub async fn update_quality_gate_config(
     macro_rules! update_field {
         ($col:expr, $val:expr, $typ:ty) => {
             if let Some(v) = $val {
-                sqlx::query(&format!("UPDATE quality_gate_config SET {}=?, updated_at=? WHERE id=1", $col))
-                    .bind(v as $typ)
-                    .bind(&now)
-                    .execute(pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                sqlx::query(&format!(
+                    "UPDATE quality_gate_config SET {}=?, updated_at=? WHERE id=1",
+                    $col
+                ))
+                .bind(v as $typ)
+                .bind(&now)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
             }
         };
     }
@@ -494,11 +598,19 @@ pub async fn update_quality_gate_config(
     update_field!("max_retries", max_retries, i64);
     if let Some(v) = log_retries {
         sqlx::query("UPDATE quality_gate_config SET log_retries=?, updated_at=? WHERE id=1")
-            .bind(v as i64).bind(&now).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(v as i64)
+            .bind(&now)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if let Some(v) = surface_failed {
         sqlx::query("UPDATE quality_gate_config SET surface_failed=?, updated_at=? WHERE id=1")
-            .bind(v as i64).bind(&now).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(v as i64)
+            .bind(&now)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

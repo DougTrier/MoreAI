@@ -1,11 +1,11 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use notify::{Watcher, RecursiveMode, RecommendedWatcher, Event};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
-use std::fs;
 
 // Global state for sync targets: session_id -> target_path
 fn sync_targets() -> &'static Arc<Mutex<HashMap<String, String>>> {
@@ -39,12 +39,19 @@ pub struct SyncErrorPayload {
 }
 
 fn get_sandbox_dir(app: &AppHandle, session_id: &str) -> Result<PathBuf, String> {
-    let data_dir = app.path().app_data_dir().map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
     Ok(data_dir.join("p2p_workspaces").join(session_id))
 }
 
 #[tauri::command]
-pub async fn set_sync_target(app: AppHandle, session_id: String, local_path: String) -> Result<(), String> {
+pub async fn set_sync_target(
+    app: AppHandle,
+    session_id: String,
+    local_path: String,
+) -> Result<(), String> {
     let sandbox_path = get_sandbox_dir(&app, &session_id)?;
     if !sandbox_path.exists() {
         return Err("Sandbox does not exist. Cannot start sync.".to_string());
@@ -71,16 +78,16 @@ pub async fn set_sync_target(app: AppHandle, session_id: String, local_path: Str
                                 Ok(p) => p,
                                 Err(_) => continue,
                             };
-                            
+
                             // Look up target path
                             let target_base = {
                                 let targets = sync_targets().lock().unwrap();
                                 targets.get(&session_clone).cloned()
                             };
-                            
+
                             if let Some(base) = target_base {
                                 let dest_path = Path::new(&base).join(rel_path);
-                                
+
                                 if let Some(parent) = dest_path.parent() {
                                     if let Err(e) = fs::create_dir_all(parent) {
                                         let _ = app_clone.emit("p2p:sync_error", SyncErrorPayload {
@@ -91,7 +98,7 @@ pub async fn set_sync_target(app: AppHandle, session_id: String, local_path: Str
                                         continue;
                                     }
                                 }
-                                
+
                                 match fs::copy(&path, &dest_path) {
                                     Ok(_) => {
                                         let _ = app_clone.emit("p2p:sync_applied", SyncAppliedPayload {
@@ -122,7 +129,9 @@ pub async fn set_sync_target(app: AppHandle, session_id: String, local_path: Str
         }
     }).map_err(|e| format!("Failed to create file watcher: {}", e))?;
 
-    watcher.watch(&sandbox_path, RecursiveMode::Recursive).map_err(|e| format!("Failed to watch sandbox: {}", e))?;
+    watcher
+        .watch(&sandbox_path, RecursiveMode::Recursive)
+        .map_err(|e| format!("Failed to watch sandbox: {}", e))?;
 
     let mut watchers = active_watchers().lock().unwrap();
     watchers.insert(session_id, watcher);
@@ -182,6 +191,6 @@ pub async fn sync_sandbox_to_guest_local(
 
     // Also start watching for live sync
     set_sync_target(app, session_id, local_path).await?;
-    
+
     Ok(())
 }

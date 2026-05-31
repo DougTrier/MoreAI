@@ -176,7 +176,7 @@ export default function EmailReputationWorkspace() {
   };
 
   const getHistoryChartData = () => {
-    let days = parseInt(historyChartPeriod);
+    const days = parseInt(historyChartPeriod);
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days);
     return [...summaries]

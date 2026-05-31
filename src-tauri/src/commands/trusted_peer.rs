@@ -94,8 +94,8 @@ fn hash_command(command: &str) -> String {
 
 /// Encrypt a payload using AES-256-GCM with the shared key hash as key material.
 fn encrypt_payload(shared_key_hash: &str, plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let key_bytes = hex::decode(shared_key_hash)
-        .map_err(|_| "Invalid shared key hash".to_string())?;
+    let key_bytes =
+        hex::decode(shared_key_hash).map_err(|_| "Invalid shared key hash".to_string())?;
     if key_bytes.len() < 32 {
         return Err("Shared key hash too short for AES-256".to_string());
     }
@@ -146,7 +146,9 @@ pub async fn add_trusted_peer(
 
     let pool = &*state.pool;
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Store SHA-256 of shared key, never the key itself.
     let mut h = Sha256::new();
@@ -181,9 +183,7 @@ pub async fn add_trusted_peer(
 
 /// List all trusted peers with their current credit balances.
 #[tauri::command]
-pub async fn list_trusted_peers(
-    state: State<'_, AppState>,
-) -> Result<Vec<TrustedPeer>, String> {
+pub async fn list_trusted_peers(state: State<'_, AppState>) -> Result<Vec<TrustedPeer>, String> {
     let pool = &*state.pool;
 
     let rows = sqlx::query(
@@ -219,7 +219,9 @@ pub async fn dispatch_to_peer(
     request: TaskDispatchRequest,
 ) -> Result<PeerExecutionReceipt, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Verify peer exists and is active.
     let peer_row = sqlx::query(
@@ -239,11 +241,9 @@ pub async fn dispatch_to_peer(
 
     // Encrypt the tarball if provided.
     if let Some(tarball_b64) = &request.project_tarball_b64 {
-        let tarball = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            tarball_b64,
-        )
-        .map_err(|e| format!("Invalid tarball base64: {e}"))?;
+        let tarball =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, tarball_b64)
+                .map_err(|e| format!("Invalid tarball base64: {e}"))?;
         let _encrypted = encrypt_payload(&key_hash, &tarball)?;
         // In production: POST encrypted payload to peer's HTTP endpoint
     }
@@ -269,7 +269,17 @@ pub async fn dispatch_to_peer(
     .map_err(|e| e.to_string())?;
 
     // Debit the compute ledger.
-    record_ledger_entry(pool, &request.peer_id, "debit", credits, "Task dispatch", Some(&receipt_id), &now).await.ok();
+    record_ledger_entry(
+        pool,
+        &request.peer_id,
+        "debit",
+        credits,
+        "Task dispatch",
+        Some(&receipt_id),
+        &now,
+    )
+    .await
+    .ok();
 
     sqlx::query(
         "UPDATE trusted_peers SET compute_credits_owed = compute_credits_owed + ?, last_seen_at=? WHERE id=?",
@@ -305,7 +315,9 @@ pub async fn record_peer_attestation(
     result_hash: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let attest_json = serde_json::to_string(&attestation).map_err(|e| e.to_string())?;
 
     sqlx::query(
@@ -326,9 +338,7 @@ pub async fn record_peer_attestation(
 
 /// Task 7B.3: Get compute ledger summary per peer.
 #[tauri::command]
-pub async fn get_compute_ledger(
-    state: State<'_, AppState>,
-) -> Result<Vec<LedgerSummary>, String> {
+pub async fn get_compute_ledger(state: State<'_, AppState>) -> Result<Vec<LedgerSummary>, String> {
     let pool = &*state.pool;
 
     let rows = sqlx::query(

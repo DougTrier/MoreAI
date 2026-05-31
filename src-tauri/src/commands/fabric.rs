@@ -29,7 +29,7 @@ pub fn get_fabric_nodes() -> Result<Vec<FabricNode>, String> {
             hostname: "gpu-rig-1.local".to_string(),
             status: "offline".to_string(),
             capacity_score: 0,
-        }
+        },
     ])
 }
 

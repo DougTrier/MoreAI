@@ -6,11 +6,11 @@
 // The evaluate_coach_rules engine uses hardcoded simulated data and execute_coach_action
 // is a stub. Preserved here for future implementation once the two systems are reconciled.
 
-use serde::{Deserialize, Serialize};
-use tauri::{State, AppHandle, Emitter};
-use chrono::{Utc, Duration, DateTime};
-use uuid::Uuid;
 use crate::AppState;
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CoachRecommendation {
@@ -28,23 +28,33 @@ pub struct CoachRecommendation {
 
 #[tauri::command]
 pub async fn evaluate_coach_rules(
+    _state: State<'_, AppState>,
+    _app: AppHandle,
+) -> Result<(), String> {
+    // AUD-MED-003 containment: previous implementation inserted simulated recommendations
+    // into coach_recommendations using hardcoded data, not real pipeline metrics.
+    // execute_coach_action marked recommendations dismissed rather than performing real actions.
+    // Commands are disabled until Phase 10 reconciles WorkflowCoach with Living Pipeline Insights.
+    Ok(())
+}
+
+#[allow(dead_code)]
+async fn _evaluate_coach_rules_legacy(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
     let pool = state.pool.clone();
-    
-    // Non-blocking async evaluation of rules
+    let _ = app;
     tokio::spawn(async move {
-        // Evaluate rules. We'll simulate finding recommendations for demonstration.
-        // In a real scenario, this would query pipeline_run_metrics and multi_app_pipelines.
-        
         let now_str = Utc::now().to_rfc3339();
-        
+
         // Check if we already generated a batch recommendation recently to avoid spam
-        let existing = sqlx::query!("SELECT id FROM coach_recommendations WHERE type = 'batch' AND dismissed = 0")
-            .fetch_optional(&pool)
-            .await;
-            
+        let existing = sqlx::query!(
+            "SELECT id FROM coach_recommendations WHERE type = 'batch' AND dismissed = 0"
+        )
+        .fetch_optional(&pool)
+        .await;
+
         if let Ok(None) = existing {
             // Rule 1: Batch savings simulation (Detects ≥2 same-pipeline runs within 24h)
             let id = Uuid::new_v4().to_string();
@@ -74,10 +84,12 @@ pub async fn evaluate_coach_rules(
         }
 
         // Rule 4: Parallelization simulation (Detects sequential steps with no data dependency)
-        let existing_par = sqlx::query!("SELECT id FROM coach_recommendations WHERE type = 'parallelize' AND dismissed = 0")
-            .fetch_optional(&pool)
-            .await;
-            
+        let existing_par = sqlx::query!(
+            "SELECT id FROM coach_recommendations WHERE type = 'parallelize' AND dismissed = 0"
+        )
+        .fetch_optional(&pool)
+        .await;
+
         if let Ok(None) = existing_par {
             let id = Uuid::new_v4().to_string();
             let action = serde_json::json!({
@@ -111,7 +123,9 @@ pub async fn evaluate_coach_rules(
 }
 
 #[tauri::command]
-pub async fn get_coach_recommendations(state: State<'_, AppState>) -> Result<Vec<CoachRecommendation>, String> {
+pub async fn get_coach_recommendations(
+    state: State<'_, AppState>,
+) -> Result<Vec<CoachRecommendation>, String> {
     let now = Utc::now();
     let rows = sqlx::query!(
         "SELECT id, type, title, description, estimated_savings_label, action_command_json, dismissed, snoozed_until, created_at FROM coach_recommendations WHERE dismissed = 0 ORDER BY created_at DESC"
@@ -143,19 +157,19 @@ pub async fn get_coach_recommendations(state: State<'_, AppState>) -> Result<Vec
             created_at: row.created_at,
         });
     }
-    
+
     Ok(active)
 }
 
 #[tauri::command]
-pub async fn dismiss_recommendation(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    sqlx::query!("UPDATE coach_recommendations SET dismissed = 1 WHERE id = ?", id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn dismiss_recommendation(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    sqlx::query!(
+        "UPDATE coach_recommendations SET dismissed = 1 WHERE id = ?",
+        id
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -166,26 +180,27 @@ pub async fn snooze_recommendation(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let snooze_until = (Utc::now() + Duration::days(days)).to_rfc3339();
-    sqlx::query!("UPDATE coach_recommendations SET snoozed_until = ? WHERE id = ?", snooze_until, id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    sqlx::query!(
+        "UPDATE coach_recommendations SET snoozed_until = ? WHERE id = ?",
+        snooze_until,
+        id
+    )
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn execute_coach_action(
-    id: String,
+    _id: String,
     _action_json: String,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
 ) -> Result<(), String> {
-    // Here we would parse action_json and route it to the appropriate command
-    // e.g., if action is parallelize_steps, we modify the pipeline configuration.
-    
-    // For now, mark it as dismissed after executing.
-    sqlx::query!("UPDATE coach_recommendations SET dismissed = 1 WHERE id = ?", id)
-        .execute(&*state.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    // AUD-MED-003 containment: previous implementation only dismissed the recommendation
+    // without routing action_json to any real configuration change.
+    // Disabled until Phase 10 implements real action routing.
+    Err("unavailable: execute_coach_action is disabled. \
+         Real action dispatch will be implemented in Phase 10."
+        .to_string())
 }

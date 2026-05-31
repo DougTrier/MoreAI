@@ -20,11 +20,11 @@
 //
 // This is the execution primitive that D5 (Work Assist) builds on top of.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use std::time::Instant;
 use tauri::{command, State};
-use crate::AppState;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -92,7 +92,7 @@ struct PendingSkill {
 // without needing a Tauri State<AppState> handle.
 // ---------------------------------------------------------------------------
 
-use std::sync::{OnceLock, Mutex};
+use std::sync::{Mutex, OnceLock};
 
 static MODULE_POOL: OnceLock<SqlitePool> = OnceLock::new();
 
@@ -139,10 +139,25 @@ pub fn take_pending_approval() -> Option<(String, String)> {
 pub fn input_sounds_like_approval(input: &str) -> bool {
     let lower = input.to_lowercase();
     [
-        "yes", "yeah", "yep", "do it", "confirm", "go ahead",
-        "proceed", "ok", "okay", "sure", "approve", "yes please",
-        "correct", "right", "that's right", "affirmative",
-    ].iter().any(|kw| lower.trim() == *kw || lower.starts_with(kw))
+        "yes",
+        "yeah",
+        "yep",
+        "do it",
+        "confirm",
+        "go ahead",
+        "proceed",
+        "ok",
+        "okay",
+        "sure",
+        "approve",
+        "yes please",
+        "correct",
+        "right",
+        "that's right",
+        "affirmative",
+    ]
+    .iter()
+    .any(|kw| lower.trim() == *kw || lower.starts_with(kw))
 }
 
 // ---------------------------------------------------------------------------
@@ -152,20 +167,39 @@ pub fn input_sounds_like_approval(input: &str) -> bool {
 
 const HARD_BLOCKED_PATTERNS: &[&str] = &[
     // Active Directory
-    "remove-aduser", "disable-adaccount", "enable-adaccount", "remove-adobject",
-    "remove-adcomputer", "remove-adgroup", "remove-adgroupmember", "unlock-adaccount",
+    "remove-aduser",
+    "disable-adaccount",
+    "enable-adaccount",
+    "remove-adobject",
+    "remove-adcomputer",
+    "remove-adgroup",
+    "remove-adgroupmember",
+    "unlock-adaccount",
     "set-adaccountpassword",
     // Domain operations
-    "add-computer", "remove-computer", "djoin", "netdom",
+    "add-computer",
+    "remove-computer",
+    "djoin",
+    "netdom",
     // VM / Hypervisor
-    "stop-vm", "remove-vm", "suspend-vm", "checkpoint-vm", "invoke-command",
+    "stop-vm",
+    "remove-vm",
+    "suspend-vm",
+    "checkpoint-vm",
+    "invoke-command",
     // DNS/DHCP server mutations (not cache flush)
-    "remove-dnsserverresourcerecord", "remove-dhcpserverv4lease",
+    "remove-dnsserverresourcerecord",
+    "remove-dhcpserverv4lease",
     "add-dnsserverresourcerecord",
     // GPO
-    "new-gpo", "remove-gpo", "set-gpregistryvalue",
+    "new-gpo",
+    "remove-gpo",
+    "set-gpregistryvalue",
     // File system destructive
-    "remove-item -recurse", "format-volume", "clear-disk", "initialize-disk",
+    "remove-item -recurse",
+    "format-volume",
+    "clear-disk",
+    "initialize-disk",
 ];
 
 fn is_hard_blocked(command: &str) -> bool {
@@ -219,7 +253,7 @@ pub async fn seed_default_skills(pool: &SqlitePool) -> Result<(), String> {
             "INSERT OR IGNORE INTO shell_skills
              (id, name, description, tier, command, requires_approval, reversible,
               undo_command, success_pattern, enabled, platform, category)
-             VALUES (?,?,?,?,?,?,?,?,?,1,?,?)"
+             VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
         )
         .bind(&e.id)
         .bind(&e.name)
@@ -300,7 +334,9 @@ async fn execute_skill(
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let exit_code = output.status.code().unwrap_or(-1);
 
-    let success_pattern_matched = skill.success_pattern.as_deref()
+    let success_pattern_matched = skill
+        .success_pattern
+        .as_deref()
         .map(|pat| stdout.contains(pat) || stderr.contains(pat))
         .unwrap_or(true); // no pattern = success if exit code is 0
 
@@ -310,11 +346,15 @@ async fn execute_skill(
     let spoken_summary = build_spoken_summary(skill, &stdout, &stderr, success, exit_code);
 
     // Update last_run_at and exit_code in DB
-    let snippet = if stdout.len() > 200 { &stdout[..200] } else { &stdout };
+    let snippet = if stdout.len() > 200 {
+        &stdout[..200]
+    } else {
+        &stdout
+    };
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     sqlx::query(
         "UPDATE shell_skills SET last_run_at=?, last_exit_code=?, last_output_snippet=?,
-         updated_at=? WHERE id=?"
+         updated_at=? WHERE id=?",
     )
     .bind(&now)
     .bind(exit_code as i64)
@@ -351,7 +391,11 @@ fn build_spoken_summary(
             skill.name,
             exit_code,
             if !stderr.is_empty() {
-                let short = if stderr.len() > 80 { &stderr[..80] } else { stderr };
+                let short = if stderr.len() > 80 {
+                    &stderr[..80]
+                } else {
+                    stderr
+                };
                 short.trim().to_string()
             } else {
                 "Check the output for details.".to_string()
@@ -365,7 +409,8 @@ fn build_spoken_summary(
         "clear_print_queue" => "Print queue cleared.".to_string(),
         "release_renew_ip" => {
             // Extract new IP from output
-            let ip = stdout.lines()
+            let ip = stdout
+                .lines()
                 .find(|l| l.contains("IPv4 Address"))
                 .and_then(|l| l.split(':').nth(1))
                 .map(|s| s.trim().to_string())
@@ -412,20 +457,20 @@ fn build_spoken_summary(
 
 fn row_to_skill(row: &sqlx::sqlite::SqliteRow) -> ShellSkill {
     ShellSkill {
-        id:                  row.get("id"),
-        name:                row.get("name"),
-        description:         row.get("description"),
-        tier:                row.get("tier"),
-        command:             row.get("command"),
-        requires_approval:   row.get::<i64, _>("requires_approval") != 0,
-        reversible:          row.get::<i64, _>("reversible") != 0,
-        undo_command:        row.get("undo_command"),
-        success_pattern:     row.get("success_pattern"),
-        enabled:             row.get::<i64, _>("enabled") != 0,
-        platform:            row.get("platform"),
-        category:            row.get("category"),
-        last_run_at:         row.get("last_run_at"),
-        last_exit_code:      row.get("last_exit_code"),
+        id: row.get("id"),
+        name: row.get("name"),
+        description: row.get("description"),
+        tier: row.get("tier"),
+        command: row.get("command"),
+        requires_approval: row.get::<i64, _>("requires_approval") != 0,
+        reversible: row.get::<i64, _>("reversible") != 0,
+        undo_command: row.get("undo_command"),
+        success_pattern: row.get("success_pattern"),
+        enabled: row.get::<i64, _>("enabled") != 0,
+        platform: row.get("platform"),
+        category: row.get("category"),
+        last_run_at: row.get("last_run_at"),
+        last_exit_code: row.get("last_exit_code"),
         last_output_snippet: row.get("last_output_snippet"),
     }
 }
@@ -437,14 +482,18 @@ fn row_to_skill(row: &sqlx::sqlite::SqliteRow) -> ShellSkill {
 
 /// Invoke a skill by ID without needing an AppState handle.
 /// Used by bee.rs to execute shell skill intents inline.
-pub async fn invoke_skill_no_state(skill_id: &str, approved: bool) -> Result<ShellSkillResult, String> {
-    let pool = module_pool()
-        .ok_or_else(|| "Shell skill pool not ready — seed_default_skills not yet called".to_string())?;
+pub async fn invoke_skill_no_state(
+    skill_id: &str,
+    approved: bool,
+) -> Result<ShellSkillResult, String> {
+    let pool = module_pool().ok_or_else(|| {
+        "Shell skill pool not ready — seed_default_skills not yet called".to_string()
+    })?;
     let row = sqlx::query(
         "SELECT id, name, description, tier, command, requires_approval, reversible,
                 undo_command, success_pattern, enabled, platform, category,
                 last_run_at, last_exit_code, last_output_snippet
-         FROM shell_skills WHERE id = ?"
+         FROM shell_skills WHERE id = ?",
     )
     .bind(skill_id)
     .fetch_optional(pool)
@@ -458,8 +507,8 @@ pub async fn invoke_skill_no_state(skill_id: &str, approved: bool) -> Result<She
 /// Invoke the currently-pending approval without needing an AppState handle.
 /// Used by bee.rs when the user says "yes" in the same conversation turn.
 pub async fn invoke_pending_no_state() -> Result<ShellSkillResult, String> {
-    let (skill_id, _) = take_pending_approval()
-        .ok_or_else(|| "No pending skill approval".to_string())?;
+    let (skill_id, _) =
+        take_pending_approval().ok_or_else(|| "No pending skill approval".to_string())?;
     invoke_skill_no_state(&skill_id, true).await
 }
 
@@ -475,7 +524,7 @@ pub async fn shell_skill_list(state: State<'_, AppState>) -> Result<Vec<ShellSki
         "SELECT id, name, description, tier, command, requires_approval, reversible,
                 undo_command, success_pattern, enabled, platform, category,
                 last_run_at, last_exit_code, last_output_snippet
-         FROM shell_skills ORDER BY tier ASC, category ASC, name ASC"
+         FROM shell_skills ORDER BY tier ASC, category ASC, name ASC",
     )
     .fetch_all(pool)
     .await
@@ -494,7 +543,7 @@ pub async fn shell_skill_list_by_category(
         "SELECT id, name, description, tier, command, requires_approval, reversible,
                 undo_command, success_pattern, enabled, platform, category,
                 last_run_at, last_exit_code, last_output_snippet
-         FROM shell_skills WHERE category = ? ORDER BY tier ASC, name ASC"
+         FROM shell_skills WHERE category = ? ORDER BY tier ASC, name ASC",
     )
     .bind(&category)
     .fetch_all(pool)
@@ -520,7 +569,7 @@ pub async fn shell_skill_invoke(
         "SELECT id, name, description, tier, command, requires_approval, reversible,
                 undo_command, success_pattern, enabled, platform, category,
                 last_run_at, last_exit_code, last_output_snippet
-         FROM shell_skills WHERE id = ?"
+         FROM shell_skills WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(pool)
@@ -536,14 +585,14 @@ pub async fn shell_skill_invoke(
 pub async fn shell_skill_invoke_pending(
     state: State<'_, AppState>,
 ) -> Result<ShellSkillResult, String> {
-    let (skill_id, _) = take_pending_approval()
-        .ok_or_else(|| "No pending skill approval".to_string())?;
+    let (skill_id, _) =
+        take_pending_approval().ok_or_else(|| "No pending skill approval".to_string())?;
     let pool = &*state.pool;
     let row = sqlx::query(
         "SELECT id, name, description, tier, command, requires_approval, reversible,
                 undo_command, success_pattern, enabled, platform, category,
                 last_run_at, last_exit_code, last_output_snippet
-         FROM shell_skills WHERE id = ?"
+         FROM shell_skills WHERE id = ?",
     )
     .bind(&skill_id)
     .fetch_optional(pool)
@@ -598,7 +647,7 @@ pub async fn shell_skill_add(
          (id, name, description, tier, command, requires_approval, reversible,
           undo_command, success_pattern, enabled, platform, category,
           created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?)"
+         VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?)",
     )
     .bind(&skill.id)
     .bind(&skill.name)
@@ -622,23 +671,33 @@ pub async fn shell_skill_add(
 
 /// Delete a custom shell skill (default skills are protected)
 #[command]
-pub async fn shell_skill_delete(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn shell_skill_delete(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
 
     // Protect default skills (those in the seed JSON)
     let default_ids: Vec<&str> = vec![
-        "get_ipconfig", "ping_google_dns", "nslookup_test", "get_dns_servers",
-        "flush_dns", "release_renew_ip", "get_printers", "get_spooler_status",
-        "get_print_jobs", "restart_spooler", "clear_print_queue", "get_disk_space",
-        "get_services_running", "get_recent_errors", "tracert_google",
+        "get_ipconfig",
+        "ping_google_dns",
+        "nslookup_test",
+        "get_dns_servers",
+        "flush_dns",
+        "release_renew_ip",
+        "get_printers",
+        "get_spooler_status",
+        "get_print_jobs",
+        "restart_spooler",
+        "clear_print_queue",
+        "get_disk_space",
+        "get_services_running",
+        "get_recent_errors",
+        "tracert_google",
         "restart_service_by_name",
     ];
 
     if default_ids.contains(&id.as_str()) {
-        return Err(format!("Default skill '{id}' cannot be deleted. Disable it instead."));
+        return Err(format!(
+            "Default skill '{id}' cannot be deleted. Disable it instead."
+        ));
     }
 
     sqlx::query("DELETE FROM shell_skills WHERE id=?")

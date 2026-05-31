@@ -13,9 +13,7 @@
 //!            by spec §6 — only the auth probe + list_models actually hit the
 //!            paid API; per-voice "ping" is a no-op verification.
 
-use super::{
-    AdapterError, HealthStatus, ModelInfo, ProviderAdapter,
-};
+use super::{AdapterError, HealthStatus, ModelInfo, ProviderAdapter};
 use async_trait::async_trait;
 
 pub const ELEVENLABS_BASE: &str = "https://api.elevenlabs.io/v1";
@@ -25,33 +23,47 @@ fn http_to_health(status: u16) -> HealthStatus {
     match status {
         200 => HealthStatus::Verified,
         401 | 403 => HealthStatus::AccessDenied,
-        402 => HealthStatus::TierRequired { message: "Upgrade plan required".into() },
+        402 => HealthStatus::TierRequired {
+            message: "Upgrade plan required".into(),
+        },
         404 => HealthStatus::Deprecated,
-        429 => HealthStatus::Errored { message: "Rate limited".into() },
-        s => HealthStatus::Errored { message: format!("HTTP {s}") },
+        429 => HealthStatus::Errored {
+            message: "Rate limited".into(),
+        },
+        s => HealthStatus::Errored {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
 #[async_trait]
 impl ProviderAdapter for ElevenLabsAdapter {
-    fn id(&self) -> &'static str { "elevenlabs" }
+    fn id(&self) -> &'static str {
+        "elevenlabs"
+    }
 
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{ELEVENLABS_BASE}/user"))
             .header("xi-api-key", api_key)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         match resp.status().as_u16() {
             200 => Ok(()),
             401 | 403 => Err(AdapterError::InvalidKey),
             429 => Err(AdapterError::RateLimited),
-            s => Err(AdapterError::Unknown { message: format!("HTTP {s}") }),
+            s => Err(AdapterError::Unknown {
+                message: format!("HTTP {s}"),
+            }),
         }
     }
 
@@ -63,15 +75,21 @@ impl ProviderAdapter for ElevenLabsAdapter {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{ELEVENLABS_BASE}/voices"))
             .header("xi-api-key", api_key)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         if !resp.status().is_success() {
-            return Err(AdapterError::Unknown { message: format!("HTTP {}", resp.status()) });
+            return Err(AdapterError::Unknown {
+                message: format!("HTTP {}", resp.status()),
+            });
         }
 
         Ok(vec![
@@ -112,13 +130,17 @@ impl ProviderAdapter for ElevenLabsAdapter {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         let resp = client
             .get(format!("{ELEVENLABS_BASE}/user"))
             .header("xi-api-key", api_key)
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
         Ok(http_to_health(resp.status().as_u16()))
     }
 }

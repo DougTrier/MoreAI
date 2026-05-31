@@ -69,7 +69,7 @@ export default function GenerateInviteModal({ onClose }: Props) {
       await navigator.clipboard.writeText(inviteUri);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
+    } catch (_err) {
       setError(t('geninvite.err_clipboard', 'Failed to copy to clipboard'));
     }
   };

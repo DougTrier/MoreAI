@@ -1,70 +1,73 @@
 # Address Stub Issues
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-05-30*
-*Purpose: Items that are stubs in the codebase requiring external credentials, third-party API setup, or significant infrastructure before they can be fully built. These are NOT "coming soon" — they are blocked on specific external dependencies listed below.*
+*Last updated: 2026-05-31 (Phase 12.2 reconciliation)*
+*Purpose: Items requiring external credentials, third-party API setup, or infrastructure before they can be fully built. These are NOT "coming soon" — they are blocked on specific external dependencies.*
 
 ---
 
 ## STUB-001: YouTube OAuth & Upload
 **Files:** `src-tauri/src/commands/p2p/recording.rs` — `youtube_oauth_start()`, `upload_to_youtube()`
-**What it needs:**
-- Google Cloud Console project with YouTube Data API v3 enabled
-- OAuth 2.0 Client ID and Client Secret stored in keys.db
-- Redirect URI configured in Google Console matching the app's local callback
-**How to unblock:** Provide a Google Cloud OAuth client ID and secret. Once available, the implementation can use the `google_youtube3` or `reqwest` OAuth flow to authenticate and upload via YouTube Data API v3.
+**Status:** Still fail-closed at `recording.rs:1200-1213`. Unchanged.
+**What it needs:** Google Cloud Console project with YouTube Data API v3, OAuth 2.0 Client ID/Secret in keys.db, redirect URI matching the app's local callback.
 **Current behavior:** Returns actionable error asking user to configure YouTube credentials.
 
 ---
 
 ## STUB-002: Audio Transcription (Whisper)
 **Files:** `src-tauri/src/commands/p2p/recording.rs` — `transcribe_recording()`
-**What it needs:**
-- Option A (cloud): OpenAI API key with Whisper access — can be built immediately if user has an OpenAI key
-- Option B (local): Whisper model downloaded to `~/.more_ai/` (openai-whisper Python package, ~150MB for base model)
-**How to unblock:** Option A is ready to build now using the existing OpenAI key infrastructure. Option B needs the whisper Python server added to image_server.py or a dedicated whisper_server.py on port 7879.
-**Current behavior:** Returns actionable error: "Add an OpenAI API key or enable local Whisper to use transcription."
+**Status:** ✅ No longer a stub. Real OpenAI Whisper path at `p2p/recording.rs:939-1001`.
+**Current behavior:** Routes to OpenAI Whisper when key is present; actionable error when not.
 
 ---
 
 ## STUB-003: Marketing Campaign Workers (Ad Platform Integrations)
 **Files:** `src-tauri/src/commands/marketing.rs` — `dispatch_worker()`
-**What it needs:**
-- Facebook/Meta Business API credentials (app_id, app_secret, access_token)
-- LinkedIn Marketing API credentials
-- Twitter/X API v2 credentials
-- Google Ads API credentials
-**Note:** The "generate_text" worker CAN be built immediately using existing AI routing — only the actual social posting workers are externally blocked.
-**How to unblock:** Text generation workers are being built. Social platform workers unblock when API credentials are provided.
+**Status:** Text workers now route through `model_completion` adapter (Phase 7.4, real AI call).
+  Social publishing (Publish/Email workers) still fail-closed pending platform credentials.
+  `NoopWorker` now returns `Skipped` not `Success` (Phase 1.13).
+**What it needs for social posting:** Facebook/Meta, LinkedIn, Twitter/X, Google Ads API credentials.
 
 ---
 
-## STUB-004: Skill Builder Worker Execution (Real Worker Dispatch)
-**Files:** `src-tauri/src/commands/worker_dispatch.rs` — `dispatch_generate_3d()`
-**What it needs:**
-- 3D generation server was permanently removed per CLAUDE.md
-- `generate_3d` worker route in worker_dispatch.rs points to port 7865 (Voice Changer — wrong port)
-**How to unblock:** Remove `generate_3d` from worker_dispatch.rs since 3D Studio is permanently removed. Replace with an error that explains this capability was removed.
+## STUB-004: Skill Builder — generate_3d route removed
+**Files:** `src-tauri/src/commands/worker_dispatch.rs`
+**Status:** Resolved. The `generate_3d` worker dispatcher route was removed; unknown worker types fail closed at `worker_dispatch.rs:56-68`.
 
 ---
 
 ## STUB-005: Provenance Auto-Recording
 **Files:** `src-tauri/src/commands/execution_intelligence.rs` — `record_provenance_node()`
-**What it needs:**
-- Identifying all code-generation points in agent_tools.rs where files are written
-- Threading provenance data (model_id, session_id, file path, code block hash) through to the provenance store
-**How to unblock:** This is fully buildable — no external dependencies. Requires identifying the 5-8 file-write callsites in agent_tools.rs and wiring `provenance_store::record(...)` at each one.
-**Priority:** Build in next sprint.
+**Status:** Automatic recording exists at `agent_tools.rs:2659-2676`. Governance hashes are now non-empty for all audit-chain append paths (Phase 2.1).
+**Remaining:** Manual provenance annotations are labeled as manual, not automatic evidence (Phase 2.3).
 
 ---
 
-## STUB-006: generate_instrumental_track
+## STUB-006: Instrumental Track Generation
 **Files:** `src-tauri/src/commands/p2p/recording.rs` — `generate_instrumental_track()`
-**What it needs:**
-- The music server (port 7861) running with ACE-Step loaded
-- A dedicated endpoint for instrumental-only generation (no lyrics)
-**How to unblock:** Wire to the existing `musicgen_server.py` /generate endpoint with empty lyrics and appropriate prompt. The music server already supports this — just needs the call wired.
-**Priority:** Build immediately — infrastructure already exists.
+**Status:** ✅ No longer a stub. Local music server path at `p2p/recording.rs:1054-1103`.
 
 ---
 
-*Items in this document will be moved to the main build queue once their external dependencies are resolved. None of these are permanent limitations — they are temporary blockers on third-party credentials or minor wiring work.*
+## STUB-007: Voice Changer — RVC Inference (New)
+**Files:** `voice_changer_server.py`
+**Status:** Scaffold. Start blocked when voice profile selected (Phase 1.12, Phase 6.8).
+  Health endpoint reports `inference_backend: unavailable`.
+  Audio passthrough works (amplitude only); profile not applied.
+**What it needs:** RVC model weights + real inference wiring. See Phase 6.8.
+
+---
+
+## STUB-008: PDF Export (Now Real — Phase 5.2)
+**Files:** `src-tauri/src/commands/p2p/documents.rs`
+**Status:** ✅ Real lopdf-based PDF export. Produces valid `%PDF-` output with Helvetica, paginated.
+
+---
+
+## STUB-009: P2P Merge — Trusted Sessions (Now Real — Phase 5.3)
+**Files:** `src-tauri/src/commands/p2p/merge.rs`
+**Status:** ✅ Trusted merge sessions with opaque session IDs, canonicalized paths, boundary checks.
+
+---
+
+*Items are removed or updated when their status changes. None are permanent limitations.*

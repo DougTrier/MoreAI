@@ -20,10 +20,10 @@
 //!   This endpoint returns the same JSON the ollama.com website uses.
 //!   Pinned seed rows are preserved; new popular models are merged in.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
-use crate::AppState;
 
 // ── Public model record returned to the frontend ─────────────────────────────
 
@@ -46,7 +46,7 @@ pub struct CatalogueModel {
 
 #[derive(Deserialize)]
 struct HfApiModel {
-    id: String,                    // "black-forest-labs/FLUX.1-schnell"
+    id: String, // "black-forest-labs/FLUX.1-schnell"
     downloads: Option<i64>,
     #[serde(rename = "cardData")]
     #[allow(dead_code)]
@@ -68,7 +68,7 @@ struct OllamaSearchResult {
 
 #[derive(Deserialize)]
 struct OllamaSearchModel {
-    name: String,             // e.g. "llama3.1"
+    name: String, // e.g. "llama3.1"
     description: Option<String>,
     #[serde(rename = "pulls")]
     pulls: Option<i64>,
@@ -78,7 +78,7 @@ struct OllamaSearchModel {
 
 #[derive(Deserialize)]
 struct OllamaTag {
-    name: String,   // e.g. "8b", "13b", "latest"
+    name: String, // e.g. "8b", "13b", "latest"
     size: Option<i64>,
 }
 
@@ -95,9 +95,9 @@ fn pipeline_tag_for(category: &str) -> Option<&'static str> {
 
 fn ollama_query_for(category: &str) -> Option<&'static str> {
     match category {
-        "Chat Models"       => Some(""),          // top popular = mostly chat models
+        "Chat Models" => Some(""), // top popular = mostly chat models
         "Document Creation" => Some(""),
-        "Code Creation"     => Some("code"),
+        "Code Creation" => Some("code"),
         _ => None,
     }
 }
@@ -136,7 +136,7 @@ pub async fn list_catalogue_models(
          ORDER BY category,
                   pinned DESC,
                   CASE WHEN label LIKE '% · Q%' THEN 1 ELSE 0 END,
-                  downloads DESC"
+                  downloads DESC",
     )
     .fetch_all(&*state.pool)
     .await
@@ -159,7 +159,11 @@ pub async fn refresh_catalogue_category(
     }
 }
 
-async fn refresh_from_hf(category: &str, pipeline_tag: &str, pool: &SqlitePool) -> Result<usize, String> {
+async fn refresh_from_hf(
+    category: &str,
+    pipeline_tag: &str,
+    pool: &SqlitePool,
+) -> Result<usize, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("MoreAI/1.0")
@@ -171,10 +175,13 @@ async fn refresh_from_hf(category: &str, pipeline_tag: &str, pool: &SqlitePool) 
         pipeline_tag
     );
 
-    let models: Vec<HfApiModel> = client.get(&url)
-        .send().await
+    let models: Vec<HfApiModel> = client
+        .get(&url)
+        .send()
+        .await
         .map_err(|e| format!("HF API unreachable: {e}"))?
-        .json().await
+        .json()
+        .await
         .map_err(|e| format!("HF API parse error: {e}"))?;
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -188,18 +195,21 @@ async fn refresh_from_hf(category: &str, pipeline_tag: &str, pool: &SqlitePool) 
         returned_ids.push(id.clone());
 
         // Author/model-name split for label
-        let label = m.id.split('/').last().unwrap_or(&m.id)
-            .replace(['-', '_'], " ")
-            .split_whitespace()
-            .map(|w| {
-                let mut c = w.chars();
-                match c.next() {
-                    None => String::new(),
-                    Some(f) => f.to_uppercase().to_string() + c.as_str(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let label =
+            m.id.split('/')
+                .last()
+                .unwrap_or(&m.id)
+                .replace(['-', '_'], " ")
+                .split_whitespace()
+                .map(|w| {
+                    let mut c = w.chars();
+                    match c.next() {
+                        None => String::new(),
+                        Some(f) => f.to_uppercase().to_string() + c.as_str(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
 
         let downloads = m.downloads.unwrap_or(0);
 
@@ -223,7 +233,11 @@ async fn refresh_from_hf(category: &str, pipeline_tag: &str, pool: &SqlitePool) 
 
     // Remove stale non-pinned rows that no longer appear in the API response
     if !returned_ids.is_empty() {
-        let placeholders = returned_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let placeholders = returned_ids
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(",");
         let query_str = format!(
             "DELETE FROM model_catalogue WHERE category = ? AND pinned = 0 AND id NOT IN ({})",
             placeholders
@@ -232,13 +246,19 @@ async fn refresh_from_hf(category: &str, pipeline_tag: &str, pool: &SqlitePool) 
         for id in &returned_ids {
             q = q.bind(id);
         }
-        q.execute(pool).await.map_err(|e| format!("DB cleanup error: {e}"))?;
+        q.execute(pool)
+            .await
+            .map_err(|e| format!("DB cleanup error: {e}"))?;
     }
 
     Ok(added)
 }
 
-async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> Result<usize, String> {
+async fn refresh_from_ollama(
+    category: &str,
+    query: &str,
+    pool: &SqlitePool,
+) -> Result<usize, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("MoreAI/1.0")
@@ -247,10 +267,13 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
 
     let url = format!("https://ollama.com/api/search?q={}&p=1&per_page=30", query);
 
-    let result: OllamaSearchResult = client.get(&url)
-        .send().await
+    let result: OllamaSearchResult = client
+        .get(&url)
+        .send()
+        .await
         .map_err(|e| format!("Ollama library unreachable: {e}"))?
-        .json().await
+        .json()
+        .await
         .map_err(|e| format!("Ollama library parse error: {e}"))?;
 
     let models = result.models.unwrap_or_default();
@@ -262,11 +285,16 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
         // Each Ollama model may have multiple size tags — create one row per tag
         let tags = m.tags.as_deref().unwrap_or_default();
         let non_cloud: Vec<_> = tags.iter().filter(|t| !t.name.contains("cloud")).collect();
-        if !tags.is_empty() && non_cloud.is_empty() { continue; }
+        if !tags.is_empty() && non_cloud.is_empty() {
+            continue;
+        }
         let effective_tags: Vec<_> = if non_cloud.is_empty() {
             vec![("latest".to_string(), 0i64)]
         } else {
-            non_cloud.iter().map(|t| (t.name.clone(), t.size.unwrap_or(0))).collect()
+            non_cloud
+                .iter()
+                .map(|t| (t.name.clone(), t.size.unwrap_or(0)))
+                .collect()
         };
 
         for (tag, size_bytes) in &effective_tags {
@@ -275,7 +303,8 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
             returned_ids.push(id.clone());
 
             let label = if *tag == "latest" {
-                m.name.replace(['-', '_'], " ")
+                m.name
+                    .replace(['-', '_'], " ")
                     .split_whitespace()
                     .map(|w| {
                         let mut c = w.chars();
@@ -291,7 +320,11 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
             };
 
             let description = m.description.clone().unwrap_or_default();
-            let size_label = if *size_bytes > 0 { format_size(*size_bytes) } else { String::new() };
+            let size_label = if *size_bytes > 0 {
+                format_size(*size_bytes)
+            } else {
+                String::new()
+            };
             let downloads = m.pulls.unwrap_or(0);
 
             let rows = sqlx::query(
@@ -316,7 +349,11 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
 
     // Remove stale non-pinned rows
     if !returned_ids.is_empty() {
-        let placeholders = returned_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let placeholders = returned_ids
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(",");
         let query_str = format!(
             "DELETE FROM model_catalogue WHERE category = ? AND pinned = 0 AND id NOT IN ({})",
             placeholders
@@ -325,7 +362,9 @@ async fn refresh_from_ollama(category: &str, query: &str, pool: &SqlitePool) -> 
         for id in &returned_ids {
             q = q.bind(id);
         }
-        q.execute(pool).await.map_err(|e| format!("DB cleanup error: {e}"))?;
+        q.execute(pool)
+            .await
+            .map_err(|e| format!("DB cleanup error: {e}"))?;
     }
 
     Ok(added)
@@ -344,9 +383,11 @@ pub async fn search_ollama_library(query: String) -> Result<Vec<CatalogueModel>,
     let result: OllamaSearchResult = client
         .get("https://ollama.com/api/search")
         .query(&[("q", query.as_str()), ("p", "1"), ("per_page", "30")])
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("Ollama library unreachable: {e}"))?
-        .json().await
+        .json()
+        .await
         .map_err(|e| format!("Ollama library parse error: {e}"))?;
 
     let models = result.models.unwrap_or_default();
@@ -355,18 +396,24 @@ pub async fn search_ollama_library(query: String) -> Result<Vec<CatalogueModel>,
     for m in &models {
         let tags = m.tags.as_deref().unwrap_or_default();
         let non_cloud: Vec<_> = tags.iter().filter(|t| !t.name.contains("cloud")).collect();
-        if !tags.is_empty() && non_cloud.is_empty() { continue; }
+        if !tags.is_empty() && non_cloud.is_empty() {
+            continue;
+        }
         let effective_tags: Vec<_> = if non_cloud.is_empty() {
             vec![("latest".to_string(), 0i64)]
         } else {
-            non_cloud.iter().map(|t| (t.name.clone(), t.size.unwrap_or(0))).collect()
+            non_cloud
+                .iter()
+                .map(|t| (t.name.clone(), t.size.unwrap_or(0)))
+                .collect()
         };
 
         for (tag, size_bytes) in &effective_tags {
             let ollama_name = format!("{}:{}", m.name, tag);
             let id = slug(&ollama_name);
             let label = if *tag == "latest" {
-                m.name.replace(['-', '_'], " ")
+                m.name
+                    .replace(['-', '_'], " ")
                     .split_whitespace()
                     .map(|w| {
                         let mut c = w.chars();
@@ -381,7 +428,11 @@ pub async fn search_ollama_library(query: String) -> Result<Vec<CatalogueModel>,
                 format!("{} {}", m.name.replace(['-', '_'], " "), tag.to_uppercase())
             };
             let description = m.description.clone().unwrap_or_default();
-            let size_label = if *size_bytes > 0 { format_size(*size_bytes) } else { String::new() };
+            let size_label = if *size_bytes > 0 {
+                format_size(*size_bytes)
+            } else {
+                String::new()
+            };
             let downloads = m.pulls.unwrap_or(0);
             out.push(CatalogueModel {
                 id,

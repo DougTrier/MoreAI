@@ -1,8 +1,8 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use chrono::Utc;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct DecisionResult {
@@ -31,16 +31,18 @@ pub async fn evaluate_verification_run_inner(
     // 1. Load Trust Policy
     let trust_config = crate::commands::governance::get_model_trust_state()
         .map_err(|e| format!("Governance error: {}", e))?;
-        
+
     let policy = if let (Some(ref m_id), Some(ref s_class)) = (&model_id, &source_class) {
-        trust_config.model_overrides.get(m_id)
+        trust_config
+            .model_overrides
+            .get(m_id)
             .or_else(|| trust_config.source_class_policies.get(s_class))
             .unwrap_or(&trust_config.default_policy)
             .clone()
     } else {
         trust_config.default_policy.clone()
     };
-    
+
     // 2. Snapshot the policy to the run
     let snapshot = serde_json::to_string(&policy).unwrap_or_default();
     sqlx::query("UPDATE verification_runs SET trust_policy_snapshot = ? WHERE id = ?")
@@ -60,14 +62,15 @@ pub async fn evaluate_verification_run_inner(
             reason: "Model trust policy prohibits marking tasks complete.".into(),
         });
     }
-    
+
     // 4. Validate evidence existence
-    let evidence_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM verification_evidence WHERE run_id = ?")
-        .bind(&run_id)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("DB Error: {}", e))?;
-        
+    let evidence_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM verification_evidence WHERE run_id = ?")
+            .bind(&run_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("DB Error: {}", e))?;
+
     if evidence_count == 0 {
         transition_run_state(pool, &run_id, "rejected").await?;
         return Ok(DecisionResult {
@@ -77,7 +80,7 @@ pub async fn evaluate_verification_run_inner(
             reason: "No evidence collected. Cannot verify empty proof.".into(),
         });
     }
-    
+
     // 5. Check if verifier is required based on risk
     let is_high_risk = policy.risk_level == crate::commands::governance::RiskLevel::High;
     if policy.requires_verifier || is_high_risk {
@@ -89,7 +92,7 @@ pub async fn evaluate_verification_run_inner(
             reason: "High risk or policy mandate requires independent verification.".into(),
         });
     }
-    
+
     // 6. If low risk and evidence exists, transition to verified
     transition_run_state(pool, &run_id, "verified").await?;
     let now = Utc::now().to_rfc3339();
@@ -99,7 +102,7 @@ pub async fn evaluate_verification_run_inner(
         .execute(pool)
         .await
         .map_err(|e| format!("DB Error: {}", e))?;
-        
+
     Ok(DecisionResult {
         run_id,
         final_state: "verified".into(),
@@ -108,7 +111,11 @@ pub async fn evaluate_verification_run_inner(
     })
 }
 
-async fn transition_run_state(pool: &SqlitePool, run_id: &str, new_state: &str) -> Result<(), String> {
+async fn transition_run_state(
+    pool: &SqlitePool,
+    run_id: &str,
+    new_state: &str,
+) -> Result<(), String> {
     sqlx::query("UPDATE verification_runs SET run_status = ? WHERE id = ?")
         .bind(new_state)
         .bind(run_id)
@@ -133,7 +140,14 @@ pub async fn guard_task_completion(
     session_id: Option<String>,
     initiating_model_id: Option<String>,
 ) -> Result<GuardResult, String> {
-    guard_task_completion_inner(&*state.pool, task_id, task_line_hash, session_id, initiating_model_id).await
+    guard_task_completion_inner(
+        &*state.pool,
+        task_id,
+        task_line_hash,
+        session_id,
+        initiating_model_id,
+    )
+    .await
 }
 
 pub async fn guard_task_completion_inner(
@@ -145,22 +159,58 @@ pub async fn guard_task_completion_inner(
 ) -> Result<GuardResult, String> {
     let attempt_id = uuid::Uuid::new_v4().to_string();
     let attempted_at = Utc::now().to_rfc3339();
-    
+
     // Phase 4E: Enforce MarkComplete capability
     if let Some(ref m_id) = initiating_model_id {
         let policy = crate::commands::governance::evaluate_trust_policy(pool, m_id).await?;
         if !policy.can_mark_tasks_complete {
-            let reason = "Trust policy violation: model is not authorized to mark tasks complete.".to_string();
-            record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, "governance_hash", "{}", "rejected", &attempted_at).await?;
-            return Ok(GuardResult { allowed: false, reason, attempt_id });
+            let reason = "Trust policy violation: model is not authorized to mark tasks complete."
+                .to_string();
+            record_attempt(
+                pool,
+                &attempt_id,
+                &task_id,
+                &session_id,
+                &initiating_model_id,
+                "governance_hash",
+                "{}",
+                "rejected",
+                &attempted_at,
+            )
+            .await?;
+            return Ok(GuardResult {
+                allowed: false,
+                reason,
+                attempt_id,
+            });
         }
-        if let Err(e) = crate::commands::governance::evaluate_action_permission(pool, m_id, crate::commands::governance::AllowedAction::MarkComplete).await {
-            record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, "governance_hash", "{}", "rejected", &attempted_at).await?;
-            return Ok(GuardResult { allowed: false, reason: e, attempt_id });
+        if let Err(e) = crate::commands::governance::evaluate_action_permission(
+            pool,
+            m_id,
+            crate::commands::governance::AllowedAction::MarkComplete,
+        )
+        .await
+        {
+            record_attempt(
+                pool,
+                &attempt_id,
+                &task_id,
+                &session_id,
+                &initiating_model_id,
+                "governance_hash",
+                "{}",
+                "rejected",
+                &attempted_at,
+            )
+            .await?;
+            return Ok(GuardResult {
+                allowed: false,
+                reason: e,
+                attempt_id,
+            });
         }
     }
 
-    
     // H-006: Use real governance hash for audit integrity.
     let governance_hash_owned = match crate::commands::governance::get_governance_state() {
         Ok(gs) => gs.hash.unwrap_or_else(|| "hash_unavailable".to_string()),
@@ -168,31 +218,78 @@ pub async fn guard_task_completion_inner(
     };
     let governance_hash = governance_hash_owned.as_str();
     let boundary_decision = "{}";
-    
+
     let parsed_tasks = crate::commands::tasks::parse_workspace_task_list_inner().await?;
     let task = parsed_tasks.iter().find(|t| t.task_id == task_id);
-    
+
     let task = match task {
         Some(t) => t,
         None => {
             let reason = "Task ID not found in TASK_LIST.md".to_string();
-            record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
-            return Ok(GuardResult { allowed: false, reason, attempt_id });
+            record_attempt(
+                pool,
+                &attempt_id,
+                &task_id,
+                &session_id,
+                &initiating_model_id,
+                governance_hash,
+                boundary_decision,
+                "rejected",
+                &attempted_at,
+            )
+            .await?;
+            return Ok(GuardResult {
+                allowed: false,
+                reason,
+                attempt_id,
+            });
         }
     };
-    
+
     if task.is_complete {
         let reason = "Task is already marked complete. Skipping redundant completion.".to_string();
-        record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
-        return Ok(GuardResult { allowed: false, reason, attempt_id });
+        record_attempt(
+            pool,
+            &attempt_id,
+            &task_id,
+            &session_id,
+            &initiating_model_id,
+            governance_hash,
+            boundary_decision,
+            "rejected",
+            &attempted_at,
+        )
+        .await?;
+        return Ok(GuardResult {
+            allowed: false,
+            reason,
+            attempt_id,
+        });
     }
-    
+
     if task.line_hash != task_line_hash {
-        let reason = "Task text hash mismatch. The checklist item has been modified since it was read.".to_string();
-        record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
-        return Ok(GuardResult { allowed: false, reason, attempt_id });
+        let reason =
+            "Task text hash mismatch. The checklist item has been modified since it was read."
+                .to_string();
+        record_attempt(
+            pool,
+            &attempt_id,
+            &task_id,
+            &session_id,
+            &initiating_model_id,
+            governance_hash,
+            boundary_decision,
+            "rejected",
+            &attempted_at,
+        )
+        .await?;
+        return Ok(GuardResult {
+            allowed: false,
+            reason,
+            attempt_id,
+        });
     }
-    
+
     // Check if there's an existing verified run for this task_id.
     let verified_runs_count: i64 = sqlx::query_scalar(
         r#"
@@ -200,24 +297,54 @@ pub async fn guard_task_completion_inner(
         FROM verification_runs r
         JOIN task_completion_attempts a ON a.id = r.attempt_id
         WHERE a.task_id = ? AND r.run_status = 'verified'
-        "#
+        "#,
     )
     .bind(&task_id)
     .fetch_one(pool)
     .await
     .unwrap_or(0);
-    
+
     if verified_runs_count == 0 {
         let reason = "Task completion blocked: No 'verified' verification run exists for this task. Evidence missing or verifier required.".to_string();
-        record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "rejected", &attempted_at).await?;
-        return Ok(GuardResult { allowed: false, reason, attempt_id });
+        record_attempt(
+            pool,
+            &attempt_id,
+            &task_id,
+            &session_id,
+            &initiating_model_id,
+            governance_hash,
+            boundary_decision,
+            "rejected",
+            &attempted_at,
+        )
+        .await?;
+        return Ok(GuardResult {
+            allowed: false,
+            reason,
+            attempt_id,
+        });
     }
-    
+
     // Allowed
     let reason = "Verification check passed. Task is allowed to be marked complete.".to_string();
-    record_attempt(pool, &attempt_id, &task_id, &session_id, &initiating_model_id, governance_hash, boundary_decision, "verified", &attempted_at).await?;
-    
-    Ok(GuardResult { allowed: true, reason, attempt_id })
+    record_attempt(
+        pool,
+        &attempt_id,
+        &task_id,
+        &session_id,
+        &initiating_model_id,
+        governance_hash,
+        boundary_decision,
+        "verified",
+        &attempted_at,
+    )
+    .await?;
+
+    Ok(GuardResult {
+        allowed: true,
+        reason,
+        attempt_id,
+    })
 }
 
 async fn record_attempt(
@@ -252,7 +379,6 @@ async fn record_attempt(
     Ok(())
 }
 
-
 #[derive(sqlx::FromRow, serde::Serialize, serde::Deserialize, Debug)]
 pub struct PendingVerification {
     pub run_id: String,
@@ -278,12 +404,12 @@ pub async fn get_pending_verifications(
         JOIN task_completion_attempts a ON a.id = r.attempt_id
         JOIN verification_evidence e ON e.run_id = r.id
         WHERE r.run_status = 'verifier_required'
-        "#
+        "#,
     )
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("DB Error: {}", e))?;
-    
+
     Ok(records)
 }
 
@@ -296,7 +422,15 @@ pub async fn submit_human_verification_decision(
     decision: String,
     reason: String,
 ) -> Result<(), String> {
-    submit_human_verification_decision_inner(&*state.pool, run_id, task_id, task_line_hash, decision, reason).await
+    submit_human_verification_decision_inner(
+        &*state.pool,
+        run_id,
+        task_id,
+        task_line_hash,
+        decision,
+        reason,
+    )
+    .await
 }
 
 pub async fn submit_human_verification_decision_inner(
@@ -311,7 +445,9 @@ pub async fn submit_human_verification_decision_inner(
     let task = parsed_tasks.iter().find(|t| t.task_id == task_id);
     if let Some(t) = task {
         if t.line_hash != task_line_hash {
-            return Err("Task text hash mismatch. Task was modified since evidence was collected.".into());
+            return Err(
+                "Task text hash mismatch. Task was modified since evidence was collected.".into(),
+            );
         }
     } else {
         return Err("Task ID not found in TASK_LIST.md".into());
@@ -319,7 +455,7 @@ pub async fn submit_human_verification_decision_inner(
 
     let decision_id = uuid::Uuid::new_v4().to_string();
     let decided_at = chrono::Utc::now().to_rfc3339();
-    
+
     sqlx::query(
         r#"
         INSERT INTO verification_decisions (id, run_id, verifier_type, verifier_id, decision, reason, decided_at)
@@ -334,9 +470,13 @@ pub async fn submit_human_verification_decision_inner(
     .execute(pool)
     .await
     .map_err(|e| format!("DB Error: {}", e))?;
-    
-    let new_run_status = if decision == "approve" { "verified" } else { "rejected" };
-    
+
+    let new_run_status = if decision == "approve" {
+        "verified"
+    } else {
+        "rejected"
+    };
+
     sqlx::query("UPDATE verification_runs SET run_status = ?, completed_at = ? WHERE id = ?")
         .bind(new_run_status)
         .bind(&decided_at)
@@ -344,10 +484,9 @@ pub async fn submit_human_verification_decision_inner(
         .execute(pool)
         .await
         .map_err(|e| format!("DB Error: {}", e))?;
-        
+
     Ok(())
 }
-
 
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct ModelVerifierResponse {
@@ -366,7 +505,16 @@ pub async fn submit_model_verification_decision(
     verifier_source_class: String,
     structured_payload: String,
 ) -> Result<(), String> {
-    submit_model_verification_decision_inner(&*state.pool, run_id, task_id, task_line_hash, verifier_model_id, verifier_source_class, structured_payload).await
+    submit_model_verification_decision_inner(
+        &*state.pool,
+        run_id,
+        task_id,
+        task_line_hash,
+        verifier_model_id,
+        verifier_source_class,
+        structured_payload,
+    )
+    .await
 }
 
 /// H-009: Permitted verifier source classes. online_api/local_llm/local_api/bridge_node may
@@ -377,8 +525,13 @@ fn check_verifier_source_class(source_class: &str) -> Result<(), String> {
     match source_class {
         "online_api" | "local_llm" | "local_api" | "bridge_node" => Ok(()),
         "test_adapter" => Err("test_adapter is not permitted to act as a verifier.".to_string()),
-        "p2p_friend_share" => Err("p2p_friend_share is not permitted to act as a verifier.".to_string()),
-        other => Err(format!("source_class '{}' is not in the permitted verifier set.", other)),
+        "p2p_friend_share" => {
+            Err("p2p_friend_share is not permitted to act as a verifier.".to_string())
+        }
+        other => Err(format!(
+            "source_class '{}' is not in the permitted verifier set.",
+            other
+        )),
     }
 }
 
@@ -395,7 +548,9 @@ pub async fn submit_model_verification_decision_inner(
     let task = parsed_tasks.iter().find(|t| t.task_id == task_id);
     if let Some(t) = task {
         if t.line_hash != task_line_hash {
-            return Err("Task text hash mismatch. Task was modified since evidence was collected.".into());
+            return Err(
+                "Task text hash mismatch. Task was modified since evidence was collected.".into(),
+            );
         }
     } else {
         return Err("Task ID not found in TASK_LIST.md".into());
@@ -412,47 +567,63 @@ pub async fn submit_model_verification_decision_inner(
     check_verifier_source_class(&verifier_sc)?;
 
     // M-005: Wrap trust violations in explicit TrierError — never propagate raw String.
-    if let Err(e) = crate::commands::governance::evaluate_action_permission(pool, &verifier_model_id, crate::commands::governance::AllowedAction::Verify).await {
+    if let Err(e) = crate::commands::governance::evaluate_action_permission(
+        pool,
+        &verifier_model_id,
+        crate::commands::governance::AllowedAction::Verify,
+    )
+    .await
+    {
         return Err(crate::error::TrierError::new(
             "TRUST_POLICY_VIOLATION",
             crate::error::ErrorSeverity::High,
             "Trust Policy Blocked",
             &e,
-        ).with_resource(&verifier_model_id).to_string_err());
+        )
+        .with_resource(&verifier_model_id)
+        .to_string_err());
     }
 
-    
     let initiating_model_id: Option<String> = sqlx::query_scalar(
         r#"
         SELECT a.initiating_model_id 
         FROM verification_runs r
         JOIN task_completion_attempts a ON a.id = r.attempt_id
         WHERE r.id = ?
-        "#
+        "#,
     )
     .bind(&run_id)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("DB Error: {}", e))?;
-    
+
     if let Some(init_id) = initiating_model_id {
         if init_id == verifier_model_id {
-            return Err("A model cannot verify its own work. Independent verifier required.".into());
+            return Err(
+                "A model cannot verify its own work. Independent verifier required.".into(),
+            );
         }
     }
-    
-    let response: ModelVerifierResponse = serde_json::from_str(&structured_payload)
-        .map_err(|_| "Malformed verifier response. Must be valid JSON with decision, reason, and confidence.".to_string())?;
-        
+
+    let response: ModelVerifierResponse =
+        serde_json::from_str(&structured_payload).map_err(|_| {
+            "Malformed verifier response. Must be valid JSON with decision, reason, and confidence."
+                .to_string()
+        })?;
+
     if response.decision != "PASS" && response.decision != "FAIL" {
         return Err("Malformed verifier response. 'decision' must be 'PASS' or 'FAIL'.".into());
     }
-    
-    let decision_str = if response.decision == "PASS" { "approve" } else { "reject" };
-    
+
+    let decision_str = if response.decision == "PASS" {
+        "approve"
+    } else {
+        "reject"
+    };
+
     let decision_id = uuid::Uuid::new_v4().to_string();
     let decided_at = chrono::Utc::now().to_rfc3339();
-    
+
     sqlx::query(
         r#"
         INSERT INTO verification_decisions (id, run_id, verifier_type, verifier_id, decision, reason, decided_at)
@@ -468,9 +639,13 @@ pub async fn submit_model_verification_decision_inner(
     .execute(pool)
     .await
     .map_err(|e| format!("DB Error: {}", e))?;
-    
-    let new_run_status = if decision_str == "approve" { "verified" } else { "rejected" };
-    
+
+    let new_run_status = if decision_str == "approve" {
+        "verified"
+    } else {
+        "rejected"
+    };
+
     sqlx::query("UPDATE verification_runs SET run_status = ?, completed_at = ? WHERE id = ?")
         .bind(new_run_status)
         .bind(&decided_at)
@@ -478,10 +653,9 @@ pub async fn submit_model_verification_decision_inner(
         .execute(pool)
         .await
         .map_err(|e| format!("DB Error: {}", e))?;
-        
+
     Ok(())
 }
-
 
 #[tauri::command]
 pub async fn mark_task_complete(
@@ -497,23 +671,48 @@ pub async fn mark_task_complete(
     // 1. GOVERNANCE GATE
     // M-011: Use TrierError (Critical) for all governance gate errors — consistent with execute_prompt/retry_prompt.
     let s_id = session_id.clone().ok_or_else(|| {
-        crate::error::TrierError::new("ANTIGRAVITY_MISSING_SESSION", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", "session_id is required for governance compliance").to_string_err()
+        crate::error::TrierError::new(
+            "ANTIGRAVITY_MISSING_SESSION",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Gate Blocked",
+            "session_id is required for governance compliance",
+        )
+        .to_string_err()
     })?;
 
     // C-004: Use canonical workspace resolver — not app_data_dir() which points to the wrong location.
     let workspace_path = crate::antigravity_gate::resolve_workspace_path();
 
     #[derive(Clone, serde::Serialize)]
-    struct TracePayload { timestamp: String, message: String }
+    struct TracePayload {
+        timestamp: String,
+        message: String,
+    }
     let emit_trace = |msg: &str| {
-        let _ = tauri::Emitter::emit(&app_handle, "stream:trace", TracePayload {
-            timestamp: chrono::Utc::now().to_rfc3339(),
-            message: msg.to_string(),
-        });
+        let _ = tauri::Emitter::emit(
+            &app_handle,
+            "stream:trace",
+            TracePayload {
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                message: msg.to_string(),
+            },
+        );
     };
 
-    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(
+        &workspace_path,
+    )
+    .map_err(|e| {
+        crate::error::TrierError::new(
+            "ANTIGRAVITY_READ_ERROR",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Gate Blocked",
+            &format!("Failed to read MoreAI Governance.md: {}", e),
+        )
+        .with_resource("MoreAI Governance.md")
+        .with_fix("Ensure the file exists in the correct path and is readable.")
+        .to_string_err()
+    })?;
 
     // Hoisted so proof-metadata capture below can reference them regardless of bypass state
     let mut current_hash = String::new();
@@ -524,14 +723,33 @@ pub async fn mark_task_complete(
 
         let challenge = {
             let challenges = antigravity_state.challenges.lock().await;
-            challenges.get(&s_id).cloned().ok_or_else(|| crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", "No active challenge found for session").to_string_err())?
+            challenges.get(&s_id).cloned().ok_or_else(|| {
+                crate::error::TrierError::new(
+                    "ANTIGRAVITY_COMPLIANCE_FAILED",
+                    crate::error::ErrorSeverity::Critical,
+                    "Governance Proof Invalid",
+                    "No active challenge found for session",
+                )
+                .to_string_err()
+            })?
         };
         challenge_nonce = challenge.nonce.clone();
 
-        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &compliance_block, &current_hash, 60) {
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(
+            &challenge,
+            &compliance_block,
+            &current_hash,
+            60,
+        ) {
             let err_msg = format!("Governance compliance validation failed: {}", e);
             emit_trace(&format!("antigravity:validation_failed:{}", e));
-            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
+            return Err(crate::error::TrierError::new(
+                "ANTIGRAVITY_COMPLIANCE_FAILED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Proof Invalid",
+                &err_msg,
+            )
+            .to_string_err());
         }
 
         // Consume on success
@@ -548,10 +766,14 @@ pub async fn mark_task_complete(
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(compliance_block.as_bytes());
-    let proof_hash = hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
-    
+    let proof_hash = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>();
+
     emit_trace(&format!("antigravity:proof_hash:{}", proof_hash));
-    
+
     // Update verification runs with proof metadata
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
@@ -576,7 +798,14 @@ pub async fn mark_task_complete(
     .execute(&*state.pool)
     .await;
 
-    mark_task_complete_inner(&*state.pool, task_id, task_line_hash, session_id, initiating_model_id).await
+    mark_task_complete_inner(
+        &*state.pool,
+        task_id,
+        task_line_hash,
+        session_id,
+        initiating_model_id,
+    )
+    .await
 }
 
 pub async fn mark_task_complete_inner(
@@ -593,27 +822,34 @@ pub async fn mark_task_complete_inner(
         task_line_hash.clone(),
         session_id,
         initiating_model_id,
-    ).await?;
-    
+    )
+    .await?;
+
     if !guard_res.allowed {
         return Err(format!("Task completion blocked: {}", guard_res.reason));
     }
-    
+
     // 2. Read TASK_LIST.md — H-008: use canonical resolver, not current_dir().
     let task_list_path = crate::antigravity_gate::resolve_task_list_path();
-    
-    let content = tokio::fs::read_to_string(&task_list_path).await.map_err(|e| e.to_string())?;
-    
+
+    let content = tokio::fs::read_to_string(&task_list_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
     // 3. Find the line
     let mut new_lines = Vec::new();
     let mut found = false;
-    
+
     for line in content.lines() {
         use sha2::Digest;
         let mut line_hasher = sha2::Sha256::new();
         line_hasher.update(line.as_bytes());
-        let current_line_hash = line_hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
-        
+        let current_line_hash = line_hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
+
         if current_line_hash == task_line_hash {
             let new_line = line.replacen("[ ]", "[x]", 1);
             if new_line == line {
@@ -627,21 +863,25 @@ pub async fn mark_task_complete_inner(
             new_lines.push(line.to_string());
         }
     }
-    
+
     if !found {
         return Err("Could not find the matching line in TASK_LIST.md to update.".to_string());
     }
-    
+
     // 4. Create backup
     let backup_path = crate::antigravity_gate::resolve_workspace_path().join("TASK_LIST.md.bak");
-    tokio::fs::write(&backup_path, &content).await.map_err(|e| format!("Failed to create backup: {}", e))?;
-    
+    tokio::fs::write(&backup_path, &content)
+        .await
+        .map_err(|e| format!("Failed to create backup: {}", e))?;
+
     // 5. Write new content
-    let new_content = new_lines.join("\n") + "\n"; 
-    tokio::fs::write(&task_list_path, &new_content).await.map_err(|e| format!("Failed to write TASK_LIST.md: {}", e))?;
-    
+    let new_content = new_lines.join("\n") + "\n";
+    tokio::fs::write(&task_list_path, &new_content)
+        .await
+        .map_err(|e| format!("Failed to write TASK_LIST.md: {}", e))?;
+
     // 6. Audit entry is inherently managed by the guard_task_completion successfully executing and returning
-        
+
     Ok(format!("Task {} successfully marked complete.", task_id))
 }
 
@@ -674,26 +914,38 @@ mod tests {
     #[test]
     fn test_test_adapter_rejected() {
         let result = check_verifier_source_class("test_adapter");
-        assert_eq!(result.err().unwrap(), "test_adapter is not permitted to act as a verifier.");
+        assert_eq!(
+            result.err().unwrap(),
+            "test_adapter is not permitted to act as a verifier."
+        );
     }
 
     #[test]
     fn test_p2p_friend_share_rejected() {
         let result = check_verifier_source_class("p2p_friend_share");
-        assert_eq!(result.err().unwrap(), "p2p_friend_share is not permitted to act as a verifier.");
+        assert_eq!(
+            result.err().unwrap(),
+            "p2p_friend_share is not permitted to act as a verifier."
+        );
     }
 
     #[test]
     fn test_unknown_rejected() {
         let result = check_verifier_source_class("unknown");
         assert!(result.is_err());
-        assert!(result.err().unwrap().contains("not in the permitted verifier set"));
+        assert!(result
+            .err()
+            .unwrap()
+            .contains("not in the permitted verifier set"));
     }
 
     #[test]
     fn test_arbitrary_class_rejected() {
         let result = check_verifier_source_class("some_future_class");
         assert!(result.is_err());
-        assert!(result.err().unwrap().contains("not in the permitted verifier set"));
+        assert!(result
+            .err()
+            .unwrap()
+            .contains("not in the permitted verifier set"));
     }
 }

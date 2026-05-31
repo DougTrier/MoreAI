@@ -1824,9 +1824,7 @@ export default function ChatWorkspace({
         let videoDoneCount = 0;
         for (const model of videoModels) {
           // Track completion to reset isExecuting when all video jobs finish
-          let vDoneUnsub: Promise<() => void>;
-          let vErrUnsub: Promise<() => void>;
-          vDoneUnsub = listen(`video:done:${sessionId}:${model.id}`, () => {
+          const vDoneUnsub = listen(`video:done:${sessionId}:${model.id}`, () => {
             videoDoneCount++;
             if (videoDoneCount === videoModels.length && chatModels.length === 0) {
               setSessionDone(sessionId);
@@ -1834,7 +1832,7 @@ export default function ChatWorkspace({
             vDoneUnsub.then(f => f());
             vErrUnsub.then(f => f());
           });
-          vErrUnsub = listen(`video:error:${sessionId}:${model.id}`, () => {
+          const vErrUnsub = listen(`video:error:${sessionId}:${model.id}`, () => {
             videoDoneCount++;
             if (videoDoneCount === videoModels.length && chatModels.length === 0) {
               setSessionDone(sessionId);
@@ -2136,7 +2134,6 @@ export default function ChatWorkspace({
             }
           });
           // Must be declared before use in the callbacks below.
-          let unsubError: Promise<() => void>;
           const unsubDone = listen(`stream:done:${sessionId}:${model.id}`, () => {
             turnResponsesRef.current.set(`${sessionId}:${model.id}`, acc);
             // Flush any remaining sentence buffer (response ended mid-sentence or short phrase)
@@ -2250,7 +2247,7 @@ export default function ChatWorkspace({
             unsubDone.then(f => f());
             unsubError.then(f => f());
           });
-          unsubError = listen(`stream:error:${sessionId}:${model.id}`, () => {
+          const unsubError = listen(`stream:error:${sessionId}:${model.id}`, () => {
             doneCount++;
             // Error counts as terminal for this model — if all models are now done, unlock.
             if (doneCount === totalChatModels) setSessionDone(sessionId);
@@ -4384,4 +4381,3 @@ export default function ChatWorkspace({
     </div>
   );
 }
-

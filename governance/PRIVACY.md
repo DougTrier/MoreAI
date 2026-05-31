@@ -78,7 +78,7 @@ For every cloud provider the application can call:
 
 ## 8. Encryption at rest
 
-- API keys, OAuth tokens, and similar secrets: AES-256-GCM (per SECURITY.md §2)
+- API keys, OAuth tokens, and similar secrets: Windows DPAPI user-bound envelopes or OS vault with encrypted fallback (per SECURITY.md §2)
 - User conversation content, project files: relies on the user's OS-level disk encryption (FileVault, BitLocker, LUKS); the application does not add a second encryption layer for general user data, as that creates a worse UX (lost master password = lost data) without meaningful additional security
 - Optional: per-user passphrase-protected vault for explicitly-marked sensitive content (project-level feature, off by default)
 

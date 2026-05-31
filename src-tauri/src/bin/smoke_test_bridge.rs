@@ -1,15 +1,15 @@
-use sqlx::sqlite::SqlitePoolOptions;
-use std::process::{Command, Child};
-use std::time::Duration;
-use tokio::time::sleep;
-use tauri_app_lib::adapters::{ModelAdapter, AdapterEvent};
-use tauri_app_lib::adapters::openai_adapter::OpenAIAdapter;
 use sha2::Digest;
+use sqlx::sqlite::SqlitePoolOptions;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri_app_lib::adapters::openai_adapter::OpenAIAdapter;
+use tauri_app_lib::adapters::{AdapterEvent, ModelAdapter};
+use tokio::sync::mpsc;
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use std::sync::Arc;
-use tokio::sync::mpsc;
-use std::path::PathBuf;
 
 #[path = "../profile_migrations.rs"]
 mod profile_migrations;
@@ -72,21 +72,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Wait for them to start
     sleep(Duration::from_secs(5)).await;
 
-    // We don't have the cert fingerprint dynamically in the test script easily, 
+    // We don't have the cert fingerprint dynamically in the test script easily,
     // but we can bypass the verifier for the test or just extract it.
     // Wait, the test uses OpenAIAdapter which enforces the fingerprint if `cert_fingerprint` is Some.
     // If we pass None, it uses normal webpki. But our bridges are self-signed! So we must pass Some(fingerprint) OR we can use reqwest's dangerous disable.
     // Since we want to test the actual adapter flow, we need the fingerprint.
-    let cert_data = tokio::fs::read(dirs::home_dir().unwrap().join(".more_ai/bridge/cert.pem")).await?;
+    let cert_data =
+        tokio::fs::read(dirs::home_dir().unwrap().join(".more_ai/bridge/cert.pem")).await?;
     let mut hasher = sha2::Sha256::new();
     sha2::Digest::update(&mut hasher, clean_pem(&cert_data));
     let fingerprint = hex::encode(sha2::Digest::finalize(hasher));
     println!("Extracted fingerprint: {}", fingerprint);
 
     // 3. Database setup
-    let pool = SqlitePoolOptions::new()
-        .connect("sqlite::memory:")
-        .await?;
+    let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await?;
     profile_migrations::migrator().run(&pool).await?;
 
     let session_id = Uuid::new_v4().to_string();
@@ -98,7 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind(&session_id).bind(&now).execute(&pool).await?;
 
     let adapter = Arc::new(OpenAIAdapter);
-    
+
     // Start Model A stream
     let (tx_a, mut rx_a) = mpsc::channel(100);
     let adapter_a = adapter.clone();
@@ -106,13 +105,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fp_a = fingerprint.clone();
     let s_id_a = session_id.clone();
     let m_id_a = model_a_id.clone();
-    
+
     let handle_a = tokio::spawn(async move {
-        adapter_a.stream_prompt(
-            s_id_a, m_id_a, "Hello A".to_string(), None, None, None,
-            Some("key-a".to_string()), "https://127.0.0.1:8444/v1/chat/completions".to_string(),
-            "gpt-3.5-turbo".to_string(), Some(fp_a), ct_a, tx_a
-        ).await
+        adapter_a
+            .stream_prompt(
+                s_id_a,
+                m_id_a,
+                "Hello A".to_string(),
+                None,
+                None,
+                None,
+                Some("key-a".to_string()),
+                "https://127.0.0.1:8444/v1/chat/completions".to_string(),
+                "gpt-3.5-turbo".to_string(),
+                Some(fp_a),
+                ct_a,
+                tx_a,
+            )
+            .await
     });
 
     // Start Model B stream
@@ -124,11 +134,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let m_id_b = model_b_id.clone();
 
     let handle_b = tokio::spawn(async move {
-        adapter_b.stream_prompt(
-            s_id_b, m_id_b, "Hello B".to_string(), None, None, None,
-            Some("key-b".to_string()), "https://127.0.0.1:8445/v1/chat/completions".to_string(),
-            "gpt-3.5-turbo".to_string(), Some(fp_b), ct_b, tx_b
-        ).await
+        adapter_b
+            .stream_prompt(
+                s_id_b,
+                m_id_b,
+                "Hello B".to_string(),
+                None,
+                None,
+                None,
+                Some("key-b".to_string()),
+                "https://127.0.0.1:8445/v1/chat/completions".to_string(),
+                "gpt-3.5-turbo".to_string(),
+                Some(fp_b),
+                ct_b,
+                tx_b,
+            )
+            .await
     });
 
     // Kill Bridge A mid-stream
@@ -151,7 +172,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(ev) = rx_b.recv().await {
         println!("B: {:?}", ev);
         match ev {
-            AdapterEvent::Error(e) => println!("Bridge B error (unexpected unless openai is down): {}", e),
+            AdapterEvent::Error(e) => {
+                println!("Bridge B error (unexpected unless openai is down): {}", e)
+            }
             AdapterEvent::Done => {
                 println!("Bridge B finished successfully.");
                 b_success = true;
@@ -165,7 +188,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = bridge_b.kill();
 
     assert!(a_error, "Bridge A should have errored after being killed.");
-    // We cannot guarantee b_success because it hits actual OpenAI which might rate limit, 
+    // We cannot guarantee b_success because it hits actual OpenAI which might rate limit,
     // but as long as the task isolated the crash of A, we proved failover.
     println!("Validation complete: Bridge A failed securely, Bridge B execution was unaffected.");
     println!("Both streams isolated successfully.");

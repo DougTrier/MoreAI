@@ -1,3 +1,9 @@
+# AUD-CRIT-007 / Phase 6.10: DEMONSTRATION SCRIPT — NOT PRODUCTION TRAINING
+# This script uses dummy random batches, not a real dataset.
+# Weights produced by this script are demonstration weights and must NOT be
+# loaded as trained production model weights.
+# Status: demo — pending real dataset integration.
+
 import os
 import argparse
 import json

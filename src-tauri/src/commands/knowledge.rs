@@ -29,22 +29,22 @@ use crate::AppState;
 
 #[derive(Serialize, Clone)]
 pub struct KnowledgeFile {
-    pub file_id:    String,
-    pub file_path:  String,
-    pub title:      String,
+    pub file_id: String,
+    pub file_path: String,
+    pub title: String,
     pub size_bytes: i64,
     pub word_count: i64,
     pub indexed_at: String,
-    pub file_hash:  String,
+    pub file_hash: String,
 }
 
 #[derive(Serialize, Clone)]
 pub struct SearchResult {
-    pub file_id:   String,
+    pub file_id: String,
     pub file_path: String,
-    pub title:     String,
-    pub snippet:   String,
-    pub rank:      f64,
+    pub title: String,
+    pub snippet: String,
+    pub rank: f64,
 }
 
 #[derive(Serialize, Clone)]
@@ -56,18 +56,18 @@ pub struct IndexStats {
 
 #[derive(Serialize, Clone)]
 pub struct IngestResult {
-    pub file_id:    String,
-    pub file_path:  String,
+    pub file_id: String,
+    pub file_path: String,
     pub word_count: i64,
-    pub skipped:    bool,
-    pub reason:     Option<String>,
+    pub skipped: bool,
+    pub reason: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
 pub struct IndexDirectoryResult {
-    pub indexed:  i64,
-    pub skipped:  i64,
-    pub errors:   Vec<String>,
+    pub indexed: i64,
+    pub skipped: i64,
+    pub errors: Vec<String>,
     pub duration_ms: u64,
 }
 
@@ -79,13 +79,10 @@ const MAX_FILE_BYTES: u64 = 1_000_000; // 1 MB — skip large files
 const MAX_RESULTS: i64 = 20;
 
 const SKIP_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "bmp", "ico", "svg", "webp",
-    "mp3", "mp4", "wav", "ogg", "flac",
-    "zip", "tar", "gz", "7z", "rar",
-    "exe", "dll", "so", "dylib",
-    "pdf", "xlsx", "pptx",   // docx removed — we extract text from it
-    "lock", "sum",
-    "glb", "gltf", "obj", "fbx",
+    "png", "jpg", "jpeg", "gif", "bmp", "ico", "svg", "webp", "mp3", "mp4", "wav", "ogg", "flac",
+    "zip", "tar", "gz", "7z", "rar", "exe", "dll", "so", "dylib", "pdf", "xlsx",
+    "pptx", // docx removed — we extract text from it
+    "lock", "sum", "glb", "gltf", "obj", "fbx",
 ];
 
 // ─────────────────────────────────────────────
@@ -106,17 +103,24 @@ fn count_words(text: &str) -> i64 {
 
 fn extract_snippet(content: &str, query: &str, max_chars: usize) -> String {
     let lower_content = content.to_lowercase();
-    let lower_query   = query.to_lowercase();
+    let lower_query = query.to_lowercase();
     let first_term = lower_query.split_whitespace().next().unwrap_or("");
 
     let start = if first_term.is_empty() {
         0
     } else {
-        lower_content.find(first_term).unwrap_or(0).saturating_sub(60)
+        lower_content
+            .find(first_term)
+            .unwrap_or(0)
+            .saturating_sub(60)
     };
 
     let slice: String = content.chars().skip(start).take(max_chars).collect();
-    if start > 0 { format!("...{}", slice.trim()) } else { slice.trim().to_string() }
+    if start > 0 {
+        format!("...{}", slice.trim())
+    } else {
+        slice.trim().to_string()
+    }
 }
 
 fn should_skip(path: &Path) -> bool {
@@ -127,7 +131,10 @@ fn should_skip(path: &Path) -> bool {
     }
     // Skip hidden files/dirs
     path.components().any(|c| {
-        c.as_os_str().to_str().map(|s| s.starts_with('.')).unwrap_or(false)
+        c.as_os_str()
+            .to_str()
+            .map(|s| s.starts_with('.'))
+            .unwrap_or(false)
     })
 }
 
@@ -147,7 +154,9 @@ fn extract_docx_text(path: &Path) -> Result<String, String> {
     // Read word/document.xml
     if let Ok(mut entry) = archive.by_name("word/document.xml") {
         use std::io::Read;
-        entry.read_to_string(&mut xml_content).map_err(|e| e.to_string())?;
+        entry
+            .read_to_string(&mut xml_content)
+            .map_err(|e| e.to_string())?;
     } else {
         return Err("No word/document.xml found in DOCX".to_string());
     }
@@ -158,11 +167,19 @@ fn extract_docx_text(path: &Path) -> Result<String, String> {
     let mut last_was_space = false;
     for ch in xml_content.chars() {
         match ch {
-            '<' => { in_tag = true; out.push(' '); }
-            '>' => { in_tag = false; }
+            '<' => {
+                in_tag = true;
+                out.push(' ');
+            }
+            '>' => {
+                in_tag = false;
+            }
             _ if !in_tag => {
                 if ch.is_whitespace() {
-                    if !last_was_space { out.push(' '); last_was_space = true; }
+                    if !last_was_space {
+                        out.push(' ');
+                        last_was_space = true;
+                    }
                 } else {
                     out.push(ch);
                     last_was_space = false;
@@ -175,7 +192,11 @@ fn extract_docx_text(path: &Path) -> Result<String, String> {
 }
 
 fn read_file_content(path: &Path) -> Result<String, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
     if ext == "docx" {
         extract_docx_text(path)
     } else {
@@ -185,8 +206,7 @@ fn read_file_content(path: &Path) -> Result<String, String> {
 
 /// Extract plain text from a PDF using lopdf.
 fn extract_pdf_text(path: &Path) -> Result<String, String> {
-    let doc = lopdf::Document::load(path)
-        .map_err(|e| format!("Cannot open PDF: {e}"))?;
+    let doc = lopdf::Document::load(path).map_err(|e| format!("Cannot open PDF: {e}"))?;
     let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
     if pages.is_empty() {
         return Ok(String::new());
@@ -200,8 +220,13 @@ fn strip_xml_tags(xml: &str) -> String {
     let mut in_tag = false;
     for ch in xml.chars() {
         match ch {
-            '<' => { in_tag = true; }
-            '>' => { in_tag = false; out.push(' '); }
+            '<' => {
+                in_tag = true;
+            }
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
             _ if !in_tag => out.push(ch),
             _ => {}
         }
@@ -220,8 +245,12 @@ fn read_zip_entry_text(path: &Path, entry_name: &str) -> Option<String> {
 }
 
 fn zip_entry_names(path: &Path) -> Vec<String> {
-    let Ok(file) = std::fs::File::open(path) else { return vec![]; };
-    let Ok(mut archive) = zip::ZipArchive::new(file) else { return vec![]; };
+    let Ok(file) = std::fs::File::open(path) else {
+        return vec![];
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return vec![];
+    };
     (0..archive.len())
         .filter_map(|i| archive.by_index(i).ok().map(|e| e.name().to_string()))
         .collect()
@@ -262,7 +291,9 @@ fn extract_xlsx_text(path: &Path) -> Result<String, String> {
 
     let mut out = String::new();
     for entry_name in &sheet_entry_names {
-        let Some(xml) = read_zip_entry_text(path, entry_name) else { continue; };
+        let Some(xml) = read_zip_entry_text(path, entry_name) else {
+            continue;
+        };
 
         // Shared-string references: cells with t="s" attribute
         let mut pos = 0;
@@ -316,7 +347,9 @@ fn extract_pptx_text(path: &Path) -> Result<String, String> {
 
     let mut out = String::new();
     for (idx, entry_name) in slide_entry_names.iter().enumerate() {
-        let Some(xml) = read_zip_entry_text(path, entry_name) else { continue; };
+        let Some(xml) = read_zip_entry_text(path, entry_name) else {
+            continue;
+        };
         out.push_str(&format!("--- Slide {} ---\n", idx + 1));
         // Extract <a:t>…</a:t> text runs
         let mut pos = 0;
@@ -347,26 +380,30 @@ pub async fn extract_file_text_for_chat(path: String) -> Result<String, String> 
     if !p.exists() {
         return Err(format!("File not found: {path}"));
     }
-    let ext = p.extension()
+    let ext = p
+        .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
     let raw = match ext.as_str() {
-        "pdf"  => extract_pdf_text(p)?,
+        "pdf" => extract_pdf_text(p)?,
         "docx" => extract_docx_text(p)?,
         "xlsx" | "xls" => extract_xlsx_text(p)?,
         "pptx" | "ppt" => extract_pptx_text(p)?,
-        "doc"  => return Err(
-            "Legacy .doc format is not supported for text extraction. \
-             Please save the file as .docx (Word 2007+) and re-attach.".to_string()
-        ),
-        _ => std::fs::read_to_string(p)
-                .map_err(|e| format!("Cannot read file: {e}"))?,
+        "doc" => {
+            return Err("Legacy .doc format is not supported for text extraction. \
+             Please save the file as .docx (Word 2007+) and re-attach."
+                .to_string())
+        }
+        _ => std::fs::read_to_string(p).map_err(|e| format!("Cannot read file: {e}"))?,
     };
     // Cap at 500 KB of extracted text to avoid overwhelming the model context
     const MAX_CHARS: usize = 500_000;
     if raw.len() > MAX_CHARS {
-        Ok(format!("{}\n\n[… content truncated at 500 KB]", &raw[..MAX_CHARS]))
+        Ok(format!(
+            "{}\n\n[… content truncated at 500 KB]",
+            crate::text_utils::truncate_bytes(&raw, MAX_CHARS)
+        ))
     } else {
         Ok(raw)
     }
@@ -390,54 +427,62 @@ pub async fn ingest_document(
 
     if should_skip(&path) {
         return Ok(IngestResult {
-            file_id: String::new(), file_path, word_count: 0,
-            skipped: true, reason: Some("binary or hidden file".to_string()),
+            file_id: String::new(),
+            file_path,
+            word_count: 0,
+            skipped: true,
+            reason: Some("binary or hidden file".to_string()),
         });
     }
 
-    let meta = std::fs::metadata(&path)
-        .map_err(|e| format!("Cannot stat file: {e}"))?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Cannot stat file: {e}"))?;
 
     if meta.len() > MAX_FILE_BYTES {
         return Ok(IngestResult {
-            file_id: String::new(), file_path, word_count: 0,
-            skipped: true, reason: Some(format!("file too large ({} bytes)", meta.len())),
+            file_id: String::new(),
+            file_path,
+            word_count: 0,
+            skipped: true,
+            reason: Some(format!("file too large ({} bytes)", meta.len())),
         });
     }
 
-    let hash = file_sha256(&path)
-        .ok_or_else(|| "Cannot read file for hashing".to_string())?;
+    let hash = file_sha256(&path).ok_or_else(|| "Cannot read file for hashing".to_string())?;
 
     // Check existing hash — skip if unchanged
-    let existing: Option<String> = sqlx::query(
-        "SELECT file_id FROM knowledge_files WHERE file_path=? AND file_hash=?"
-    )
-    .bind(&file_path).bind(&hash)
-    .fetch_optional(pool).await
-    .map_err(|e| format!("DB error: {e}"))?
-    .map(|r| r.try_get("file_id").unwrap_or_default());
+    let existing: Option<String> =
+        sqlx::query("SELECT file_id FROM knowledge_files WHERE file_path=? AND file_hash=?")
+            .bind(&file_path)
+            .bind(&hash)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+            .map(|r| r.try_get("file_id").unwrap_or_default());
 
     if let Some(fid) = existing {
         return Ok(IngestResult {
-            file_id: fid, file_path, word_count: 0,
-            skipped: true, reason: Some("unchanged (hash match)".to_string()),
+            file_id: fid,
+            file_path,
+            word_count: 0,
+            skipped: true,
+            reason: Some("unchanged (hash match)".to_string()),
         });
     }
 
     let content = read_file_content(&path)?;
 
     let word_count = count_words(&content);
-    let title      = title_from_path(&path);
-    let now        = chrono::Utc::now().to_rfc3339();
+    let title = title_from_path(&path);
+    let now = chrono::Utc::now().to_rfc3339();
 
     // Check for existing file_id to reuse (update path)
-    let file_id_row: Option<String> = sqlx::query(
-        "SELECT file_id FROM knowledge_files WHERE file_path=?"
-    )
-    .bind(&file_path)
-    .fetch_optional(pool).await
-    .map_err(|e| format!("DB error: {e}"))?
-    .map(|r| r.try_get("file_id").unwrap_or_default());
+    let file_id_row: Option<String> =
+        sqlx::query("SELECT file_id FROM knowledge_files WHERE file_path=?")
+            .bind(&file_path)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error: {e}"))?
+            .map(|r| r.try_get("file_id").unwrap_or_default());
 
     let file_id = file_id_row.unwrap_or_else(|| Uuid::new_v4().to_string());
 
@@ -456,18 +501,24 @@ pub async fn ingest_document(
     // Delete stale FTS row then reinsert
     sqlx::query("DELETE FROM knowledge_fts WHERE file_id=?")
         .bind(&file_id)
-        .execute(pool).await
+        .execute(pool)
+        .await
         .map_err(|e| format!("DB error deleting stale FTS: {e}"))?;
 
-    sqlx::query(
-        "INSERT INTO knowledge_fts (file_id, title, content) VALUES (?, ?, ?)"
-    )
-    .bind(&file_id).bind(&title).bind(&content)
-    .execute(pool).await
-    .map_err(|e| format!("DB error inserting FTS content: {e}"))?;
+    sqlx::query("INSERT INTO knowledge_fts (file_id, title, content) VALUES (?, ?, ?)")
+        .bind(&file_id)
+        .bind(&title)
+        .bind(&content)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("DB error inserting FTS content: {e}"))?;
 
     Ok(IngestResult {
-        file_id, file_path, word_count, skipped: false, reason: None,
+        file_id,
+        file_path,
+        word_count,
+        skipped: false,
+        reason: None,
     })
 }
 
@@ -479,7 +530,7 @@ pub async fn index_workspace_directory(
     dir_path: String,
 ) -> Result<IndexDirectoryResult, String> {
     let start = std::time::Instant::now();
-    let root  = PathBuf::from(&dir_path);
+    let root = PathBuf::from(&dir_path);
 
     if !root.exists() {
         return Err(format!("Directory not found: {dir_path}"));
@@ -496,8 +547,8 @@ pub async fn index_workspace_directory(
         let path_str = path.to_string_lossy().to_string();
         match ingest_document(state.clone(), path_str.clone()).await {
             Ok(r) if r.skipped => skipped += 1,
-            Ok(_)              => indexed += 1,
-            Err(e)             => errors.push(format!("{path_str}: {e}")),
+            Ok(_) => indexed += 1,
+            Err(e) => errors.push(format!("{path_str}: {e}")),
         }
     }
 
@@ -511,14 +562,19 @@ pub async fn index_workspace_directory(
 
 fn collect_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
-    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         if path.is_dir() {
             // Skip common non-code dirs
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(name, "node_modules" | ".git" | "target" | "dist" | "__pycache__" | ".venv") {
+            if matches!(
+                name,
+                "node_modules" | ".git" | "target" | "dist" | "__pycache__" | ".venv"
+            ) {
                 continue;
             }
             out.extend(collect_files(&path));
@@ -553,45 +609,51 @@ pub async fn query_knowledge_index(
          JOIN knowledge_files f ON f.file_id = fts.file_id
          WHERE knowledge_fts MATCH ?
          ORDER BY rank
-         LIMIT ?"
+         LIMIT ?",
     )
-    .bind(&query).bind(max)
-    .fetch_all(pool).await
+    .bind(&query)
+    .bind(max)
+    .fetch_all(pool)
+    .await
     .map_err(|e| format!("FTS query error: {e}"))?;
 
-    Ok(rows.iter().map(|r| {
-        let content: String = r.try_get("content").unwrap_or_default();
-        let snippet = extract_snippet(&content, &query, 200);
-        SearchResult {
-            file_id:   r.try_get("file_id").unwrap_or_default(),
-            file_path: r.try_get("file_path").unwrap_or_default(),
-            title:     r.try_get("title").unwrap_or_default(),
-            snippet,
-            rank:      r.try_get::<f64, _>("rank").unwrap_or(0.0),
-        }
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let content: String = r.try_get("content").unwrap_or_default();
+            let snippet = extract_snippet(&content, &query, 200);
+            SearchResult {
+                file_id: r.try_get("file_id").unwrap_or_default(),
+                file_path: r.try_get("file_path").unwrap_or_default(),
+                title: r.try_get("title").unwrap_or_default(),
+                snippet,
+                rank: r.try_get::<f64, _>("rank").unwrap_or(0.0),
+            }
+        })
+        .collect())
 }
 
 /// Get index stats: total files, total words, last indexed timestamp.
 #[tauri::command]
-pub async fn get_knowledge_stats(
-    state: State<'_, AppState>,
-) -> Result<IndexStats, String> {
+pub async fn get_knowledge_stats(state: State<'_, AppState>) -> Result<IndexStats, String> {
     let pool = &*state.pool;
     use sqlx::Row;
 
     let row = sqlx::query(
         "SELECT COUNT(*) as file_count, COALESCE(SUM(word_count), 0) as word_count,
                 MAX(indexed_at) as last_indexed_at
-         FROM knowledge_files"
+         FROM knowledge_files",
     )
-    .fetch_one(pool).await
+    .fetch_one(pool)
+    .await
     .map_err(|e| format!("DB error: {e}"))?;
 
     Ok(IndexStats {
-        file_count:      row.try_get::<i64, _>("file_count").unwrap_or(0),
-        word_count:      row.try_get::<i64, _>("word_count").unwrap_or(0),
-        last_indexed_at: row.try_get::<Option<String>, _>("last_indexed_at").unwrap_or(None),
+        file_count: row.try_get::<i64, _>("file_count").unwrap_or(0),
+        word_count: row.try_get::<i64, _>("word_count").unwrap_or(0),
+        last_indexed_at: row
+            .try_get::<Option<String>, _>("last_indexed_at")
+            .unwrap_or(None),
     })
 }
 
@@ -604,30 +666,36 @@ pub async fn list_indexed_files(
     let pool = &*state.pool;
     use sqlx::Row;
 
-    let rows = match title_filter {
-        Some(ref f) => {
-            let like = format!("%{}%", f);
-            sqlx::query(
+    let rows =
+        match title_filter {
+            Some(ref f) => {
+                let like = format!("%{}%", f);
+                sqlx::query(
                 "SELECT file_id, file_path, title, file_hash, size_bytes, indexed_at, word_count
                  FROM knowledge_files WHERE title LIKE ? ORDER BY indexed_at DESC LIMIT 200"
             ).bind(like).fetch_all(pool).await
+            }
+            None => sqlx::query(
+                "SELECT file_id, file_path, title, file_hash, size_bytes, indexed_at, word_count
+             FROM knowledge_files ORDER BY indexed_at DESC LIMIT 200",
+            )
+            .fetch_all(pool)
+            .await,
         }
-        None => sqlx::query(
-            "SELECT file_id, file_path, title, file_hash, size_bytes, indexed_at, word_count
-             FROM knowledge_files ORDER BY indexed_at DESC LIMIT 200"
-        ).fetch_all(pool).await,
-    }
-    .map_err(|e| format!("DB error: {e}"))?;
+        .map_err(|e| format!("DB error: {e}"))?;
 
-    Ok(rows.iter().map(|r| KnowledgeFile {
-        file_id:    r.try_get("file_id").unwrap_or_default(),
-        file_path:  r.try_get("file_path").unwrap_or_default(),
-        title:      r.try_get("title").unwrap_or_default(),
-        file_hash:  r.try_get("file_hash").unwrap_or_default(),
-        size_bytes: r.try_get::<i64, _>("size_bytes").unwrap_or(0),
-        word_count: r.try_get::<i64, _>("word_count").unwrap_or(0),
-        indexed_at: r.try_get("indexed_at").unwrap_or_default(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| KnowledgeFile {
+            file_id: r.try_get("file_id").unwrap_or_default(),
+            file_path: r.try_get("file_path").unwrap_or_default(),
+            title: r.try_get("title").unwrap_or_default(),
+            file_hash: r.try_get("file_hash").unwrap_or_default(),
+            size_bytes: r.try_get::<i64, _>("size_bytes").unwrap_or(0),
+            word_count: r.try_get::<i64, _>("word_count").unwrap_or(0),
+            indexed_at: r.try_get("indexed_at").unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// Remove a file from the index by file_path.
@@ -641,16 +709,21 @@ pub async fn remove_indexed_file(
 
     let row: Option<String> = sqlx::query("SELECT file_id FROM knowledge_files WHERE file_path=?")
         .bind(&file_path)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB error: {e}"))?
         .map(|r| r.try_get("file_id").unwrap_or_default());
 
     if let Some(fid) = row {
         sqlx::query("DELETE FROM knowledge_fts WHERE file_id=?")
-            .bind(&fid).execute(pool).await
+            .bind(&fid)
+            .execute(pool)
+            .await
             .map_err(|e| format!("DB error deleting FTS: {e}"))?;
         sqlx::query("DELETE FROM knowledge_files WHERE file_id=?")
-            .bind(&fid).execute(pool).await
+            .bind(&fid)
+            .execute(pool)
+            .await
             .map_err(|e| format!("DB error deleting file record: {e}"))?;
     }
     Ok(())
@@ -666,12 +739,12 @@ async fn llm_call(
     model_id: &str,
     state: &AppState,
 ) -> Result<String, String> {
-    use sqlx::Row as _;
     use crate::key_store;
+    use sqlx::Row as _;
 
     let pool = &*state.pool;
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1"
+        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ?1 LIMIT 1",
     )
     .bind(model_id)
     .fetch_optional(pool)
@@ -683,8 +756,12 @@ async fn llm_call(
     let model_name: String = row.try_get("model_name").unwrap_or_default();
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
     let api_key = if !api_key_ref.is_empty() {
-        key_store::retrieve_key(&api_key_ref).await.unwrap_or_default()
-    } else { String::new() };
+        key_store::retrieve_key(&api_key_ref)
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
 
     let client = reqwest::Client::new();
     if endpoint.contains("anthropic.com") {
@@ -698,9 +775,14 @@ async fn llm_call(
             .header("x-api-key", &api_key)
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
-            .json(&body).send().await.map_err(|e| e.to_string())?;
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        json["content"][0]["text"].as_str().map(|s| s.to_string())
+        json["content"][0]["text"]
+            .as_str()
+            .map(|s| s.to_string())
             .ok_or_else(|| format!("Unexpected response: {json}"))
     } else {
         let body = serde_json::json!({
@@ -711,12 +793,20 @@ async fn llm_call(
             ]
         });
         let resp = client
-            .post(format!("{}/chat/completions", endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/chat/completions",
+                endpoint.trim_end_matches('/')
+            ))
             .header("Authorization", format!("Bearer {}", api_key))
             .header("content-type", "application/json")
-            .json(&body).send().await.map_err(|e| e.to_string())?;
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        json["choices"][0]["message"]["content"].as_str().map(|s| s.to_string())
+        json["choices"][0]["message"]["content"]
+            .as_str()
+            .map(|s| s.to_string())
             .ok_or_else(|| format!("Unexpected response: {json}"))
     }
 }
@@ -728,14 +818,14 @@ async fn llm_call(
 #[derive(Serialize, Deserialize, Clone)]
 pub struct RagCitation {
     pub file_path: String,
-    pub title:     String,
-    pub snippet:   String,
+    pub title: String,
+    pub snippet: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct RagAnswer {
-    pub answer:     String,
-    pub citations:  Vec<RagCitation>,
+    pub answer: String,
+    pub citations: Vec<RagCitation>,
     pub chunk_count: usize,
 }
 
@@ -760,9 +850,20 @@ pub async fn rag_chat(
     }
 
     // 2. Build context from top chunks
-    let context = results.iter().enumerate().map(|(i, r)| {
-        format!("[Source {}] {} ({})\n{}", i + 1, r.title, r.file_path, r.snippet)
-    }).collect::<Vec<_>>().join("\n\n---\n\n");
+    let context = results
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            format!(
+                "[Source {}] {} ({})\n{}",
+                i + 1,
+                r.title,
+                r.file_path,
+                r.snippet
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n---\n\n");
 
     let system = "You are a helpful research assistant. Answer the question using ONLY the provided document context. \
         Cite your sources by referring to them as [Source N]. \
@@ -776,13 +877,20 @@ pub async fn rag_chat(
 
     let answer = llm_call(&system, &user, &model_id, &state).await?;
 
-    let citations = results.iter().map(|r| RagCitation {
-        file_path: r.file_path.clone(),
-        title:     r.title.clone(),
-        snippet:   r.snippet.clone(),
-    }).collect();
+    let citations = results
+        .iter()
+        .map(|r| RagCitation {
+            file_path: r.file_path.clone(),
+            title: r.title.clone(),
+            snippet: r.snippet.clone(),
+        })
+        .collect();
 
-    Ok(RagAnswer { answer, citations, chunk_count: results.len() })
+    Ok(RagAnswer {
+        answer,
+        citations,
+        chunk_count: results.len(),
+    })
 }
 
 // ─────────────────────────────────────────────
@@ -791,11 +899,11 @@ pub async fn rag_chat(
 
 #[derive(Serialize, Deserialize)]
 pub struct ResearchReport {
-    pub summary:          String,
-    pub key_findings:     Vec<String>,
-    pub sources_used:     Vec<String>,
-    pub gaps_identified:  Vec<String>,
-    pub markdown_report:  String,
+    pub summary: String,
+    pub key_findings: Vec<String>,
+    pub sources_used: Vec<String>,
+    pub gaps_identified: Vec<String>,
+    pub markdown_report: String,
 }
 
 #[tauri::command]
@@ -811,9 +919,12 @@ pub async fn research_agent(
     let kb_context = if kb_results.is_empty() {
         "(No relevant documents found in knowledge base)".to_string()
     } else {
-        kb_results.iter().enumerate().map(|(i, r)| {
-            format!("[KB Source {}] {} — {}", i + 1, r.title, r.snippet)
-        }).collect::<Vec<_>>().join("\n\n")
+        kb_results
+            .iter()
+            .enumerate()
+            .map(|(i, r)| format!("[KB Source {}] {} — {}", i + 1, r.title, r.snippet))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     };
 
     let sources_used: Vec<String> = kb_results.iter().map(|r| r.title.clone()).collect();
@@ -854,13 +965,20 @@ Write a structured research report with these sections:
     let report = llm_call(&system, &user, &model_id, &state).await?;
 
     // Parse out key findings (lines starting with - or •)
-    let key_findings: Vec<String> = report.lines()
+    let key_findings: Vec<String> = report
+        .lines()
         .filter(|l| l.trim_start().starts_with("- ") || l.trim_start().starts_with("• "))
-        .map(|l| l.trim().trim_start_matches("- ").trim_start_matches("• ").to_string())
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("- ")
+                .trim_start_matches("• ")
+                .to_string()
+        })
         .take(10)
         .collect();
 
-    let gaps: Vec<String> = report.lines()
+    let gaps: Vec<String> = report
+        .lines()
         .skip_while(|l| !l.contains("Knowledge Gaps"))
         .skip(1)
         .take_while(|l| !l.starts_with("##"))
@@ -870,7 +988,8 @@ Write a structured research report with these sections:
         .collect();
 
     // Extract summary (first paragraph after ## Summary)
-    let summary: String = report.lines()
+    let summary: String = report
+        .lines()
         .skip_while(|l| !l.contains("Summary"))
         .skip(1)
         .take_while(|l| !l.starts_with("##"))

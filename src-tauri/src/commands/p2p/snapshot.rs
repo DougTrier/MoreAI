@@ -59,30 +59,35 @@ pub async fn save_session_snapshot(
     peer_a_id: String,
     peer_b_id: String,
 ) -> Result<P2PSnapshot, String> {
-    let data_dir = app.path().app_data_dir().map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
     let sandbox_dir = data_dir.join("p2p_workspaces").join(&session_id);
-    
+
     if !sandbox_dir.exists() {
         return Err("Sandbox does not exist.".to_string());
     }
 
     let snapshots_dir = data_dir.join("p2p_snapshots");
-    fs::create_dir_all(&snapshots_dir).map_err(|e| format!("Failed to create snapshots dir: {}", e))?;
+    fs::create_dir_all(&snapshots_dir)
+        .map_err(|e| format!("Failed to create snapshots dir: {}", e))?;
 
     let snapshot_id = Uuid::new_v4().to_string();
     let zip_path = snapshots_dir.join(format!("{}.zip", snapshot_id));
 
     let file = File::create(&zip_path).map_err(|e| format!("Failed to create zip file: {}", e))?;
-    
+
     let walkdir = walkdir::WalkDir::new(&sandbox_dir);
     let it = walkdir.into_iter();
-    
+
     zip_dir(
         &mut it.filter_map(|e| e.ok()),
         sandbox_dir.to_str().unwrap(),
         file,
         zip::CompressionMethod::Deflated,
-    ).map_err(|e| format!("Failed to zip directory: {}", e))?;
+    )
+    .map_err(|e| format!("Failed to zip directory: {}", e))?;
 
     let snapshot = P2PSnapshot {
         snapshot_id: snapshot_id.clone(),

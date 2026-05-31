@@ -41,32 +41,98 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::AppState;
 use super::ollama_server::OLLAMA_BASE;
+use crate::AppState;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Quality / VRAM factor tables
 
 struct QuantProfile {
-    name:         &'static str,
-    quality:      f64,   // 0–1 proxy for output quality at this quant level
-    vram_factor:  f64,   // fraction of Q8_0 model size used by this quant
-    upgrade:      Option<&'static str>,   // next quant up
-    downgrade:    Option<&'static str>,   // next quant down
+    name: &'static str,
+    quality: f64,                    // 0–1 proxy for output quality at this quant level
+    vram_factor: f64,                // fraction of Q8_0 model size used by this quant
+    upgrade: Option<&'static str>,   // next quant up
+    downgrade: Option<&'static str>, // next quant down
 }
 
 const QUANT_TABLE: &[QuantProfile] = &[
-    QuantProfile { name: "q2",     quality: 0.70, vram_factor: 0.35, upgrade: Some("q3"),     downgrade: None          },
-    QuantProfile { name: "q3",     quality: 0.82, vram_factor: 0.43, upgrade: Some("q4_k_s"), downgrade: Some("q2")    },
-    QuantProfile { name: "q4_k_s", quality: 0.87, vram_factor: 0.51, upgrade: Some("q4_k_m"), downgrade: Some("q3")    },
-    QuantProfile { name: "q4_k_m", quality: 0.90, vram_factor: 0.53, upgrade: Some("q5_k_m"), downgrade: Some("q4_k_s") },
-    QuantProfile { name: "q4_0",   quality: 0.87, vram_factor: 0.51, upgrade: Some("q4_k_m"), downgrade: Some("q3")    },
-    QuantProfile { name: "q5_k_s", quality: 0.93, vram_factor: 0.62, upgrade: Some("q5_k_m"), downgrade: Some("q4_k_m") },
-    QuantProfile { name: "q5_k_m", quality: 0.95, vram_factor: 0.64, upgrade: Some("q6_k"),   downgrade: Some("q5_k_s") },
-    QuantProfile { name: "q6_k",   quality: 0.98, vram_factor: 0.75, upgrade: Some("q8_0"),   downgrade: Some("q5_k_m") },
-    QuantProfile { name: "q8_0",   quality: 1.00, vram_factor: 1.00, upgrade: None,            downgrade: Some("q6_k")  },
-    QuantProfile { name: "f16",    quality: 1.00, vram_factor: 2.00, upgrade: None,            downgrade: Some("q8_0")  },
-    QuantProfile { name: "f32",    quality: 1.00, vram_factor: 4.00, upgrade: None,            downgrade: Some("f16")   },
+    QuantProfile {
+        name: "q2",
+        quality: 0.70,
+        vram_factor: 0.35,
+        upgrade: Some("q3"),
+        downgrade: None,
+    },
+    QuantProfile {
+        name: "q3",
+        quality: 0.82,
+        vram_factor: 0.43,
+        upgrade: Some("q4_k_s"),
+        downgrade: Some("q2"),
+    },
+    QuantProfile {
+        name: "q4_k_s",
+        quality: 0.87,
+        vram_factor: 0.51,
+        upgrade: Some("q4_k_m"),
+        downgrade: Some("q3"),
+    },
+    QuantProfile {
+        name: "q4_k_m",
+        quality: 0.90,
+        vram_factor: 0.53,
+        upgrade: Some("q5_k_m"),
+        downgrade: Some("q4_k_s"),
+    },
+    QuantProfile {
+        name: "q4_0",
+        quality: 0.87,
+        vram_factor: 0.51,
+        upgrade: Some("q4_k_m"),
+        downgrade: Some("q3"),
+    },
+    QuantProfile {
+        name: "q5_k_s",
+        quality: 0.93,
+        vram_factor: 0.62,
+        upgrade: Some("q5_k_m"),
+        downgrade: Some("q4_k_m"),
+    },
+    QuantProfile {
+        name: "q5_k_m",
+        quality: 0.95,
+        vram_factor: 0.64,
+        upgrade: Some("q6_k"),
+        downgrade: Some("q5_k_s"),
+    },
+    QuantProfile {
+        name: "q6_k",
+        quality: 0.98,
+        vram_factor: 0.75,
+        upgrade: Some("q8_0"),
+        downgrade: Some("q5_k_m"),
+    },
+    QuantProfile {
+        name: "q8_0",
+        quality: 1.00,
+        vram_factor: 1.00,
+        upgrade: None,
+        downgrade: Some("q6_k"),
+    },
+    QuantProfile {
+        name: "f16",
+        quality: 1.00,
+        vram_factor: 2.00,
+        upgrade: None,
+        downgrade: Some("q8_0"),
+    },
+    QuantProfile {
+        name: "f32",
+        quality: 1.00,
+        vram_factor: 4.00,
+        upgrade: None,
+        downgrade: Some("f16"),
+    },
 ];
 
 fn find_quant(name: &str) -> Option<&'static QuantProfile> {
@@ -83,14 +149,12 @@ fn split_model_quant(model_name: &str) -> Option<(String, String)> {
     let lower = model_name.to_lowercase();
     // Patterns to search for, longest first to prefer specific matches
     let markers = [
-        "-q2_k", "-q3_k", "-q4_0", "-q4_k_s", "-q4_k_m", "-q4_k",
-        "-q5_k_s", "-q5_k_m", "-q5_k", "-q6_k", "-q8_0", "-q8_k",
-        "-q2", "-q3", "-q4", "-q5", "-q6", "-q8",
-        "-f16", "-f32",
+        "-q2_k", "-q3_k", "-q4_0", "-q4_k_s", "-q4_k_m", "-q4_k", "-q5_k_s", "-q5_k_m", "-q5_k",
+        "-q6_k", "-q8_0", "-q8_k", "-q2", "-q3", "-q4", "-q5", "-q6", "-q8", "-f16", "-f32",
     ];
     for marker in markers {
         if let Some(pos) = lower.find(marker) {
-            let base  = model_name[..pos].to_string();
+            let base = model_name[..pos].to_string();
             let quant = lower[pos + 1..].to_string(); // strip leading '-'
             if !base.is_empty() {
                 return Some((base, quant));
@@ -105,39 +169,39 @@ fn split_model_quant(model_name: &str) -> Option<(String, String)> {
 
 #[derive(Debug, Serialize, Clone, sqlx::FromRow)]
 pub struct QuantRecommendation {
-    pub id:                   String,
-    pub model_base:           String,
-    pub current_quant:        String,
-    pub recommended_quant:    String,
-    pub current_size_bytes:   Option<i64>,
-    pub current_acceptance:   f64,
+    pub id: String,
+    pub model_base: String,
+    pub current_quant: String,
+    pub recommended_quant: String,
+    pub current_size_bytes: Option<i64>,
+    pub current_acceptance: f64,
     pub predicted_acceptance: f64,
-    pub acceptance_delta:     f64,
-    pub vram_delta_bytes:     i64,
+    pub acceptance_delta: f64,
+    pub vram_delta_bytes: i64,
     pub inference_speed_delta: f64,
-    pub recommendation_type:  String,
-    pub reason:               String,
-    pub dismissed:            i64,
-    pub created_at:           String,
+    pub recommendation_type: String,
+    pub reason: String,
+    pub dismissed: i64,
+    pub created_at: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct QuantAdvisorReport {
-    pub models_scanned:   usize,
-    pub recommendations:  usize,
-    pub upgrades:         usize,
-    pub downgrades:       usize,
+    pub models_scanned: usize,
+    pub recommendations: usize,
+    pub upgrades: usize,
+    pub downgrades: usize,
     pub total_vram_saveable_bytes: i64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct QuantAdvisorStats {
     pub total_recommendations: i64,
-    pub upgrades:              i64,
-    pub downgrades:            i64,
-    pub dismissed:             i64,
-    pub total_vram_saveable:   i64,
-    pub avg_acceptance_gain:   f64,
+    pub upgrades: i64,
+    pub downgrades: i64,
+    pub dismissed: i64,
+    pub total_vram_saveable: i64,
+    pub avg_acceptance_gain: f64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -160,9 +224,11 @@ async fn fetch_ollama_models(client: &reqwest::Client) -> Vec<OllamaTagModel> {
         .send()
         .await;
     match resp {
-        Ok(r) if r.status().is_success() => {
-            r.json::<OllamaTagsResponse>().await.map(|t| t.models).unwrap_or_default()
-        }
+        Ok(r) if r.status().is_success() => r
+            .json::<OllamaTagsResponse>()
+            .await
+            .map(|t| t.models)
+            .unwrap_or_default(),
         _ => vec![],
     }
 }
@@ -174,8 +240,8 @@ async fn fetch_ollama_models(client: &reqwest::Client) -> Vec<OllamaTagModel> {
 /// quantization recommendations.
 #[tauri::command]
 pub async fn analyze_quantization(
-    state:  State<'_, AppState>,
-    _days:  Option<i64>,
+    state: State<'_, AppState>,
+    _days: Option<i64>,
 ) -> Result<QuantAdvisorReport, String> {
     let pool = &*state.pool;
 
@@ -204,8 +270,8 @@ pub async fn analyze_quantization(
     let mut acceptance_map: std::collections::HashMap<String, f64> = dna_rows
         .iter()
         .filter_map(|r| {
-            let id:   String = r.try_get("model_id").ok()?;
-            let rate: f64    = r.try_get("acceptance_rate").ok()?;
+            let id: String = r.try_get("model_id").ok()?;
+            let rate: f64 = r.try_get("acceptance_rate").ok()?;
             Some((id.to_lowercase(), rate))
         })
         .collect();
@@ -221,11 +287,11 @@ pub async fn analyze_quantization(
     acceptance_map.extend(name_only);
 
     // ── 3. For each model with a parseable quant, generate recommendations ────
-    let mut models_scanned  = 0usize;
-    let mut total_recs      = 0usize;
-    let mut upgrades        = 0usize;
-    let mut downgrades      = 0usize;
-    let mut vram_saveable   = 0i64;
+    let mut models_scanned = 0usize;
+    let mut total_recs = 0usize;
+    let mut upgrades = 0usize;
+    let mut downgrades = 0usize;
+    let mut vram_saveable = 0i64;
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     for model in &ollama_models {
@@ -257,19 +323,21 @@ pub async fn analyze_quantization(
         .collect();
 
         for (candidate_quant, direction) in candidates {
-            let Some(cand_profile) = find_quant(candidate_quant) else { continue };
+            let Some(cand_profile) = find_quant(candidate_quant) else {
+                continue;
+            };
 
             // Project quality
-            let quality_ratio    = cand_profile.quality / cur_profile.quality;
-            let pred_acceptance  = (acceptance * quality_ratio).min(0.99);
+            let quality_ratio = cand_profile.quality / cur_profile.quality;
+            let pred_acceptance = (acceptance * quality_ratio).min(0.99);
             let acceptance_delta = pred_acceptance - acceptance;
 
             // Project VRAM delta
-            let vram_ratio   = cand_profile.vram_factor / cur_profile.vram_factor;
-            let vram_delta   = ((size_bytes as f64) * (vram_ratio - 1.0)) as i64;
+            let vram_ratio = cand_profile.vram_factor / cur_profile.vram_factor;
+            let vram_delta = ((size_bytes as f64) * (vram_ratio - 1.0)) as i64;
 
             // Speed heuristic: VRAM factor correlates with inference time
-            let speed_delta  = (vram_ratio - 1.0) * 100.0; // % change
+            let speed_delta = (vram_ratio - 1.0) * 100.0; // % change
 
             // Filter: only recommend if the change is meaningful
             let should_recommend = match direction {
@@ -291,9 +359,11 @@ pub async fn analyze_quantization(
             };
 
             if should_recommend {
-                if direction == "upgrade"   { upgrades   += 1; }
+                if direction == "upgrade" {
+                    upgrades += 1;
+                }
                 if direction == "downgrade" {
-                    downgrades  += 1;
+                    downgrades += 1;
                     vram_saveable = vram_saveable.saturating_add(-vram_delta);
                 }
                 total_recs += 1;
@@ -342,7 +412,6 @@ pub async fn analyze_quantization(
             .bind(&now)
             .execute(pool)
             .await;
-
         }
     }
 
@@ -356,27 +425,31 @@ pub async fn analyze_quantization(
 }
 
 fn build_reason(
-    direction:        &str,
-    current_rate:     f64,
-    pred_rate:        f64,
+    direction: &str,
+    current_rate: f64,
+    pred_rate: f64,
     acceptance_delta: f64,
-    vram_delta:       i64,
-    speed_delta:      f64,
+    vram_delta: i64,
+    speed_delta: f64,
 ) -> String {
-    let delta_pct  = (acceptance_delta * 100.0).abs();
-    let vram_gb    = vram_delta.abs() as f64 / 1_073_741_824.0;
+    let delta_pct = (acceptance_delta * 100.0).abs();
+    let vram_gb = vram_delta.abs() as f64 / 1_073_741_824.0;
     let speed_sign = if speed_delta > 0.0 { "+" } else { "-" };
 
     match direction {
         "upgrade" => format!(
             "+{delta_pct:.1}% acceptance ({:.0}% → {:.0}%), \
              +{vram_gb:.1} GB VRAM, {speed_sign}{:.0}% inference time",
-            current_rate * 100.0, pred_rate * 100.0, speed_delta.abs()
+            current_rate * 100.0,
+            pred_rate * 100.0,
+            speed_delta.abs()
         ),
         "downgrade" => format!(
             "-{vram_gb:.1} GB VRAM, {speed_sign}{:.0}% inference time, \
              only -{delta_pct:.1}% acceptance ({:.0}% → {:.0}%)",
-            speed_delta.abs(), current_rate * 100.0, pred_rate * 100.0
+            speed_delta.abs(),
+            current_rate * 100.0,
+            pred_rate * 100.0
         ),
         _ => format!(
             "Current {:.0}% acceptance; no significant improvement available",
@@ -412,7 +485,7 @@ pub async fn get_quant_recommendations(
 #[tauri::command]
 pub async fn dismiss_quant_recommendation(
     state: State<'_, AppState>,
-    id:    String,
+    id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("UPDATE quant_recommendations SET dismissed = 1 WHERE id = ?")
@@ -432,12 +505,12 @@ pub async fn get_quant_advisor_stats(
 
     #[derive(sqlx::FromRow)]
     struct StatsRow {
-        total:             i64,
-        upgrades:          i64,
-        downgrades:        i64,
-        dismissed:         i64,
-        total_vram_save:   i64,
-        avg_accept_gain:   f64,
+        total: i64,
+        upgrades: i64,
+        downgrades: i64,
+        dismissed: i64,
+        total_vram_save: i64,
+        avg_accept_gain: f64,
     }
 
     let row = sqlx::query_as::<_, StatsRow>(
@@ -460,10 +533,10 @@ pub async fn get_quant_advisor_stats(
 
     Ok(QuantAdvisorStats {
         total_recommendations: row.total,
-        upgrades:              row.upgrades,
-        downgrades:            row.downgrades,
-        dismissed:             row.dismissed,
-        total_vram_saveable:   row.total_vram_save,
-        avg_acceptance_gain:   row.avg_accept_gain,
+        upgrades: row.upgrades,
+        downgrades: row.downgrades,
+        dismissed: row.dismissed,
+        total_vram_saveable: row.total_vram_save,
+        avg_acceptance_gain: row.avg_accept_gain,
     })
 }

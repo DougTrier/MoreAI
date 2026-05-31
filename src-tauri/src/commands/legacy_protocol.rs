@@ -145,8 +145,11 @@ DRIVER CODE TO REVIEW:
 
 fn map_adapter(row: &sqlx::sqlite::SqliteRow) -> ProtocolAdapter {
     let params: serde_json::Value = serde_json::from_str(
-        row.try_get::<String, _>("connection_params").as_deref().unwrap_or("{}")
-    ).unwrap_or_default();
+        row.try_get::<String, _>("connection_params")
+            .as_deref()
+            .unwrap_or("{}"),
+    )
+    .unwrap_or_default();
 
     ProtocolAdapter {
         id: row.get("id"),
@@ -190,23 +193,38 @@ fn map_driver(row: &sqlx::sqlite::SqliteRow) -> GeneratedDriver {
 
 fn parse_json_response(raw: &str) -> serde_json::Value {
     let t = raw.trim();
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) { return v; }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
+        return v;
+    }
     let inner = if let Some(s) = t.find("```json") {
         let after = &t[s + 7..];
-        if let Some(e) = after.rfind("```") { after[..e].trim() } else { t }
+        if let Some(e) = after.rfind("```") {
+            after[..e].trim()
+        } else {
+            t
+        }
     } else if let Some(s) = t.find("```") {
         let after = &t[s + 3..];
-        if let Some(e) = after.rfind("```") { after[..e].trim() } else { t }
+        if let Some(e) = after.rfind("```") {
+            after[..e].trim()
+        } else {
+            t
+        }
     } else if let (Some(s), Some(e)) = (t.find('{'), t.rfind('}')) {
         &t[s..=e]
-    } else { t };
+    } else {
+        t
+    };
     serde_json::from_str::<serde_json::Value>(inner)
         .unwrap_or(serde_json::Value::Object(Default::default()))
 }
 
-async fn call_ollama(endpoint: &str, model: &str, prompt: &str, max_tokens: u32)
-    -> Result<String, String>
-{
+async fn call_ollama(
+    endpoint: &str,
+    model: &str,
+    prompt: &str,
+    max_tokens: u32,
+) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -218,38 +236,58 @@ async fn call_ollama(endpoint: &str, model: &str, prompt: &str, max_tokens: u32)
         .post(format!("{}/api/chat", endpoint.trim_end_matches('/')))
         .json(&body)
         .timeout(std::time::Duration::from_secs(240))
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("LLM request failed: {e}"))?;
     if !resp.status().is_success() {
         let s = resp.status();
         let t = resp.text().await.unwrap_or_default();
         return Err(format!("Ollama {s}: {t}"));
     }
-    let v: serde_json::Value = resp.json().await
-        .map_err(|e| format!("Parse error: {e}"))?;
-    Ok(v.get("message").and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str()).unwrap_or("").to_string())
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("Parse error: {e}"))?;
+    Ok(v.get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string())
 }
 
-async fn resolve_model(pool: &sqlx::SqlitePool, model_id: &str)
-    -> Result<(String, String, String), String>
-{
+async fn resolve_model(
+    pool: &sqlx::SqlitePool,
+    model_id: &str,
+) -> Result<(String, String, String), String> {
     let row = sqlx::query("SELECT endpoint_url, model_name, display_name FROM models WHERE id = ?")
         .bind(model_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Model '{model_id}' not found"))?;
-    Ok((row.get("endpoint_url"), row.get("model_name"), row.get("display_name")))
+    Ok((
+        row.get("endpoint_url"),
+        row.get("model_name"),
+        row.get("display_name"),
+    ))
 }
 
 async fn test_tcp(host: &str, port: u16) -> AdapterTestResult {
     match tokio::time::timeout(
         std::time::Duration::from_secs(4),
         tokio::net::TcpStream::connect(format!("{host}:{port}")),
-    ).await {
-        Ok(Ok(_))  => AdapterTestResult { success: true,  message: format!("Connected to {host}:{port}") },
-        Ok(Err(e)) => AdapterTestResult { success: false, message: format!("Connection refused: {e}") },
-        Err(_)     => AdapterTestResult { success: false, message: format!("Timeout connecting to {host}:{port}") },
+    )
+    .await
+    {
+        Ok(Ok(_)) => AdapterTestResult {
+            success: true,
+            message: format!("Connected to {host}:{port}"),
+        },
+        Ok(Err(e)) => AdapterTestResult {
+            success: false,
+            message: format!("Connection refused: {e}"),
+        },
+        Err(_) => AdapterTestResult {
+            success: false,
+            message: format!("Timeout connecting to {host}:{port}"),
+        },
     }
 }
 
@@ -268,10 +306,21 @@ pub async fn register_protocol_adapter(
     part_id: Option<String>,
     description: Option<String>,
 ) -> Result<ProtocolAdapter, String> {
-    let valid = ["rs232", "rs485", "modbus_rtu", "modbus_tcp",
-                 "profibus", "can", "opcua", "custom"];
+    let valid = [
+        "rs232",
+        "rs485",
+        "modbus_rtu",
+        "modbus_tcp",
+        "profibus",
+        "can",
+        "opcua",
+        "custom",
+    ];
     if !valid.contains(&protocol_type.as_str()) {
-        return Err(format!("Unknown protocol_type '{protocol_type}'. Valid: {}", valid.join(", ")));
+        return Err(format!(
+            "Unknown protocol_type '{protocol_type}'. Valid: {}",
+            valid.join(", ")
+        ));
     }
 
     let pool = &*state.pool;
@@ -282,17 +331,25 @@ pub async fn register_protocol_adapter(
         "INSERT INTO protocol_adapters
          (id, name, protocol_type, connection_params, schema_id, part_id, description,
           status, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,'configured',?,?)"
+         VALUES (?,?,?,?,?,?,?,'configured',?,?)",
     )
-    .bind(&id).bind(&name).bind(&protocol_type)
+    .bind(&id)
+    .bind(&name)
+    .bind(&protocol_type)
     .bind(connection_params.to_string())
-    .bind(&schema_id).bind(&part_id).bind(&description)
-    .bind(&now).bind(&now)
-    .execute(pool).await
+    .bind(&schema_id)
+    .bind(&part_id)
+    .bind(&description)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
     .map_err(|e| format!("DB: {e}"))?;
 
     let row = sqlx::query("SELECT * FROM protocol_adapters WHERE id = ?")
-        .bind(&id).fetch_one(pool).await
+        .bind(&id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(map_adapter(&row))
 }
@@ -302,11 +359,10 @@ pub async fn register_protocol_adapter(
 pub async fn list_protocol_adapters(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ProtocolAdapter>, String> {
-    let rows = sqlx::query(
-        "SELECT * FROM protocol_adapters ORDER BY created_at DESC"
-    )
-    .fetch_all(&*state.pool).await
-    .map_err(|e| format!("DB: {e}"))?;
+    let rows = sqlx::query("SELECT * FROM protocol_adapters ORDER BY created_at DESC")
+        .fetch_all(&*state.pool)
+        .await
+        .map_err(|e| format!("DB: {e}"))?;
     Ok(rows.iter().map(map_adapter).collect())
 }
 
@@ -317,7 +373,9 @@ pub async fn delete_protocol_adapter(
     id: String,
 ) -> Result<(), String> {
     sqlx::query("DELETE FROM protocol_adapters WHERE id = ?")
-        .bind(&id).execute(&*state.pool).await
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(())
 }
@@ -331,7 +389,9 @@ pub async fn test_protocol_adapter(
 ) -> Result<AdapterTestResult, String> {
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM protocol_adapters WHERE id = ?")
-        .bind(&id).fetch_optional(pool).await
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Adapter '{id}' not found"))?;
 
@@ -341,24 +401,36 @@ pub async fn test_protocol_adapter(
 
     let result = match adapter.protocol_type.as_str() {
         "modbus_tcp" => {
-            let host = params.get("host").and_then(|h| h.as_str()).unwrap_or("localhost");
+            let host = params
+                .get("host")
+                .and_then(|h| h.as_str())
+                .unwrap_or("localhost");
             let port = params.get("port").and_then(|p| p.as_u64()).unwrap_or(502) as u16;
             test_tcp(host, port).await
         }
         "opcua" => {
-            let ep = params.get("endpoint").and_then(|e| e.as_str()).unwrap_or("");
+            let ep = params
+                .get("endpoint")
+                .and_then(|e| e.as_str())
+                .unwrap_or("");
             if ep.starts_with("opc.tcp://") {
                 let trimmed = ep.trim_start_matches("opc.tcp://");
                 let (host, port_str) = trimmed.split_once(':').unwrap_or((trimmed, "4840"));
                 let port = port_str.parse::<u16>().unwrap_or(4840);
                 test_tcp(host, port).await
             } else {
-                AdapterTestResult { success: false, message: "Invalid OPC-UA endpoint format".into() }
+                AdapterTestResult {
+                    success: false,
+                    message: "Invalid OPC-UA endpoint format".into(),
+                }
             }
         }
         "rs232" | "rs485" | "modbus_rtu" => {
-            let port = params.get("port").and_then(|p| p.as_str()).unwrap_or("COM1");
-            let baud  = params.get("baud").and_then(|b| b.as_u64()).unwrap_or(9600);
+            let port = params
+                .get("port")
+                .and_then(|p| p.as_str())
+                .unwrap_or("COM1");
+            let baud = params.get("baud").and_then(|b| b.as_u64()).unwrap_or(9600);
             AdapterTestResult {
                 success: false,
                 message: format!(
@@ -368,7 +440,10 @@ pub async fn test_protocol_adapter(
             }
         }
         "profibus" => {
-            let addr = params.get("station_address").and_then(|a| a.as_u64()).unwrap_or(0);
+            let addr = params
+                .get("station_address")
+                .and_then(|a| a.as_u64())
+                .unwrap_or(0);
             AdapterTestResult {
                 success: false,
                 message: format!(
@@ -378,7 +453,10 @@ pub async fn test_protocol_adapter(
             }
         }
         "can" => {
-            let channel = params.get("channel").and_then(|c| c.as_str()).unwrap_or("can0");
+            let channel = params
+                .get("channel")
+                .and_then(|c| c.as_str())
+                .unwrap_or("can0");
             AdapterTestResult {
                 success: false,
                 message: format!(
@@ -389,12 +467,17 @@ pub async fn test_protocol_adapter(
         }
         _ => AdapterTestResult {
             success: false,
-            message: "Custom protocol — configuration stored. Physical test requires hardware.".into(),
+            message: "Custom protocol — configuration stored. Physical test requires hardware."
+                .into(),
         },
     };
 
     // Persist test result
-    let new_status = if result.success { "connected" } else { "disconnected" };
+    let new_status = if result.success {
+        "connected"
+    } else {
+        "disconnected"
+    };
     sqlx::query(
         "UPDATE protocol_adapters SET status = ?, last_tested = ?, last_test_result = ?, updated_at = ? WHERE id = ?"
     )
@@ -423,7 +506,8 @@ pub async fn synthesize_driver(
     // Load schema
     let schema_row = sqlx::query("SELECT * FROM hardware_schemas WHERE id = ?")
         .bind(&schema_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Schema '{schema_id}' not found"))?;
 
@@ -466,15 +550,23 @@ pub async fn synthesize_driver(
         "INSERT INTO generated_drivers
          (id, schema_id, adapter_id, llm_model_used, driver_code,
           human_approved, status, created_at, updated_at)
-         VALUES (?,?,?,?,?,0,'draft',?,?)"
+         VALUES (?,?,?,?,?,0,'draft',?,?)",
     )
-    .bind(&id).bind(&schema_id).bind(&adapter_id).bind(&display_name)
-    .bind(&driver_code).bind(&now).bind(&now)
-    .execute(pool).await
+    .bind(&id)
+    .bind(&schema_id)
+    .bind(&adapter_id)
+    .bind(&display_name)
+    .bind(&driver_code)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
     .map_err(|e| format!("DB: {e}"))?;
 
     let row = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&id).fetch_one(pool).await
+        .bind(&id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(map_driver(&row))
 }
@@ -490,7 +582,9 @@ pub async fn review_driver(
     let (endpoint, model_name, display_name) = resolve_model(pool, &llm_model_id).await?;
 
     let row = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&driver_id).fetch_optional(pool).await
+        .bind(&driver_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Driver '{driver_id}' not found"))?;
 
@@ -499,12 +593,15 @@ pub async fn review_driver(
     let raw = call_ollama(&endpoint, &model_name, &prompt, 1024).await?;
     let review_json = parse_json_response(&raw);
 
-    let verdict = review_json.get("verdict").and_then(|v| v.as_str())
-        .unwrap_or("WARNING").to_string();
+    let verdict = review_json
+        .get("verdict")
+        .and_then(|v| v.as_str())
+        .unwrap_or("WARNING")
+        .to_string();
     let new_status = match verdict.as_str() {
         "PASS" => "reviewed",
         "FAIL" => "reviewed",
-        _       => "reviewed",
+        _ => "reviewed",
     };
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -512,7 +609,7 @@ pub async fn review_driver(
         "UPDATE generated_drivers
          SET adversary_verdict = ?, adversary_report = ?, adversary_model = ?,
              status = ?, updated_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&verdict)
     .bind(review_json.to_string())
@@ -520,11 +617,14 @@ pub async fn review_driver(
     .bind(new_status)
     .bind(&now)
     .bind(&driver_id)
-    .execute(pool).await
+    .execute(pool)
+    .await
     .map_err(|e| format!("DB: {e}"))?;
 
     let updated = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&driver_id).fetch_one(pool).await
+        .bind(&driver_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(map_driver(&updated))
 }
@@ -537,7 +637,9 @@ pub async fn approve_driver(
 ) -> Result<GeneratedDriver, String> {
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&driver_id).fetch_optional(pool).await
+        .bind(&driver_id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Driver '{driver_id}' not found"))?;
     let driver = map_driver(&row);
@@ -546,7 +648,9 @@ pub async fn approve_driver(
         return Err("Driver must be adversarially reviewed before approval".into());
     }
     if driver.adversary_verdict.as_deref() == Some("FAIL") {
-        return Err("Cannot approve a driver with a FAIL verdict — address critical issues first".into());
+        return Err(
+            "Cannot approve a driver with a FAIL verdict — address critical issues first".into(),
+        );
     }
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -559,34 +663,49 @@ pub async fn approve_driver(
     // Append to Phase 37 Audit Chain
     let audit_id = Uuid::new_v4().to_string();
     let head_row = sqlx::query(
-        "SELECT last_position, last_hash FROM audit_chain_head WHERE chain_id = 'global'"
+        "SELECT last_position, last_hash FROM audit_chain_head WHERE chain_id = 'global'",
     )
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| format!("DB: {e}"))?;
 
-    let (prev_pos, prev_hash) = head_row.map(|r| (
-        r.get::<i64, _>("last_position"),
-        r.get::<String, _>("last_hash"),
-    )).unwrap_or((0, "GENESIS".to_string()));
+    let (prev_pos, prev_hash) = head_row
+        .map(|r| {
+            (
+                r.get::<i64, _>("last_position"),
+                r.get::<String, _>("last_hash"),
+            )
+        })
+        .unwrap_or((0, "GENESIS".to_string()));
 
     let new_pos = prev_pos + 1;
     let entry_data = format!("{prev_hash}|DriverApproved|{payload_hash}|{now}");
     let mut eh = Sha256::new();
     eh.update(entry_data.as_bytes());
     let entry_hash = hex::encode(eh.finalize());
-    let preview = format!("Driver approved: {driver_id} (verdict: {})",
-        driver.adversary_verdict.as_deref().unwrap_or("—"));
+    let preview = format!(
+        "Driver approved: {driver_id} (verdict: {})",
+        driver.adversary_verdict.as_deref().unwrap_or("—")
+    );
 
     sqlx::query(
         "INSERT OR IGNORE INTO audit_entries
          (id, chain_position, previous_hash, entry_hash, session_id,
           entry_type, payload_hash, payload_ref, payload_preview,
           actor, governance_hash, timestamp)
-         VALUES (?,?,?,?,'system','WorkflowStepComplete',?,?,?,'human','',?)"
+         VALUES (?,?,?,?,'system','WorkflowStepComplete',?,?,?,'human','',?)",
     )
-    .bind(&audit_id).bind(new_pos).bind(&prev_hash).bind(&entry_hash)
-    .bind(&payload_hash).bind(&driver_id).bind(&preview).bind(&now)
-    .execute(pool).await.ok(); // non-fatal if audit chain table doesn't exist yet
+    .bind(&audit_id)
+    .bind(new_pos)
+    .bind(&prev_hash)
+    .bind(&entry_hash)
+    .bind(&payload_hash)
+    .bind(&driver_id)
+    .bind(&preview)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .ok(); // non-fatal if audit chain table doesn't exist yet
 
     sqlx::query(
         "UPDATE audit_chain_head SET last_position = ?, last_hash = ?, last_updated = ? WHERE chain_id = 'global'"
@@ -605,7 +724,9 @@ pub async fn approve_driver(
     .map_err(|e| format!("DB: {e}"))?;
 
     let updated = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&driver_id).fetch_one(pool).await
+        .bind(&driver_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(map_driver(&updated))
 }
@@ -619,15 +740,18 @@ pub async fn list_generated_drivers(
 ) -> Result<Vec<GeneratedDriver>, String> {
     let pool = &*state.pool;
     let lim = limit.unwrap_or(50);
-    let rows = if let Some(ref sid) = schema_id_filter {
-        sqlx::query(
+    let rows =
+        if let Some(ref sid) = schema_id_filter {
+            sqlx::query(
             "SELECT * FROM generated_drivers WHERE schema_id = ? ORDER BY created_at DESC LIMIT ?"
         ).bind(sid).bind(lim).fetch_all(pool).await
-    } else {
-        sqlx::query(
-            "SELECT * FROM generated_drivers ORDER BY created_at DESC LIMIT ?"
-        ).bind(lim).fetch_all(pool).await
-    }.map_err(|e| format!("DB: {e}"))?;
+        } else {
+            sqlx::query("SELECT * FROM generated_drivers ORDER BY created_at DESC LIMIT ?")
+                .bind(lim)
+                .fetch_all(pool)
+                .await
+        }
+        .map_err(|e| format!("DB: {e}"))?;
     Ok(rows.iter().map(map_driver).collect())
 }
 
@@ -639,7 +763,9 @@ pub async fn get_generated_driver(
 ) -> Result<GeneratedDriver, String> {
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM generated_drivers WHERE id = ?")
-        .bind(&id).fetch_optional(pool).await
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Driver '{id}' not found"))?;
     Ok(map_driver(&row))
@@ -652,7 +778,9 @@ pub async fn delete_generated_driver(
     id: String,
 ) -> Result<(), String> {
     sqlx::query("DELETE FROM generated_drivers WHERE id = ?")
-        .bind(&id).execute(&*state.pool).await
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?;
     Ok(())
 }

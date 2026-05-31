@@ -1,8 +1,8 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-use std::collections::HashMap;
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ParsedTask {
@@ -65,7 +65,9 @@ pub fn parse_task_list_content(content: &str) -> Vec<ParsedTask> {
     // Count occurrences per (section, text) key to detect duplicates.
     let mut totals: HashMap<(Option<String>, String), usize> = HashMap::new();
     for r in &raws {
-        *totals.entry((r.section.clone(), r.text.clone())).or_insert(0) += 1;
+        *totals
+            .entry((r.section.clone(), r.text.clone()))
+            .or_insert(0) += 1;
     }
 
     // Second pass: assign task_id and line_hash.
@@ -87,11 +89,19 @@ pub fn parse_task_list_content(content: &str) -> Vec<ParsedTask> {
             id_h.update(b"\x00");
             id_h.update(occ.to_string().as_bytes());
         }
-        let task_id = id_h.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        let task_id = id_h
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
 
         let mut lh = Sha256::new();
         lh.update(r.raw_line.as_bytes());
-        let line_hash = lh.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        let line_hash = lh
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
 
         *seen.entry(key).or_insert(0) += 1;
 
@@ -141,11 +151,19 @@ pub async fn parse_workspace_task_list(
     // Only consume the nonce after successful validation (consistent with execute_prompt).
     let challenge = {
         let challenges = state.challenges.lock().await;
-        challenges.get(&session_id).cloned().ok_or("No active challenge found for session")?
+        challenges
+            .get(&session_id)
+            .cloned()
+            .ok_or("No active challenge found for session")?
     };
 
     // Will return Err String if missing, malformed, wrong nonce/hash/session, or expired
-    crate::antigravity_gate::validate_compliance_response(&challenge, &compliance_block, &current_hash, 60)?;
+    crate::antigravity_gate::validate_compliance_response(
+        &challenge,
+        &compliance_block,
+        &current_hash,
+        60,
+    )?;
 
     // Consume nonce only after successful validation
     {

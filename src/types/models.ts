@@ -107,6 +107,8 @@ export interface ModelRecord {
    * e.g. ["conductor", "planner"]. Empty array until the model has been evaluated.
    */
   role_badges: string[];
+  /** Normalized catalog offering_id — present when this model has been ingested into model_offerings. */
+  offering_id?: string | null;
 }
 
 /**

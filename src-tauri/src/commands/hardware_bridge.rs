@@ -95,10 +95,12 @@ struct PnpRaw {
 
 fn extract_vid_pid(pnp_id: &str) -> (Option<String>, Option<String>) {
     let upper = pnp_id.to_uppercase();
-    let vid = upper.find("VID_")
+    let vid = upper
+        .find("VID_")
         .and_then(|pos| upper[pos + 4..].get(..4))
         .map(str::to_string);
-    let pid = upper.find("PID_")
+    let pid = upper
+        .find("PID_")
         .and_then(|pos| upper[pos + 4..].get(..4))
         .map(str::to_string);
     (vid, pid)
@@ -106,12 +108,19 @@ fn extract_vid_pid(pnp_id: &str) -> (Option<String>, Option<String>) {
 
 fn detect_connection(pnp_id: &str) -> &'static str {
     let up = pnp_id.to_uppercase();
-    if up.starts_with("USB\\")        { "USB" }
-    else if up.starts_with("BTHENUM\\") || up.starts_with("BTH\\") { "Bluetooth" }
-    else if up.starts_with("ACPI\\")  { "ACPI" }
-    else if up.starts_with("PCI\\")   { "PCI" }
-    else if up.starts_with("ROOT\\")  { "System" }
-    else                              { "Other" }
+    if up.starts_with("USB\\") {
+        "USB"
+    } else if up.starts_with("BTHENUM\\") || up.starts_with("BTH\\") {
+        "Bluetooth"
+    } else if up.starts_with("ACPI\\") {
+        "ACPI"
+    } else if up.starts_with("PCI\\") {
+        "PCI"
+    } else if up.starts_with("ROOT\\") {
+        "System"
+    } else {
+        "Other"
+    }
 }
 
 fn guid_to_class(guid: &str) -> &'static str {
@@ -132,7 +141,10 @@ fn guid_to_class(guid: &str) -> &'static str {
 }
 
 fn pnp_to_device(raw: &PnpRaw) -> DetectedDevice {
-    let id = raw.device_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string());
+    let id = raw
+        .device_id
+        .clone()
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let pnp_id = raw.pnp_device_id.as_deref().unwrap_or("");
     let (vid, pid) = extract_vid_pid(pnp_id);
     let connection = detect_connection(pnp_id).to_string();
@@ -141,7 +153,10 @@ fn pnp_to_device(raw: &PnpRaw) -> DetectedDevice {
     let now = chrono::Utc::now().to_rfc3339();
     DetectedDevice {
         id,
-        friendly_name: raw.caption.clone().unwrap_or_else(|| "Unknown Device".to_string()),
+        friendly_name: raw
+            .caption
+            .clone()
+            .unwrap_or_else(|| "Unknown Device".to_string()),
         vid,
         pid,
         class_guid: guid,
@@ -166,12 +181,21 @@ async fn upsert_device(pool: &sqlx::SqlitePool, d: &DetectedDevice) -> Result<()
          ON CONFLICT(id) DO UPDATE SET
             friendly_name = excluded.friendly_name,
             status        = 'connected',
-            last_seen     = excluded.last_seen"
+            last_seen     = excluded.last_seen",
     )
-    .bind(&d.id).bind(&d.friendly_name).bind(&d.vid).bind(&d.pid)
-    .bind(&d.class_guid).bind(&d.class_name).bind(&d.manufacturer).bind(&d.driver)
-    .bind(&d.connection).bind(&now).bind(&now)
-    .execute(pool).await
+    .bind(&d.id)
+    .bind(&d.friendly_name)
+    .bind(&d.vid)
+    .bind(&d.pid)
+    .bind(&d.class_guid)
+    .bind(&d.class_name)
+    .bind(&d.manufacturer)
+    .bind(&d.driver)
+    .bind(&d.connection)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
     .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -184,8 +208,11 @@ async fn query_pnp_devices() -> Result<Vec<PnpRaw>, String> {
 
     let mut ps_cmd = tokio::process::Command::new("powershell");
     ps_cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps]);
-    #[cfg(windows)] ps_cmd.creation_flags(0x08000000);
-    let output = ps_cmd.output().await
+    #[cfg(windows)]
+    ps_cmd.creation_flags(0x08000000);
+    let output = ps_cmd
+        .output()
+        .await
         .map_err(|e| format!("PowerShell spawn failed: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -197,8 +224,8 @@ async fn query_pnp_devices() -> Result<Vec<PnpRaw>, String> {
     if trimmed.starts_with('[') {
         serde_json::from_str(trimmed).map_err(|e| format!("JSON parse: {e}"))
     } else if trimmed.starts_with('{') {
-        let single: PnpRaw = serde_json::from_str(trimmed)
-            .map_err(|e| format!("JSON parse single: {e}"))?;
+        let single: PnpRaw =
+            serde_json::from_str(trimmed).map_err(|e| format!("JSON parse single: {e}"))?;
         Ok(vec![single])
     } else {
         Ok(vec![])
@@ -229,15 +256,11 @@ fn map_profile(row: &sqlx::sqlite::SqliteRow) -> DeviceCapabilityProfile {
         device_id: row.get("device_id"),
         friendly_name: row.get("friendly_name"),
         manufacturer: row.get("manufacturer"),
-        capabilities: serde_json::from_str(
-            &row.get::<String, _>("capabilities")
-        ).unwrap_or_default(),
-        prerequisites: serde_json::from_str(
-            &row.get::<String, _>("prerequisites")
-        ).unwrap_or_default(),
-        met_prereqs: serde_json::from_str(
-            &row.get::<String, _>("met_prereqs")
-        ).unwrap_or_default(),
+        capabilities: serde_json::from_str(&row.get::<String, _>("capabilities"))
+            .unwrap_or_default(),
+        prerequisites: serde_json::from_str(&row.get::<String, _>("prerequisites"))
+            .unwrap_or_default(),
+        met_prereqs: serde_json::from_str(&row.get::<String, _>("met_prereqs")).unwrap_or_default(),
         confidence: row.get::<f64, _>("confidence") as f32,
         source: row.get("source"),
         created_at: row.get("created_at"),
@@ -252,10 +275,14 @@ fn map_app(row: &sqlx::sqlite::SqliteRow) -> SynthesizedApp {
         generated_code: row.get("generated_code"),
         llm_model_used: row.get("llm_model_used"),
         sandbox_verdict: row.try_get("sandbox_verdict").unwrap_or_default(),
-        sandbox_report: row.try_get::<String, _>("sandbox_report").ok()
+        sandbox_report: row
+            .try_get::<String, _>("sandbox_report")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
         adversary_verdict: row.try_get("adversary_verdict").unwrap_or_default(),
-        adversary_report: row.try_get::<String, _>("adversary_report").ok()
+        adversary_report: row
+            .try_get::<String, _>("adversary_report")
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok()),
         human_approved: row.get::<i64, _>("human_approved") != 0,
         approved_at: row.try_get("approved_at").unwrap_or_default(),
@@ -279,18 +306,24 @@ fn exe_on_path(name: &str) -> bool {
     c.arg("--version")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
     c.status().is_ok()
 }
 
 #[cfg(windows)]
 fn winreg_key_exists(path: &str) -> bool {
-    use winreg::RegKey;
     use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
     RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path).is_ok()
 }
 #[cfg(not(windows))]
-fn winreg_key_exists(_path: &str) -> bool { false }
+fn winreg_key_exists(_path: &str) -> bool {
+    false
+}
 
 fn draft_profile(device: &DetectedDevice) -> ProfileDraft {
     let vid_up = device.vid.as_deref().unwrap_or("").to_uppercase();
@@ -381,13 +414,18 @@ fn draft_profile(device: &DetectedDevice) -> ProfileDraft {
 }
 
 fn check_prereqs(prereqs: &[&'static str]) -> Vec<bool> {
-    prereqs.iter().map(|p| {
-        if p.contains("ADB") { exe_on_path("adb") }
-        else if p.contains("Apple Mobile Device") {
-            winreg_key_exists(r"SOFTWARE\Apple Inc.\Apple Mobile Device Support")
-        }
-        else { false }
-    }).collect()
+    prereqs
+        .iter()
+        .map(|p| {
+            if p.contains("ADB") {
+                exe_on_path("adb")
+            } else if p.contains("Apple Mobile Device") {
+                winreg_key_exists(r"SOFTWARE\Apple Inc.\Apple Mobile Device Support")
+            } else {
+                false
+            }
+        })
+        .collect()
 }
 
 // ── 41D: Device Protocol Sandbox ─────────────────────────────────────────────
@@ -405,19 +443,19 @@ fn sandbox_analyze(code: &str, vid: Option<&str>) -> (String, SandboxReport) {
     let mut allowed = Vec::new();
 
     let violation_patterns: &[(&str, &str)] = &[
-        ("TcpStream::connect",    "Network TCP connection"),
-        ("TcpListener::bind",     "Network TCP listener"),
-        ("UdpSocket::bind",       "Network UDP socket"),
-        ("reqwest::",             "HTTP client call"),
-        ("hyper::",               "HTTP server/client call"),
-        ("Command::new(",         "Process spawn"),
+        ("TcpStream::connect", "Network TCP connection"),
+        ("TcpListener::bind", "Network TCP listener"),
+        ("UdpSocket::bind", "Network UDP socket"),
+        ("reqwest::", "HTTP client call"),
+        ("hyper::", "HTTP server/client call"),
+        ("Command::new(", "Process spawn"),
         ("std::process::Command", "Process spawn"),
-        ("tokio::process::",      "Async process spawn"),
-        ("winreg::",              "Windows Registry access"),
-        ("HKEY_LOCAL_MACHINE",    "Windows Registry access"),
-        ("HKEY_CURRENT_USER",     "Windows Registry access"),
-        ("C:\\\\Windows\\\\",     "System directory access"),
-        ("C:\\\\Program Files",   "Program Files access"),
+        ("tokio::process::", "Async process spawn"),
+        ("winreg::", "Windows Registry access"),
+        ("HKEY_LOCAL_MACHINE", "Windows Registry access"),
+        ("HKEY_CURRENT_USER", "Windows Registry access"),
+        ("C:\\\\Windows\\\\", "System directory access"),
+        ("C:\\\\Program Files", "Program Files access"),
     ];
 
     for (pattern, label) in violation_patterns {
@@ -427,10 +465,10 @@ fn sandbox_analyze(code: &str, vid: Option<&str>) -> (String, SandboxReport) {
     }
 
     let warning_patterns: &[(&str, &str)] = &[
-        ("std::env::vars()",           "All environment variables enumerated"),
-        ("std::env::var(\"PATH\")",    "PATH read"),
-        ("std::env::var(\"HOME\")",    "HOME directory read"),
-        ("unsafe {",                   "Unsafe block — review carefully"),
+        ("std::env::vars()", "All environment variables enumerated"),
+        ("std::env::var(\"PATH\")", "PATH read"),
+        ("std::env::var(\"HOME\")", "HOME directory read"),
+        ("unsafe {", "Unsafe block — review carefully"),
     ];
 
     for (pattern, label) in warning_patterns {
@@ -449,20 +487,31 @@ fn sandbox_analyze(code: &str, vid: Option<&str>) -> (String, SandboxReport) {
 
     for (pattern, label) in &[
         ("serialport", "serialport crate"),
-        ("hidapi",     "hidapi crate"),
-        ("rusb",       "rusb crate"),
-        ("libusb",     "libusb binding"),
+        ("hidapi", "hidapi crate"),
+        ("rusb", "rusb crate"),
+        ("libusb", "libusb binding"),
     ] {
         if code.contains(pattern) {
             allowed.push(label.to_string());
         }
     }
 
-    let verdict = if !violations.is_empty() { "violation" }
-                  else if !warnings.is_empty() { "warning" }
-                  else { "clean" };
+    let verdict = if !violations.is_empty() {
+        "violation"
+    } else if !warnings.is_empty() {
+        "warning"
+    } else {
+        "clean"
+    };
 
-    (verdict.to_string(), SandboxReport { violations, warnings, allowed_calls: allowed })
+    (
+        verdict.to_string(),
+        SandboxReport {
+            violations,
+            warnings,
+            allowed_calls: allowed,
+        },
+    )
 }
 
 // ── LLM helpers ───────────────────────────────────────────────────────────────
@@ -478,23 +527,30 @@ async fn call_ollama(endpoint: &str, model: &str, prompt: &str) -> Result<String
         .post(format!("{}/api/chat", endpoint.trim_end_matches('/')))
         .json(&body)
         .timeout(std::time::Duration::from_secs(240))
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("LLM request failed: {e}"))?;
     if !resp.status().is_success() {
         let s = resp.status();
         let t = resp.text().await.unwrap_or_default();
         return Err(format!("Ollama {s}: {t}"));
     }
-    let v: serde_json::Value = resp.json().await
-        .map_err(|e| format!("Parse error: {e}"))?;
-    Ok(v.get("message").and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str()).unwrap_or("").to_string())
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("Parse error: {e}"))?;
+    Ok(v.get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string())
 }
 
-async fn resolve_model(pool: &sqlx::SqlitePool, model_id: &str) -> Result<(String, String), String> {
+async fn resolve_model(
+    pool: &sqlx::SqlitePool,
+    model_id: &str,
+) -> Result<(String, String), String> {
     let row = sqlx::query("SELECT endpoint_url, model_name FROM models WHERE id = ?")
         .bind(model_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| format!("DB: {e}"))?
         .ok_or_else(|| format!("Model '{model_id}' not found"))?;
     Ok((row.get("endpoint_url"), row.get("model_name")))
@@ -518,7 +574,9 @@ async fn monitor_loop(app: tauri::AppHandle, pool: sqlx::SqlitePool) {
 
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        let Ok(rows) = query_pnp_devices().await else { continue; };
+        let Ok(rows) = query_pnp_devices().await else {
+            continue;
+        };
 
         let mut current_ids = std::collections::HashSet::new();
         for r in &rows {
@@ -536,12 +594,16 @@ async fn monitor_loop(app: tauri::AppHandle, pool: sqlx::SqlitePool) {
         for old_id in &prev_ids {
             if !current_ids.contains(old_id) {
                 let _ = sqlx::query(
-                    "UPDATE detected_devices SET status='disconnected', last_seen=? WHERE id=?"
+                    "UPDATE detected_devices SET status='disconnected', last_seen=? WHERE id=?",
                 )
-                .bind(&now).bind(old_id)
-                .execute(&pool).await;
-                let _ = app.emit("hardware:disconnected",
-                    serde_json::json!({"device_id": old_id, "timestamp": now}));
+                .bind(&now)
+                .bind(old_id)
+                .execute(&pool)
+                .await;
+                let _ = app.emit(
+                    "hardware:disconnected",
+                    serde_json::json!({"device_id": old_id, "timestamp": now}),
+                );
             }
         }
         prev_ids = current_ids;
@@ -550,7 +612,9 @@ async fn monitor_loop(app: tauri::AppHandle, pool: sqlx::SqlitePool) {
 
 /// Called from lib.rs setup after DB init.
 pub fn launch_hardware_monitor(app: tauri::AppHandle, pool: sqlx::SqlitePool) {
-    if MONITOR_STARTED.set(()).is_err() { return; }
+    if MONITOR_STARTED.set(()).is_err() {
+        return;
+    }
     tauri::async_runtime::spawn(monitor_loop(app, pool));
 }
 
@@ -561,7 +625,9 @@ pub async fn start_hardware_monitor(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    if MONITOR_STARTED.set(()).is_err() { return Ok(()); }
+    if MONITOR_STARTED.set(()).is_err() {
+        return Ok(());
+    }
     let pool: sqlx::SqlitePool = (*state.pool).clone();
     tauri::async_runtime::spawn(monitor_loop(app, pool));
     Ok(())
@@ -575,7 +641,9 @@ pub async fn enumerate_devices(
     let rows = query_pnp_devices().await?;
     let mut devices = Vec::new();
     for r in &rows {
-        if r.device_id.is_none() { continue; }
+        if r.device_id.is_none() {
+            continue;
+        }
         let d = pnp_to_device(r);
         upsert_device(pool, &d).await?;
         devices.push(d);
@@ -589,7 +657,8 @@ pub async fn list_detected_devices(
 ) -> Result<Vec<DetectedDevice>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query("SELECT * FROM detected_devices ORDER BY last_seen DESC")
-        .fetch_all(pool).await
+        .fetch_all(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(rows.iter().map(map_device).collect())
 }
@@ -602,7 +671,8 @@ pub async fn build_device_profile(
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM detected_devices WHERE id = ?")
         .bind(&device_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Device '{device_id}' not found"))?;
     let device = map_device(&row);
@@ -628,8 +698,10 @@ pub async fn build_device_profile(
     .map_err(|e| e.to_string())?;
 
     sqlx::query("UPDATE detected_devices SET profile_id=? WHERE id=?")
-        .bind(&id).bind(&device_id)
-        .execute(pool).await
+        .bind(&id)
+        .bind(&device_id)
+        .execute(pool)
+        .await
         .map_err(|e| e.to_string())?;
 
     Ok(DeviceCapabilityProfile {
@@ -666,50 +738,140 @@ pub fn get_synthesis_templates(class_name: String, vid: Option<String>) -> Vec<S
     let vid_up = vid.as_deref().unwrap_or("").to_uppercase();
     macro_rules! t {
         ($n:expr, $l:expr, $d:expr) => {
-            SynthesisTemplate { name: $n.to_string(), label: $l.to_string(), description: $d.to_string() }
+            SynthesisTemplate {
+                name: $n.to_string(),
+                label: $l.to_string(),
+                description: $d.to_string(),
+            }
         };
     }
 
-    if vid_up == "05AC" { return vec![
-        t!("ios_file_transfer", "File Transfer UI",  "Browse and transfer files from iPhone/iPad via AFC"),
-        t!("ios_photo_backup",  "Photo Backup",       "Automated photo/video backup to local folder"),
-        t!("ios_custom_sync",   "Custom Sync App",    "Bidirectional file sync with conflict resolution"),
-    ]; }
-    if vid_up == "18D1" { return vec![
-        t!("android_file_transfer", "File Transfer UI",  "Browse Android filesystem via MTP"),
-        t!("android_adb_bridge",    "ADB Shell Bridge",  "Execute ADB commands with governance log"),
-        t!("android_screen_mirror", "Screen Mirror",     "Mirror Android display via scrcpy"),
-    ]; }
-    if ["2341","1B4F","239A","04D8","1EAF"].contains(&vid_up.as_str()) { return vec![
-        t!("arduino_serial_monitor", "Serial Monitor",  "Real-time serial output viewer"),
-        t!("arduino_ota_flash",      "OTA Flash Tool",  "Upload firmware over serial"),
-        t!("arduino_sensor_logger",  "Sensor Logger",   "Log and chart sensor data"),
-    ]; }
-    if ["0403","1A86","10C4","067B","04B4"].contains(&vid_up.as_str()) { return vec![
-        t!("serial_terminal",   "Serial Terminal",   "Interactive serial communication"),
-        t!("protocol_analyzer", "Protocol Analyser", "Capture and decode serial frames"),
-        t!("data_logger",       "Data Logger",       "Timestamped serial data to CSV"),
-    ]; }
+    if vid_up == "05AC" {
+        return vec![
+            t!(
+                "ios_file_transfer",
+                "File Transfer UI",
+                "Browse and transfer files from iPhone/iPad via AFC"
+            ),
+            t!(
+                "ios_photo_backup",
+                "Photo Backup",
+                "Automated photo/video backup to local folder"
+            ),
+            t!(
+                "ios_custom_sync",
+                "Custom Sync App",
+                "Bidirectional file sync with conflict resolution"
+            ),
+        ];
+    }
+    if vid_up == "18D1" {
+        return vec![
+            t!(
+                "android_file_transfer",
+                "File Transfer UI",
+                "Browse Android filesystem via MTP"
+            ),
+            t!(
+                "android_adb_bridge",
+                "ADB Shell Bridge",
+                "Execute ADB commands with governance log"
+            ),
+            t!(
+                "android_screen_mirror",
+                "Screen Mirror",
+                "Mirror Android display via scrcpy"
+            ),
+        ];
+    }
+    if ["2341", "1B4F", "239A", "04D8", "1EAF"].contains(&vid_up.as_str()) {
+        return vec![
+            t!(
+                "arduino_serial_monitor",
+                "Serial Monitor",
+                "Real-time serial output viewer"
+            ),
+            t!(
+                "arduino_ota_flash",
+                "OTA Flash Tool",
+                "Upload firmware over serial"
+            ),
+            t!(
+                "arduino_sensor_logger",
+                "Sensor Logger",
+                "Log and chart sensor data"
+            ),
+        ];
+    }
+    if ["0403", "1A86", "10C4", "067B", "04B4"].contains(&vid_up.as_str()) {
+        return vec![
+            t!(
+                "serial_terminal",
+                "Serial Terminal",
+                "Interactive serial communication"
+            ),
+            t!(
+                "protocol_analyzer",
+                "Protocol Analyser",
+                "Capture and decode serial frames"
+            ),
+            t!(
+                "data_logger",
+                "Data Logger",
+                "Timestamped serial data to CSV"
+            ),
+        ];
+    }
 
     match class_name.as_str() {
         "DiskDrive" => vec![
-            t!("file_browser",     "File Browser",     "Browse and manage files on device"),
-            t!("sync_tool",        "Sync Tool",         "Bidirectional file sync"),
-            t!("encrypted_backup", "Encrypted Backup",  "AES-256 encrypted backup"),
+            t!(
+                "file_browser",
+                "File Browser",
+                "Browse and manage files on device"
+            ),
+            t!("sync_tool", "Sync Tool", "Bidirectional file sync"),
+            t!(
+                "encrypted_backup",
+                "Encrypted Backup",
+                "AES-256 encrypted backup"
+            ),
         ],
         "HIDClass" => vec![
-            t!("input_mapper",  "Input Mapper",  "Remap keys, buttons, and axes"),
-            t!("macro_builder", "Macro Builder", "Record and replay input sequences"),
+            t!(
+                "input_mapper",
+                "Input Mapper",
+                "Remap keys, buttons, and axes"
+            ),
+            t!(
+                "macro_builder",
+                "Macro Builder",
+                "Record and replay input sequences"
+            ),
             t!("device_tester", "Device Tester", "Test HID input events"),
         ],
         "Ports" => vec![
-            t!("serial_terminal",   "Serial Terminal",   "Interactive serial communication"),
-            t!("protocol_analyzer", "Protocol Analyser", "Capture and decode serial frames"),
-            t!("data_logger",       "Data Logger",       "Timestamped serial data logging"),
+            t!(
+                "serial_terminal",
+                "Serial Terminal",
+                "Interactive serial communication"
+            ),
+            t!(
+                "protocol_analyzer",
+                "Protocol Analyser",
+                "Capture and decode serial frames"
+            ),
+            t!(
+                "data_logger",
+                "Data Logger",
+                "Timestamped serial data logging"
+            ),
         ],
-        _ => vec![
-            t!("free_form", "Free-form App", "Custom app with Phase 38/39 schema as context"),
-        ],
+        _ => vec![t!(
+            "free_form",
+            "Free-form App",
+            "Custom app with Phase 38/39 schema as context"
+        )],
     }
 }
 
@@ -723,18 +885,22 @@ pub async fn synthesize_device_app(
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM detected_devices WHERE id = ?")
         .bind(&device_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Device '{device_id}' not found"))?;
     let device = map_device(&row);
 
     let templates = get_synthesis_templates(device.class_name.clone(), device.vid.clone());
-    let tmpl = templates.iter().find(|t| t.name == template_name)
+    let tmpl = templates
+        .iter()
+        .find(|t| t.name == template_name)
         .ok_or_else(|| format!("Template '{template_name}' not found for this device class"))?;
 
     let (endpoint, model_name) = resolve_model(pool, &model_id).await?;
 
-    let prompt = format!(
+    let prompt =
+        format!(
         "You are a Rust embedded systems developer generating governed device interaction code.\n\
          Generate a complete, working Rust program implementing:\n\n\
          TEMPLATE: {}\nDESCRIPTION: {}\n\n\
@@ -770,13 +936,20 @@ pub async fn synthesize_device_app(
     .map_err(|e| e.to_string())?;
 
     Ok(SynthesizedApp {
-        id, device_id, template_name,
+        id,
+        device_id,
+        template_name,
         generated_code: code,
         llm_model_used: model_name,
-        sandbox_verdict: None, sandbox_report: None,
-        adversary_verdict: None, adversary_report: None,
-        human_approved: false, approved_at: None, audit_entry_id: None,
-        status: "draft".to_string(), created_at: now,
+        sandbox_verdict: None,
+        sandbox_report: None,
+        adversary_verdict: None,
+        adversary_report: None,
+        human_approved: false,
+        approved_at: None,
+        audit_entry_id: None,
+        status: "draft".to_string(),
+        created_at: now,
     })
 }
 
@@ -788,10 +961,11 @@ pub async fn sandbox_validate_app(
     let pool = &*state.pool;
     let row = sqlx::query(
         "SELECT sa.*, dd.vid FROM synthesized_apps sa
-         JOIN detected_devices dd ON sa.device_id = dd.id WHERE sa.id = ?"
+         JOIN detected_devices dd ON sa.device_id = dd.id WHERE sa.id = ?",
     )
     .bind(&app_id)
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| e.to_string())?
     .ok_or_else(|| format!("App '{app_id}' not found"))?;
 
@@ -809,7 +983,9 @@ pub async fn sandbox_validate_app(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM synthesized_apps WHERE id = ?")
-        .bind(&app_id).fetch_one(pool).await
+        .bind(&app_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_app(&updated))
 }
@@ -822,7 +998,8 @@ pub async fn approve_synthesized_app(
     let pool = &*state.pool;
     let row = sqlx::query("SELECT * FROM synthesized_apps WHERE id = ?")
         .bind(&app_id)
-        .fetch_optional(pool).await
+        .fetch_optional(pool)
+        .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("App '{app_id}' not found"))?;
     let app_rec = map_app(&row);
@@ -835,9 +1012,10 @@ pub async fn approve_synthesized_app(
     let code_hash = hex::encode(Sha256::digest(app_rec.generated_code.as_bytes()));
 
     let head_row = sqlx::query(
-        "SELECT id, entry_hash FROM audit_entries ORDER BY sequence_number DESC LIMIT 1"
+        "SELECT id, entry_hash FROM audit_entries ORDER BY sequence_number DESC LIMIT 1",
     )
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| e.to_string())?;
 
     let (prev_id, prev_hash): (String, String) = head_row
@@ -847,15 +1025,14 @@ pub async fn approve_synthesized_app(
 
     let audit_id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let seq: i64 = sqlx::query(
-        "SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM audit_entries"
-    )
-    .fetch_one(pool).await
-    .map(|r| r.get::<i64, _>(0))
-    .unwrap_or(1);
+    let seq: i64 = sqlx::query("SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM audit_entries")
+        .fetch_one(pool)
+        .await
+        .map(|r| r.get::<i64, _>(0))
+        .unwrap_or(1);
 
     let entry_hash = hex::encode(Sha256::digest(
-        format!("{prev_hash}{code_hash}synthesized_app_approval{now}").as_bytes()
+        format!("{prev_hash}{code_hash}synthesized_app_approval{now}").as_bytes(),
     ));
 
     sqlx::query(
@@ -879,7 +1056,9 @@ pub async fn approve_synthesized_app(
     .map_err(|e| e.to_string())?;
 
     let updated = sqlx::query("SELECT * FROM synthesized_apps WHERE id = ?")
-        .bind(&app_id).fetch_one(pool).await
+        .bind(&app_id)
+        .fetch_one(pool)
+        .await
         .map_err(|e| e.to_string())?;
     Ok(map_app(&updated))
 }
@@ -891,13 +1070,14 @@ pub async fn list_synthesized_apps(
 ) -> Result<Vec<SynthesizedApp>, String> {
     let pool = &*state.pool;
     let rows = if let Some(ref did) = device_id {
-        sqlx::query(
-            "SELECT * FROM synthesized_apps WHERE device_id = ? ORDER BY created_at DESC"
-        )
-        .bind(did).fetch_all(pool).await
+        sqlx::query("SELECT * FROM synthesized_apps WHERE device_id = ? ORDER BY created_at DESC")
+            .bind(did)
+            .fetch_all(pool)
+            .await
     } else {
         sqlx::query("SELECT * FROM synthesized_apps ORDER BY created_at DESC")
-            .fetch_all(pool).await
+            .fetch_all(pool)
+            .await
     }
     .map_err(|e| e.to_string())?;
     Ok(rows.iter().map(map_app).collect())
@@ -910,10 +1090,19 @@ pub async fn delete_detected_device(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM synthesized_apps WHERE device_id = ?")
-        .bind(&id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM device_capability_profiles WHERE device_id = ?")
-        .bind(&id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM detected_devices WHERE id = ?")
-        .bind(&id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }

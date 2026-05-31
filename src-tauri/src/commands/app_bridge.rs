@@ -63,10 +63,7 @@ pub struct AppBridgeStatus {
 /// Check if Claude Code CLI (`claude`) is in PATH or known location
 pub fn detect_claude_cli() -> Option<String> {
     // First try PATH lookup
-    if let Ok(output) = std::process::Command::new("where")
-        .arg("claude")
-        .output()
-    {
+    if let Ok(output) = std::process::Command::new("where").arg("claude").output() {
         if output.status.success() {
             let path = String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -98,7 +95,11 @@ pub fn detect_cursor() -> Option<String> {
         return Some(exe);
     }
     // Try PATH
-    if std::process::Command::new("cursor").arg("--version").output().is_ok() {
+    if std::process::Command::new("cursor")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
         return Some("cursor (PATH)".to_string());
     }
     None
@@ -197,7 +198,7 @@ pub fn detect_all() -> Vec<AppBridgeStatus> {
                 detected,
                 install_path: path,
                 bridge_class: BridgeClass::ElectronApp,
-                queryable: false,   // no chat CLI — GUI only
+                queryable: false, // no chat CLI — GUI only
                 status_note: if detected {
                     "Detected — code context intent only; no chat CLI".to_string()
                 } else {
@@ -217,7 +218,7 @@ pub fn detect_all() -> Vec<AppBridgeStatus> {
                 detected,
                 install_path: path,
                 bridge_class: BridgeClass::ElectronApp,
-                queryable: false,   // language_server.exe present but API not yet mapped
+                queryable: false, // language_server.exe present but API not yet mapped
                 status_note: if detected {
                     let lsp_note = if lsp.is_some() { " + LSP server" } else { "" };
                     format!("Detected{lsp_note} — API interface under investigation")
@@ -240,9 +241,10 @@ pub fn detect_all() -> Vec<AppBridgeStatus> {
                     None
                 },
                 bridge_class: BridgeClass::AppXSandbox,
-                queryable: false,   // sandboxed — no filesystem or CLI bridge
+                queryable: false, // sandboxed — no filesystem or CLI bridge
                 status_note: if detected {
-                    "Detected — AppX sandbox prevents CLI bridge; use Microsoft Copilot API".to_string()
+                    "Detected — AppX sandbox prevents CLI bridge; use Microsoft Copilot API"
+                        .to_string()
                 } else {
                     "Microsoft Store Copilot not installed".to_string()
                 },
@@ -276,7 +278,11 @@ pub fn detect_all() -> Vec<AppBridgeStatus> {
 
 /// Query a desktop app bridge by its ID.
 /// Returns the spoken response (already spoken-length appropriate).
-pub async fn query_bridge(bridge_id: &str, system_prompt: &str, user_input: &str) -> Result<String, String> {
+pub async fn query_bridge(
+    bridge_id: &str,
+    system_prompt: &str,
+    user_input: &str,
+) -> Result<String, String> {
     match bridge_id {
         "claude_cli" => query_claude_cli(system_prompt, user_input).await,
         _ => Err(format!("Bridge '{bridge_id}' is not queryable yet")),
@@ -290,8 +296,7 @@ async fn query_claude_cli(system_prompt: &str, user_input: &str) -> Result<Strin
     use tokio::time::timeout;
 
     // Determine the claude binary path
-    let claude_path = detect_claude_cli()
-        .ok_or_else(|| "Claude CLI not found".to_string())?;
+    let claude_path = detect_claude_cli().ok_or_else(|| "Claude CLI not found".to_string())?;
 
     // Full prompt combining system + user input
     let full_prompt = format!(

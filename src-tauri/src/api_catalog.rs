@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CatalogCandidate {
-    pub model_id: String,             // UUID from models table (for engine routing)
-    pub catalog_id: String,           // id from api_catalog
+    pub model_id: String,   // UUID from models table (for engine routing)
+    pub catalog_id: String, // id from api_catalog
     pub provider_type: String,
     pub model_name: String,
     pub display_name: String,
@@ -136,7 +136,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["code","reasoning","creative","factual"]"#,
             endpoint_url: "https://api.anthropic.com",
         },
-
         // ── OpenAI ───────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "openai",
@@ -222,7 +221,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["factual","summarization","classification"]"#,
             endpoint_url: "https://api.openai.com/v1",
         },
-
         // ── Google ───────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "google",
@@ -280,7 +278,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["factual","summarization","code","multimodal"]"#,
             endpoint_url: "https://generativelanguage.googleapis.com/v1beta/openai",
         },
-
         // ── DeepSeek ─────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "deepseek",
@@ -310,7 +307,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["code","reasoning","factual"]"#,
             endpoint_url: "https://api.deepseek.com/v1",
         },
-
         // ── xAI ──────────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "xai",
@@ -354,7 +350,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["factual","creative","code"]"#,
             endpoint_url: "https://api.x.ai/v1",
         },
-
         // ── Mistral ───────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "mistral",
@@ -384,7 +379,6 @@ fn catalog_entries() -> Vec<CatalogEntry> {
             task_strengths: r#"["factual","summarization","classification"]"#,
             endpoint_url: "https://api.mistral.ai/v1",
         },
-
         // ── Groq ─────────────────────────────────────────────────────────────
         CatalogEntry {
             provider_type: "groq",
@@ -434,7 +428,10 @@ pub async fn seed(pool: &sqlx::SqlitePool) {
     ];
     for (pt, mn) in stale {
         let _ = sqlx::query("DELETE FROM api_catalog WHERE provider_type = ? AND model_name = ?")
-            .bind(pt).bind(mn).execute(pool).await;
+            .bind(pt)
+            .bind(mn)
+            .execute(pool)
+            .await;
         // Also remove stale rows from models table so they stop appearing in the UI.
         let _ = sqlx::query(
             "DELETE FROM models WHERE provider_type = ? AND model_name = ? AND source_class = 'online_api'"
@@ -493,7 +490,10 @@ pub async fn seed(pool: &sqlx::SqlitePool) {
         match result {
             Ok(_) => seeded += 1,
             Err(e_err) => {
-                eprintln!("[api_catalog] Failed to seed {}/{}: {e_err}", e.provider_type, e.model_name);
+                eprintln!(
+                    "[api_catalog] Failed to seed {}/{}: {e_err}",
+                    e.provider_type, e.model_name
+                );
                 failed += 1;
             }
         }
@@ -505,11 +505,20 @@ pub async fn seed(pool: &sqlx::SqlitePool) {
 /// Return curated catalog entries for a specific provider as
 /// (model_name, display_name, cost_tier, max_context_tokens) tuples.
 /// Used by provider_sync.rs for providers with no live models API (e.g. Anthropic).
-pub fn catalog_entries_for(provider_type: &str) -> Vec<(&'static str, &'static str, &'static str, Option<i64>)> {
+pub fn catalog_entries_for(
+    provider_type: &str,
+) -> Vec<(&'static str, &'static str, &'static str, Option<i64>)> {
     catalog_entries()
         .into_iter()
         .filter(|e| e.provider_type == provider_type)
-        .map(|e| (e.model_name, e.display_name, e.cost_tier, e.max_context_tokens))
+        .map(|e| {
+            (
+                e.model_name,
+                e.display_name,
+                e.cost_tier,
+                e.max_context_tokens,
+            )
+        })
         .collect()
 }
 
@@ -530,10 +539,7 @@ pub fn catalog_provider_types() -> Vec<&'static str> {
 /// For each catalog entry for this provider_type, ensure a corresponding row
 /// exists in the models table. If a key is discoverable via the stable key ref,
 /// the model is inserted as enabled; otherwise it is skipped (no key = unusable).
-pub async fn ensure_catalog_models_for_provider(
-    provider_type: &str,
-    pool: &sqlx::SqlitePool,
-) {
+pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx::SqlitePool) {
     let entries = catalog_entries();
     let provider_entries: Vec<&CatalogEntry> = entries
         .iter()
@@ -547,7 +553,10 @@ pub async fn ensure_catalog_models_for_provider(
     // The stable key ref for this provider. Catalog models share it.
     // Only populated explicitly by save_direct_provider_key — never inferred from manually-added models.
     let stable_key_ref = format!("direct_key_{}", provider_type);
-    let key_available = !key_store::retrieve_key(&stable_key_ref).await.unwrap_or_default().is_empty();
+    let key_available = !key_store::retrieve_key(&stable_key_ref)
+        .await
+        .unwrap_or_default()
+        .is_empty();
 
     // If no key found, skip inserting new catalog entries — don't touch existing rows.
     if !key_available {
@@ -646,7 +655,13 @@ pub async fn ensure_catalog_models_for_provider(
 /// Online" never permanently block a provider from the swarm builder.
 pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
     const DIRECT_PROVIDERS: &[&str] = &[
-        "anthropic", "openai", "google", "deepseek", "xai", "groq", "mistral",
+        "anthropic",
+        "openai",
+        "google",
+        "deepseek",
+        "xai",
+        "groq",
+        "mistral",
     ];
     let now = chrono::Utc::now().to_rfc3339();
     for &provider in DIRECT_PROVIDERS {
@@ -671,7 +686,9 @@ pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
         .await;
     }
     // Same for OpenRouter
-    let or_key = key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default();
+    let or_key = key_store::retrieve_key("openrouter_api_key")
+        .await
+        .unwrap_or_default();
     if !or_key.is_empty() {
         let _ = sqlx::query(
             "UPDATE models SET
@@ -721,7 +738,9 @@ pub async fn get_catalog_candidates(
         // Without this check, models inserted in a prior session (when a key was set)
         // remain enabled and flood the candidate pool after the key is removed.
         let stable_key_ref = format!("direct_key_{provider_type}");
-        let stable_key_val = key_store::retrieve_key(&stable_key_ref).await.unwrap_or_default();
+        let stable_key_val = key_store::retrieve_key(&stable_key_ref)
+            .await
+            .unwrap_or_default();
         let has_stable_key = !stable_key_val.is_empty();
         // Fallback: check every enabled model for this provider for a working key.
         // Three cases for how a key can be stored:
@@ -733,7 +752,7 @@ pub async fn get_catalog_candidates(
         } else {
             let model_rows: Vec<(String, String)> = sqlx::query_as(
                 "SELECT id, api_key_ref FROM models
-                 WHERE provider_type = ? AND enabled = 1"
+                 WHERE provider_type = ? AND enabled = 1",
             )
             .bind(provider_type)
             .fetch_all(pool)
@@ -743,9 +762,17 @@ pub async fn get_catalog_candidates(
             let mut checked: std::collections::HashSet<String> = std::collections::HashSet::new();
             for (model_id, key_ref) in &model_rows {
                 // For empty api_key_ref, the key is stored under the model's own UUID.
-                let lookup = if key_ref.is_empty() { model_id } else { key_ref };
+                let lookup = if key_ref.is_empty() {
+                    model_id
+                } else {
+                    key_ref
+                };
                 if checked.insert(lookup.clone()) {
-                    if !key_store::retrieve_key(lookup).await.unwrap_or_default().is_empty() {
+                    if !key_store::retrieve_key(lookup)
+                        .await
+                        .unwrap_or_default()
+                        .is_empty()
+                    {
                         found = true;
                         break;
                     }
@@ -863,13 +890,13 @@ pub async fn get_catalog_candidates(
         _ => {
             // balanced: sort by performance_rank first, cost as tiebreaker
             candidates.sort_by(|a, b| {
-                a.performance_rank
-                    .cmp(&b.performance_rank)
-                    .then_with(|| {
-                        let a_cost = a.input_cost_per_mtok.unwrap_or(f64::MAX);
-                        let b_cost = b.input_cost_per_mtok.unwrap_or(f64::MAX);
-                        a_cost.partial_cmp(&b_cost).unwrap_or(std::cmp::Ordering::Equal)
-                    })
+                a.performance_rank.cmp(&b.performance_rank).then_with(|| {
+                    let a_cost = a.input_cost_per_mtok.unwrap_or(f64::MAX);
+                    let b_cost = b.input_cost_per_mtok.unwrap_or(f64::MAX);
+                    a_cost
+                        .partial_cmp(&b_cost)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
             });
         }
     }
@@ -889,7 +916,7 @@ pub async fn refresh_api_catalog_models(
     let pool = &*state.pool;
     seed(pool).await;
     let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM models WHERE source_class = 'online_api' AND enabled = 1"
+        "SELECT COUNT(*) FROM models WHERE source_class = 'online_api' AND enabled = 1",
     )
     .fetch_one(pool)
     .await

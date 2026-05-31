@@ -13,11 +13,11 @@
 //! the LLM prompt, the frontend calls execute_prompt with it, then calls
 //! save_artifact on completion. No streaming duplication.
 
-use crate::AppState;
 use crate::commands::engine::APP_CONTEXT_BLOCK;
+use crate::AppState;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
-use sha2::{Sha256, Digest};
 use tauri::State;
 
 // ─── Structs ──────────────────────────────────────────────────────────────────
@@ -61,7 +61,9 @@ pub struct ArtifactVersionDiff {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 fn now_utc() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
 fn sha256(s: &str) -> String {
@@ -125,7 +127,9 @@ pub async fn create_pipeline_session(
 
     // Derive title from first line of transcript if not provided
     let derived_title = title.or_else(|| {
-        transcript_str.lines().next()
+        transcript_str
+            .lines()
+            .next()
             .map(|l| l.chars().take(80).collect::<String>())
             .filter(|s| !s.is_empty())
     });
@@ -164,7 +168,7 @@ pub async fn update_pipeline_transcript(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query(
-        "UPDATE pipeline_sessions SET step1_transcript = ? WHERE id = ? AND status = 'active'"
+        "UPDATE pipeline_sessions SET step1_transcript = ? WHERE id = ? AND status = 'active'",
     )
     .bind(&transcript)
     .bind(&session_id)
@@ -182,7 +186,7 @@ pub async fn get_pipeline_session(
     let pool = &*state.pool;
     let row = sqlx::query(
         "SELECT id, title, source_chat_id, step1_transcript, status, locked_at, sent_at, created_at
-         FROM pipeline_sessions WHERE id = ?"
+         FROM pipeline_sessions WHERE id = ?",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -200,7 +204,7 @@ pub async fn list_pipeline_sessions(
     let n = limit.unwrap_or(20);
     let rows = sqlx::query(
         "SELECT id, title, source_chat_id, step1_transcript, status, locked_at, sent_at, created_at
-         FROM pipeline_sessions ORDER BY created_at DESC LIMIT ?"
+         FROM pipeline_sessions ORDER BY created_at DESC LIMIT ?",
     )
     .bind(n)
     .fetch_all(pool)
@@ -237,16 +241,16 @@ pub async fn get_artifact_prompt(
     let pool = &*state.pool;
 
     // Load session
-    let sess_row = sqlx::query(
-        "SELECT step1_transcript, title FROM pipeline_sessions WHERE id = ?"
-    )
-    .bind(&session_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("Session not found: {e}"))?;
+    let sess_row =
+        sqlx::query("SELECT step1_transcript, title FROM pipeline_sessions WHERE id = ?")
+            .bind(&session_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("Session not found: {e}"))?;
 
     let transcript: String = sess_row.try_get("step1_transcript").unwrap_or_default();
-    let title: String = sess_row.try_get::<Option<String>, _>("title")
+    let title: String = sess_row
+        .try_get::<Option<String>, _>("title")
         .unwrap_or(None)
         .unwrap_or_else(|| "Untitled Plan".to_string());
 
@@ -254,7 +258,7 @@ pub async fn get_artifact_prompt(
     let prior_rows = sqlx::query(
         "SELECT step, content_md FROM pipeline_artifacts
          WHERE session_id = ?
-         ORDER BY step ASC, version DESC"
+         ORDER BY step ASC, version DESC",
     )
     .bind(&session_id)
     .fetch_all(pool)
@@ -429,7 +433,7 @@ pub async fn get_artifacts(
          ) latest ON a.session_id = latest.session_id
                   AND a.step = latest.step
                   AND a.version = latest.max_ver
-         ORDER BY a.step ASC"
+         ORDER BY a.step ASC",
     )
     .bind(&session_id)
     .fetch_all(pool)
@@ -451,19 +455,26 @@ pub async fn get_artifact(
         sqlx::query(
             "SELECT id, session_id, step, artifact_type, content_md, content_hash,
                     version, caused_by_msg, locked, created_at
-             FROM pipeline_artifacts WHERE session_id = ? AND step = ? AND version = ?"
+             FROM pipeline_artifacts WHERE session_id = ? AND step = ? AND version = ?",
         )
-        .bind(&session_id).bind(step as i64).bind(v)
-        .fetch_optional(pool).await.map_err(|e| e.to_string())?
+        .bind(&session_id)
+        .bind(step as i64)
+        .bind(v)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
     } else {
         sqlx::query(
             "SELECT id, session_id, step, artifact_type, content_md, content_hash,
                     version, caused_by_msg, locked, created_at
              FROM pipeline_artifacts WHERE session_id = ? AND step = ?
-             ORDER BY version DESC LIMIT 1"
+             ORDER BY version DESC LIMIT 1",
         )
-        .bind(&session_id).bind(step as i64)
-        .fetch_optional(pool).await.map_err(|e| e.to_string())?
+        .bind(&session_id)
+        .bind(step as i64)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
     };
     Ok(row.as_ref().map(row_to_artifact))
 }
@@ -485,9 +496,10 @@ pub async fn lock_artifact(
         "SELECT id, session_id, step, artifact_type, content_md, content_hash,
                 version, caused_by_msg, locked, created_at
          FROM pipeline_artifacts WHERE session_id = ? AND step = ?
-         ORDER BY version DESC LIMIT 1"
+         ORDER BY version DESC LIMIT 1",
     )
-    .bind(&session_id).bind(step as i64)
+    .bind(&session_id)
+    .bind(step as i64)
     .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?
@@ -518,10 +530,13 @@ pub async fn compare_artifact_versions(
     // Latest (current) version
     let current_row = sqlx::query(
         "SELECT version, content_md FROM pipeline_artifacts
-         WHERE session_id = ? AND step = ? ORDER BY version DESC LIMIT 1"
+         WHERE session_id = ? AND step = ? ORDER BY version DESC LIMIT 1",
     )
-    .bind(&session_id).bind(step as i64)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?
+    .bind(&session_id)
+    .bind(step as i64)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
     .ok_or("No current artifact found")?;
 
     let current_ver: i64 = current_row.try_get("version").unwrap_or(1);
@@ -531,13 +546,19 @@ pub async fn compare_artifact_versions(
     let locked_row = sqlx::query(
         "SELECT version, content_md FROM pipeline_artifacts
          WHERE session_id = ? AND step = ? AND locked = 1
-         ORDER BY version DESC LIMIT 1"
+         ORDER BY version DESC LIMIT 1",
     )
-    .bind(&session_id).bind(step as i64)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    .bind(&session_id)
+    .bind(step as i64)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let (locked_ver, locked_md) = match locked_row {
-        Some(r) => (r.try_get::<i64, _>("version").unwrap_or(0), r.try_get("content_md").unwrap_or_default()),
+        Some(r) => (
+            r.try_get::<i64, _>("version").unwrap_or(0),
+            r.try_get("content_md").unwrap_or_default(),
+        ),
         None => (0i64, String::new()),
     };
 
@@ -545,13 +566,20 @@ pub async fn compare_artifact_versions(
     let current_lines: std::collections::HashSet<&str> = current_md.lines().collect();
     let locked_lines: std::collections::HashSet<&str> = locked_md.lines().collect();
 
-    let added: Vec<String> = current_md.lines()
+    let added: Vec<String> = current_md
+        .lines()
         .filter(|l| !locked_lines.contains(l))
-        .map(String::from).collect();
-    let removed: Vec<String> = locked_md.lines()
+        .map(String::from)
+        .collect();
+    let removed: Vec<String> = locked_md
+        .lines()
         .filter(|l| !current_lines.contains(l))
-        .map(String::from).collect();
-    let unchanged = current_md.lines().filter(|l| locked_lines.contains(l)).count();
+        .map(String::from)
+        .collect();
+    let unchanged = current_md
+        .lines()
+        .filter(|l| locked_lines.contains(l))
+        .count();
 
     Ok(ArtifactVersionDiff {
         step: step as i64,
@@ -577,10 +605,13 @@ pub async fn get_send_to_chat_text(
 
     let row = sqlx::query(
         "SELECT artifact_type, content_md FROM pipeline_artifacts
-         WHERE session_id = ? AND step = ? ORDER BY version DESC LIMIT 1"
+         WHERE session_id = ? AND step = ? ORDER BY version DESC LIMIT 1",
     )
-    .bind(&session_id).bind(step as i64)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?
+    .bind(&session_id)
+    .bind(step as i64)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
     .ok_or("No artifact found for this step")?;
 
     let atype: String = row.try_get("artifact_type").unwrap_or_default();
@@ -613,7 +644,7 @@ pub async fn lock_and_send_to_orchestrator(
 
     // Verify all three steps exist
     let artifact_count: i64 = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(DISTINCT step) FROM pipeline_artifacts WHERE session_id = ?"
+        "SELECT COUNT(DISTINCT step) FROM pipeline_artifacts WHERE session_id = ?",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -633,18 +664,24 @@ pub async fn lock_and_send_to_orchestrator(
             "UPDATE pipeline_artifacts SET locked = 1
              WHERE session_id = ? AND step = ?
                AND version = (SELECT MAX(version) FROM pipeline_artifacts
-                              WHERE session_id = ? AND step = ?)"
+                              WHERE session_id = ? AND step = ?)",
         )
-        .bind(&session_id).bind(step)
-        .bind(&session_id).bind(step)
-        .execute(pool).await.ok();
+        .bind(&session_id)
+        .bind(step)
+        .bind(&session_id)
+        .bind(step)
+        .execute(pool)
+        .await
+        .ok();
     }
 
     // Mark session as sent
     sqlx::query(
-        "UPDATE pipeline_sessions SET status = 'sent', locked_at = ?, sent_at = ? WHERE id = ?"
+        "UPDATE pipeline_sessions SET status = 'sent', locked_at = ?, sent_at = ? WHERE id = ?",
     )
-    .bind(&now).bind(&now).bind(&session_id)
+    .bind(&now)
+    .bind(&now)
+    .bind(&session_id)
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -652,7 +689,7 @@ pub async fn lock_and_send_to_orchestrator(
     // Fetch the handoff artifact (Step 4)
     let handoff_row = sqlx::query(
         "SELECT content_md, content_hash FROM pipeline_artifacts
-         WHERE session_id = ? AND step = 4 ORDER BY version DESC LIMIT 1"
+         WHERE session_id = ? AND step = 4 ORDER BY version DESC LIMIT 1",
     )
     .bind(&session_id)
     .fetch_one(pool)
@@ -670,10 +707,11 @@ pub async fn lock_and_send_to_orchestrator(
         "execution_profile": profile,
         "handoff_hash": handoff_hash,
         "artifact_count": 3,
-    }).to_string();
+    })
+    .to_string();
 
     let prev_hash: String = sqlx::query_scalar::<_, String>(
-        "SELECT hash FROM audit_entries ORDER BY created_at DESC LIMIT 1"
+        "SELECT hash FROM audit_entries ORDER BY created_at DESC LIMIT 1",
     )
     .fetch_optional(pool)
     .await
@@ -685,7 +723,7 @@ pub async fn lock_and_send_to_orchestrator(
 
     sqlx::query(
         "INSERT INTO audit_entries (id, event_type, payload, prev_hash, hash, created_at)
-         VALUES (?, 'PipelineSentToOrchestrator', ?, ?, ?, ?)"
+         VALUES (?, 'PipelineSentToOrchestrator', ?, ?, ?, ?)",
     )
     .bind(&audit_id)
     .bind(&audit_payload)
@@ -720,17 +758,20 @@ pub async fn simulate_pipeline_handoff(
 
     let row = sqlx::query(
         "SELECT content_md FROM pipeline_artifacts
-         WHERE session_id = ? AND step = 4 ORDER BY version DESC LIMIT 1"
+         WHERE session_id = ? AND step = 4 ORDER BY version DESC LIMIT 1",
     )
     .bind(&session_id)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
     .ok_or("Generate the Handoff artifact (Step 4) before simulating.")?;
 
     let handoff_md: String = row.try_get("content_md").unwrap_or_default();
 
     // Delegate to plan_simulation command logic via shared pool call
     // We call simulate_plan's inner logic: check the handoff for common issues.
-    let task_count = handoff_md.lines()
+    let task_count = handoff_md
+        .lines()
         .filter(|l| l.trim().starts_with("TASK-"))
         .count();
 
@@ -739,7 +780,9 @@ pub async fn simulate_pipeline_handoff(
 
     let mut issues: Vec<String> = Vec::new();
     if task_count == 0 {
-        issues.push("No TASK-NNN entries found in handoff — task sequence may be missing.".to_string());
+        issues.push(
+            "No TASK-NNN entries found in handoff — task sequence may be missing.".to_string(),
+        );
     }
     if !has_rollback {
         issues.push("No rollback plan detected in handoff.".to_string());

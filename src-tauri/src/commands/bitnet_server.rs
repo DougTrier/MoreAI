@@ -23,20 +23,22 @@
 //!   bitnet:log              { line: String }
 //!   bitnet:install_progress { stage: String, pct: u8 }
 
+use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
-use tokio::io::{AsyncBufReadExt, BufReader, AsyncWriteExt};
-use tokio::process::Command as TokioCmd;
 use tauri::{AppHandle, Emitter, Manager};
-use serde::Serialize;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command as TokioCmd;
 
 /// Preferred port for the BitNet engine. If this port is occupied by a foreign
 /// process at startup, `start_bitnet_server` will try the next ports in sequence
 /// (up to BITNET_PORT + PORT_SEARCH_RANGE − 1) and bind to the first free one.
 pub const BITNET_PORT: u16 = 11435; // preferred; will step up to 11444 if occupied
 const PORT_SEARCH_RANGE: u16 = 10;
-#[cfg(target_os = "windows")] const SERVER_EXE_NAME: &str = "llama-server.exe";
-#[cfg(not(target_os = "windows"))] const SERVER_EXE_NAME: &str = "llama-server";
+#[cfg(target_os = "windows")]
+const SERVER_EXE_NAME: &str = "llama-server.exe";
+#[cfg(not(target_os = "windows"))]
+const SERVER_EXE_NAME: &str = "llama-server";
 
 // AUDIT-CRIT-017 fix: replaced std::sync::Mutex statics with lock-free atomics
 // and std::sync::RwLock to eliminate the risk of blocking Tokio worker threads.
@@ -44,9 +46,9 @@ const PORT_SEARCH_RANGE: u16 = 10;
 // ENGINE_PID: AtomicU32 — 0 = no engine running, non-zero = OS process ID
 // ACTUAL_PORT: AtomicU16 — current bound port; reset to BITNET_PORT on stop
 // CURRENT_MODEL: RwLock — guards never cross .await; reads take shared lock only
-static ENGINE_PID:    AtomicU32  = AtomicU32::new(0);
-static USER_STOPPED:  AtomicBool = AtomicBool::new(true);
-static ACTUAL_PORT:   AtomicU16  = AtomicU16::new(BITNET_PORT);
+static ENGINE_PID: AtomicU32 = AtomicU32::new(0);
+static USER_STOPPED: AtomicBool = AtomicBool::new(true);
+static ACTUAL_PORT: AtomicU16 = AtomicU16::new(BITNET_PORT);
 static CURRENT_MODEL: std::sync::OnceLock<std::sync::RwLock<Option<String>>> =
     std::sync::OnceLock::new();
 
@@ -81,7 +83,9 @@ fn bundled_engine_dir(app: &AppHandle) -> Option<PathBuf> {
     // 1. Production / already-bundled path
     if let Ok(res) = app.path().resource_dir() {
         let p = res.join("bitnet_engine");
-        if p.join(SERVER_EXE_NAME).exists() { return Some(p); }
+        if p.join(SERVER_EXE_NAME).exists() {
+            return Some(p);
+        }
     }
     // 2. Dev fallback: check the source resources/ directory at compile-time path
     #[cfg(debug_assertions)]
@@ -89,7 +93,9 @@ fn bundled_engine_dir(app: &AppHandle) -> Option<PathBuf> {
         let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources")
             .join("bitnet_engine");
-        if p.join(SERVER_EXE_NAME).exists() { return Some(p); }
+        if p.join(SERVER_EXE_NAME).exists() {
+            return Some(p);
+        }
     }
     None
 }
@@ -113,13 +119,17 @@ fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&dest_dir)
         .map_err(|e| format!("Cannot create engine directory: {e}"))?;
 
-    for entry in std::fs::read_dir(&src_dir)
-        .map_err(|e| format!("Cannot read bundled engine: {e}"))?
+    for entry in
+        std::fs::read_dir(&src_dir).map_err(|e| format!("Cannot read bundled engine: {e}"))?
     {
         let entry = entry.map_err(|e| e.to_string())?;
         let dest = dest_dir.join(entry.file_name());
-        std::fs::copy(entry.path(), &dest)
-            .map_err(|e| format!("Cannot extract {}: {e}", entry.file_name().to_string_lossy()))?;
+        std::fs::copy(entry.path(), &dest).map_err(|e| {
+            format!(
+                "Cannot extract {}: {e}",
+                entry.file_name().to_string_lossy()
+            )
+        })?;
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -148,7 +158,7 @@ fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
 /// has no listener. If all ports in the range are occupied, returns the preferred
 /// port (the caller's bind attempt will then surface a clear OS error).
 fn find_available_port() -> u16 {
-    use std::net::{TcpListener, SocketAddr, IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
     for port in BITNET_PORT..BITNET_PORT + PORT_SEARCH_RANGE {
         if TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)).is_ok() {
             return port;
@@ -214,16 +224,18 @@ fn backup_current_engine() -> Result<(), String> {
     }
     let dst = backup_dir();
     if dst.exists() {
-        std::fs::remove_dir_all(&dst)
-            .map_err(|e| format!("Cannot clear old backup: {e}"))?;
+        std::fs::remove_dir_all(&dst).map_err(|e| format!("Cannot clear old backup: {e}"))?;
     }
-    std::fs::create_dir_all(&dst)
-        .map_err(|e| format!("Cannot create backup dir: {e}"))?;
+    std::fs::create_dir_all(&dst).map_err(|e| format!("Cannot create backup dir: {e}"))?;
     for entry in std::fs::read_dir(&src).map_err(|e| format!("Cannot read engine dir: {e}"))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let dst_path = dst.join(entry.file_name());
-        std::fs::copy(entry.path(), &dst_path)
-            .map_err(|e| format!("Backup failed for {}: {e}", entry.file_name().to_string_lossy()))?;
+        std::fs::copy(entry.path(), &dst_path).map_err(|e| {
+            format!(
+                "Backup failed for {}: {e}",
+                entry.file_name().to_string_lossy()
+            )
+        })?;
     }
     Ok(())
 }
@@ -231,10 +243,13 @@ fn backup_current_engine() -> Result<(), String> {
 // ── Event helpers ─────────────────────────────────────────────────────────────
 
 fn emit_status(app: &AppHandle, running: bool, model: Option<String>) {
-    let _ = app.emit("bitnet:status", serde_json::json!({
-        "running": running,
-        "model":   model,
-    }));
+    let _ = app.emit(
+        "bitnet:status",
+        serde_json::json!({
+            "running": running,
+            "model":   model,
+        }),
+    );
 }
 
 fn emit_log(app: &AppHandle, line: impl Into<String>) {
@@ -245,24 +260,30 @@ fn emit_log(app: &AppHandle, line: impl Into<String>) {
 
 #[derive(Serialize, Clone)]
 pub struct BitNetEngineStatus {
-    pub installed:   bool,
-    pub running:     bool,
-    pub model_path:  Option<String>,
-    pub port:        u16,
-    pub version:     Option<String>,
-    pub has_backup:  bool,
+    pub installed: bool,
+    pub running: bool,
+    pub model_path: Option<String>,
+    pub port: u16,
+    pub version: Option<String>,
+    pub has_backup: bool,
 }
 
 #[tauri::command]
 pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
     let installed = server_exe().exists() || bundled_engine_path(&app).is_some();
-    let running   = ENGINE_PID.load(Ordering::SeqCst) != 0;
+    let running = ENGINE_PID.load(Ordering::SeqCst) != 0;
     BitNetEngineStatus {
         installed,
         running,
-        model_path: model_lock().read().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone(),
-        port:       if running { actual_port() } else { BITNET_PORT },
-        version:    read_installed_version(),
+        model_path: model_lock()
+            .read()
+            .unwrap_or_else(|e| {
+                eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                e.into_inner()
+            })
+            .clone(),
+        port: if running { actual_port() } else { BITNET_PORT },
+        version: read_installed_version(),
         has_backup: has_backup_binary(),
     }
 }
@@ -284,8 +305,10 @@ pub async fn ensure_engine_available(app: &AppHandle) -> Result<(), String> {
         emit_log(app, "[BitNet] Extracting bundled engine on first launch…");
         extract_bundled_engine(app)?;
         emit_log(app, "[BitNet] Engine ready.");
-        let _ = app.emit("bitnet:install_progress",
-            serde_json::json!({ "stage": "Engine ready", "pct": 100u8 }));
+        let _ = app.emit(
+            "bitnet:install_progress",
+            serde_json::json!({ "stage": "Engine ready", "pct": 100u8 }),
+        );
         return Ok(());
     }
     Err("Engine not bundled — dev mode: use 'Install Engine' to download it.".to_string())
@@ -324,7 +347,9 @@ pub fn scan_local_bitnet_models() -> Vec<serde_json::Value> {
     };
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+        if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
+            continue;
+        }
         let stem = match path.file_stem().and_then(|s| s.to_str()) {
             Some(s) => s.to_string(),
             None => continue,
@@ -365,27 +390,34 @@ pub async fn import_gguf_file(
     if src.extension().and_then(|e| e.to_str()) != Some("gguf") {
         return Err("Only .gguf files can be imported.".to_string());
     }
-    let stem = src.file_stem()
+    let stem = src
+        .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("imported_model")
         .to_string();
     let name = local_name.unwrap_or_else(|| stem.clone());
     let dest_dir = models_dir();
-    std::fs::create_dir_all(&dest_dir)
-        .map_err(|e| format!("Cannot create models dir: {e}"))?;
+    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("Cannot create models dir: {e}"))?;
     let dest = dest_dir.join(format!("{}.gguf", name));
     if src.canonicalize().ok() != dest.canonicalize().ok() {
-        std::fs::copy(&src, &dest)
-            .map_err(|e| format!("Cannot copy GGUF ({} MB): {e}",
-                std::fs::metadata(&src).map(|m| m.len() / (1024*1024)).unwrap_or(0)))?;
+        std::fs::copy(&src, &dest).map_err(|e| {
+            format!(
+                "Cannot copy GGUF ({} MB): {e}",
+                std::fs::metadata(&src)
+                    .map(|m| m.len() / (1024 * 1024))
+                    .unwrap_or(0)
+            )
+        })?;
     }
-    let now      = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
     let endpoint = "http://127.0.0.1:11435/v1".to_string();
-    let display  = name.replace(['-', '_'], " ");
-    let updated  = sqlx::query!(
+    let display = name.replace(['-', '_'], " ");
+    let updated = sqlx::query!(
         "UPDATE models SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
          WHERE model_name = ?",
-        endpoint, now, name
+        endpoint,
+        now,
+        name
     )
     .execute(&*state.pool)
     .await
@@ -399,7 +431,12 @@ pub async fn import_gguf_file(
                 model_name, enabled, supports_streaming, cert_fingerprint,
                 cost_tier, shareable, max_context_tokens, created_at, updated_at)
              VALUES (?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?)",
-            new_id, display, endpoint, name, now, now
+            new_id,
+            display,
+            endpoint,
+            name,
+            now,
+            now
         )
         .execute(&*state.pool)
         .await;
@@ -415,8 +452,10 @@ pub async fn import_gguf_file(
 /// If `backup_first` is true, the existing engine dir is backed up before downloading.
 async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<String, String> {
     let emit_progress = |stage: &str, pct: u8| {
-        let _ = app.emit("bitnet:install_progress",
-            serde_json::json!({ "stage": stage, "pct": pct }));
+        let _ = app.emit(
+            "bitnet:install_progress",
+            serde_json::json!({ "stage": stage, "pct": pct }),
+        );
     };
 
     emit_progress("Checking for latest BitNet release…", 0);
@@ -439,7 +478,10 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
         .await
         .map_err(|e| format!("Cannot parse release JSON: {e}"))?;
 
-    let tag_name = release["tag_name"].as_str().unwrap_or("unknown").to_string();
+    let tag_name = release["tag_name"]
+        .as_str()
+        .unwrap_or("unknown")
+        .to_string();
 
     let assets = release["assets"].as_array()
         .ok_or_else(|| "No assets found in the latest BitNet release. The project may not yet publish pre-built Windows binaries. Please build from source: https://github.com/ggerganov/llama.cpp".to_string())?;
@@ -447,36 +489,52 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
     if assets.is_empty() {
         return Err(
             "No release assets found. BitNet may not yet publish pre-built binaries. \
-             Please build from source: https://github.com/ggerganov/llama.cpp".to_string()
+             Please build from source: https://github.com/ggerganov/llama.cpp"
+                .to_string(),
         );
     }
 
     // ── 2. Find a suitable Windows CPU zip asset ─────────────────────────────
     // Priority for llama.cpp releases: win-cpu-x64 > win-avx2 > win-avx > any win x64 zip
-    let win_asset = assets.iter().find(|a| {
-        let name = a["name"].as_str().unwrap_or("").to_lowercase();
-        name.ends_with(".zip") && name.contains("win") && name.contains("cpu") && name.contains("x64")
-    }).or_else(|| assets.iter().find(|a| {
-        let name = a["name"].as_str().unwrap_or("").to_lowercase();
-        name.ends_with(".zip") && name.contains("win") && name.contains("avx2") && name.contains("x64")
-    })).or_else(|| assets.iter().find(|a| {
-        let name = a["name"].as_str().unwrap_or("").to_lowercase();
-        name.ends_with(".zip") && name.contains("win")
-            && (name.contains("x64") || name.contains("amd64"))
-            && !name.contains("cuda") && !name.contains("vulkan") && !name.contains("hip")
-    }));
+    let win_asset = assets
+        .iter()
+        .find(|a| {
+            let name = a["name"].as_str().unwrap_or("").to_lowercase();
+            name.ends_with(".zip")
+                && name.contains("win")
+                && name.contains("cpu")
+                && name.contains("x64")
+        })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let name = a["name"].as_str().unwrap_or("").to_lowercase();
+                name.ends_with(".zip")
+                    && name.contains("win")
+                    && name.contains("avx2")
+                    && name.contains("x64")
+            })
+        })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let name = a["name"].as_str().unwrap_or("").to_lowercase();
+                name.ends_with(".zip")
+                    && name.contains("win")
+                    && (name.contains("x64") || name.contains("amd64"))
+                    && !name.contains("cuda")
+                    && !name.contains("vulkan")
+                    && !name.contains("hip")
+            })
+        });
 
     let asset = win_asset.ok_or_else(|| {
-        let names: Vec<&str> = assets.iter()
-            .filter_map(|a| a["name"].as_str())
-            .collect();
+        let names: Vec<&str> = assets.iter().filter_map(|a| a["name"].as_str()).collect();
         format!(
             "No Windows CPU binary found in the latest release. Available assets: {}.",
             names.join(", ")
         )
     })?;
 
-    let dl_url  = asset["browser_download_url"].as_str().unwrap_or("");
+    let dl_url = asset["browser_download_url"].as_str().unwrap_or("");
     let dl_name = asset["name"].as_str().unwrap_or("engine.zip");
 
     if dl_url.is_empty() {
@@ -492,10 +550,14 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
     }
 
     emit_progress(&format!("Downloading {dl_name}…"), 5);
-    emit_log(app, format!("[BitNet] Downloading {dl_name} ({tag_name}) from {dl_url}"));
+    emit_log(
+        app,
+        format!("[BitNet] Downloading {dl_name} ({tag_name}) from {dl_url}"),
+    );
 
     // ── 3. Download the zip ───────────────────────────────────────────────────
-    let mut resp = client.get(dl_url)
+    let mut resp = client
+        .get(dl_url)
         .send()
         .await
         .map_err(|e| format!("Download failed: {e}"))?;
@@ -505,19 +567,23 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
     }
 
     let total = resp.content_length().unwrap_or(0);
-    let tmp_zip = std::env::temp_dir()
-        .join(format!("bitnet_engine_{}.zip", std::process::id()));
+    let tmp_zip = std::env::temp_dir().join(format!("bitnet_engine_{}.zip", std::process::id()));
 
     {
-        let mut file = tokio::fs::File::create(&tmp_zip).await
+        let mut file = tokio::fs::File::create(&tmp_zip)
+            .await
             .map_err(|e| format!("Cannot write temp file: {e}"))?;
         let mut downloaded: u64 = 0;
         let mut last_pct: u8 = 5;
 
-        while let Some(chunk) = resp.chunk().await
+        while let Some(chunk) = resp
+            .chunk()
+            .await
             .map_err(|e| format!("Download error: {e}"))?
         {
-            file.write_all(&chunk).await.map_err(|e| format!("Write error: {e}"))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Write error: {e}"))?;
             downloaded += chunk.len() as u64;
             if total > 0 {
                 let pct = (5 + (downloaded as f64 / total as f64 * 80.0) as u8).min(85);
@@ -535,33 +601,36 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
     emit_log(app, "[BitNet] Extracting…");
 
     let install_dir = engine_dir();
-    std::fs::create_dir_all(&install_dir)
-        .map_err(|e| format!("Cannot create install dir: {e}"))?;
+    std::fs::create_dir_all(&install_dir).map_err(|e| format!("Cannot create install dir: {e}"))?;
 
-    let zip_data = std::fs::read(&tmp_zip)
-        .map_err(|e| format!("Cannot read zip: {e}"))?;
+    let zip_data = std::fs::read(&tmp_zip).map_err(|e| format!("Cannot read zip: {e}"))?;
     let _ = std::fs::remove_file(&tmp_zip);
 
     let cursor = std::io::Cursor::new(zip_data);
-    let mut archive = zip::ZipArchive::new(cursor)
-        .map_err(|e| format!("Cannot open zip archive: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("Cannot open zip archive: {e}"))?;
 
     let mut found_server = false;
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)
+        let mut entry = archive
+            .by_index(i)
             .map_err(|e| format!("Zip entry error: {e}"))?;
         let raw_name = entry.name().to_string();
         let lower = raw_name.to_lowercase();
 
         // Only match the main inference server — NOT llama-rpc-server.exe which
         // has an entirely different CLI and would overwrite the real binary.
-        let is_server = (lower == "llama-server.exe" || lower == "server.exe" || lower == "llama-server")
-            && !lower.contains("rpc");
-        let is_dll    = lower.ends_with(".dll");
-        let is_ggml   = lower.contains("ggml") && (lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib"));
+        let is_server =
+            (lower == "llama-server.exe" || lower == "server.exe" || lower == "llama-server")
+                && !lower.contains("rpc");
+        let is_dll = lower.ends_with(".dll");
+        let is_ggml = lower.contains("ggml")
+            && (lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib"));
 
-        if !is_server && !is_dll && !is_ggml { continue; }
+        if !is_server && !is_dll && !is_ggml {
+            continue;
+        }
 
         let file_name = std::path::Path::new(&raw_name)
             .file_name()
@@ -579,22 +648,23 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
             install_dir.join(&file_name)
         };
 
-        let mut out = std::fs::File::create(&dest)
-            .map_err(|e| format!("Cannot write {file_name}: {e}"))?;
+        let mut out =
+            std::fs::File::create(&dest).map_err(|e| format!("Cannot write {file_name}: {e}"))?;
         std::io::copy(&mut entry, &mut out)
             .map_err(|e| format!("Cannot extract {file_name}: {e}"))?;
 
-        if is_server { found_server = true; }
+        if is_server {
+            found_server = true;
+        }
         emit_log(app, format!("[BitNet] Extracted {file_name}"));
     }
 
     if !found_server {
         let _ = std::fs::remove_dir_all(&install_dir);
-        return Err(
-            "Could not find a server binary in the downloaded zip. \
+        return Err("Could not find a server binary in the downloaded zip. \
              The release format may have changed — please build from source: \
-             https://github.com/ggerganov/llama.cpp".to_string()
-        );
+             https://github.com/ggerganov/llama.cpp"
+            .to_string());
     }
 
     // ── 5. Set execute permission on Unix ─────────────────────────────────────
@@ -612,7 +682,10 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
     let _ = write_version_file(&tag_name);
 
     emit_progress("BitNet engine installed", 100);
-    emit_log(app, format!("[BitNet] Engine {tag_name} installed successfully."));
+    emit_log(
+        app,
+        format!("[BitNet] Engine {tag_name} installed successfully."),
+    );
     Ok(tag_name)
 }
 
@@ -672,7 +745,9 @@ pub async fn check_bitnet_engine_update() -> Result<Option<String>, String> {
 pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
     let bak = backup_dir();
     if !bak.join(SERVER_EXE_NAME).exists() {
-        return Err("No backup available to restore. Run an update first to create a backup.".to_string());
+        return Err(
+            "No backup available to restore. Run an update first to create a backup.".to_string(),
+        );
     }
 
     // Stop the engine if it is running
@@ -680,7 +755,10 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
     if pid != 0 {
         kill_pid(pid);
         ENGINE_PID.store(0, Ordering::SeqCst);
-        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *model_lock().write().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
         emit_status(&app, false, None);
         emit_log(&app, "[BitNet] Stopped engine before rollback.");
@@ -688,17 +766,19 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
 
     let dst = engine_dir();
     if dst.exists() {
-        std::fs::remove_dir_all(&dst)
-            .map_err(|e| format!("Cannot remove current engine: {e}"))?;
+        std::fs::remove_dir_all(&dst).map_err(|e| format!("Cannot remove current engine: {e}"))?;
     }
-    std::fs::create_dir_all(&dst)
-        .map_err(|e| format!("Cannot create engine dir: {e}"))?;
+    std::fs::create_dir_all(&dst).map_err(|e| format!("Cannot create engine dir: {e}"))?;
 
     for entry in std::fs::read_dir(&bak).map_err(|e| format!("Cannot read backup: {e}"))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let dst_path = dst.join(entry.file_name());
-        std::fs::copy(entry.path(), &dst_path)
-            .map_err(|e| format!("Rollback failed for {}: {e}", entry.file_name().to_string_lossy()))?;
+        std::fs::copy(entry.path(), &dst_path).map_err(|e| {
+            format!(
+                "Rollback failed for {}: {e}",
+                entry.file_name().to_string_lossy()
+            )
+        })?;
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -710,12 +790,16 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
         }
     }
 
-    let restored_ver = std::fs::read_to_string(bak.join("version.json")).ok()
+    let restored_ver = std::fs::read_to_string(bak.join("version.json"))
+        .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v["version"].as_str().map(String::from))
         .unwrap_or_else(|| "previous version".to_string());
 
-    emit_log(&app, format!("[BitNet] Rollback complete — restored {restored_ver}."));
+    emit_log(
+        &app,
+        format!("[BitNet] Rollback complete — restored {restored_ver}."),
+    );
     Ok(())
 }
 
@@ -727,9 +811,9 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
 /// If omitted, the first GGUF found in the models directory is used.
 #[tauri::command]
 pub async fn start_bitnet_server(
-    app:        AppHandle,
+    app: AppHandle,
     local_name: Option<String>,
-    ctx_size:   Option<u32>,
+    ctx_size: Option<u32>,
 ) -> Result<(), String> {
     USER_STOPPED.store(false, Ordering::Relaxed);
 
@@ -745,7 +829,10 @@ pub async fn start_bitnet_server(
         // Silently relocate the binary + all non-GGUF files to the correct path.
         let misplaced_exe = models_dir().join(SERVER_EXE_NAME);
         if misplaced_exe.exists() {
-            emit_log(&app, "[BitNet] Engine found in wrong directory — relocating to bitnet_engine/…");
+            emit_log(
+                &app,
+                "[BitNet] Engine found in wrong directory — relocating to bitnet_engine/…",
+            );
             let dest_dir = engine_dir();
             if let Err(e) = std::fs::create_dir_all(&dest_dir) {
                 emit_log(&app, format!("[BitNet] Cannot create engine dir: {e}"));
@@ -764,7 +851,13 @@ pub async fn start_bitnet_server(
                                     let _ = std::fs::remove_file(&path);
                                     moved += 1;
                                 } else {
-                                    emit_log(&app, format!("[BitNet] Could not move {}: {e}", entry.file_name().to_string_lossy()));
+                                    emit_log(
+                                        &app,
+                                        format!(
+                                            "[BitNet] Could not move {}: {e}",
+                                            entry.file_name().to_string_lossy()
+                                        ),
+                                    );
                                 }
                             } else {
                                 moved += 1;
@@ -772,7 +865,10 @@ pub async fn start_bitnet_server(
                         }
                     }
                 }
-                emit_log(&app, format!("[BitNet] Relocated {moved} engine file(s) to bitnet_engine/."));
+                emit_log(
+                    &app,
+                    format!("[BitNet] Relocated {moved} engine file(s) to bitnet_engine/."),
+                );
                 // Remove the NTFS Mark-of-the-Web zone flag so Windows doesn't block it
                 unblock_windows_exe(&server_exe());
             }
@@ -788,7 +884,7 @@ pub async fn start_bitnet_server(
                 return Err(
                     "BitNet engine not found. In a production build it is bundled automatically. \
                      In dev mode, use the 'Install Engine' button to download it."
-                    .to_string()
+                        .to_string(),
                 );
             }
         }
@@ -813,7 +909,10 @@ pub async fn start_bitnet_server(
     })?;
 
     let model_str = model.to_string_lossy().into_owned();
-    *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(model_str.clone());
+    *model_lock().write().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(model_str.clone());
 
     // Pick the first available port in [11435, 11444] to avoid conflicts with
     // any foreign process that happens to be on our preferred port.
@@ -821,21 +920,29 @@ pub async fn start_bitnet_server(
     ACTUAL_PORT.store(port, Ordering::SeqCst);
 
     if port != BITNET_PORT {
-        emit_log(&app, format!(
-            "[BitNet] Port {BITNET_PORT} occupied — using port {port} instead"
-        ));
+        emit_log(
+            &app,
+            format!("[BitNet] Port {BITNET_PORT} occupied — using port {port} instead"),
+        );
     }
-    emit_log(&app, format!("[BitNet] Starting engine — model: {model_str}"));
+    emit_log(
+        &app,
+        format!("[BitNet] Starting engine — model: {model_str}"),
+    );
     emit_log(&app, format!("[BitNet] Port: {port}"));
 
     let resolved_ctx = ctx_size.unwrap_or(8192).clamp(512, 65536);
     let ctx_str = resolved_ctx.to_string();
     let mut child = TokioCmd::new(&exe)
         .args([
-            "--model",    &model_str,
-            "--port",     &port.to_string(),
-            "--host",     "127.0.0.1",
-            "--ctx-size", &ctx_str,
+            "--model",
+            &model_str,
+            "--port",
+            &port.to_string(),
+            "--host",
+            "127.0.0.1",
+            "--ctx-size",
+            &ctx_str,
             // Do NOT force --chat-template: each GGUF embeds its own template
             // and llama-server detects it automatically. Forcing "chatml" breaks
             // models that use a different template (Phi-3.5, Llama 3.x, etc.)
@@ -848,7 +955,10 @@ pub async fn start_bitnet_server(
 
     let pid = child.id().unwrap_or(0);
     ENGINE_PID.store(pid, Ordering::SeqCst);
-    emit_log(&app, format!("[BitNet] Launched PID {pid} — waiting for health…"));
+    emit_log(
+        &app,
+        format!("[BitNet] Launched PID {pid} — waiting for health…"),
+    );
 
     // Stream stderr
     if let Some(stderr) = child.stderr.take() {
@@ -877,10 +987,13 @@ pub async fn start_bitnet_server(
     tokio::spawn(async move {
         let status = child.wait().await;
         ENGINE_PID.store(0, Ordering::SeqCst);
-        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *model_lock().write().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
         match status {
-            Ok(s)  => emit_log(&app_exit, format!("[BitNet] Engine exited (code: {s})")),
+            Ok(s) => emit_log(&app_exit, format!("[BitNet] Engine exited (code: {s})")),
             Err(e) => emit_log(&app_exit, format!("[BitNet] Engine wait error: {e}")),
         }
         emit_status(&app_exit, false, None);
@@ -897,7 +1010,8 @@ pub async fn start_bitnet_server(
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let ok = health_client
             .get(format!("{base}/health"))
-            .send().await
+            .send()
+            .await
             .map(|r| r.status().is_success())
             .unwrap_or(false);
         if ok {
@@ -908,7 +1022,8 @@ pub async fn start_bitnet_server(
             // registrations (llama_cpp) and Ollama-imported models (model_name
             // contains "bitnet" and endpoint previously pointed at Ollama).
             let endpoint = format!("http://127.0.0.1:{port}/v1");
-            let local_stem = model.file_stem()
+            let local_stem = model
+                .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_string();
@@ -920,7 +1035,10 @@ pub async fn start_bitnet_server(
                      SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
                      WHERE model_name = ? OR model_name = ?
                         OR model_name LIKE '%bitnet%'",
-                    endpoint, now_ts, local_stem, tagged
+                    endpoint,
+                    now_ts,
+                    local_stem,
+                    tagged
                 )
                 .execute(&*db_state.pool)
                 .await;
@@ -933,7 +1051,10 @@ pub async fn start_bitnet_server(
         }
     }
 
-    emit_log(&app, "[BitNet] Warning: engine started but did not respond within 30 s.");
+    emit_log(
+        &app,
+        "[BitNet] Warning: engine started but did not respond within 30 s.",
+    );
     emit_status(&app, true, Some(model_str));
     Ok(())
 }
@@ -947,7 +1068,10 @@ pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
     if pid != 0 {
         kill_pid(pid);
         ENGINE_PID.store(0, Ordering::SeqCst);
-        *model_lock().write().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = None;
+        *model_lock().write().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
     }
 
@@ -968,7 +1092,11 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
     let now = chrono::Utc::now().to_rfc3339();
 
     // These model names will be hard-deleted at the end of this function — never re-register them.
-    const NEVER_REGISTER: &[&str] = &["bitnet-b1.58-2b", "bitnet-b1.58-2b:latest", "trilm-3b:latest"];
+    const NEVER_REGISTER: &[&str] = &[
+        "bitnet-b1.58-2b",
+        "bitnet-b1.58-2b:latest",
+        "trilm-3b:latest",
+    ];
 
     // Re-create DB entries for any GGUF on disk that has no matching model record.
     // This repairs the case where the user's models table was wiped (e.g., "Clear All" in Settings).
@@ -976,12 +1104,16 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
         let mut registered = 0u64;
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+            if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
+                continue;
+            }
             let stem = match path.file_stem().and_then(|s| s.to_str()) {
                 Some(s) => s.to_string(),
                 None => continue,
             };
-            if NEVER_REGISTER.contains(&stem.as_str()) { continue; }
+            if NEVER_REGISTER.contains(&stem.as_str()) {
+                continue;
+            }
             let new_id = uuid::Uuid::new_v4().to_string();
             let display = stem.replace(['-', '_'], " ");
             let res = sqlx::query!(
@@ -991,11 +1123,19 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
                     cost_tier, shareable, max_context_tokens, created_at, updated_at)
                  SELECT ?, ?, 'llama_cpp', ?, 'local_llm', '', ?, 1, 1, NULL, 'free', 0, NULL, ?, ?
                  WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name = ?)",
-                new_id, display, endpoint, stem, now, now, stem
+                new_id,
+                display,
+                endpoint,
+                stem,
+                now,
+                now,
+                stem
             )
             .execute(pool)
             .await;
-            if let Ok(r) = res { registered += r.rows_affected(); }
+            if let Ok(r) = res {
+                registered += r.rows_affected();
+            }
         }
         if registered > 0 {
             println!("[More AI] BitNet repair: registered {registered} missing llama.cpp model(s) from disk");
@@ -1006,7 +1146,9 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("gguf") { continue; }
+            if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
+                continue;
+            }
             let stem = match path.file_stem().and_then(|s| s.to_str()) {
                 Some(s) => s.to_string(),
                 None => continue,
@@ -1016,7 +1158,10 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
                 "UPDATE models
                  SET provider_type = 'llama_cpp', endpoint_url = ?, updated_at = ?
                  WHERE (model_name = ? OR model_name = ?) AND provider_type != 'llama_cpp'",
-                endpoint, now, stem, tagged
+                endpoint,
+                now,
+                stem,
+                tagged
             )
             .execute(pool)
             .await;
@@ -1030,7 +1175,8 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
          SET provider_type = 'llama_cpp', endpoint_url = ?, updated_at = ?
          WHERE (model_name LIKE '%bitnet%' OR model_name LIKE '%trilm%')
            AND provider_type = 'ollama'",
-        endpoint, now
+        endpoint,
+        now
     )
     .execute(pool)
     .await
@@ -1057,7 +1203,10 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
     .unwrap_or(0);
 
     if deleted > 0 {
-        println!("[More AI] BitNet routing enforcement: purged {deleted} stale/incompatible entr{}", if deleted == 1 { "y" } else { "ies" });
+        println!(
+            "[More AI] BitNet routing enforcement: purged {deleted} stale/incompatible entr{}",
+            if deleted == 1 { "y" } else { "ies" }
+        );
     }
 }
 
@@ -1065,19 +1214,21 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
 
 fn find_first_gguf() -> Option<PathBuf> {
     // Primary: ~/.more_ai/models/bitnet/
-    let from_models = std::fs::read_dir(models_dir()).ok()
-        .and_then(|rd| rd
-            .filter_map(|e| e.ok())
+    let from_models = std::fs::read_dir(models_dir()).ok().and_then(|rd| {
+        rd.filter_map(|e| e.ok())
             .map(|e| e.path())
-            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf")));
-    if from_models.is_some() { return from_models; }
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
+    });
+    if from_models.is_some() {
+        return from_models;
+    }
 
     // Fallback: ~/.more_ai/bitnet_engine/ (in case models were placed there)
-    std::fs::read_dir(engine_dir()).ok()
-        .and_then(|rd| rd
-            .filter_map(|e| e.ok())
+    std::fs::read_dir(engine_dir()).ok().and_then(|rd| {
+        rd.filter_map(|e| e.ok())
             .map(|e| e.path())
-            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf")))
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
+    })
 }
 
 /// Remove the NTFS Zone.Identifier alternate data stream that Windows
@@ -1092,7 +1243,9 @@ fn unblock_windows_exe(path: &std::path::Path) {
         let _ = std::fs::remove_file(&zone);
     }
     #[cfg(not(target_os = "windows"))]
-    { let _ = path; }
+    {
+        let _ = path;
+    }
 }
 
 fn kill_pid(pid: u32) {

@@ -62,14 +62,12 @@ pub async fn init_provenance_db(app: &tauri::AppHandle) -> Result<SqlitePool, St
 
     let db_path = app_data_dir.join("provenance.db");
 
-    let connect_options = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}",
-        db_path.display()
-    ))
-    .map_err(|e| format!("Invalid provenance DB path: {e}"))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .foreign_keys(false);
+    let connect_options =
+        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .map_err(|e| format!("Invalid provenance DB path: {e}"))?
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .foreign_keys(false);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(3)
@@ -300,9 +298,7 @@ pub async fn get_change_rate_for_catalog(catalog_id: &str) -> f64 {
     let rows = match rows {
         Ok(r) => r,
         Err(e) => {
-            eprintln!(
-                "[More AI] provenance_store: change rate query error for {catalog_id}: {e}"
-            );
+            eprintln!("[More AI] provenance_store: change rate query error for {catalog_id}: {e}");
             return 0.0;
         }
     };

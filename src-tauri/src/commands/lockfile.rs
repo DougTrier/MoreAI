@@ -22,32 +22,32 @@ use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LockedPackage {
-    pub name:    String,
+    pub name: String,
     pub version: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ServerLockfile {
-    pub server:       String,
-    pub locked_at:    String,
-    pub packages:     Vec<LockedPackage>,
+    pub server: String,
+    pub locked_at: String,
+    pub packages: Vec<LockedPackage>,
     /// SHA-256 of the canonical sorted "name==version\n" requirements string
     pub requirements_hash: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
 pub struct DriftReport {
-    pub server:          String,
-    pub has_lockfile:    bool,
-    pub has_drift:       bool,
+    pub server: String,
+    pub has_lockfile: bool,
+    pub has_drift: bool,
     pub drifted_packages: Vec<PackageDrift>,
     pub missing_packages: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
 pub struct PackageDrift {
-    pub name:    String,
-    pub locked:  String,
+    pub name: String,
+    pub locked: String,
     pub current: String,
 }
 
@@ -57,12 +57,12 @@ pub struct PackageDrift {
 
 fn packages_for_server(server: &str) -> Vec<&'static str> {
     match server {
-        "threed_server"   => vec!["fastapi", "uvicorn", "pydantic"],
+        "threed_server" => vec!["fastapi", "uvicorn", "pydantic"],
         "musicgen_server" => vec!["fastapi", "uvicorn", "pydantic", "torch", "torchaudio"],
-        "voice_server"    => vec!["fastapi", "uvicorn", "pydantic", "torch"],
-        "video_server"    => vec!["fastapi", "uvicorn", "pydantic", "torch"],
-        "sfx_server"      => vec!["fastapi", "uvicorn", "pydantic"],
-        _                 => vec!["fastapi", "uvicorn", "pydantic"],
+        "voice_server" => vec!["fastapi", "uvicorn", "pydantic", "torch"],
+        "video_server" => vec!["fastapi", "uvicorn", "pydantic", "torch"],
+        "sfx_server" => vec!["fastapi", "uvicorn", "pydantic"],
+        _ => vec!["fastapi", "uvicorn", "pydantic"],
     }
 }
 
@@ -93,7 +93,8 @@ fn hash_requirements(packages: &[LockedPackage]) -> String {
     use sha2::{Digest, Sha256};
     let mut sorted = packages.to_vec();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
-    let req_str: String = sorted.iter()
+    let req_str: String = sorted
+        .iter()
         .map(|p| format!("{}=={}\n", p.name, p.version))
         .collect();
     let mut h = Sha256::new();
@@ -149,8 +150,11 @@ fn pip_show_versions(packages: &[&str]) -> HashMap<String, String> {
 }
 
 fn python_cmd() -> &'static str {
-    if std::process::Command::new("python").args(["--version"]).output()
-        .map(|o| o.status.success()).unwrap_or(false)
+    if std::process::Command::new("python")
+        .args(["--version"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
     {
         "python"
     } else {
@@ -168,15 +172,21 @@ pub async fn lock_server_deps(server: String) -> Result<ServerLockfile, String> 
     let pkg_names = packages_for_server(&server);
     let installed = pip_show_versions(&pkg_names);
 
-    let packages: Vec<LockedPackage> = pkg_names.iter().map(|name| LockedPackage {
-        name:    name.to_string(),
-        version: installed.get(*name).cloned().unwrap_or_else(|| "unknown".into()),
-    }).collect();
+    let packages: Vec<LockedPackage> = pkg_names
+        .iter()
+        .map(|name| LockedPackage {
+            name: name.to_string(),
+            version: installed
+                .get(*name)
+                .cloned()
+                .unwrap_or_else(|| "unknown".into()),
+        })
+        .collect();
 
     let hash = hash_requirements(&packages);
     let lockfile = ServerLockfile {
-        server:            server.clone(),
-        locked_at:         chrono::Utc::now().to_rfc3339(),
+        server: server.clone(),
+        locked_at: chrono::Utc::now().to_rfc3339(),
         packages,
         requirements_hash: hash,
     };
@@ -184,11 +194,10 @@ pub async fn lock_server_deps(server: String) -> Result<ServerLockfile, String> 
     std::fs::create_dir_all(locks_dir())
         .map_err(|e| format!("Cannot create locks directory: {e}"))?;
 
-    let json = serde_json::to_string_pretty(&lockfile)
-        .map_err(|e| format!("Serialize error: {e}"))?;
+    let json =
+        serde_json::to_string_pretty(&lockfile).map_err(|e| format!("Serialize error: {e}"))?;
 
-    std::fs::write(lock_path(&server), json)
-        .map_err(|e| format!("Cannot write lockfile: {e}"))?;
+    std::fs::write(lock_path(&server), json).map_err(|e| format!("Cannot write lockfile: {e}"))?;
 
     Ok(lockfile)
 }
@@ -212,12 +221,17 @@ pub async fn check_server_drift(server: String) -> DriftReport {
 
     let Some(lock) = lockfile else {
         return DriftReport {
-            server, has_lockfile: false, has_drift: false,
-            drifted_packages: vec![], missing_packages: vec![],
+            server,
+            has_lockfile: false,
+            has_drift: false,
+            drifted_packages: vec![],
+            missing_packages: vec![],
         };
     };
 
-    let locked_map: HashMap<String, String> = lock.packages.iter()
+    let locked_map: HashMap<String, String> = lock
+        .packages
+        .iter()
         .map(|p| (p.name.clone(), p.version.clone()))
         .collect();
 
@@ -230,8 +244,8 @@ pub async fn check_server_drift(server: String) -> DriftReport {
     for pkg in &lock.packages {
         match current.get(&pkg.name) {
             Some(v) if v != &pkg.version => drifted.push(PackageDrift {
-                name:    pkg.name.clone(),
-                locked:  pkg.version.clone(),
+                name: pkg.name.clone(),
+                locked: pkg.version.clone(),
                 current: v.clone(),
             }),
             None => missing.push(pkg.name.clone()),
@@ -241,7 +255,13 @@ pub async fn check_server_drift(server: String) -> DriftReport {
     let _ = locked_map;
 
     let has_drift = !drifted.is_empty() || !missing.is_empty();
-    DriftReport { server, has_lockfile: true, has_drift, drifted_packages: drifted, missing_packages: missing }
+    DriftReport {
+        server,
+        has_lockfile: true,
+        has_drift,
+        drifted_packages: drifted,
+        missing_packages: missing,
+    }
 }
 
 /// Check drift for all known servers at once (called on app startup).
@@ -261,10 +281,12 @@ pub async fn restore_locked_deps(server: String) -> Result<(), String> {
     let content = std::fs::read_to_string(&path)
         .map_err(|_| format!("No lockfile found for '{}'. Lock first.", server))?;
 
-    let lock: ServerLockfile = serde_json::from_str(&content)
-        .map_err(|e| format!("Lockfile parse error: {e}"))?;
+    let lock: ServerLockfile =
+        serde_json::from_str(&content).map_err(|e| format!("Lockfile parse error: {e}"))?;
 
-    let pinned: Vec<String> = lock.packages.iter()
+    let pinned: Vec<String> = lock
+        .packages
+        .iter()
         .filter(|p| p.version != "unknown")
         .map(|p| format!("{}=={}", p.name, p.version))
         .collect();
@@ -285,7 +307,10 @@ pub async fn restore_locked_deps(server: String) -> Result<(), String> {
         .map_err(|e| format!("pip error: {e}"))?;
 
     if !status.success() {
-        return Err(format!("pip install failed for '{}' locked versions.", server));
+        return Err(format!(
+            "pip install failed for '{}' locked versions.",
+            server
+        ));
     }
 
     Ok(())

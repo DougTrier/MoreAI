@@ -24,55 +24,67 @@ fn map_status(status: u16) -> HealthStatus {
     match status {
         200..=299 => HealthStatus::Verified,
         401 | 403 => HealthStatus::AccessDenied,
-        402       => HealthStatus::TierRequired { message: "Enterprise plan required".to_string() },
-        404       => HealthStatus::Deprecated,
-        429       => HealthStatus::Errored { message: "Rate limited".to_string() },
-        s         => HealthStatus::Errored { message: format!("HTTP {s}") },
+        402 => HealthStatus::TierRequired {
+            message: "Enterprise plan required".to_string(),
+        },
+        404 => HealthStatus::Deprecated,
+        429 => HealthStatus::Errored {
+            message: "Rate limited".to_string(),
+        },
+        s => HealthStatus::Errored {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
 fn map_status_to_err(status: u16) -> AdapterError {
     match status {
         401 | 403 => AdapterError::InvalidKey,
-        429       => AdapterError::RateLimited,
-        s         => AdapterError::Unknown { message: format!("HTTP {s}") },
+        429 => AdapterError::RateLimited,
+        s => AdapterError::Unknown {
+            message: format!("HTTP {s}"),
+        },
     }
 }
 
 #[async_trait]
 impl ProviderAdapter for SynthesiaAdapter {
-    fn id(&self) -> &'static str { "synthesia" }
+    fn id(&self) -> &'static str {
+        "synthesia"
+    }
 
     async fn auth_probe(&self, api_key: &str) -> Result<(), AdapterError> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
 
         let resp = client
             .get("https://api.synthesia.io/v2/avatars")
             .header("Authorization", format!("Bearer {api_key}"))
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
 
         match resp.status().as_u16() {
             200..=299 => Ok(()),
-            s         => Err(map_status_to_err(s)),
+            s => Err(map_status_to_err(s)),
         }
     }
 
     async fn list_models(&self, _api_key: &str) -> Result<Vec<ModelInfo>, AdapterError> {
-        Ok(vec![
-            ModelInfo {
-                id: "synthesia_studio".to_string(),
-                display_name: "Studio Avatar".to_string(),
-                capability: "talking-head".to_string(),
-                context_window: None,
-                deprecated: false,
-                modalities: vec!["image".into(), "audio".into(), "video".into()],
-            },
-        ])
+        Ok(vec![ModelInfo {
+            id: "synthesia_studio".to_string(),
+            display_name: "Studio Avatar".to_string(),
+            capability: "talking-head".to_string(),
+            context_window: None,
+            deprecated: false,
+            modalities: vec!["image".into(), "audio".into(), "video".into()],
+        }])
     }
 
     async fn liveness_ping(
@@ -84,14 +96,18 @@ impl ProviderAdapter for SynthesiaAdapter {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
 
         let resp = client
             .get("https://api.synthesia.io/v2/avatars")
             .header("Authorization", format!("Bearer {api_key}"))
             .send()
             .await
-            .map_err(|e| AdapterError::NetworkError { message: e.to_string() })?;
+            .map_err(|e| AdapterError::NetworkError {
+                message: e.to_string(),
+            })?;
 
         Ok(map_status(resp.status().as_u16()))
     }

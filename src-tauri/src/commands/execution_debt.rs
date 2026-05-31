@@ -87,7 +87,7 @@ async fn insert_debt(
         "INSERT OR IGNORE INTO execution_debt
              (id, source_id, source_table, risk_level, debt_type, description,
               model_id, task_type, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
     )
     .bind(&id)
     .bind(source_id)
@@ -111,9 +111,7 @@ async fn insert_debt(
 /// Scan execution_traces and cli_commands for debt patterns.
 /// Idempotent — safe to call multiple times; duplicates are silently ignored.
 #[tauri::command]
-pub async fn scan_and_classify_debt(
-    state: State<'_, AppState>,
-) -> Result<ScanResult, String> {
+pub async fn scan_and_classify_debt(state: State<'_, AppState>) -> Result<ScanResult, String> {
     let pool = &*state.pool;
     let mut new_items: i64 = 0;
     let mut already_tracked: i64 = 0;
@@ -135,7 +133,7 @@ pub async fn scan_and_classify_debt(
            FROM execution_traces et
            LEFT JOIN models m ON m.id = et.model_id
            WHERE et.output_accepted = 1
-             AND et.created_at >= datetime('now', '-90 days')"#
+             AND et.created_at >= datetime('now', '-90 days')"#,
     )
     .fetch_all(pool)
     .await
@@ -145,11 +143,11 @@ pub async fn scan_and_classify_debt(
 
     for row in &traces {
         use sqlx::Row;
-        let id: String      = row.try_get("id").unwrap_or_default();
+        let id: String = row.try_get("id").unwrap_or_default();
         let model_id: Option<String> = row.try_get("model_id").ok();
         let task_type: Option<String> = row.try_get("task_type").ok();
         let conf: Option<f64> = row.try_get("confidence_score").ok().flatten();
-        let retries: i64   = row.try_get::<i64, _>("retries").unwrap_or(0);
+        let retries: i64 = row.try_get::<i64, _>("retries").unwrap_or(0);
         let model_name: String = row.try_get("model_name").unwrap_or_default();
 
         // Debt type 1 — low_confidence_model
@@ -161,9 +159,18 @@ pub async fn scan_and_classify_debt(
                      Consider re-running with a higher-quality model.",
                     model_name, c
                 );
-                if insert_debt(pool, &id, "execution_traces", "medium",
-                    "low_confidence_model", &desc,
-                    model_id.as_deref(), task_type.as_deref()).await? {
+                if insert_debt(
+                    pool,
+                    &id,
+                    "execution_traces",
+                    "medium",
+                    "low_confidence_model",
+                    &desc,
+                    model_id.as_deref(),
+                    task_type.as_deref(),
+                )
+                .await?
+                {
                     new_items += 1;
                 } else {
                     already_tracked += 1;
@@ -179,9 +186,18 @@ pub async fn scan_and_classify_debt(
                  Quality of this output is unverified.",
                 model_name
             );
-            if insert_debt(pool, &id, "execution_traces", "low",
-                "unverified", &desc,
-                model_id.as_deref(), task_type.as_deref()).await? {
+            if insert_debt(
+                pool,
+                &id,
+                "execution_traces",
+                "low",
+                "unverified",
+                &desc,
+                model_id.as_deref(),
+                task_type.as_deref(),
+            )
+            .await?
+            {
                 new_items += 1;
             } else {
                 already_tracked += 1;
@@ -196,9 +212,18 @@ pub async fn scan_and_classify_debt(
                  Review whether task framing or model selection needs improvement.",
                 model_name, retries
             );
-            if insert_debt(pool, &id, "execution_traces", "low",
-                "rework", &desc,
-                model_id.as_deref(), task_type.as_deref()).await? {
+            if insert_debt(
+                pool,
+                &id,
+                "execution_traces",
+                "low",
+                "rework",
+                &desc,
+                model_id.as_deref(),
+                task_type.as_deref(),
+            )
+            .await?
+            {
                 new_items += 1;
             } else {
                 already_tracked += 1;
@@ -214,7 +239,7 @@ pub async fn scan_and_classify_debt(
         r#"SELECT id, intent, command, permissions_json, trust_domain, issued_at
            FROM cli_commands
            WHERE status = 'completed'
-             AND issued_at >= datetime('now', '-90 days')"#
+             AND issued_at >= datetime('now', '-90 days')"#,
     )
     .fetch_all(pool)
     .await
@@ -224,9 +249,11 @@ pub async fn scan_and_classify_debt(
 
     for row in &commands {
         use sqlx::Row;
-        let id: String     = row.try_get("id").unwrap_or_default();
+        let id: String = row.try_get("id").unwrap_or_default();
         let intent: String = row.try_get("intent").unwrap_or_default();
-        let perms: String  = row.try_get("permissions_json").unwrap_or_else(|_| "[]".to_string());
+        let perms: String = row
+            .try_get("permissions_json")
+            .unwrap_or_else(|_| "[]".to_string());
         let domain: String = row.try_get("trust_domain").unwrap_or_default();
 
         // Classify security-path risk using the same logic as risk_predictor::score_cli_command
@@ -247,11 +274,25 @@ pub async fn scan_and_classify_debt(
                 "CLI command completed with high-risk permission: {}. \
                  Intent: \"{}\". Verify this was intentional and the output is correct.",
                 reason,
-                if intent.len() > 80 { &intent[..80] } else { &intent }
+                if intent.len() > 80 {
+                    &intent[..80]
+                } else {
+                    &intent
+                }
             );
 
-            if insert_debt(pool, &id, "cli_commands", "high",
-                "security_path", &desc, None, None).await? {
+            if insert_debt(
+                pool,
+                &id,
+                "cli_commands",
+                "high",
+                "security_path",
+                &desc,
+                None,
+                None,
+            )
+            .await?
+            {
                 new_items += 1;
             } else {
                 already_tracked += 1;
@@ -281,9 +322,8 @@ pub async fn get_debt_items(
 
     // Map risk level to sort order for display (critical > high > medium > low)
     let rows = match risk_level.as_deref() {
-        Some(lvl) => {
-            sqlx::query(
-                r#"SELECT id, source_id, source_table, risk_level, debt_type,
+        Some(lvl) => sqlx::query(
+            r#"SELECT id, source_id, source_table, risk_level, debt_type,
                           description, model_id, task_type, status,
                           resolved_at, resolution_note, created_at
                    FROM execution_debt
@@ -292,18 +332,16 @@ pub async fn get_debt_items(
                      WHEN 'critical' THEN 0 WHEN 'high' THEN 1
                      WHEN 'medium'   THEN 2 ELSE 3 END,
                      created_at DESC
-                   LIMIT ?"#
-            )
-            .bind(status_filter)
-            .bind(lvl)
-            .bind(lim)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        None => {
-            sqlx::query(
-                r#"SELECT id, source_id, source_table, risk_level, debt_type,
+                   LIMIT ?"#,
+        )
+        .bind(status_filter)
+        .bind(lvl)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?,
+        None => sqlx::query(
+            r#"SELECT id, source_id, source_table, risk_level, debt_type,
                           description, model_id, task_type, status,
                           resolved_at, resolution_note, created_at
                    FROM execution_debt
@@ -312,47 +350,47 @@ pub async fn get_debt_items(
                      WHEN 'critical' THEN 0 WHEN 'high' THEN 1
                      WHEN 'medium'   THEN 2 ELSE 3 END,
                      created_at DESC
-                   LIMIT ?"#
-            )
-            .bind(status_filter)
-            .bind(lim)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| e.to_string())?
-        }
+                   LIMIT ?"#,
+        )
+        .bind(status_filter)
+        .bind(lim)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?,
     };
 
     use sqlx::Row;
-    let items = rows.iter().map(|r| DebtItem {
-        id:              r.try_get("id").unwrap_or_default(),
-        source_id:       r.try_get("source_id").unwrap_or_default(),
-        source_table:    r.try_get("source_table").unwrap_or_default(),
-        risk_level:      r.try_get("risk_level").unwrap_or_default(),
-        debt_type:       r.try_get("debt_type").unwrap_or_default(),
-        description:     r.try_get("description").unwrap_or_default(),
-        model_id:        r.try_get("model_id").ok().flatten(),
-        task_type:       r.try_get("task_type").ok().flatten(),
-        status:          r.try_get("status").unwrap_or_default(),
-        resolved_at:     r.try_get("resolved_at").ok().flatten(),
-        resolution_note: r.try_get("resolution_note").ok().flatten(),
-        created_at:      r.try_get("created_at").unwrap_or_default(),
-    }).collect();
+    let items = rows
+        .iter()
+        .map(|r| DebtItem {
+            id: r.try_get("id").unwrap_or_default(),
+            source_id: r.try_get("source_id").unwrap_or_default(),
+            source_table: r.try_get("source_table").unwrap_or_default(),
+            risk_level: r.try_get("risk_level").unwrap_or_default(),
+            debt_type: r.try_get("debt_type").unwrap_or_default(),
+            description: r.try_get("description").unwrap_or_default(),
+            model_id: r.try_get("model_id").ok().flatten(),
+            task_type: r.try_get("task_type").ok().flatten(),
+            status: r.try_get("status").unwrap_or_default(),
+            resolved_at: r.try_get("resolved_at").ok().flatten(),
+            resolution_note: r.try_get("resolution_note").ok().flatten(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+        })
+        .collect();
 
     Ok(items)
 }
 
 /// Aggregate debt counts by risk level and status.
 #[tauri::command]
-pub async fn get_debt_summary(
-    state: State<'_, AppState>,
-) -> Result<DebtSummary, String> {
+pub async fn get_debt_summary(state: State<'_, AppState>) -> Result<DebtSummary, String> {
     let pool = &*state.pool;
 
     // Counts per status + level in one pass
     let rows = sqlx::query(
         "SELECT status, risk_level, COUNT(*) as cnt
          FROM execution_debt
-         GROUP BY status, risk_level"
+         GROUP BY status, risk_level",
     )
     .fetch_all(pool)
     .await
@@ -371,33 +409,32 @@ pub async fn get_debt_summary(
 
     use sqlx::Row;
     for r in &rows {
-        let status: String     = r.try_get("status").unwrap_or_default();
+        let status: String = r.try_get("status").unwrap_or_default();
         let risk_level: String = r.try_get("risk_level").unwrap_or_default();
-        let cnt: i64           = r.try_get("cnt").unwrap_or(0);
+        let cnt: i64 = r.try_get("cnt").unwrap_or(0);
 
         match status.as_str() {
             "open" => {
                 summary.total_open += cnt;
                 match risk_level.as_str() {
                     "critical" => summary.critical_count += cnt,
-                    "high"     => summary.high_count    += cnt,
-                    "medium"   => summary.medium_count  += cnt,
-                    _          => summary.low_count     += cnt,
+                    "high" => summary.high_count += cnt,
+                    "medium" => summary.medium_count += cnt,
+                    _ => summary.low_count += cnt,
                 }
             }
-            "resolved"  => summary.total_resolved  += cnt,
+            "resolved" => summary.total_resolved += cnt,
             "dismissed" => summary.total_dismissed += cnt,
             _ => {}
         }
     }
 
     // Last scan time = most recent created_at across all items
-    let last: Option<String> = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT MAX(created_at) FROM execution_debt"
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(None);
+    let last: Option<String> =
+        sqlx::query_scalar::<_, Option<String>>("SELECT MAX(created_at) FROM execution_debt")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(None);
     summary.last_scan = last;
 
     Ok(summary)
@@ -408,7 +445,7 @@ pub async fn get_debt_summary(
 pub async fn resolve_debt_item(
     state: State<'_, AppState>,
     id: String,
-    resolution: String,  // "resolved" | "dismissed"
+    resolution: String, // "resolved" | "dismissed"
     note: Option<String>,
 ) -> Result<(), String> {
     if !matches!(resolution.as_str(), "resolved" | "dismissed") {
@@ -420,7 +457,7 @@ pub async fn resolve_debt_item(
     sqlx::query(
         "UPDATE execution_debt
          SET status = ?, resolved_at = ?, resolution_note = ?
-         WHERE id = ? AND status = 'open'"
+         WHERE id = ? AND status = 'open'",
     )
     .bind(&resolution)
     .bind(&now)

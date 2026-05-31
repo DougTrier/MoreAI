@@ -20,61 +20,119 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AgentPolicy {
-    pub id:              String,
+    pub id: String,
     pub command_pattern: String,
     /// "allow" | "deny" | "require_approval"
-    pub action:          String,
-    pub actor_scope:     String,
-    pub reason:          String,
+    pub action: String,
+    pub actor_scope: String,
+    pub reason: String,
     /// 1 = write to audit chain when matched, 0 = silent
-    pub audit_chain:     i64,
-    pub created_at:      String,
-    pub updated_at:      String,
+    pub audit_chain: i64,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Deserialize)]
 pub struct NewAgentPolicy {
     pub command_pattern: String,
-    pub action:          String,
-    pub actor_scope:     Option<String>,
-    pub reason:          Option<String>,
-    pub audit_chain:     Option<i64>,
+    pub action: String,
+    pub actor_scope: Option<String>,
+    pub reason: Option<String>,
+    pub audit_chain: Option<i64>,
 }
 
 #[derive(Deserialize)]
 pub struct UpdateAgentPolicy {
-    pub id:              String,
+    pub id: String,
     pub command_pattern: Option<String>,
-    pub action:          Option<String>,
-    pub actor_scope:     Option<String>,
-    pub reason:          Option<String>,
-    pub audit_chain:     Option<i64>,
+    pub action: Option<String>,
+    pub actor_scope: Option<String>,
+    pub reason: Option<String>,
+    pub audit_chain: Option<i64>,
 }
 
 // ── Default seed rows ──────────────────────────────────────────────────────────
 
 const DEFAULT_POLICIES: &[(&str, &str, &str, &str, i64)] = &[
     // (id, pattern, action, reason, audit_chain)
-    ("policy-default-deny",  "*",           "deny",             "Default deny-all policy", 1),
-    ("policy-allow-git-st",  "git status",  "allow",            "Safe read-only git command", 0),
-    ("policy-allow-git-log", "git log *",   "allow",            "Safe read-only git command", 0),
-    ("policy-allow-git-dif", "git diff *",  "allow",            "Safe read-only git command", 0),
-    ("policy-allow-cargo-ch","cargo check", "allow",            "Safe Rust build check", 0),
-    ("policy-allow-cargo-cl","cargo clippy","allow",            "Safe Rust lint check", 0),
-    ("policy-allow-ls",      "ls *",        "allow",            "Safe directory listing", 0),
-    ("policy-allow-ls-bare", "ls",          "allow",            "Safe directory listing", 0),
-    ("policy-allow-pwd",     "pwd",         "allow",            "Safe path query", 0),
-    ("policy-allow-echo",    "echo *",      "allow",            "Safe echo output", 0),
-    ("policy-approve-cat",   "cat *",       "require_approval", "File read — requires user approval", 1),
+    (
+        "policy-default-deny",
+        "*",
+        "deny",
+        "Default deny-all policy",
+        1,
+    ),
+    (
+        "policy-allow-git-st",
+        "git status",
+        "allow",
+        "Safe read-only git command",
+        0,
+    ),
+    (
+        "policy-allow-git-log",
+        "git log *",
+        "allow",
+        "Safe read-only git command",
+        0,
+    ),
+    (
+        "policy-allow-git-dif",
+        "git diff *",
+        "allow",
+        "Safe read-only git command",
+        0,
+    ),
+    (
+        "policy-allow-cargo-ch",
+        "cargo check",
+        "allow",
+        "Safe Rust build check",
+        0,
+    ),
+    (
+        "policy-allow-cargo-cl",
+        "cargo clippy",
+        "allow",
+        "Safe Rust lint check",
+        0,
+    ),
+    (
+        "policy-allow-ls",
+        "ls *",
+        "allow",
+        "Safe directory listing",
+        0,
+    ),
+    (
+        "policy-allow-ls-bare",
+        "ls",
+        "allow",
+        "Safe directory listing",
+        0,
+    ),
+    ("policy-allow-pwd", "pwd", "allow", "Safe path query", 0),
+    (
+        "policy-allow-echo",
+        "echo *",
+        "allow",
+        "Safe echo output",
+        0,
+    ),
+    (
+        "policy-approve-cat",
+        "cat *",
+        "require_approval",
+        "File read — requires user approval",
+        1,
+    ),
 ];
 
 // ── Tauri commands ─────────────────────────────────────────────────────────────
 
 /// Return all rows in the agent_command_policies table, sorted by created_at.
 #[tauri::command]
-pub async fn list_agent_policies(
-    state: State<'_, AppState>,
-) -> Result<Vec<AgentPolicy>, String> {
+pub async fn list_agent_policies(state: State<'_, AppState>) -> Result<Vec<AgentPolicy>, String> {
     let rows = sqlx::query!(
         "SELECT id, command_pattern, action, actor_scope, reason, audit_chain, created_at, updated_at
            FROM agent_command_policies
@@ -84,42 +142,56 @@ pub async fn list_agent_policies(
     .await
     .map_err(|e| format!("list_agent_policies: {e}"))?;
 
-    Ok(rows.into_iter().map(|r| AgentPolicy {
-        id:              r.id.unwrap_or_default(),
-        command_pattern: r.command_pattern,
-        action:          r.action,
-        actor_scope:     r.actor_scope,
-        reason:          r.reason,
-        audit_chain:     r.audit_chain,
-        created_at:      r.created_at,
-        updated_at:      r.updated_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| AgentPolicy {
+            id: r.id.unwrap_or_default(),
+            command_pattern: r.command_pattern,
+            action: r.action,
+            actor_scope: r.actor_scope,
+            reason: r.reason,
+            audit_chain: r.audit_chain,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        })
+        .collect())
 }
 
 /// Add a new policy row. Generates a UUID id and timestamps automatically.
 /// Returns the fully hydrated AgentPolicy record.
 #[tauri::command]
 pub async fn add_agent_policy(
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
     policy: NewAgentPolicy,
 ) -> Result<AgentPolicy, String> {
     // Validate action
     match policy.action.as_str() {
         "allow" | "deny" | "require_approval" => {}
-        other => return Err(format!("add_agent_policy: invalid action '{other}' — must be allow|deny|require_approval")),
+        other => {
+            return Err(format!(
+                "add_agent_policy: invalid action '{other}' — must be allow|deny|require_approval"
+            ))
+        }
     }
 
-    let id          = uuid::Uuid::new_v4().to_string();
+    let id = uuid::Uuid::new_v4().to_string();
     let actor_scope = policy.actor_scope.unwrap_or_else(|| "all".to_string());
-    let reason      = policy.reason.unwrap_or_default();
+    let reason = policy.reason.unwrap_or_default();
     let audit_chain = policy.audit_chain.unwrap_or(1);
-    let now         = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Utc::now().to_rfc3339();
 
     sqlx::query!(
         "INSERT INTO agent_command_policies
              (id, command_pattern, action, actor_scope, reason, audit_chain, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        id, policy.command_pattern, policy.action, actor_scope, reason, audit_chain, now, now
+        id,
+        policy.command_pattern,
+        policy.action,
+        actor_scope,
+        reason,
+        audit_chain,
+        now,
+        now
     )
     .execute(&*state.pool)
     .await
@@ -128,12 +200,12 @@ pub async fn add_agent_policy(
     Ok(AgentPolicy {
         id,
         command_pattern: policy.command_pattern,
-        action:          policy.action,
+        action: policy.action,
         actor_scope,
         reason,
         audit_chain,
-        created_at:      now.clone(),
-        updated_at:      now,
+        created_at: now.clone(),
+        updated_at: now,
     })
 }
 
@@ -141,7 +213,7 @@ pub async fn add_agent_policy(
 /// Only fields present in the payload are changed; others remain as-is.
 #[tauri::command]
 pub async fn update_agent_policy(
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
     update: UpdateAgentPolicy,
 ) -> Result<(), String> {
     // Validate action if being changed
@@ -166,10 +238,10 @@ pub async fn update_agent_policy(
     .ok_or_else(|| format!("update_agent_policy: policy '{}' not found", update.id))?;
 
     let command_pattern = update.command_pattern.unwrap_or(current.command_pattern);
-    let action          = update.action.unwrap_or(current.action);
-    let actor_scope     = update.actor_scope.unwrap_or(current.actor_scope);
-    let reason          = update.reason.unwrap_or(current.reason);
-    let audit_chain     = update.audit_chain.unwrap_or(current.audit_chain);
+    let action = update.action.unwrap_or(current.action);
+    let actor_scope = update.actor_scope.unwrap_or(current.actor_scope);
+    let reason = update.reason.unwrap_or(current.reason);
+    let audit_chain = update.audit_chain.unwrap_or(current.audit_chain);
 
     sqlx::query!(
         "UPDATE agent_command_policies
@@ -180,7 +252,13 @@ pub async fn update_agent_policy(
                 audit_chain     = ?,
                 updated_at      = ?
           WHERE id = ?",
-        command_pattern, action, actor_scope, reason, audit_chain, now, update.id
+        command_pattern,
+        action,
+        actor_scope,
+        reason,
+        audit_chain,
+        now,
+        update.id
     )
     .execute(&*state.pool)
     .await
@@ -192,19 +270,18 @@ pub async fn update_agent_policy(
 /// Delete a policy row by id. Returns an error if the id doesn't exist.
 #[tauri::command]
 pub async fn delete_agent_policy(
-    state:     State<'_, AppState>,
+    state: State<'_, AppState>,
     policy_id: String,
 ) -> Result<(), String> {
-    let result = sqlx::query!(
-        "DELETE FROM agent_command_policies WHERE id = ?",
-        policy_id
-    )
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| format!("delete_agent_policy: {e}"))?;
+    let result = sqlx::query!("DELETE FROM agent_command_policies WHERE id = ?", policy_id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| format!("delete_agent_policy: {e}"))?;
 
     if result.rows_affected() == 0 {
-        return Err(format!("delete_agent_policy: policy '{policy_id}' not found"));
+        return Err(format!(
+            "delete_agent_policy: policy '{policy_id}' not found"
+        ));
     }
     Ok(())
 }
@@ -212,9 +289,7 @@ pub async fn delete_agent_policy(
 /// Delete all existing policies and re-seed with the built-in defaults.
 /// This is a destructive reset — any custom policies are permanently removed.
 #[tauri::command]
-pub async fn reset_agent_policies_to_defaults(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_agent_policies_to_defaults(state: State<'_, AppState>) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
 
     // Remove all custom and default rows

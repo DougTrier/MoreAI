@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! commands/risk_predictor.rs — Pre-Execution Risk Predictor
 //! ==========================================================
@@ -15,7 +15,7 @@ use tauri::State;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct RiskFactor {
     pub category: String,
-    pub severity: String,  // low | medium | high | critical
+    pub severity: String, // low | medium | high | critical
     pub description: String,
     pub mitigation: Option<String>,
 }
@@ -25,14 +25,14 @@ pub struct RiskAssessment {
     pub id: String,
     pub workflow_id: Option<String>,
     pub plan_json: Option<String>,
-    pub overall_risk_score: f64,   // 0.0 = safe, 1.0 = critical
-    pub risk_level: String,        // low | medium | high | critical
+    pub overall_risk_score: f64, // 0.0 = safe, 1.0 = critical
+    pub risk_level: String,      // low | medium | high | critical
     pub factors: Vec<RiskFactor>,
     pub recommended_action: String,
     pub estimated_cost_usd: f64,
     pub estimated_duration_secs: u64,
     pub assessed_at: String,
-    pub outcome: Option<String>,   // null until run completes
+    pub outcome: Option<String>, // null until run completes
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -60,10 +60,15 @@ struct RiskHistoryRow {
 }
 
 fn score_to_level(score: f64) -> &'static str {
-    if score < 0.25 { "low" }
-    else if score < 0.55 { "medium" }
-    else if score < 0.80 { "high" }
-    else { "critical" }
+    if score < 0.25 {
+        "low"
+    } else if score < 0.55 {
+        "medium"
+    } else if score < 0.80 {
+        "high"
+    } else {
+        "critical"
+    }
 }
 
 /// Run a risk assessment before executing a workflow plan.
@@ -88,20 +93,21 @@ pub async fn assess_pre_execution_risk(
         risk_score += 0.6;
     } else {
         for mid in &input.model_ids {
-            let enabled: Option<bool> = sqlx::query_scalar!(
-                "SELECT enabled FROM models WHERE id = ?", mid
-            )
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .map(|v: i64| v != 0);
+            let enabled: Option<bool> =
+                sqlx::query_scalar!("SELECT enabled FROM models WHERE id = ?", mid)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map(|v: i64| v != 0);
 
             match enabled {
                 None => {
                     factors.push(RiskFactor {
                         category: "model_availability".to_string(),
                         severity: "high".to_string(),
-                        description: format!("Model '{mid}' is not registered in the Model Registry."),
+                        description: format!(
+                            "Model '{mid}' is not registered in the Model Registry."
+                        ),
                         mitigation: Some("Add the model in the AI tab before running.".to_string()),
                     });
                     risk_score += 0.3;
@@ -191,13 +197,17 @@ pub async fn assess_pre_execution_risk(
 
     let recommended_action = match risk_level.as_str() {
         "critical" => "Do not run. Resolve all critical issues first.".to_string(),
-        "high" => "Review warnings before running. Consider a test run with a single step.".to_string(),
+        "high" => {
+            "Review warnings before running. Consider a test run with a single step.".to_string()
+        }
         "medium" => "Proceed with caution. Monitor the first few steps.".to_string(),
         _ => "Safe to run.".to_string(),
     };
 
     let estimated_duration_secs = estimated_steps * 15;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let id = uuid::Uuid::new_v4().to_string();
 
     let factors_json = serde_json::to_string(&factors).unwrap_or_else(|_| "[]".to_string());
@@ -207,8 +217,15 @@ pub async fn assess_pre_execution_risk(
            (id, workflow_id, overall_risk_score, risk_level, factors_json, recommended_action,
             estimated_cost_usd, estimated_duration_secs, assessed_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        id, input.workflow_id, final_score, risk_level, factors_json, recommended_action,
-        estimated_cost, duration_secs_i64, now
+        id,
+        input.workflow_id,
+        final_score,
+        risk_level,
+        factors_json,
+        recommended_action,
+        estimated_cost,
+        duration_secs_i64,
+        now
     )
     .execute(pool)
     .await
@@ -247,31 +264,38 @@ pub async fn get_risk_history(
             wid, lim)
         .fetch_all(pool).await.map_err(|e| e.to_string())?
     } else {
-        sqlx::query_as!(RiskHistoryRow,
+        sqlx::query_as!(
+            RiskHistoryRow,
             r#"SELECT id, workflow_id, overall_risk_score, risk_level, factors_json,
                       recommended_action, estimated_cost_usd, estimated_duration_secs,
                       assessed_at, outcome
                FROM risk_assessment_history ORDER BY assessed_at DESC LIMIT ?"#,
-            lim)
-        .fetch_all(pool).await.map_err(|e| e.to_string())?
+            lim
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
     };
 
-    rows.iter().map(|r| {
-        let factors: Vec<RiskFactor> = serde_json::from_str(&r.factors_json).unwrap_or_default();
-        Ok(RiskAssessment {
-            id: r.id.clone().unwrap_or_default(),
-            workflow_id: r.workflow_id.clone(),
-            plan_json: None,
-            overall_risk_score: r.overall_risk_score,
-            risk_level: r.risk_level.clone(),
-            factors,
-            recommended_action: r.recommended_action.clone(),
-            estimated_cost_usd: r.estimated_cost_usd,
-            estimated_duration_secs: r.estimated_duration_secs as u64,
-            assessed_at: r.assessed_at.clone(),
-            outcome: r.outcome.clone(),
+    rows.iter()
+        .map(|r| {
+            let factors: Vec<RiskFactor> =
+                serde_json::from_str(&r.factors_json).unwrap_or_default();
+            Ok(RiskAssessment {
+                id: r.id.clone().unwrap_or_default(),
+                workflow_id: r.workflow_id.clone(),
+                plan_json: None,
+                overall_risk_score: r.overall_risk_score,
+                risk_level: r.risk_level.clone(),
+                factors,
+                recommended_action: r.recommended_action.clone(),
+                estimated_cost_usd: r.estimated_cost_usd,
+                estimated_duration_secs: r.estimated_duration_secs as u64,
+                assessed_at: r.assessed_at.clone(),
+                outcome: r.outcome.clone(),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// Record the actual outcome of a run so the predictor can calibrate accuracy.
@@ -284,7 +308,8 @@ pub async fn record_risk_outcome(
     let pool = &*state.pool;
     sqlx::query!(
         "UPDATE risk_assessment_history SET outcome = ? WHERE id = ?",
-        outcome, assessment_id
+        outcome,
+        assessment_id
     )
     .execute(pool)
     .await

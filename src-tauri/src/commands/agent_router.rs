@@ -121,7 +121,7 @@ pub async fn classify_prompt(prompt: &str, pool: &SqlitePool) -> Result<(Capabil
     let cap = Capability::GeneralChat;
     let complexity = 2;
     let now = Utc::now().to_rfc3339();
-    
+
     let cap_str = cap.as_str();
 
     sqlx::query!(
@@ -135,22 +135,33 @@ pub async fn classify_prompt(prompt: &str, pool: &SqlitePool) -> Result<(Capabil
     Ok((cap, complexity))
 }
 
-pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, privacy: PrivacyLevel, pool: &SqlitePool) -> ProviderChoice {
+pub async fn pick_provider(
+    cap: Capability,
+    complexity: u8,
+    budget_usd: f64,
+    privacy: PrivacyLevel,
+    pool: &SqlitePool,
+) -> ProviderChoice {
     let cap_str = cap.as_str();
 
     // T49: Hardware-Aware Orchestration
     // Read real-time hardware status (RAM, CPU, VRAM)
-    let hardware_stress = if let Ok(metrics) = crate::commands::performance_monitor::get_runtime_metrics() {
-        metrics.ram_percent > 85.0 || metrics.vram_percent > 85.0 || metrics.cpu_percent > 85.0
-    } else {
-        false
-    };
+    let hardware_stress =
+        if let Ok(metrics) = crate::commands::performance_monitor::get_runtime_metrics() {
+            metrics.ram_percent > 85.0 || metrics.vram_percent > 85.0 || metrics.cpu_percent > 85.0
+        } else {
+            false
+        };
 
     // Auto-shift: if under hardware stress, explicitly route simple drafting tasks to small/fast models
     if hardware_stress && complexity < 3 && privacy != PrivacyLevel::High {
         // Only reserve heavy GPU usage for complex generation (complexity >= 3).
         // Otherwise, shift to small model.
-        if cap == Capability::GeneralChat || cap == Capability::Summarization || cap == Capability::Extraction || cap == Capability::Planning {
+        if cap == Capability::GeneralChat
+            || cap == Capability::Summarization
+            || cap == Capability::Extraction
+            || cap == Capability::Planning
+        {
             return ProviderChoice {
                 provider: "local".to_string(),
                 model: "llama-3.1-8b".to_string(),
@@ -169,7 +180,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
         .fetch_optional(pool)
         .await
         .unwrap_or(None);
-        
+
         // Actually the spec says "query models table ... where skill's training capability matches".
         // A better approach is to join skill_compilations on model_name = skill_name
         let specialist = sqlx::query!(
@@ -179,7 +190,8 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             JOIN skill_compilations s ON m.model_name = s.skill_name 
             WHERE m.provider_type = 'local_lora' AND s.capability = ? AND s.eval_score > 0.7
             ORDER BY s.eval_score DESC LIMIT 1
-            "#, cap_str
+            "#,
+            cap_str
         )
         .fetch_optional(pool)
         .await
@@ -243,7 +255,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("deepseek", "deepseek-pro", 0.01)
             }
-        },
+        }
         Capability::CodeExplanation => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -252,14 +264,14 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("deepseek", "deepseek-pro", 0.01)
             }
-        },
+        }
         Capability::Debug => {
             if complexity <= 3 {
                 ("local", "deepseek-coder", 0.0)
             } else {
                 ("deepseek", "deepseek-pro", 0.01)
             }
-        },
+        }
         Capability::Refactor => {
             if complexity <= 2 {
                 ("local", "deepseek-coder", 0.0)
@@ -268,14 +280,14 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("anthropic", "claude-3-5-sonnet", 0.03)
             }
-        },
+        }
         Capability::GeneralChat => {
             if complexity <= 3 {
                 ("gemini", "gemini-flash", 0.005)
             } else {
                 ("deepseek", "deepseek-pro", 0.01)
             }
-        },
+        }
         Capability::Summarization => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -284,7 +296,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("deepseek", "deepseek-flash", 0.001)
             }
-        },
+        }
         Capability::Extraction => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -293,7 +305,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("deepseek", "deepseek-flash", 0.001)
             }
-        },
+        }
         Capability::CreativeWriting => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -302,7 +314,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("anthropic", "claude-3-5-sonnet", 0.03)
             }
-        },
+        }
         Capability::Translation => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -311,7 +323,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("gemini", "gemini-pro", 0.02)
             }
-        },
+        }
         Capability::MathReasoning => {
             if complexity <= 2 {
                 ("local", "deepseek-coder", 0.0)
@@ -320,7 +332,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("anthropic", "claude-3-5-sonnet", 0.03)
             }
-        },
+        }
         Capability::Planning => {
             if complexity <= 2 {
                 ("local", "llama-3.1-8b", 0.0)
@@ -329,7 +341,7 @@ pub async fn pick_provider(cap: Capability, complexity: u8, budget_usd: f64, pri
             } else {
                 ("anthropic", "claude-3-5-sonnet", 0.03)
             }
-        },
+        }
     };
 
     if choice.2 > budget_usd {
@@ -365,40 +377,85 @@ pub async fn route_and_execute(
     let (cap, complexity) = classify_prompt(&prompt, pool).await?;
     let provider_choice = pick_provider(cap.clone(), complexity, budget, privacy_level, pool).await;
 
-    // Simulate dispatch via existing model_fabric infrastructure
-    let output = format!("Simulated response from {} ({})", provider_choice.provider, provider_choice.model);
-    let cost = provider_choice.expected_cost_usd;
-    let latency = 150;
+    // Phase 7.2: dispatch through the real model_completion adapter.
+    // Resolve the model_id from the provider_choice (model field is the model UUID or name).
+    let model_id = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM models WHERE model_name = ? AND enabled = 1 LIMIT 1",
+    )
+    .bind(&provider_choice.model)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
+    .or_else(|| {
+        // provider_choice.model may already be a UUID
+        if provider_choice.model.len() == 36 {
+            Some(provider_choice.model.clone())
+        } else {
+            None
+        }
+    })
+    .ok_or_else(|| {
+        format!(
+            "unavailable: no enabled model matching '{}' found in the model registry.",
+            provider_choice.model
+        )
+    })?;
 
+    let completion_req = crate::commands::model_completion::CompletionRequest {
+        model_id: model_id.clone(),
+        system: format!(
+            "You are an AI assistant helping with a {} task. Be concise and accurate.",
+            cap.as_str()
+        ),
+        user: prompt.clone(),
+        max_tokens: Some(1024),
+    };
+
+    let result = crate::commands::model_completion::complete(pool, completion_req).await?;
+
+    // Write real analytics row — only after a real adapter result.
     let decision_id = Uuid::new_v4().to_string();
     let mut hasher = Sha256::new();
     hasher.update(prompt.as_bytes());
     let prompt_hash = hex::encode(hasher.finalize());
-
     let now = Utc::now().to_rfc3339();
-
     let complexity_i64 = complexity as i64;
     let do_fanout_i64 = do_fanout as i64;
-    let latency_i64 = latency as i64;
-    let cap_str_owned: String = cap.as_str().to_string();
-    let provider_owned: String = provider_choice.provider.clone();
-    let model_owned: String = provider_choice.model.clone();
-    sqlx::query!(
+    let cap_str = cap.as_str().to_string();
+    let latency_i64 = result.latency_ms as i64;
+    let input_tokens_i64 = result.input_tokens as i64;
+    let output_tokens_i64 = result.output_tokens as i64;
+
+    if let Err(e) = sqlx::query!(
         "INSERT INTO routing_decisions
-        (id, prompt_hash, capability, complexity, provider_chosen, model_chosen, fanout, latency_ms, input_tokens, output_tokens, cost_usd, success, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        decision_id, prompt_hash, cap_str_owned, complexity_i64, provider_owned, model_owned, do_fanout_i64, latency_i64, 10, 20, cost, 1, now
+         (id, prompt_hash, capability, complexity, provider_chosen, model_chosen, fanout,
+          latency_ms, input_tokens, output_tokens, cost_usd, success, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+        decision_id,
+        prompt_hash,
+        cap_str,
+        complexity_i64,
+        result.provider_type,
+        result.model_name,
+        do_fanout_i64,
+        latency_i64,
+        input_tokens_i64,
+        output_tokens_i64,
+        result.cost_usd,
+        now
     )
     .execute(pool)
     .await
-    .map_err(|e| e.to_string())?;
+    {
+        eprintln!("[agent_router] analytics write failed: {e}");
+    }
 
     Ok(RoutingResult {
-        output,
-        provider_used: provider_choice.provider,
-        model_used: provider_choice.model,
-        cost_usd: cost,
-        latency_ms: latency as u64,
+        output: result.text,
+        provider_used: result.provider_type,
+        model_used: result.model_name,
+        cost_usd: result.cost_usd,
+        latency_ms: result.latency_ms,
         decision_id,
         capability: cap.as_str().to_string(),
         complexity,
@@ -412,10 +469,11 @@ pub async fn record_user_rating(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    
+
     sqlx::query!(
         "UPDATE routing_decisions SET user_rating = ? WHERE id = ?",
-        rating, decision_id
+        rating,
+        decision_id
     )
     .execute(pool)
     .await
@@ -459,26 +517,29 @@ pub async fn save_agent(
 #[tauri::command]
 pub async fn list_saved_agents(state: State<'_, AppState>) -> Result<Vec<SavedAgent>, String> {
     let pool = &*state.pool;
-    
+
     let rows = sqlx::query!("SELECT * FROM saved_agents ORDER BY updated_at DESC")
         .fetch_all(pool)
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|row| SavedAgent {
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        config_json: row.config_json,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| SavedAgent {
+            id: row.id,
+            name: row.name,
+            description: row.description,
+            config_json: row.config_json,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
 pub async fn load_agent(id: String, state: State<'_, AppState>) -> Result<SavedAgent, String> {
     let pool = &*state.pool;
-    
+
     let row = sqlx::query!("SELECT * FROM saved_agents WHERE id = ?", id)
         .fetch_one(pool)
         .await
@@ -497,7 +558,7 @@ pub async fn load_agent(id: String, state: State<'_, AppState>) -> Result<SavedA
 #[tauri::command]
 pub async fn delete_saved_agent(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
-    
+
     sqlx::query!("DELETE FROM saved_agents WHERE id = ?", id)
         .execute(pool)
         .await

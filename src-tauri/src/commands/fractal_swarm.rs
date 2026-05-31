@@ -272,9 +272,7 @@ pub(crate) async fn degrade_federations_for_peer(
 }
 
 /// Fetch the most recent hardware scan. Returns an error if no scan has run yet.
-async fn latest_hardware_profile(
-    pool: &SqlitePool,
-) -> Result<(bool, i64, i64, i64), String> {
+async fn latest_hardware_profile(pool: &SqlitePool) -> Result<(bool, i64, i64, i64), String> {
     // Returns (has_gpu, vram_total_mb, vram_available_mb, ram_total_mb)
     let row = sqlx::query!(
         "SELECT has_gpu, vram_total_mb, vram_available_mb, ram_total_mb
@@ -296,10 +294,7 @@ async fn latest_hardware_profile(
 
 /// Walk up the parent_session_id chain and count the hops (= depth of session_id).
 /// Root sessions return 0; a direct child of root returns 1, and so on.
-async fn compute_session_depth(
-    pool: &SqlitePool,
-    session_id: &str,
-) -> Result<i64, String> {
+async fn compute_session_depth(pool: &SqlitePool, session_id: &str) -> Result<i64, String> {
     let mut depth: i64 = 0;
     let mut current = session_id.to_string();
 
@@ -314,18 +309,20 @@ async fn compute_session_depth(
 
         match row {
             None => break,
-            Some(r) => match r.parent_session_id {
-                None => break,
-                Some(parent) => {
-                    depth += 1;
-                    if depth > 20 {
-                        // Safety guard: should never happen in a well-formed tree,
-                        // but prevents an infinite loop if there is a cycle.
-                        return Err("Session hierarchy depth exceeds safety limit (20). Possible cycle.".into());
+            Some(r) => {
+                match r.parent_session_id {
+                    None => break,
+                    Some(parent) => {
+                        depth += 1;
+                        if depth > 20 {
+                            // Safety guard: should never happen in a well-formed tree,
+                            // but prevents an infinite loop if there is a cycle.
+                            return Err("Session hierarchy depth exceeds safety limit (20). Possible cycle.".into());
+                        }
+                        current = parent;
                     }
-                    current = parent;
                 }
-            },
+            }
         }
     }
 
@@ -382,10 +379,7 @@ async fn emit_event_raw(
 /// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
 ///
 /// Called from conductor_create_session before the INSERT.
-pub async fn check_depth_ceiling(
-    pool: &SqlitePool,
-    parent_session_id: &str,
-) -> Result<(), String> {
+pub async fn check_depth_ceiling(pool: &SqlitePool, parent_session_id: &str) -> Result<(), String> {
     // Read parent's governance config
     let parent = sqlx::query!(
         "SELECT max_depth, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
@@ -411,10 +405,7 @@ pub async fn check_depth_ceiling(
 /// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
 ///
 /// Called from conductor_assign_worker before the worker is added.
-pub async fn check_fan_out_ceiling(
-    pool: &SqlitePool,
-    session_id: &str,
-) -> Result<(), String> {
+pub async fn check_fan_out_ceiling(pool: &SqlitePool, session_id: &str) -> Result<(), String> {
     let session = sqlx::query!(
         "SELECT max_fan_out, hardware_tier_at_start FROM conductor_sessions WHERE id = ?",
         session_id
@@ -439,10 +430,7 @@ pub async fn check_fan_out_ceiling(
 /// Returns Ok(()) if allowed, Err(GovernanceBlock message) if blocked.
 ///
 /// Called at every LLM dispatch before the model call.
-pub async fn check_token_budget(
-    pool: &SqlitePool,
-    session_id: &str,
-) -> Result<(), String> {
+pub async fn check_token_budget(pool: &SqlitePool, session_id: &str) -> Result<(), String> {
     let row = sqlx::query!(
         "SELECT estimated_total_cost_usd, max_token_budget_usd FROM conductor_sessions WHERE id = ?",
         session_id
@@ -538,9 +526,11 @@ pub async fn conductor_set_manual_ceiling(
         "max_depth" => (hw_ceilings.max_depth as f64, "max_depth"),
         "max_fan_out" => (hw_ceilings.max_fan_out as f64, "max_fan_out"),
         "max_token_budget_usd" => (hw_ceilings.default_token_budget_usd, "max_token_budget_usd"),
-        other => return Err(format!(
+        other => {
+            return Err(format!(
             "Unknown ceiling '{other}'. Valid names: max_depth, max_fan_out, max_token_budget_usd."
-        )),
+        ))
+        }
     };
 
     if value > hw_max {
@@ -584,7 +574,13 @@ pub async fn conductor_heartbeat(
     let pool = &*state.pool;
 
     // Validate role_type against the allowed set (mirrors CHECK constraint)
-    let valid_roles = ["standard", "synthesis", "verifier", "cache", "execution_only"];
+    let valid_roles = [
+        "standard",
+        "synthesis",
+        "verifier",
+        "cache",
+        "execution_only",
+    ];
     if !valid_roles.contains(&role_type.as_str()) {
         return Err(format!(
             "Invalid role_type '{role_type}'. Valid: {}",
@@ -747,7 +743,9 @@ pub async fn conductor_abort_cascade(
             frontier = next_frontier;
 
             if to_abort.len() > 10_000 {
-                return Err("Sub-session tree exceeds 10 000 nodes. Aborting to prevent runaway.".into());
+                return Err(
+                    "Sub-session tree exceeds 10 000 nodes. Aborting to prevent runaway.".into(),
+                );
             }
         }
     }
@@ -940,7 +938,8 @@ pub async fn conductor_p2p_elect_master(
     // Combined ceiling: depth = min of both (hierarchy still bounded);
     // fan-out doubles because both machines contribute workers.
     let combined_max_depth = c1.max_depth.min(c2.max_depth);
-    let combined_max_fan_out = (c1.max_fan_out + c2.max_fan_out).min(c1.max_fan_out.min(c2.max_fan_out) * 2);
+    let combined_max_fan_out =
+        (c1.max_fan_out + c2.max_fan_out).min(c1.max_fan_out.min(c2.max_fan_out) * 2);
 
     let federation_id = Uuid::new_v4().to_string();
     let now = now_utc();
@@ -1024,7 +1023,11 @@ pub async fn conductor_p2p_federation_status(
         disconnected_at: row.disconnected_at,
         reconciliation_json: row.reconciliation_json,
         envelope_fresh: fresh,
-        capacity_source: if fresh { "envelope".to_string() } else { "tier_fallback".to_string() },
+        capacity_source: if fresh {
+            "envelope".to_string()
+        } else {
+            "tier_fallback".to_string()
+        },
     })
 }
 
@@ -1044,12 +1047,14 @@ pub async fn conductor_p2p_reconcile(
     let pool = &*state.pool;
 
     let new_status = match action.as_str() {
-        "merge"   => "active",
+        "merge" => "active",
         "discard" => "closed",
         "degrade" => "degraded",
-        other     => return Err(format!(
-            "Unknown action '{other}'. Valid: merge, discard, degrade."
-        )),
+        other => {
+            return Err(format!(
+                "Unknown action '{other}'. Valid: merge, discard, degrade."
+            ))
+        }
     };
 
     // Store notes in reconciliation_json
@@ -1098,7 +1103,7 @@ pub async fn conductor_p2p_reconcile(
 /// Returns the number of federations degraded (0 if peer had no active federations).
 #[tauri::command]
 pub async fn conductor_p2p_peer_disconnected(
-    state:   State<'_, AppState>,
+    state: State<'_, AppState>,
     peer_id: String,
 ) -> Result<u64, String> {
     let pool = &*state.pool;
@@ -1227,18 +1232,22 @@ pub async fn generate_audit_artifact(
     .await
     .map_err(|e| format!("DB error reading events for artifact: {e}"))?;
 
-    let assignment_log: Vec<serde_json::Value> = events.iter().map(|e| {
-        let allowed = e.event_type != "blocked";
-        serde_json::json!({
-            "worker_id": e.worker_model_id,
-            "role_label": e.role_label,
-            "allowed": allowed,
-            "event_type": e.event_type,
-            "occurred_at": e.occurred_at,
+    let assignment_log: Vec<serde_json::Value> = events
+        .iter()
+        .map(|e| {
+            let allowed = e.event_type != "blocked";
+            serde_json::json!({
+                "worker_id": e.worker_model_id,
+                "role_label": e.role_label,
+                "allowed": allowed,
+                "event_type": e.event_type,
+                "occurred_at": e.occurred_at,
+            })
         })
-    }).collect();
+        .collect();
 
-    let budget_remaining = (session.max_token_budget_usd - session.estimated_total_cost_usd).max(0.0);
+    let budget_remaining =
+        (session.max_token_budget_usd - session.estimated_total_cost_usd).max(0.0);
     let abort_triggered = session.status == "aborted";
 
     // P2P evidence (optional)
@@ -1253,12 +1262,16 @@ pub async fn generate_audit_artifact(
     .await
     .unwrap_or(None);
 
-    let p2p_evidence = p2p_row.map(|p| serde_json::json!({
-        "federated": true,
-        "status": p.status,
-        "peer1_tier": p.peer1_hardware_tier,
-        "peer2_tier": p.peer2_hardware_tier,
-    })).unwrap_or(serde_json::json!({ "federated": false }));
+    let p2p_evidence = p2p_row
+        .map(|p| {
+            serde_json::json!({
+                "federated": true,
+                "status": p.status,
+                "peer1_tier": p.peer1_hardware_tier,
+                "peer2_tier": p.peer2_hardware_tier,
+            })
+        })
+        .unwrap_or(serde_json::json!({ "federated": false }));
 
     // Assemble full artifact (without the hash field first)
     let artifact_body = serde_json::json!({
@@ -1368,7 +1381,15 @@ pub async fn conductor_record_cost(
             "budget_usd": row.max_token_budget_usd,
         })
         .to_string();
-        emit_event_raw(pool, &session_id, "system", "governance", "blocked", &detail).await?;
+        emit_event_raw(
+            pool,
+            &session_id,
+            "system",
+            "governance",
+            "blocked",
+            &detail,
+        )
+        .await?;
     }
 
     // Bubble cost up the parent chain
@@ -1376,7 +1397,8 @@ pub async fn conductor_record_cost(
     let mut hops = 0;
     loop {
         let parent_row = sqlx::query!(
-            "SELECT parent_session_id FROM conductor_sessions WHERE id = ?", cur
+            "SELECT parent_session_id FROM conductor_sessions WHERE id = ?",
+            cur
         )
         .fetch_optional(pool)
         .await
@@ -1395,17 +1417,23 @@ pub async fn conductor_record_cost(
                 .await;
                 cur = parent_id;
                 hops += 1;
-                if hops > 20 { break; }
+                if hops > 20 {
+                    break;
+                }
             }
         }
     }
 
     Ok(if exhausted {
-        format!("Cost recorded: ${cost_usd:.6}. BUDGET EXHAUSTED: ${:.4}/${:.4}",
-            row.estimated_total_cost_usd, row.max_token_budget_usd)
+        format!(
+            "Cost recorded: ${cost_usd:.6}. BUDGET EXHAUSTED: ${:.4}/${:.4}",
+            row.estimated_total_cost_usd, row.max_token_budget_usd
+        )
     } else {
-        format!("Cost recorded: ${cost_usd:.6}. Running total: ${:.4}/${:.4}",
-            row.estimated_total_cost_usd, row.max_token_budget_usd)
+        format!(
+            "Cost recorded: ${cost_usd:.6}. Running total: ${:.4}/${:.4}",
+            row.estimated_total_cost_usd, row.max_token_budget_usd
+        )
     })
 }
 
@@ -1477,23 +1505,27 @@ pub async fn conductor_get_health_report(
             } else if ram_total_mb > 0 {
                 let free = (ram_total_mb - 8_192).max(0);
                 (free as f64 / ram_total_mb as f64) * 100.0
-            } else { 0.0 }
+            } else {
+                0.0
+            }
         }
         Err(_) => 100.0, // no scan → assume OK, not a failure condition
     };
 
     let budget_pct_used = if session.max_token_budget_usd > 0.0 {
         (session.estimated_total_cost_usd / session.max_token_budget_usd) * 100.0
-    } else { 0.0 };
+    } else {
+        0.0
+    };
 
     // Runtime check: parse created_at and compare to now
     let runtime_exceeded = {
         // Simple string comparison for UTC timestamps (YYYY-MM-DDTHH:MM:SSZ)
         // Parse seconds since epoch via chrono
-        let started = chrono::DateTime::parse_from_rfc3339(&session.created_at)
-            .or_else(|_| chrono::DateTime::parse_from_str(
-                &session.created_at, "%Y-%m-%dT%H:%M:%SZ"
-            ).map(|dt| dt.with_timezone(&chrono::FixedOffset::east_opt(0).unwrap())));
+        let started = chrono::DateTime::parse_from_rfc3339(&session.created_at).or_else(|_| {
+            chrono::DateTime::parse_from_str(&session.created_at, "%Y-%m-%dT%H:%M:%SZ")
+                .map(|dt| dt.with_timezone(&chrono::FixedOffset::east_opt(0).unwrap()))
+        });
         match started {
             Ok(start) => {
                 let elapsed = (Utc::now() - start.with_timezone(&Utc)).num_seconds();
@@ -1509,7 +1541,9 @@ pub async fn conductor_get_health_report(
     if expired_unreleased > 0 {
         issues.push(HealthIssue {
             code: "zombie_workers".into(),
-            detail: format!("{expired_unreleased} worker(s) with expired leases holding reservations"),
+            detail: format!(
+                "{expired_unreleased} worker(s) with expired leases holding reservations"
+            ),
             severity: "red".into(),
         });
     }
@@ -1523,15 +1557,19 @@ pub async fn conductor_get_health_report(
     if budget_pct_used >= 95.0 {
         issues.push(HealthIssue {
             code: "budget_critical".into(),
-            detail: format!("${:.4}/${:.4} spent ({:.1}%)",
-                session.estimated_total_cost_usd, session.max_token_budget_usd, budget_pct_used),
+            detail: format!(
+                "${:.4}/${:.4} spent ({:.1}%)",
+                session.estimated_total_cost_usd, session.max_token_budget_usd, budget_pct_used
+            ),
             severity: "red".into(),
         });
     } else if budget_pct_used >= 70.0 {
         issues.push(HealthIssue {
             code: "budget_warning".into(),
-            detail: format!("${:.4}/${:.4} spent ({:.1}%)",
-                session.estimated_total_cost_usd, session.max_token_budget_usd, budget_pct_used),
+            detail: format!(
+                "${:.4}/${:.4} spent ({:.1}%)",
+                session.estimated_total_cost_usd, session.max_token_budget_usd, budget_pct_used
+            ),
             severity: "yellow".into(),
         });
     }
@@ -1551,7 +1589,10 @@ pub async fn conductor_get_health_report(
     if runtime_exceeded {
         issues.push(HealthIssue {
             code: "runtime_exceeded".into(),
-            detail: format!("Session has exceeded max_runtime_secs={}", session.max_runtime_secs),
+            detail: format!(
+                "Session has exceeded max_runtime_secs={}",
+                session.max_runtime_secs
+            ),
             severity: "yellow".into(),
         });
     }
@@ -1569,7 +1610,8 @@ pub async fn conductor_get_health_report(
     let recommended_action = if expired_unreleased > 0 || stalled_leases > 0 {
         "Run conductor_heal_session to clear zombie workers and release stale reservations".into()
     } else if budget_pct_used >= 95.0 {
-        "Increase budget with conductor_set_manual_ceiling or abort sub-sessions to free allocation".into()
+        "Increase budget with conductor_set_manual_ceiling or abort sub-sessions to free allocation"
+            .into()
     } else if headroom_pct < 20.0 {
         "Close other applications to free VRAM/RAM. Healing will resume automatically when headroom recovers.".into()
     } else if runtime_exceeded {
@@ -1674,7 +1716,9 @@ pub async fn conductor_heal_session(
             } else if ram_total_mb > 0 {
                 let free = (ram_total_mb - 8_192).max(0);
                 (free as f64 / ram_total_mb as f64) * 100.0
-            } else { 0.0 };
+            } else {
+                0.0
+            };
 
             if headroom_pct > 30.0 {
                 let now4 = now_utc();
@@ -1774,7 +1818,15 @@ pub async fn conductor_check_role_permission(
             "worker": worker_model_id,
         })
         .to_string();
-        let _ = emit_event_raw(pool, &session_id, &worker_model_id, "governance", "blocked", &detail).await;
+        let _ = emit_event_raw(
+            pool,
+            &session_id,
+            &worker_model_id,
+            "governance",
+            "blocked",
+            &detail,
+        )
+        .await;
 
         return Err(format!(
             "Operation '{operation}' is not permitted for role_type '{role_type}'.\n\

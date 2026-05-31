@@ -86,26 +86,33 @@ async fn dispatch_generate_text(
 ) -> Result<WorkerResult, String> {
     let inputs = &step.inputs;
 
-    let prompt = inputs["prompt"].as_str()
+    let prompt = inputs["prompt"]
+        .as_str()
         .ok_or("generate_text: missing 'prompt' in step inputs")?
         .to_string();
-    let model_id = inputs["model_id"].as_str()
+    let model_id = inputs["model_id"]
+        .as_str()
         .ok_or("generate_text: missing 'model_id' in step inputs")?
         .to_string();
     let system_prompt = inputs["system_prompt"].as_str().map(|s| s.to_string());
     let max_tokens = inputs["max_tokens"].as_u64().unwrap_or(2048) as u32;
 
     // O10: cache key = SHA-256(model_id | prompt | system_prompt | max_tokens)
-    let cache_inputs = format!("{}|{}|{}|{}", model_id, prompt,
-        system_prompt.as_deref().unwrap_or(""), max_tokens);
+    let cache_inputs = format!(
+        "{}|{}|{}|{}",
+        model_id,
+        prompt,
+        system_prompt.as_deref().unwrap_or(""),
+        max_tokens
+    );
     let op_key = make_op_key("generate_text", &cache_inputs);
     if let Some(cached_text) = cache_get(run_id, &op_key) {
         let output_bytes = cached_text.as_bytes().to_vec();
         let output_hash = sha256_hex(&output_bytes);
         return Ok(WorkerResult {
-            artifact_key:  format!("{}_text", step.step_id),
-            file_path:     None,
-            size_bytes:    Some(output_bytes.len() as i64),
+            artifact_key: format!("{}_text", step.step_id),
+            file_path: None,
+            size_bytes: Some(output_bytes.len() as i64),
             output_hash,
             quality_score: None,
             artifact_data: Some(cached_text),
@@ -127,9 +134,9 @@ async fn dispatch_generate_text(
         let output_bytes = cached_text.as_bytes().to_vec();
         let output_hash = sha256_hex(&output_bytes);
         return Ok(WorkerResult {
-            artifact_key:  format!("{}_text", step.step_id),
-            file_path:     None,
-            size_bytes:    Some(output_bytes.len() as i64),
+            artifact_key: format!("{}_text", step.step_id),
+            file_path: None,
+            size_bytes: Some(output_bytes.len() as i64),
             output_hash,
             quality_score: None,
             artifact_data: Some(cached_text),
@@ -147,16 +154,44 @@ async fn dispatch_generate_text(
     .map_err(|e| format!("generate_text: DB error loading model: {e}"))?
     .ok_or_else(|| format!("generate_text: model '{}' not found", model_id))?;
 
-    let key_ref = if row.api_key_ref.is_empty() { model_id.to_string() } else { row.api_key_ref.clone() };
-    let api_key = retrieve_key(&key_ref).await.unwrap_or_default();
+    let key_ref = if row.api_key_ref.is_empty() {
+        model_id.to_string()
+    } else {
+        row.api_key_ref.clone()
+    };
+    // Resolve through credential resolver (handles legacy aliases); direct fallback for uncatalogued models.
+    let api_key = {
+        let cred = crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &key_ref).await;
+        match cred {
+            Ok(c) if !c.secret.is_empty() => c.secret,
+            _ => retrieve_key(&key_ref).await.unwrap_or_default(),
+        }
+    };
     let endpoint = row.endpoint_url;
     let model_name = row.model_name;
     let provider = row.provider_type;
 
     let text = if provider == "anthropic" {
-        call_anthropic_text(&prompt, system_prompt.as_deref(), &model_name, &api_key, max_tokens, idempotency_key).await?
+        call_anthropic_text(
+            &prompt,
+            system_prompt.as_deref(),
+            &model_name,
+            &api_key,
+            max_tokens,
+            idempotency_key,
+        )
+        .await?
     } else {
-        call_openai_text(&prompt, system_prompt.as_deref(), &endpoint, &model_name, &api_key, max_tokens, idempotency_key).await?
+        call_openai_text(
+            &prompt,
+            system_prompt.as_deref(),
+            &endpoint,
+            &model_name,
+            &api_key,
+            max_tokens,
+            idempotency_key,
+        )
+        .await?
     };
 
     // O15: persist result in cross-session micro-cache (fire-and-forget)
@@ -169,9 +204,9 @@ async fn dispatch_generate_text(
     let output_hash = sha256_hex(&output_bytes);
 
     Ok(WorkerResult {
-        artifact_key:  format!("{}_text", step.step_id),
-        file_path:     None, // text artifacts are stored inline in artifact_key, not as files
-        size_bytes:    Some(output_bytes.len() as i64),
+        artifact_key: format!("{}_text", step.step_id),
+        file_path: None, // text artifacts are stored inline in artifact_key, not as files
+        size_bytes: Some(output_bytes.len() as i64),
         output_hash,
         quality_score: None,
         artifact_data: Some(text),
@@ -188,7 +223,10 @@ async fn call_openai_text(
     idempotency_key: &str,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
-    struct Msg { role: String, content: String }
+    struct Msg {
+        role: String,
+        content: String,
+    }
     #[derive(serde::Serialize)]
     struct Req {
         model: String,
@@ -197,19 +235,36 @@ async fn call_openai_text(
         stream: bool,
     }
     #[derive(serde::Deserialize)]
-    struct Resp { choices: Vec<RespChoice> }
+    struct Resp {
+        choices: Vec<RespChoice>,
+    }
     #[derive(serde::Deserialize)]
-    struct RespChoice { message: RespMsg }
+    struct RespChoice {
+        message: RespMsg,
+    }
     #[derive(serde::Deserialize)]
-    struct RespMsg { content: String }
+    struct RespMsg {
+        content: String,
+    }
 
     let mut messages = Vec::new();
     if let Some(sys) = system_prompt {
-        messages.push(Msg { role: "system".into(), content: sys.into() });
+        messages.push(Msg {
+            role: "system".into(),
+            content: sys.into(),
+        });
     }
-    messages.push(Msg { role: "user".into(), content: prompt.into() });
+    messages.push(Msg {
+        role: "user".into(),
+        content: prompt.into(),
+    });
 
-    let body = Req { model: model_name.into(), messages, max_tokens, stream: false };
+    let body = Req {
+        model: model_name.into(),
+        messages,
+        max_tokens,
+        stream: false,
+    };
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
@@ -234,13 +289,21 @@ async fn call_openai_text(
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        return Err(format!("generate_text: model API returned {}: {}", status, body_text));
+        return Err(format!(
+            "generate_text: model API returned {}: {}",
+            status, body_text
+        ));
     }
 
-    let parsed: Resp = resp.json().await
+    let parsed: Resp = resp
+        .json()
+        .await
         .map_err(|e| format!("generate_text: failed to parse model response: {e}"))?;
 
-    parsed.choices.into_iter().next()
+    parsed
+        .choices
+        .into_iter()
+        .next()
         .map(|c| c.message.content)
         .ok_or_else(|| "generate_text: model returned empty choices".to_string())
 }
@@ -254,7 +317,10 @@ async fn call_anthropic_text(
     idempotency_key: &str,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
-    struct Msg { role: String, content: String }
+    struct Msg {
+        role: String,
+        content: String,
+    }
     #[derive(serde::Serialize)]
     struct Req {
         model: String,
@@ -264,13 +330,22 @@ async fn call_anthropic_text(
         system: Option<String>,
     }
     #[derive(serde::Deserialize)]
-    struct Resp { content: Vec<ContentBlock> }
+    struct Resp {
+        content: Vec<ContentBlock>,
+    }
     #[derive(serde::Deserialize)]
-    struct ContentBlock { #[serde(rename = "type")] block_type: String, text: Option<String> }
+    struct ContentBlock {
+        #[serde(rename = "type")]
+        block_type: String,
+        text: Option<String>,
+    }
 
     let body = Req {
         model: model_name.into(),
-        messages: vec![Msg { role: "user".into(), content: prompt.into() }],
+        messages: vec![Msg {
+            role: "user".into(),
+            content: prompt.into(),
+        }],
         max_tokens,
         system: system_prompt.map(|s| s.into()),
     };
@@ -293,13 +368,20 @@ async fn call_anthropic_text(
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        return Err(format!("generate_text: Anthropic API returned {}: {}", status, body_text));
+        return Err(format!(
+            "generate_text: Anthropic API returned {}: {}",
+            status, body_text
+        ));
     }
 
-    let parsed: Resp = resp.json().await
+    let parsed: Resp = resp
+        .json()
+        .await
         .map_err(|e| format!("generate_text: failed to parse Anthropic response: {e}"))?;
 
-    parsed.content.into_iter()
+    parsed
+        .content
+        .into_iter()
         .find(|b| b.block_type == "text")
         .and_then(|b| b.text)
         .ok_or_else(|| "generate_text: Anthropic returned no text content block".to_string())
@@ -310,12 +392,21 @@ async fn call_anthropic_text(
 // ─────────────────────────────────────────────
 
 /// Inputs: { file_path: String }
-async fn dispatch_read_file(run_id: &str, step: &StepNode, app_data_dir: &PathBuf) -> Result<WorkerResult, String> {
-    let raw_path = step.inputs["file_path"].as_str()
+async fn dispatch_read_file(
+    run_id: &str,
+    step: &StepNode,
+    app_data_dir: &PathBuf,
+) -> Result<WorkerResult, String> {
+    let raw_path = step.inputs["file_path"]
+        .as_str()
         .ok_or("read_file: missing 'file_path' in step inputs")?;
 
     // Confine to app_data_dir unless the path is absolute and within an allowed root
-    let resolved = resolve_safe_path(raw_path, app_data_dir)?;
+    let resolved = crate::path_boundary::resolve_existing_within_root(
+        app_data_dir,
+        std::path::Path::new(raw_path),
+    )
+    .map_err(|e| format!("EXC-E-006: {e}"))?;
     let resolved_str = resolved.to_string_lossy().into_owned();
 
     // O10: cache key = SHA-256(resolved_path). Deduplicate across steps that read the same file.
@@ -327,9 +418,13 @@ async fn dispatch_read_file(run_id: &str, step: &StepNode, app_data_dir: &PathBu
             let size_bytes = v["size_bytes"].as_i64();
             let output_hash = v["output_hash"].as_str().unwrap_or("").to_string();
             // Only serve from cache if the file still exists at the path
-            if file_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) {
+            if file_path
+                .as_deref()
+                .map(|p| std::path::Path::new(p).exists())
+                .unwrap_or(false)
+            {
                 return Ok(WorkerResult {
-                    artifact_key:  format!("{}_file_content", step.step_id),
+                    artifact_key: format!("{}_file_content", step.step_id),
                     file_path,
                     size_bytes,
                     output_hash,
@@ -351,13 +446,14 @@ async fn dispatch_read_file(run_id: &str, step: &StepNode, app_data_dir: &PathBu
         "file_path": resolved_str,
         "size_bytes": size,
         "output_hash": output_hash,
-    }).to_string();
+    })
+    .to_string();
     cache_put(run_id, &op_key, cache_val);
 
     Ok(WorkerResult {
-        artifact_key:  format!("{}_file_content", step.step_id),
-        file_path:     Some(resolved_str),
-        size_bytes:    Some(size),
+        artifact_key: format!("{}_file_content", step.step_id),
+        file_path: Some(resolved_str),
+        size_bytes: Some(size),
         output_hash,
         quality_score: None,
         artifact_data: None, // content is at file_path
@@ -369,14 +465,23 @@ async fn dispatch_read_file(run_id: &str, step: &StepNode, app_data_dir: &PathBu
 // ─────────────────────────────────────────────
 
 /// Inputs: { file_path: String, content: String }
-async fn dispatch_write_file(step: &StepNode, app_data_dir: &PathBuf) -> Result<WorkerResult, String> {
-    let raw_path = step.inputs["file_path"].as_str()
+async fn dispatch_write_file(
+    step: &StepNode,
+    app_data_dir: &PathBuf,
+) -> Result<WorkerResult, String> {
+    let raw_path = step.inputs["file_path"]
+        .as_str()
         .ok_or("write_file: missing 'file_path' in step inputs")?;
-    let content = step.inputs["content"].as_str()
+    let content = step.inputs["content"]
+        .as_str()
         .ok_or("write_file: missing 'content' in step inputs")?
         .as_bytes();
 
-    let resolved = resolve_safe_path(raw_path, app_data_dir)?;
+    let resolved = crate::path_boundary::resolve_write_within_root(
+        app_data_dir,
+        std::path::Path::new(raw_path),
+    )
+    .map_err(|e| format!("EXC-E-006: {e}"))?;
 
     if let Some(parent) = resolved.parent() {
         std::fs::create_dir_all(parent)
@@ -389,9 +494,9 @@ async fn dispatch_write_file(step: &StepNode, app_data_dir: &PathBuf) -> Result<
     let output_hash = sha256_hex(content);
 
     Ok(WorkerResult {
-        artifact_key:  format!("{}_written_file", step.step_id),
-        file_path:     Some(resolved.to_string_lossy().into_owned()),
-        size_bytes:    Some(content.len() as i64),
+        artifact_key: format!("{}_written_file", step.step_id),
+        file_path: Some(resolved.to_string_lossy().into_owned()),
+        size_bytes: Some(content.len() as i64),
         output_hash,
         quality_score: None,
         artifact_data: None,
@@ -417,7 +522,7 @@ async fn dispatch_local_server(
     struct LocalServerResponse {
         output_path: Option<String>,
         output_file: Option<String>, // some servers use this key
-        error:       Option<String>,
+        error: Option<String>,
     }
 
     // O10: cache key = SHA-256(port | inputs_json) — deduplicate identical server calls
@@ -429,10 +534,14 @@ async fn dispatch_local_server(
             let size_bytes = v["size_bytes"].as_i64();
             let output_hash = v["output_hash"].as_str().unwrap_or("").to_string();
             // Only serve from cache if the output file still exists
-            if output_path.as_deref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false) {
+            if output_path
+                .as_deref()
+                .map(|p| std::path::Path::new(p).exists())
+                .unwrap_or(false)
+            {
                 return Ok(WorkerResult {
-                    artifact_key:  format!("{}_output", step.step_id),
-                    file_path:     output_path,
+                    artifact_key: format!("{}_output", step.step_id),
+                    file_path: output_path,
                     size_bytes,
                     output_hash,
                     quality_score: None,
@@ -445,8 +554,14 @@ async fn dispatch_local_server(
     // Merge step inputs with executor metadata
     let mut payload = step.inputs.clone();
     if let Some(obj) = payload.as_object_mut() {
-        obj.insert("idempotency_key".into(), serde_json::Value::String(idempotency_key.into()));
-        obj.insert("step_id".into(), serde_json::Value::String(step.step_id.clone()));
+        obj.insert(
+            "idempotency_key".into(),
+            serde_json::Value::String(idempotency_key.into()),
+        );
+        obj.insert(
+            "step_id".into(),
+            serde_json::Value::String(step.step_id.clone()),
+        );
     }
 
     let url = format!("http://127.0.0.1:{}/{}", port, endpoint);
@@ -456,29 +571,43 @@ async fn dispatch_local_server(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client.post(&url).json(&payload).send().await
+    let resp = client
+        .post(&url)
+        .json(&payload)
+        .send()
+        .await
         .map_err(|e| format!("local server dispatch error (port {}): {e}", port))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("local server (port {}) returned {}: {}", port, status, body));
+        return Err(format!(
+            "local server (port {}) returned {}: {}",
+            port, status, body
+        ));
     }
 
-    let result: LocalServerResponse = resp.json().await
+    let result: LocalServerResponse = resp
+        .json()
+        .await
         .map_err(|e| format!("local server response parse error: {e}"))?;
 
     if let Some(err) = result.error {
         return Err(format!("local server worker error: {err}"));
     }
 
-    let output_path = result.output_path
+    let output_path = result
+        .output_path
         .or(result.output_file)
         .ok_or_else(|| "local server returned no output_path".to_string())?;
 
     // Hash the output file
-    let file_bytes = std::fs::read(&output_path)
-        .map_err(|e| format!("local server: could not read output file '{}': {e}", output_path))?;
+    let file_bytes = std::fs::read(&output_path).map_err(|e| {
+        format!(
+            "local server: could not read output file '{}': {e}",
+            output_path
+        )
+    })?;
     let output_hash = sha256_hex(&file_bytes);
     let size = file_bytes.len() as i64;
 
@@ -487,13 +616,14 @@ async fn dispatch_local_server(
         "output_path": output_path,
         "size_bytes": size,
         "output_hash": output_hash,
-    }).to_string();
+    })
+    .to_string();
     cache_put(run_id, &op_key, cache_val);
 
     Ok(WorkerResult {
-        artifact_key:  format!("{}_output", step.step_id),
-        file_path:     Some(output_path),
-        size_bytes:    Some(size),
+        artifact_key: format!("{}_output", step.step_id),
+        file_path: Some(output_path),
+        size_bytes: Some(size),
         output_hash,
         quality_score: None,
         artifact_data: None,
@@ -507,26 +637,4 @@ async fn dispatch_local_server(
 fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(data))
-}
-
-/// Resolve a path relative to app_data_dir, or accept absolute paths that stay
-/// within the app_data_dir subtree. Rejects any path that escapes the workspace.
-fn resolve_safe_path(raw: &str, app_data_dir: &PathBuf) -> Result<PathBuf, String> {
-    let candidate = if std::path::Path::new(raw).is_absolute() {
-        std::path::PathBuf::from(raw)
-    } else {
-        app_data_dir.join(raw)
-    };
-
-    // Canonicalize to resolve any `..` traversals
-    let canonical = candidate.canonicalize()
-        .unwrap_or(candidate.clone());
-
-    if !canonical.starts_with(app_data_dir) {
-        return Err(format!(
-            "EXC-E-006: path boundary violation — '{}' is outside the allowed workspace",
-            raw
-        ));
-    }
-    Ok(canonical)
 }

@@ -327,7 +327,10 @@ function LibraryTab({ onIngest }: { onIngest: () => void }) {
       let indexed = 0, skipped = 0;
       for (const f of fileList) {
         const r = await invoke<any>('ingest_document', { filePath: f }).catch(() => null);
-        if (r) { r.skipped ? skipped++ : indexed++; }
+        if (r) {
+          if (r.skipped) skipped++;
+          else indexed++;
+        }
       }
       setLastResult(`${indexed} indexed, ${skipped} skipped`);
       await load(); onIngest();
@@ -501,4 +504,3 @@ function ResearchTab({ modelId }: { modelId: string }) {
     </div>
   );
 }
-

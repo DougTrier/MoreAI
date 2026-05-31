@@ -16,7 +16,7 @@
 //!
 //! Changes take effect on the next application launch.
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -38,11 +38,13 @@ pub async fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
     cmd.args([
         "-NoProfile",
         "-NonInteractive",
-        "-WindowStyle", "Hidden",
+        "-WindowStyle",
+        "Hidden",
         "-Command",
         "Get-WmiObject Win32_VideoController | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
     ]);
-    #[cfg(windows)] cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
     let output = cmd.output().map_err(|e| e.to_string())?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -54,8 +56,11 @@ pub async fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
             Some(n) => n.trim().to_string(),
             None => continue,
         };
-        if name.is_empty() { continue; }
-        let vram_bytes: u64 = parts.next()
+        if name.is_empty() {
+            continue;
+        }
+        let vram_bytes: u64 = parts
+            .next()
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         let vram_mb = vram_bytes / (1024 * 1024);
@@ -64,7 +69,11 @@ pub async fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
             && !name_lower.contains("intel")
             && !name_lower.contains("microsoft")
             && !name_lower.contains("basic display");
-        adapters.push(GpuAdapter { name, vram_mb, is_dedicated });
+        adapters.push(GpuAdapter {
+            name,
+            vram_mb,
+            is_dedicated,
+        });
     }
 
     Ok(adapters)
@@ -73,17 +82,21 @@ pub async fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
 /// Accurate VRAM detection — tries nvidia-smi first (no 4 GB WMI cap), then WMI.
 #[derive(Serialize, Clone, Debug)]
 pub struct GpuVramDetail {
-    pub name:         String,
+    pub name: String,
     pub dedicated_mb: u64,
-    pub source:       String, // "nvidia-smi" | "wmi"
+    pub source: String, // "nvidia-smi" | "wmi"
 }
 
 #[tauri::command]
 pub async fn get_vram_detail() -> Vec<GpuVramDetail> {
     // ── 1. nvidia-smi (NVIDIA only, but accurate — no 4 GB cap) ─────────────
     let mut nsmi = std::process::Command::new("nvidia-smi");
-    nsmi.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
-    #[cfg(windows)] nsmi.creation_flags(CREATE_NO_WINDOW);
+    nsmi.args([
+        "--query-gpu=name,memory.total",
+        "--format=csv,noheader,nounits",
+    ]);
+    #[cfg(windows)]
+    nsmi.creation_flags(CREATE_NO_WINDOW);
     if let Ok(out) = nsmi.output() {
         let text = String::from_utf8_lossy(&out.stdout);
         let gpus: Vec<GpuVramDetail> = text
@@ -91,11 +104,17 @@ pub async fn get_vram_detail() -> Vec<GpuVramDetail> {
             .filter_map(|line| {
                 // output: "NVIDIA GeForce RTX 4080, 16376"
                 let line = line.trim();
-                let pos  = line.rfind(',')?;
+                let pos = line.rfind(',')?;
                 let name = line[..pos].trim().to_string();
                 let mb: u64 = line[pos + 1..].trim().parse().ok()?;
-                if mb == 0 { return None; }
-                Some(GpuVramDetail { name, dedicated_mb: mb, source: "nvidia-smi".into() })
+                if mb == 0 {
+                    return None;
+                }
+                Some(GpuVramDetail {
+                    name,
+                    dedicated_mb: mb,
+                    source: "nvidia-smi".into(),
+                })
             })
             .collect();
         if !gpus.is_empty() {
@@ -110,20 +129,29 @@ pub async fn get_vram_detail() -> Vec<GpuVramDetail> {
         "-Command",
         "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
     ]);
-    #[cfg(windows)] wmi.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(windows)]
+    wmi.creation_flags(CREATE_NO_WINDOW);
     if let Ok(out) = wmi.output() {
         let text = String::from_utf8_lossy(&out.stdout);
         return text
             .lines()
             .filter_map(|line| {
                 let mut parts = line.splitn(2, '|');
-                let name  = parts.next()?.trim().to_string();
+                let name = parts.next()?.trim().to_string();
                 let bytes: u64 = parts.next()?.trim().parse().ok()?;
-                let mb    = bytes / (1024 * 1024);
-                if name.is_empty() || mb < 256 { return None; }
+                let mb = bytes / (1024 * 1024);
+                if name.is_empty() || mb < 256 {
+                    return None;
+                }
                 let nl = name.to_lowercase();
-                if nl.contains("microsoft") || nl.contains("basic display") { return None; }
-                Some(GpuVramDetail { name, dedicated_mb: mb, source: "wmi".into() })
+                if nl.contains("microsoft") || nl.contains("basic display") {
+                    return None;
+                }
+                Some(GpuVramDetail {
+                    name,
+                    dedicated_mb: mb,
+                    source: "wmi".into(),
+                })
             })
             .collect();
     }
@@ -136,8 +164,8 @@ pub async fn get_vram_detail() -> Vec<GpuVramDetail> {
 pub async fn get_gpu_preference() -> Result<u32, String> {
     #[cfg(target_os = "windows")]
     {
-        use winreg::RegKey;
         use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
 
         let exe_path = std::env::current_exe()
             .map_err(|e| e.to_string())?
@@ -165,13 +193,16 @@ pub async fn get_gpu_preference() -> Result<u32, String> {
 #[tauri::command]
 pub async fn set_gpu_preference(preference: u32) -> Result<(), String> {
     if preference > 2 {
-        return Err("Invalid value — must be 0 (default), 1 (power saving), or 2 (high performance).".into());
+        return Err(
+            "Invalid value — must be 0 (default), 1 (power saving), or 2 (high performance)."
+                .into(),
+        );
     }
 
     #[cfg(target_os = "windows")]
     {
-        use winreg::RegKey;
         use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
 
         let exe_path = std::env::current_exe()
             .map_err(|e| e.to_string())?

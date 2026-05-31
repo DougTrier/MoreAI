@@ -4525,8 +4525,13 @@ function AgentsTab({
       if (o === 'draw' || o === 'push') { d++; return; }
       const aWon = o === 'player_a_win' || o === 'player_win' || o === 'player_blackjack';
       const bWon = o === 'player_b_win';
-      if (isA) { aWon ? w++ : l++; }
-      else { bWon ? w++ : l++; }
+      if (isA) {
+        if (aWon) w++;
+        else l++;
+      } else {
+        if (bWon) w++;
+        else l++;
+      }
     });
     return { w, l, d };
   };

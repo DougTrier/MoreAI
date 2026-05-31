@@ -1,8 +1,8 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct FileReservation {
@@ -34,7 +34,8 @@ pub async fn claim_file_reservation(
     let conflict = sqlx::query!(
         "SELECT session_id, reservation_type FROM file_reservations
          WHERE file_path = ? AND released_at IS NULL AND session_id != ?",
-        file_path, session_id
+        file_path,
+        session_id
     )
     .fetch_optional(pool)
     .await
@@ -42,8 +43,8 @@ pub async fn claim_file_reservation(
 
     if let Some(existing) = conflict {
         // read_only vs read_only is fine — anything with exclusive_write blocks
-        let blocks = existing.reservation_type == "exclusive_write"
-            || reservation_type == "exclusive_write";
+        let blocks =
+            existing.reservation_type == "exclusive_write" || reservation_type == "exclusive_write";
         if blocks {
             return Ok(ClaimResult {
                 granted: false,
@@ -65,7 +66,9 @@ pub async fn claim_file_reservation(
            reservation_type = excluded.reservation_type,
            claimed_at = datetime('now'),
            released_at = NULL",
-        session_id, file_path, reservation_type
+        session_id,
+        file_path,
+        reservation_type
     )
     .execute(pool)
     .await
@@ -74,7 +77,8 @@ pub async fn claim_file_reservation(
     let row = sqlx::query!(
         "SELECT id, session_id, file_path, reservation_type, claimed_at
          FROM file_reservations WHERE file_path = ? AND session_id = ? AND released_at IS NULL",
-        file_path, session_id
+        file_path,
+        session_id
     )
     .fetch_one(pool)
     .await
@@ -90,7 +94,10 @@ pub async fn claim_file_reservation(
             claimed_at: row.claimed_at,
         }),
         blocked_by_session: None,
-        message: format!("Reservation granted: '{}' on '{}'.", reservation_type, file_path),
+        message: format!(
+            "Reservation granted: '{}' on '{}'.",
+            reservation_type, file_path
+        ),
     })
 }
 
@@ -103,7 +110,8 @@ pub async fn release_file_reservation(
     sqlx::query!(
         "UPDATE file_reservations SET released_at = datetime('now')
          WHERE session_id = ? AND file_path = ? AND released_at IS NULL",
-        session_id, file_path
+        session_id,
+        file_path
     )
     .execute(&*state.pool)
     .await

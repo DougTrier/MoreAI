@@ -26,29 +26,28 @@
 //! `response_bytes / 4` (rough UTF-8 approximation) and uses the pre-computed `token_estimate_in`
 //! already stored in the metrics row — imprecise but sufficient for the dashboard display.
 
-use tauri::{AppHandle, Manager, State, Emitter};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
-use chrono::{Utc, Local};
+use chrono::{Local, Utc};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
-use std::sync::Arc;
-use tokio::sync::Mutex;
 use std::collections::HashMap;
-use sha2::{Sha256, Digest};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
-use crate::AppState;
-use crate::adapters::{ModelAdapter, StreamDonePayload, StreamErrorPayload, AdapterEvent};
-use crate::adapters::test_adapter::TestAdapter;
 use crate::adapters::openai_adapter::OpenAIAdapter;
+use crate::adapters::test_adapter::TestAdapter;
+use crate::adapters::{AdapterEvent, ModelAdapter, StreamDonePayload, StreamErrorPayload};
 use crate::key_store::retrieve_key;
+use crate::AppState;
 use tracing::Instrument;
 // ARCH-002: Repository layer — abstracts all DB I/O after the pre-flight gate
 use crate::commands::engine_repository::{
-    SqlitePromptRepository, PromptRepository, ModelRow,
-    CreateSessionInput, MetricsInput,
-    FlushResponseInput, FinalizeResponseInput, FinalizeMetricsInput,
+    CreateSessionInput, FinalizeMetricsInput, FinalizeResponseInput, FlushResponseInput,
+    MetricsInput, ModelRow, PromptRepository, SqlitePromptRepository,
 };
 
 /// AUDIT-MED-022: When an mpsc channel queue exceeds 75% of its capacity, log a warning
@@ -96,10 +95,14 @@ struct TracePayload {
 /// Emit a `stream:trace` event to the frontend.  All governance and pre-flight
 /// log messages go through this function so the event name is consistent.
 fn emit_exec_trace(app: &AppHandle, msg: &str) {
-    let _ = tauri::Emitter::emit(app, "stream:trace", TracePayload {
-        timestamp: Utc::now().to_rfc3339(),
-        message: msg.to_string(),
-    });
+    let _ = tauri::Emitter::emit(
+        app,
+        "stream:trace",
+        TracePayload {
+            timestamp: Utc::now().to_rfc3339(),
+            message: msg.to_string(),
+        },
+    );
 }
 
 /// Results produced by the pre-flight pipeline.
@@ -147,17 +150,17 @@ async fn run_pre_flight_checks(
             crate::error::ErrorSeverity::Medium,
             "Execution Blocked",
             "No AI models were selected for execution.",
-        ).to_string_err());
+        )
+        .to_string_err());
     }
 
     // Gate 2: Phase 4 Pre-Flight Health Gate
     for m_id in &input.model_ids {
-        if let Ok(Some(row)) = sqlx::query(
-            "SELECT selection_status FROM model_selection_view WHERE id = ?"
-        )
-        .bind(m_id)
-        .fetch_optional(&*state.pool)
-        .await
+        if let Ok(Some(row)) =
+            sqlx::query("SELECT selection_status FROM model_selection_view WHERE id = ?")
+                .bind(m_id)
+                .fetch_optional(&*state.pool)
+                .await
         {
             use sqlx::Row as _;
             let status: String = row.get("selection_status");
@@ -168,7 +171,8 @@ async fn run_pre_flight_checks(
                     crate::error::ErrorSeverity::High,
                     "Model Unavailable",
                     &err_msg,
-                ).to_string_err());
+                )
+                .to_string_err());
             }
         }
     }
@@ -181,12 +185,14 @@ async fn run_pre_flight_checks(
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
                 "Governance folder is missing or invalid.",
-            ).with_resource("~/.more_ai/governance")
-             .with_fix("Create the default governance folder in Settings.")
-             .to_string_err());
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Create the default governance folder in Settings.")
+            .to_string_err());
         }
         if !gov_state.is_valid {
-            let mut err_msg = gov_state.error_message
+            let mut err_msg = gov_state
+                .error_message
                 .unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
             if let Some(f) = gov_state.files.iter().find(|f| !f.is_valid) {
                 err_msg = format!("Governance rule {} failed validation.", f.name);
@@ -196,9 +202,10 @@ async fn run_pre_flight_checks(
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
                 &err_msg,
-            ).with_resource("~/.more_ai/governance")
-             .with_fix("Fix syntax errors in governance configurations.")
-             .to_string_err());
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Fix syntax errors in governance configurations.")
+            .to_string_err());
         }
     }
 
@@ -209,55 +216,73 @@ async fn run_pre_flight_checks(
             input_json = serde_json::json!({
                 "prompt": input.prompt.clone(),
                 "text":   input.prompt.clone(),
-            }).to_string();
+            })
+            .to_string();
         }
         if let Err(violation) = crate::commands::contract_validator::validate_input(
-            contract_id.clone(), input_json, state.clone(),
-        ).await {
+            contract_id.clone(),
+            input_json,
+            state.clone(),
+        )
+        .await
+        {
             let _ = crate::commands::trace_writer::write_execution_trace(
                 &state.pool,
                 crate::commands::trace_writer::ExecutionTrace {
-                    id:                    uuid::Uuid::new_v4().to_string(),
-                    session_id:            input.session_id.clone(),
-                    model_id:              input.model_ids.first().cloned().unwrap_or_default(),
-                    task_type:             "ContractViolation".to_string(),
-                    latency_ms:            0,
-                    tokens_in:             0,
-                    tokens_out:            0,
-                    cache_hit:             false,
-                    confidence_score:      None,
-                    retries:               0,
-                    output_accepted:       false,
-                    error_message:         Some(format!("Input Violation: {}", violation.message)),
-                    created_at:            chrono::Utc::now().to_rfc3339(),
-                    context_tokens_saved:  Some(0),
+                    id: uuid::Uuid::new_v4().to_string(),
+                    session_id: input.session_id.clone(),
+                    model_id: input.model_ids.first().cloned().unwrap_or_default(),
+                    task_type: "ContractViolation".to_string(),
+                    latency_ms: 0,
+                    tokens_in: 0,
+                    tokens_out: 0,
+                    cache_hit: false,
+                    confidence_score: None,
+                    retries: 0,
+                    output_accepted: false,
+                    error_message: Some(format!("Input Violation: {}", violation.message)),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    context_tokens_saved: Some(0),
                 },
-            ).await;
-            return Err(format!("Agent Contract Violation (Input): {}", violation.message));
+            )
+            .await;
+            return Err(format!(
+                "Agent Contract Violation (Input): {}",
+                violation.message
+            ));
         }
     }
 
     // Gate 5: Antigravity compliance proof verification (Phase X-D)
     let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new(
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(
+        &workspace_path,
+    )
+    .map_err(|e| {
+        crate::error::TrierError::new(
             "ANTIGRAVITY_READ_ERROR",
             crate::error::ErrorSeverity::Critical,
             "Governance Gate Blocked",
             &format!("Failed to read MoreAI Governance.md: {}", e),
-        ).with_resource("MoreAI Governance.md")
-         .with_fix("Ensure the file exists in the correct path and is readable.")
-         .to_string_err())?;
+        )
+        .with_resource("MoreAI Governance.md")
+        .with_fix("Ensure the file exists in the correct path and is readable.")
+        .to_string_err()
+    })?;
 
     if let Some(ref content) = governance_content_opt {
         let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
         let challenge = {
             let challenges = antigravity_state.challenges.lock().await;
-            challenges.get(&input.session_id).cloned()
-                .ok_or("Governance compliance validation failed: No active challenge found for session")?
+            challenges.get(&input.session_id).cloned().ok_or(
+                "Governance compliance validation failed: No active challenge found for session",
+            )?
         };
         if let Err(e) = crate::antigravity_gate::validate_compliance_response(
-            &challenge, &input.compliance_block, &current_hash, 60,
+            &challenge,
+            &input.compliance_block,
+            &current_hash,
+            60,
         ) {
             let err_msg = format!("Governance compliance validation failed: {}", e);
             emit_exec_trace(app, &format!("antigravity:validation_failed:{}", e));
@@ -266,13 +291,21 @@ async fn run_pre_flight_checks(
                 crate::error::ErrorSeverity::Critical,
                 "Governance Proof Invalid",
                 &err_msg,
-            ).to_string_err());
+            )
+            .to_string_err());
         }
         // Consume challenge on success
-        antigravity_state.challenges.lock().await.remove(&input.session_id);
+        antigravity_state
+            .challenges
+            .lock()
+            .await
+            .remove(&input.session_id);
         emit_exec_trace(app, "antigravity:validation_passed");
     } else {
-        emit_exec_trace(app, "antigravity:bypassed (empty governance file — user opted out)");
+        emit_exec_trace(
+            app,
+            "antigravity:bypassed (empty governance file — user opted out)",
+        );
     }
 
     // Gate 6: Governance folder presence + content assembly + 200 KB guard
@@ -289,35 +322,40 @@ async fn run_pre_flight_checks(
             crate::error::ErrorSeverity::Critical,
             "Governance Validation Failed",
             err_msg,
-        ).with_resource("~/.more_ai/governance")
-         .with_fix("Create the default governance folder in Settings.")
-         .to_string_err());
+        )
+        .with_resource("~/.more_ai/governance")
+        .with_fix("Create the default governance folder in Settings.")
+        .to_string_err());
     }
 
     // Evaluate context-file boundaries BEFORE loading governance content so we
     // can surface boundary errors early (avoids reading filesystem unnecessarily).
     let meta_files = input.context_files.as_ref().map(|files| {
-        files.iter().map(|f| ContextFileMetadata {
-            name: f.name.clone(),
-            path: f.path.clone(),
-            size: f.size,
-        }).collect()
+        files
+            .iter()
+            .map(|f| ContextFileMetadata {
+                name: f.name.clone(),
+                path: f.path.clone(),
+                size: f.size,
+            })
+            .collect()
     });
     let eval_input = EvaluateBoundariesInput {
-        model_ids:     input.model_ids.clone(),
+        model_ids: input.model_ids.clone(),
         context_files: meta_files,
     };
-    let boundary_eval = evaluate_boundaries(state.clone(), eval_input).await.unwrap_or_else(|e| {
-        BoundaryEvaluation {
+    let boundary_eval = evaluate_boundaries(state.clone(), eval_input)
+        .await
+        .unwrap_or_else(|e| BoundaryEvaluation {
             is_valid: false,
-            errors:   vec![format!("Boundary evaluation failed: {}", e)],
+            errors: vec![format!("Boundary evaluation failed: {}", e)],
             offending_files: vec![],
-        }
-    });
+        });
     let boundary_decision = serde_json::json!({
         "status":  if boundary_eval.is_valid { "allowed" } else { "blocked" },
         "reasons": boundary_eval.errors,
-    }).to_string();
+    })
+    .to_string();
 
     // Read and hash all governance .md files (sorted for determinism)
     let mut governance_files_meta: Vec<String> = Vec::new();
@@ -326,28 +364,36 @@ async fn run_pre_flight_checks(
     let mut total_size: usize = 0;
 
     let mut entries: Vec<PathBuf> = fs::read_dir(&governance_dir)
-        .map_err(|e| crate::error::TrierError::new(
-            "GOVERNANCE_MISSING",
-            crate::error::ErrorSeverity::Critical,
-            "Governance Validation Failed",
-            &format!("Failed to read governance folder: {}", e),
-        ).with_resource("~/.more_ai/governance")
-         .with_fix("Create the default governance folder in Settings.")
-         .to_string_err())?
+        .map_err(|e| {
+            crate::error::TrierError::new(
+                "GOVERNANCE_MISSING",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Validation Failed",
+                &format!("Failed to read governance folder: {}", e),
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Create the default governance folder in Settings.")
+            .to_string_err()
+        })?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
         .collect();
     entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
 
     for path in entries {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         let content = fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read governance file {}: {}", name, e))?;
 
         total_size += content.len();
         if total_size > 204_800 {
             let err_msg = format!(
-                "Governance content exceeds 200KB limit (file: {}). Execution blocked.", name
+                "Governance content exceeds 200KB limit (file: {}). Execution blocked.",
+                name
             );
             emit_exec_trace(app, &err_msg);
             return Err(crate::error::TrierError::new(
@@ -355,13 +401,15 @@ async fn run_pre_flight_checks(
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
                 &err_msg,
-            ).with_resource("~/.more_ai/governance")
-             .with_fix("Reduce governance files to under 200KB total.")
-             .to_string_err());
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Reduce governance files to under 200KB total.")
+            .to_string_err());
         }
 
         // Skip substantively empty files (headings + rules only)
-        let substantive: String = content.lines()
+        let substantive: String = content
+            .lines()
             .filter(|l| {
                 let t = l.trim();
                 !t.is_empty() && !t.starts_with('#') && t != "---"
@@ -381,21 +429,29 @@ async fn run_pre_flight_checks(
         governance_files_meta.push(name);
     }
 
-    let governance_hash = hasher.finalize().iter()
+    let governance_hash = hasher
+        .finalize()
+        .iter()
         .map(|b| format!("{:02x}", b))
         .collect::<String>();
     let governance_files_json = serde_json::to_string(&governance_files_meta)
         .map_err(|e| format!("Failed to serialize governance files: {}", e))?;
 
-    emit_exec_trace(app, &format!(
-        "Governance loaded: {} files, Hash: {}",
-        governance_files_meta.len(), &governance_hash[..8]
-    ));
+    emit_exec_trace(
+        app,
+        &format!(
+            "Governance loaded: {} files, Hash: {}",
+            governance_files_meta.len(),
+            &governance_hash[..8]
+        ),
+    );
 
     // Gate 7: Assemble system prompt (realtime context + project context + governance)
     let mut project_context = String::new();
     if let Some(pid) = &input.project_id {
-        if let Ok(Some(proj)) = crate::commands::project_memory::get_project(pid.clone(), state.clone()).await {
+        if let Ok(Some(proj)) =
+            crate::commands::project_memory::get_project(pid.clone(), state.clone()).await
+        {
             project_context.push_str(&format!("--- Project Context: {} ---\n", proj.name));
             if let Some(bv) = proj.brand_voice {
                 project_context.push_str(&format!("Brand Voice:\n{}\n\n", bv));
@@ -408,8 +464,12 @@ async fn run_pre_flight_checks(
     let rt_context = build_realtime_context().await;
     let system_prompt_opt = {
         let mut parts = vec![rt_context];
-        if !project_context.is_empty() { parts.push(project_context); }
-        if !governance_content.is_empty() { parts.push(governance_content); }
+        if !project_context.is_empty() {
+            parts.push(project_context);
+        }
+        if !governance_content.is_empty() {
+            parts.push(governance_content);
+        }
         Some(parts.join("\n"))
     };
 
@@ -424,7 +484,9 @@ async fn run_pre_flight_checks(
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
                 &e,
-            ).with_fix("Correct the invalid governance rules.").to_string_err());
+            )
+            .with_fix("Correct the invalid governance rules.")
+            .to_string_err());
         }
     };
     let mut trust_decisions = std::collections::HashMap::new();
@@ -436,19 +498,33 @@ async fn run_pre_flight_checks(
         if let Some(r) = row {
             let id = r.id;
             let sc = r.source_class;
-            let policy = trust_config.model_overrides.get(&id)
+            let policy = trust_config
+                .model_overrides
+                .get(&id)
                 .or_else(|| trust_config.source_class_policies.get(&sc))
                 .unwrap_or(&trust_config.default_policy);
-            trust_decisions.insert(id.clone(), serde_json::to_string(policy).unwrap_or_default());
-            emit_exec_trace(app, &format!(
-                "🛡️ Trust Profile ({}): risk={:?}, actions={:?}", id, policy.risk_level, policy.allowed_actions
-            ));
-            let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
-            let has_draft   = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
+            trust_decisions.insert(
+                id.clone(),
+                serde_json::to_string(policy).unwrap_or_default(),
+            );
+            emit_exec_trace(
+                app,
+                &format!(
+                    "🛡️ Trust Profile ({}): risk={:?}, actions={:?}",
+                    id, policy.risk_level, policy.allowed_actions
+                ),
+            );
+            let has_suggest = policy
+                .allowed_actions
+                .contains(&crate::commands::governance::AllowedAction::Suggest);
+            let has_draft = policy
+                .allowed_actions
+                .contains(&crate::commands::governance::AllowedAction::Draft);
             if !has_suggest && !has_draft {
                 let msg = format!(
                     "Trust policy violation: model '{}' is not authorized to execute prompts \
-                     (requires Suggest or Draft action).", id
+                     (requires Suggest or Draft action).",
+                    id
                 );
                 emit_exec_trace(app, &msg);
                 return Err(crate::error::TrierError::new(
@@ -456,7 +532,8 @@ async fn run_pre_flight_checks(
                     crate::error::ErrorSeverity::High,
                     "Boundary Policy Blocked",
                     &msg,
-                ).to_string_err());
+                )
+                .to_string_err());
             }
         }
     }
@@ -466,19 +543,29 @@ async fn run_pre_flight_checks(
         let intent_json = serde_json::json!({
             "task_type":      "general",
             "prompt_preview": input.prompt.chars().take(200).collect::<String>(),
-        }).to_string();
-        let available_json = serde_json::to_string(&input.model_ids).unwrap_or_else(|_| "[]".to_string());
+        })
+        .to_string();
+        let available_json =
+            serde_json::to_string(&input.model_ids).unwrap_or_else(|_| "[]".to_string());
         if let Ok(decision) = crate::commands::dynamic_router::route_internal(
-            &intent_json, "balanced", &available_json, &*state.pool,
-        ).await {
-            let _ = app.emit("router:decision", serde_json::json!({
-                "timestamp":       Utc::now().to_rfc3339(),
-                "session_id":      &input.session_id,
-                "mode":            decision.mode,
-                "selected_models": decision.selected_models,
-                "reasoning":       decision.reasoning,
-                "is_local_only":   decision.is_local_only,
-            }));
+            &intent_json,
+            "balanced",
+            &available_json,
+            &*state.pool,
+        )
+        .await
+        {
+            let _ = app.emit(
+                "router:decision",
+                serde_json::json!({
+                    "timestamp":       Utc::now().to_rfc3339(),
+                    "session_id":      &input.session_id,
+                    "mode":            decision.mode,
+                    "selected_models": decision.selected_models,
+                    "reasoning":       decision.reasoning,
+                    "is_local_only":   decision.is_local_only,
+                }),
+            );
         }
     }
 
@@ -631,9 +718,7 @@ The Manual is accessible from the header and covers all features above in full d
 async fn build_realtime_context() -> String {
     let now = Local::now();
     let datetime_str = now.format("%A, %B %d, %Y at %I:%M %p").to_string();
-    let mut lines = vec![
-        format!("Current date and time: {}", datetime_str),
-    ];
+    let mut lines = vec![format!("Current date and time: {}", datetime_str)];
     if let Ok(weather) = fetch_weather_brief().await {
         lines.push(format!("Current weather: {}", weather));
     }
@@ -676,7 +761,9 @@ pub async fn evaluate_boundaries(
     if !boundaries_path.exists() {
         return Ok(BoundaryEvaluation {
             is_valid: false,
-            errors: vec!["Boundary Policy missing (boundaries.json). Execution blocked.".to_string()],
+            errors: vec![
+                "Boundary Policy missing (boundaries.json). Execution blocked.".to_string(),
+            ],
             offending_files: vec![],
         });
     }
@@ -697,7 +784,10 @@ pub async fn evaluate_boundaries(
         Err(e) => {
             return Ok(BoundaryEvaluation {
                 is_valid: false,
-                errors: vec![format!("Malformed boundaries.json: {}. Execution blocked.", e)],
+                errors: vec![format!(
+                    "Malformed boundaries.json: {}. Execution blocked.",
+                    e
+                )],
                 offending_files: vec![],
             });
         }
@@ -723,11 +813,14 @@ pub async fn evaluate_boundaries(
     if let Some(files) = &input.context_files {
         for file in files {
             let mut file_has_error = false;
-            
+
             // Rule 2: Max Context Size
             if let Some(limit) = boundaries.max_context_file_size_bytes {
                 if file.size > limit {
-                    errors.push(format!("File '{}' exceeds maximum allowed context size of {} bytes.", file.name, limit));
+                    errors.push(format!(
+                        "File '{}' exceeds maximum allowed context size of {} bytes.",
+                        file.name, limit
+                    ));
                     file_has_error = true;
                 }
             }
@@ -742,12 +835,15 @@ pub async fn evaluate_boundaries(
                     let is_match = if pat_lower.starts_with("*.") {
                         name_lower.ends_with(&pat_lower[1..])
                     } else if pat_lower.ends_with("*") {
-                        name_lower.starts_with(&pat_lower[..pat_lower.len()-1])
+                        name_lower.starts_with(&pat_lower[..pat_lower.len() - 1])
                     } else {
                         name_lower == pat_lower
                     };
                     if is_match {
-                        errors.push(format!("File '{}' matches globally blocked pattern '{}'.", file.name, pat));
+                        errors.push(format!(
+                            "File '{}' matches globally blocked pattern '{}'.",
+                            file.name, pat
+                        ));
                         file_has_error = true;
                     }
                 }
@@ -854,16 +950,25 @@ pub async fn execute_prompt(
     let now = Utc::now().to_rfc3339();
 
     // ARCH-002-B: Repository instance — all post-pre-flight DB operations go through this.
-    let repo = Arc::new(SqlitePromptRepository { pool: (*state.pool).clone() });
+    let repo = Arc::new(SqlitePromptRepository {
+        pool: (*state.pool).clone(),
+    });
 
     // 1. Create Session Row — store expanded effective IDs (model#N) so historical view is accurate
     let expanded_model_ids: Vec<String> = if let Some(ref instances) = input.model_instances {
-        instances.iter().flat_map(|mi| {
-            let count = mi.count.max(1) as usize;
-            (1..=count).map(move |i| {
-                if count > 1 { format!("{}:{}", mi.id, i) } else { mi.id.clone() }
+        instances
+            .iter()
+            .flat_map(|mi| {
+                let count = mi.count.max(1) as usize;
+                (1..=count).map(move |i| {
+                    if count > 1 {
+                        format!("{}:{}", mi.id, i)
+                    } else {
+                        mi.id.clone()
+                    }
+                })
             })
-        }).collect()
+            .collect()
     } else {
         input.model_ids.clone()
     };
@@ -872,37 +977,54 @@ pub async fn execute_prompt(
 
     let context_files_json = match &input.context_files {
         Some(files) => {
-            let metadata: Vec<ContextFileMetadata> = files.iter().map(|f| ContextFileMetadata {
-                name: f.name.clone(),
-                path: f.path.clone(),
-                size: f.size,
-            }).collect();
+            let metadata: Vec<ContextFileMetadata> = files
+                .iter()
+                .map(|f| ContextFileMetadata {
+                    name: f.name.clone(),
+                    path: f.path.clone(),
+                    size: f.size,
+                })
+                .collect();
             serde_json::to_string(&metadata).unwrap_or_else(|_| "[]".to_string())
-        },
+        }
         None => "[]".to_string(),
     };
 
-    let initial_status = if boundary_eval.is_valid { "running" } else { "blocked" };
+    let initial_status = if boundary_eval.is_valid {
+        "running"
+    } else {
+        "blocked"
+    };
 
     // ARCH-002-B: session INSERT via repository
     repo.create_session(&CreateSessionInput {
-        session_id:           &session_id,
-        prompt:               &input.prompt,
+        session_id: &session_id,
+        prompt: &input.prompt,
         selected_models_json: &selected_models_json,
-        context_files_json:   &context_files_json,
+        context_files_json: &context_files_json,
         initial_status,
-        created_at:           &now,
-        governance_hash:      &governance_hash,
-        governance_files_json:&governance_files_json,
-        boundary_decision:    &boundary_decision,
-        conversation_id:      input.conversation_id.as_deref(),
-    }).await.map_err(|e| format!("Failed to create session: {e}"))?;
+        created_at: &now,
+        governance_hash: &governance_hash,
+        governance_files_json: &governance_files_json,
+        boundary_decision: &boundary_decision,
+        conversation_id: input.conversation_id.as_deref(),
+    })
+    .await
+    .map_err(|e| format!("Failed to create session: {e}"))?;
 
     // Write user message to swarm_messages for RAM-free context building
-    let conv_id_for_swarm = input.conversation_id.clone().unwrap_or_else(|| session_id.clone());
+    let conv_id_for_swarm = input
+        .conversation_id
+        .clone()
+        .unwrap_or_else(|| session_id.clone());
     // ARCH-002-B: swarm turn number + user message via repository
-    let turn_number: i64 = repo.fetch_swarm_turn_number(&conv_id_for_swarm).await.unwrap_or(0);
-    let _ = repo.write_swarm_user_message(&conv_id_for_swarm, turn_number, &input.prompt).await;
+    let turn_number: i64 = repo
+        .fetch_swarm_turn_number(&conv_id_for_swarm)
+        .await
+        .unwrap_or(0);
+    let _ = repo
+        .write_swarm_user_message(&conv_id_for_swarm, turn_number, &input.prompt)
+        .await;
 
     stage = ExecutionStage::SessionCreated;
     tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition");
@@ -911,25 +1033,52 @@ pub async fn execute_prompt(
     let mut models_to_run: Vec<ModelRow> = Vec::new();
     for m_id in &input.model_ids {
         // ARCH-002-B: model SELECT via repository
-        let model = repo.fetch_model(m_id).await.map_err(|e| format!("Database error: {e}"))?;
+        let model = repo
+            .fetch_model(m_id)
+            .await
+            .map_err(|e| format!("Database error: {e}"))?;
 
         if let Some(m) = model {
             // Phase 8C Enforcements for P2P/Bridge models
             if m.source_class.contains("bridge") || m.source_class == "p2p_friend_share" {
                 if m.health_status.as_deref() != Some("online") {
-                    let err = format!("Execution blocked: Bridge node '{}' is not online.", m.display_name);
-                    emit_exec_trace(&app,&err);
-                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                    let err = format!(
+                        "Execution blocked: Bridge node '{}' is not online.",
+                        m.display_name
+                    );
+                    emit_exec_trace(&app, &err);
+                    return Err(crate::error::TrierError::new(
+                        "BRIDGE_ERROR",
+                        crate::error::ErrorSeverity::High,
+                        "P2P Bridge Blocked",
+                        &err,
+                    )
+                    .to_string_err());
                 }
                 if m.shareable == 0 {
-                    let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", m.display_name);
-                    emit_exec_trace(&app,&err);
-                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                    let err = format!(
+                        "Execution blocked: Bridge node '{}' is not marked as shareable.",
+                        m.display_name
+                    );
+                    emit_exec_trace(&app, &err);
+                    return Err(crate::error::TrierError::new(
+                        "BRIDGE_ERROR",
+                        crate::error::ErrorSeverity::High,
+                        "P2P Bridge Blocked",
+                        &err,
+                    )
+                    .to_string_err());
                 }
                 if m.cost_tier != "free" && m.cost_tier != "local" {
                     let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", m.display_name);
-                    emit_exec_trace(&app,&err);
-                    return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+                    emit_exec_trace(&app, &err);
+                    return Err(crate::error::TrierError::new(
+                        "BRIDGE_ERROR",
+                        crate::error::ErrorSeverity::High,
+                        "P2P Bridge Blocked",
+                        &err,
+                    )
+                    .to_string_err());
                 }
             }
             models_to_run.push(m);
@@ -937,7 +1086,11 @@ pub async fn execute_prompt(
     }
 
     let input_bytes = input.prompt.len() as i64;
-    let context_bytes = input.context_files.as_ref().map(|f| f.iter().map(|f| f.size as i64).sum::<i64>()).unwrap_or(0);
+    let context_bytes = input
+        .context_files
+        .as_ref()
+        .map(|f| f.iter().map(|f| f.size as i64).sum::<i64>())
+        .unwrap_or(0);
     let token_estimate_in = (input_bytes + context_bytes) / 4;
 
     for model in &models_to_run {
@@ -945,41 +1098,59 @@ pub async fn execute_prompt(
         let source_class = model.source_class.clone();
         let t_dec = trust_decisions.get(&model.id).cloned().unwrap_or_default();
         // ARCH-002-B: execution_metrics INSERT via repository
-        let _ = repo.write_execution_metrics(&MetricsInput {
-            metric_id:         &metric_id,
-            session_id:        &session_id,
-            model_id:          &model.id,
-            source_class:      &source_class,
-            start_ts:          &now,
-            initial_status,
-            input_bytes,
-            context_bytes,
-            token_estimate_in,
-            governance_hash:   &governance_hash,
-            boundary_decision: &boundary_decision,
-            cost_tier:         &model.cost_tier,
-            shareable:         model.shareable,
-            trust_decision:    &t_dec,
-        }).await;
+        let _ = repo
+            .write_execution_metrics(&MetricsInput {
+                metric_id: &metric_id,
+                session_id: &session_id,
+                model_id: &model.id,
+                source_class: &source_class,
+                start_ts: &now,
+                initial_status,
+                input_bytes,
+                context_bytes,
+                token_estimate_in,
+                governance_hash: &governance_hash,
+                boundary_decision: &boundary_decision,
+                cost_tier: &model.cost_tier,
+                shareable: model.shareable,
+                trust_decision: &t_dec,
+            })
+            .await;
 
-        let _ = app.emit("metrics:start", serde_json::json!({
-            "session_id": session_id,
-            "model_id": model.id,
-            "start_ts": now
-        }));
+        let _ = app.emit(
+            "metrics:start",
+            serde_json::json!({
+                "session_id": session_id,
+                "model_id": model.id,
+                "start_ts": now
+            }),
+        );
     }
 
-    stage = ExecutionStage::ModelsResolved { model_count: models_to_run.len() };
+    stage = ExecutionStage::ModelsResolved {
+        model_count: models_to_run.len(),
+    };
     tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition");
 
     if !boundary_eval.is_valid {
-        let msg = format!("Execution blocked by Data Boundary Policy:\n{}", boundary_eval.errors.join("\n"));
-        emit_exec_trace(&app,&msg);
+        let msg = format!(
+            "Execution blocked by Data Boundary Policy:\n{}",
+            boundary_eval.errors.join("\n")
+        );
+        emit_exec_trace(&app, &msg);
         // Session row was already written with status='blocked'; stamp completed_at so it has a terminal timestamp.
         let _ = sqlx::query("UPDATE sessions SET completed_at = ? WHERE id = ?")
-            .bind(&now).bind(&session_id)
-            .execute(&*state.pool).await;
-        return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
+            .bind(&now)
+            .bind(&session_id)
+            .execute(&*state.pool)
+            .await;
+        return Err(crate::error::TrierError::new(
+            "BOUNDARY_VIOLATION",
+            crate::error::ErrorSeverity::High,
+            "Boundary Policy Blocked",
+            &msg,
+        )
+        .to_string_err());
     }
 
     // 3. Ensure Ollama is running if any model in this session uses it.
@@ -989,7 +1160,7 @@ pub async fn execute_prompt(
     if has_ollama {
         if let Err(e) = crate::commands::ollama_server::ensure_ollama_running(&app).await {
             // Non-fatal — log and proceed; the adapter will surface a connection error
-            emit_exec_trace(&app,&format!("Ollama auto-start warning: {e}"));
+            emit_exec_trace(&app, &format!("Ollama auto-start warning: {e}"));
         }
     }
 
@@ -1032,17 +1203,30 @@ pub async fn execute_prompt(
         input_cost_per_mtok: Option<f64>,
         output_cost_per_mtok: Option<f64>,
     }
-    let instance_counts_map: std::collections::HashMap<String, usize> = input.model_instances
+    let instance_counts_map: std::collections::HashMap<String, usize> = input
+        .model_instances
         .as_ref()
-        .map(|mis| mis.iter().map(|mi| (mi.id.clone(), mi.count.max(1) as usize)).collect())
+        .map(|mis| {
+            mis.iter()
+                .map(|mi| (mi.id.clone(), mi.count.max(1) as usize))
+                .collect()
+        })
         .unwrap_or_default();
 
     let mut expanded_runs: Vec<ExpandedRun> = Vec::new();
     for m in &models_to_run {
         let count = instance_counts_map.get(&m.id).copied().unwrap_or(1);
         for i in 1..=count {
-            let effective_id = if count > 1 { format!("{}:{}", m.id, i) } else { m.id.clone() };
-            let instance_label = if count > 1 { format!("{} #{}", m.display_name, i) } else { m.display_name.clone() };
+            let effective_id = if count > 1 {
+                format!("{}:{}", m.id, i)
+            } else {
+                m.id.clone()
+            };
+            let instance_label = if count > 1 {
+                format!("{} #{}", m.display_name, i)
+            } else {
+                m.display_name.clone()
+            };
             expanded_runs.push(ExpandedRun {
                 model_id: m.id.clone(),
                 display_name: m.display_name.clone(),
@@ -1064,7 +1248,10 @@ pub async fn execute_prompt(
             });
         }
     }
-    let all_instance_labels: Vec<String> = expanded_runs.iter().map(|r| r.instance_label.clone()).collect();
+    let all_instance_labels: Vec<String> = expanded_runs
+        .iter()
+        .map(|r| r.instance_label.clone())
+        .collect();
     // ARCH-002-D: capture count before the for loop consumes expanded_runs
     let expanded_runs_count = expanded_runs.len();
 
@@ -1072,13 +1259,13 @@ pub async fn execute_prompt(
     // then register session token + all per-model tokens atomically in one lock scope.
     // This eliminates the race window between session-token registration and per-model
     // token registration where cancel_model(session_id:effective_id) silently no-op'd.
-    let per_model_tokens: std::collections::HashMap<String, CancellationToken> =
-        expanded_runs.iter()
-            .map(|run| {
-                let key = format!("{}:{}", session_id, run.effective_id);
-                (key, cancel_token.child_token())
-            })
-            .collect();
+    let per_model_tokens: std::collections::HashMap<String, CancellationToken> = expanded_runs
+        .iter()
+        .map(|run| {
+            let key = format!("{}:{}", session_id, run.effective_id);
+            (key, cancel_token.child_token())
+        })
+        .collect();
 
     {
         let mut tokens = engine_state.cancel_tokens.lock().await;
@@ -1110,7 +1297,7 @@ pub async fn execute_prompt(
             for ref_id in ref_ids {
                 let rows = sqlx::query(
                     "SELECT turn, role, model_label, content FROM swarm_messages
-                     WHERE conversation_id = ? ORDER BY turn ASC, id ASC LIMIT 500"
+                     WHERE conversation_id = ? ORDER BY turn ASC, id ASC LIMIT 500",
                 )
                 .bind(ref_id)
                 .fetch_all(&*state.pool)
@@ -1128,23 +1315,35 @@ pub async fn execute_prompt(
                             chat_lines.push(format!("[{}]: {}", label, content));
                         }
                     }
-                    parts.push(format!("--- Referenced Chat ({}) ---\n{}", &ref_id[..8.min(ref_id.len())], chat_lines.join("\n")));
+                    parts.push(format!(
+                        "--- Referenced Chat ({}) ---\n{}",
+                        &ref_id[..8.min(ref_id.len())],
+                        chat_lines.join("\n")
+                    ));
                 }
             }
             parts.join("\n\n")
-        } else { String::new() }
-    } else { String::new() };
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
 
     // ── Swarm mode flags ──────────────────────────────────────────────────────
     // A "swarm" is any run with 2+ distinct model IDs (before instance expansion).
     // Swarm mode injects a conciseness directive + caps completion tokens so agents
     // stay focused and no single model crowds out the others' context contribution.
-    let is_swarm       = input.model_ids.len() > 1;
+    let is_swarm = input.model_ids.len() > 1;
     let is_description = input.description_mode.unwrap_or(false);
     // 1500-token ceiling applies to normal swarm turns only.
     // Description-mode runs are uncapped — the describer must be thorough so
     // text-only agents get full context about the attachment.
-    let swarm_max_tokens: Option<u32> = if is_swarm && !is_description { Some(1500) } else { None };
+    let swarm_max_tokens: Option<u32> = if is_swarm && !is_description {
+        Some(1500)
+    } else {
+        None
+    };
 
     for run in expanded_runs {
         // Create initial session_responses row — model_id stores effective_id (e.g. "flash#2")
@@ -1156,7 +1355,7 @@ pub async fn execute_prompt(
 
         tokio::spawn(async move {
             let now = Utc::now().to_rfc3339();
-            
+
             let _ = sqlx::query(
                 "UPDATE sessions
                  SET session_state    = 'in_progress',
@@ -1165,7 +1364,7 @@ pub async fn execute_prompt(
                      closed_at        = NULL,
                      last_activity_at = ?
                  WHERE id = ?
-                   AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')"
+                   AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')",
             )
             .bind(&now)
             .bind(&session_id_insert)
@@ -1175,7 +1374,10 @@ pub async fn execute_prompt(
             let _ = sqlx::query!(
                 "INSERT INTO session_responses (id, session_id, model_id, started_at)
                  VALUES (?, ?, ?, ?)",
-                response_id_insert, session_id_insert, effective_id_clone, now
+                response_id_insert,
+                session_id_insert,
+                effective_id_clone,
+                now
             )
             .execute(&pool_for_insert)
             .await;
@@ -1200,7 +1402,8 @@ pub async fn execute_prompt(
             if !files.is_empty() {
                 let mut context_block = String::new();
                 for f in files {
-                    context_block.push_str(&format!("--- [File: {}] ---\n{}\n\n", f.name, f.content));
+                    context_block
+                        .push_str(&format!("--- [File: {}] ---\n{}\n\n", f.name, f.content));
                 }
                 prompt_adapter = format!("{}\nUser Request:\n{}", context_block, prompt_adapter);
             }
@@ -1208,7 +1411,12 @@ pub async fn execute_prompt(
 
         // Apply compression middleware
         let in_cost = run.input_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0;
-        let (compressed_prompt, stats) = crate::commands::compression::compress_and_log(&prompt_adapter, &session_id_adapter, &m_id_adapter, in_cost);
+        let (compressed_prompt, stats) = crate::commands::compression::compress_and_log(
+            &prompt_adapter,
+            &session_id_adapter,
+            &m_id_adapter,
+            in_cost,
+        );
         prompt_adapter = compressed_prompt;
 
         let sid_stats = session_id_adapter.clone();
@@ -1243,8 +1451,15 @@ pub async fn execute_prompt(
                         // Rough truncation: 4 chars ≈ 1 token
                         let char_limit = (max_tokens as usize) * 4;
                         if prompt_adapter.len() > char_limit {
-                            prompt_adapter.truncate(char_limit);
-                            emit_exec_trace(&app,&format!("clean_mode:context_pruned max_tokens={}", max_tokens));
+                            // AUD-HIGH-014: byte-safe truncation — user prompts can contain non-ASCII.
+                            prompt_adapter = crate::text_utils::truncate_bytes_owned(
+                                &prompt_adapter,
+                                char_limit,
+                            );
+                            emit_exec_trace(
+                                &app,
+                                &format!("clean_mode:context_pruned max_tokens={}", max_tokens),
+                            );
                         }
                     }
                 }
@@ -1252,9 +1467,9 @@ pub async fn execute_prompt(
                 // (actual validation is best-effort at this stage — full schema validation requires
                 // a second-pass which is scheduled via retry logic in the adapter layer)
                 if clean_cfg.structured_output_enforced {
-                    emit_exec_trace(&app,"clean_mode:structured_output_enforced");
+                    emit_exec_trace(&app, "clean_mode:structured_output_enforced");
                 }
-                emit_exec_trace(&app,"clean_mode:pipeline_active");
+                emit_exec_trace(&app, "clean_mode:pipeline_active");
             }
         }
 
@@ -1263,7 +1478,7 @@ pub async fn execute_prompt(
         // model registry entries pointing at the same underlying model endpoint.
         let cache_key_hash = crate::commands::semantic_cache::build_key_hash(&[
             &run.model_name,
-            &prompt_adapter[..prompt_adapter.len().min(4096)],
+            crate::text_utils::truncate_bytes(&prompt_adapter, 4096),
         ]);
         let cache_key_for_write = cache_key_hash.clone(); // moved into receiver task
 
@@ -1280,7 +1495,8 @@ pub async fn execute_prompt(
         // Per-instance identity — includes sibling instance labels so agents know who else is in the room.
         let sys_prompt_adapter = {
             let identity = if all_instance_labels.len() > 1 {
-                let others: Vec<&str> = all_instance_labels.iter()
+                let others: Vec<&str> = all_instance_labels
+                    .iter()
                     .filter(|label| *label != &run.instance_label)
                     .map(|s| s.as_str())
                     .collect();
@@ -1337,7 +1553,10 @@ pub async fn execute_prompt(
 
             // Prepend any referenced chat context to the system prompt
             let with_ref = if !ref_context.is_empty() {
-                format!("{}\n\n--- Previous Chat Context ---\n{}", identity, ref_context)
+                format!(
+                    "{}\n\n--- Previous Chat Context ---\n{}",
+                    identity, ref_context
+                )
             } else {
                 identity
             };
@@ -1398,7 +1617,7 @@ pub async fn execute_prompt(
                      WHERE conversation_id = ? AND turn = ?
                        AND role = 'assistant' AND model_label != ?
                        AND content NOT LIKE '%[cut short]'
-                     ORDER BY id ASC LIMIT 10"
+                     ORDER BY id ASC LIMIT 10",
                 )
                 .bind(&conv_id_for_swarm)
                 .bind(last_turn)
@@ -1410,17 +1629,20 @@ pub async fn execute_prompt(
                 if peer_rows.is_empty() {
                     with_conciseness
                 } else {
-                    let peer_lines: Vec<String> = peer_rows.iter().map(|row| {
-                        let label: String    = row.get("model_label");
-                        let content: String  = row.get("content");
-                        // Truncate to ~400 chars so peer block stays ~600 tokens total
-                        let snippet = if content.len() > 400 {
-                            format!("{}…", &content[..400])
-                        } else {
-                            content.clone()
-                        };
-                        format!("[{}]: {}", label, snippet)
-                    }).collect();
+                    let peer_lines: Vec<String> = peer_rows
+                        .iter()
+                        .map(|row| {
+                            let label: String = row.get("model_label");
+                            let content: String = row.get("content");
+                            // Truncate to ~400 chars so peer block stays ~600 tokens total
+                            let snippet = if content.len() > 400 {
+                                format!("{}…", &content[..400])
+                            } else {
+                                content.clone()
+                            };
+                            format!("[{}]: {}", label, snippet)
+                        })
+                        .collect();
                     format!(
                         "{}\n\n--- Your Colleagues' Last Response (for context only — do not repeat or re-address unless the user asks) ---\n{}\n---",
                         with_conciseness,
@@ -1436,7 +1658,8 @@ pub async fn execute_prompt(
             // This lets the Conductor receive private files while sub-agents get only
             // the shared workspace context — without the sub-agents ever seeing the
             // Conductor's planning documents.
-            let base_sys = input.per_model_system_prompts
+            let base_sys = input
+                .per_model_system_prompts
                 .as_ref()
                 .and_then(|m| m.get(&run.model_id).cloned())
                 .or_else(|| input.system_prompt_override.clone())
@@ -1448,7 +1671,9 @@ pub async fn execute_prompt(
             })
         };
 
-        let effective = run.effective_context_tokens.unwrap_or((run.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
+        let effective = run
+            .effective_context_tokens
+            .unwrap_or((run.max_context_tokens.unwrap_or(4096) as f64 * 0.85) as i64);
         let margin = run.context_safety_margin_pct.unwrap_or(0.85);
         let usable = (effective as f64 * margin) as i64;
 
@@ -1464,7 +1689,7 @@ pub async fn execute_prompt(
                 "SELECT role, content FROM swarm_messages
                  WHERE conversation_id = ? AND turn < ?
                    AND (role = 'user' OR model_label = ?)
-                 ORDER BY turn ASC, id ASC LIMIT 100"
+                 ORDER BY turn ASC, id ASC LIMIT 100",
             )
             .bind(&conv_id_for_swarm)
             .bind(turn_number)
@@ -1474,11 +1699,14 @@ pub async fn execute_prompt(
             .unwrap_or_default();
 
             if !per_model_rows.is_empty() {
-                per_model_rows.into_iter().map(|row| {
-                    let role: String = row.get("role");
-                    let content: String = row.get("content");
-                    (role, content)
-                }).collect()
+                per_model_rows
+                    .into_iter()
+                    .map(|row| {
+                        let role: String = row.get("role");
+                        let content: String = row.get("content");
+                        (role, content)
+                    })
+                    .collect()
             } else {
                 // Fallback: if swarm_messages has no rows for this model (e.g. the model
                 // is still generating turn 1 when turn 2 fires, or a transient DB error),
@@ -1496,7 +1724,10 @@ pub async fn execute_prompt(
             }
         };
 
-        let history_chars: usize = effective_history.iter().map(|(r, c)| r.len() + c.len()).sum();
+        let history_chars: usize = effective_history
+            .iter()
+            .map(|(r, c)| r.len() + c.len())
+            .sum();
         let history_tokens = history_chars / 4;
 
         let mut final_history = effective_history.clone();
@@ -1504,11 +1735,23 @@ pub async fn execute_prompt(
 
         if effective <= 4000 {
             // UTILITY mode enforcement: no conversation history, no rolling summary
-            emit_exec_trace(&app,&format!("UTILITY mode enforced for {}: dropping conversation history.", run.model_id));
+            emit_exec_trace(
+                &app,
+                &format!(
+                    "UTILITY mode enforced for {}: dropping conversation history.",
+                    run.model_id
+                ),
+            );
             final_history.clear();
         } else if history_tokens as i64 > usable {
             // context overflow!
-            emit_exec_trace(&app,&format!("Context overflow for {} ({} > {}). Extracting rolling summary...", run.model_id, history_tokens, usable));
+            emit_exec_trace(
+                &app,
+                &format!(
+                    "Context overflow for {} ({} > {}). Extracting rolling summary...",
+                    run.model_id, history_tokens, usable
+                ),
+            );
             let mut rs = crate::rolling_summary::RollingSummary::default();
             for (_role, content) in &effective_history {
                 rs.extract_from_turn(content);
@@ -1519,8 +1762,13 @@ pub async fn execute_prompt(
             let new_sys = format!("{}\n\n{}", current_sys, summary_str);
 
             let summary_tokens = summary_str.len() / 4;
-            let mut remaining_budget = usable - summary_tokens as i64 - (input.prompt.len() / 4) as i64 - (new_sys.len() / 4) as i64;
-            if remaining_budget < 0 { remaining_budget = 0; }
+            let mut remaining_budget = usable
+                - summary_tokens as i64
+                - (input.prompt.len() / 4) as i64
+                - (new_sys.len() / 4) as i64;
+            if remaining_budget < 0 {
+                remaining_budget = 0;
+            }
             final_sys_prompt = Some(new_sys);
 
             let mut current_budget = 0;
@@ -1536,7 +1784,7 @@ pub async fn execute_prompt(
             }
             trimmed_history.reverse();
             final_history = trimmed_history;
-            
+
             // Asynchronously save the rolling summary to this session row
             let pool_for_summary = state.pool.clone();
             let session_id_sum = session_id.clone();
@@ -1550,7 +1798,7 @@ pub async fn execute_prompt(
                 ).execute(&pool_for_summary).await;
             });
         }
-        
+
         // ── llama.cpp pre-flight context warning ─────────────────────────────
         // When a llama_cpp model is running in a swarm (or manually alongside other models)
         // and the history has already consumed ≥80% of the usable context window, emit
@@ -1561,14 +1809,19 @@ pub async fn execute_prompt(
             use tauri::Emitter;
             let pct = if usable > 0 {
                 ((history_tokens as f64 / usable as f64) * 100.0) as u8
-            } else { 100u8 };
-            let _ = app.emit("llama_cpp:context_warning", serde_json::json!({
-                "model_id":   run.model_id,
-                "model_name": run.model_name,
-                "tokens_used": history_tokens,
-                "tokens_max":  usable,
-                "pct_used":    pct
-            }));
+            } else {
+                100u8
+            };
+            let _ = app.emit(
+                "llama_cpp:context_warning",
+                serde_json::json!({
+                    "model_id":   run.model_id,
+                    "model_name": run.model_name,
+                    "tokens_used": history_tokens,
+                    "tokens_max":  usable,
+                    "pct_used":    pct
+                }),
+            );
         }
 
         // ── History depth limit (llama.cpp / small-context override) ─────────
@@ -1602,9 +1855,9 @@ pub async fn execute_prompt(
         // I0: Inject recent context bus messages into the system prompt so
         // every agent knows what the platform has been doing in this session.
         let sys_prompt_adapter = {
-            let ctx_snippet = crate::commands::context_bus::get_context_snippet(
-                &input.session_id, &pool_adapter,
-            ).await;
+            let ctx_snippet =
+                crate::commands::context_bus::get_context_snippet(&input.session_id, &pool_adapter)
+                    .await;
             if ctx_snippet.is_empty() {
                 final_sys_prompt
             } else {
@@ -1690,12 +1943,65 @@ pub async fn execute_prompt(
                 return;
             }
 
+            // Streaming gateway path: if this model has a normalized offering_id,
+            // use the streaming gateway for proper credential resolution and native adapter dispatch.
+            let offering_id_gw: Option<String> = sqlx::query_scalar(
+                "SELECT offering_id FROM model_aliases WHERE alias_value = ? LIMIT 1"
+            )
+            .bind(&m_id_adapter)
+            .fetch_optional(&pool_adapter)
+            .await
+            .ok()
+            .flatten();
+
+            if let Some(oid) = offering_id_gw {
+                let msgs = {
+                    let mut v = Vec::new();
+                    if let Some(ref hist) = history_adapter {
+                        for (role, content) in hist {
+                            v.push(crate::phase6_execution_gateway::Message {
+                                role: role.clone(),
+                                content: vec![crate::phase6_execution_gateway::ContentBlock::Text { text: content.clone() }],
+                            });
+                        }
+                    }
+                    v.push(crate::phase6_execution_gateway::Message {
+                        role: "user".to_string(),
+                        content: vec![crate::phase6_execution_gateway::ContentBlock::Text { text: prompt_adapter.clone() }],
+                    });
+                    v
+                };
+                let gw_req = crate::phase6_execution_gateway::ExecutionRequest {
+                    offering_id: oid,
+                    operation_kind: crate::phase6_execution_gateway::OperationKind::ChatCompletion,
+                    messages: msgs,
+                    requested_capabilities: vec![],
+                    system_prompt: Some(sys_prompt_adapter.clone()),
+                    max_tokens: run_max_tokens,
+                    temperature: None,
+                    timeout_secs: 120,
+                    cancellation_token: None,
+                    trace_id: session_id_adapter.clone(),
+                    tools: None,
+                    response_format: None,
+                };
+                if let Err(e) = crate::phase6_execution_gateway::ModelExecutionGateway::execute_streaming(
+                    &pool_adapter,
+                    &gw_req,
+                    tx_adapter.clone(),
+                    ct_adapter,
+                ).await {
+                    let _ = tx_adapter.send(AdapterEvent::Error(e.message)).await;
+                }
+                return;
+            }
+
+            // Legacy path: model not yet in normalized catalog.
+            // As models are synced via provider_sync, they acquire offering_ids and migrate above.
             let adapter: Arc<dyn ModelAdapter> = match provider_type.as_str() {
                 "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
                 "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
                 "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
-                // AUDIT-HIGH-013: TestAdapter only reachable in debug builds.
-                // Release builds treat "test_adapter" as an unknown provider → error.
                 #[cfg(debug_assertions)]
                 "test_adapter" => Arc::new(TestAdapter),
                 _ => {
@@ -1709,11 +2015,9 @@ pub async fn execute_prompt(
             let key_lookup = if !api_key_ref_adapter.is_empty() { &api_key_ref_adapter } else { &m_id_adapter };
             let api_key = match retrieve_key(key_lookup).await {
                 Ok(k) if !k.is_empty() => Some(k),
-                Ok(_) => None, // no key stored — local model or key-less endpoint
+                Ok(_) => None,
                 Err(e) => {
-                    let _ = tx_adapter.send(AdapterEvent::Error(
-                        format!("API key error: {e}")
-                    )).await;
+                    let _ = tx_adapter.send(AdapterEvent::Error(format!("API key error: {e}"))).await;
                     return;
                 }
             };
@@ -1799,7 +2103,7 @@ pub async fn execute_prompt(
                             if !out_json.trim().starts_with('{') {
                                 out_json = serde_json::json!({ "response": full_text.clone(), "summary": full_text.clone() }).to_string();
                             }
-                            
+
                             // To actually validate it requires AppState or the Pool. We have pool_rx here.
                             // We can duplicate the validation logic minimally here:
                             if let Ok(Some(contract)) = sqlx::query!("SELECT output_schema_json, failure_behavior FROM agent_contracts WHERE id = ?", cid).fetch_optional(&pool_rx).await {
@@ -1819,14 +2123,14 @@ pub async fn execute_prompt(
                                                 }
                                             }
                                         }
-                                        
+
                                         if violated {
                                             let err_msg = format!("Output Violation: Missing required field '{}'. Failure behavior applied: {}", missing, contract.failure_behavior);
                                             let _ = tauri::Emitter::emit(&app_handle_for_rx, "contract:violation", serde_json::json!({
                                                 "session_id": session_id_rx.clone(),
                                                 "error": err_msg
                                             }));
-                                            
+
                                             // Write failure trace
                                             let _ = crate::commands::trace_writer::write_execution_trace(&pool_rx, crate::commands::trace_writer::ExecutionTrace {
                                                 id: uuid::Uuid::new_v4().to_string(),
@@ -2328,12 +2632,16 @@ pub async fn execute_prompt(
         }.instrument(tracing::info_span!("engine::receiver_task")));
     }
 
-    stage = ExecutionStage::Dispatching { task_count: expanded_runs_count };
+    stage = ExecutionStage::Dispatching {
+        task_count: expanded_runs_count,
+    };
     tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition — tasks spawned, streaming in progress");
 
     // Session is now executing asynchronously — adapter tasks and receiver tasks are running.
     // The receiver tasks will stamp session status to 'complete'/'partial'/'error' when done.
-    stage = ExecutionStage::Done { status: "dispatched".to_string() };
+    stage = ExecutionStage::Done {
+        status: "dispatched".to_string(),
+    };
     tracing::info!(session_id = %session_id, stage = ?stage, "execute_prompt: stage transition — returning session_id to frontend");
 
     Ok(session_id)
@@ -2394,37 +2702,70 @@ pub async fn retry_prompt(
                 "GOVERNANCE_MISSING",
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
-                "Governance folder is missing or invalid."
-            ).with_resource("~/.more_ai/governance").with_fix("Create the default governance folder in Settings.").to_string_err());
+                "Governance folder is missing or invalid.",
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Create the default governance folder in Settings.")
+            .to_string_err());
         }
         if !gov_state.is_valid {
-            let err_msg = gov_state.error_message.unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
+            let err_msg = gov_state
+                .error_message
+                .unwrap_or_else(|| "Governance rules contain invalid files.".to_string());
             return Err(crate::error::TrierError::new(
                 "GOVERNANCE_BLOCKED",
                 crate::error::ErrorSeverity::Critical,
                 "Governance Validation Failed",
-                &err_msg
-            ).with_resource("~/.more_ai/governance").with_fix("Correct the invalid governance rules in Settings.").to_string_err());
+                &err_msg,
+            )
+            .with_resource("~/.more_ai/governance")
+            .with_fix("Correct the invalid governance rules in Settings.")
+            .to_string_err());
         }
     }
 
     // GOVERNANCE GATE — uses module-level emit_exec_trace (AUDIT-MED-020)
     let workspace_path = crate::antigravity_gate::resolve_workspace_path();
-    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(&workspace_path)
-        .map_err(|e| crate::error::TrierError::new("ANTIGRAVITY_READ_ERROR", crate::error::ErrorSeverity::Critical, "Governance Gate Blocked", &format!("Failed to read MoreAI Governance.md: {}", e)).with_resource("MoreAI Governance.md").with_fix("Ensure the file exists in the correct path and is readable.").to_string_err())?;
+    let governance_content_opt = crate::antigravity_gate::read_antigravity_file_or_restore(
+        &workspace_path,
+    )
+    .map_err(|e| {
+        crate::error::TrierError::new(
+            "ANTIGRAVITY_READ_ERROR",
+            crate::error::ErrorSeverity::Critical,
+            "Governance Gate Blocked",
+            &format!("Failed to read MoreAI Governance.md: {}", e),
+        )
+        .with_resource("MoreAI Governance.md")
+        .with_fix("Ensure the file exists in the correct path and is readable.")
+        .to_string_err()
+    })?;
 
     if let Some(ref content) = governance_content_opt {
         let current_hash = crate::antigravity_gate::compute_antigravity_hash(content);
 
         let challenge = {
             let challenges = antigravity_state.challenges.lock().await;
-            challenges.get(&input.session_id).cloned().ok_or("Governance compliance validation failed: No active challenge found for session")?
+            challenges.get(&input.session_id).cloned().ok_or(
+                "Governance compliance validation failed: No active challenge found for session",
+            )?
         };
 
-        if let Err(e) = crate::antigravity_gate::validate_compliance_response(&challenge, &input.compliance_block, &current_hash, 60) {
+        if let Err(e) = crate::antigravity_gate::validate_compliance_response(
+            &challenge,
+            &input.compliance_block,
+            &current_hash,
+            60,
+        ) {
             let err_msg = format!("Governance compliance validation failed: {}", e);
-            emit_exec_trace(&app,&format!("antigravity:validation_failed:{}", e));
-            return Err(crate::error::TrierError::new("ANTIGRAVITY_COMPLIANCE_FAILED", crate::error::ErrorSeverity::Critical, "Governance Proof Invalid", &err_msg).to_string_err());
+            emit_exec_trace(&app, &format!("antigravity:validation_failed:{}", e));
+            return Err(crate::error::TrierError::new(
+                "ANTIGRAVITY_COMPLIANCE_FAILED",
+                crate::error::ErrorSeverity::Critical,
+                "Governance Proof Invalid",
+                &err_msg,
+            )
+            .to_string_err());
         }
 
         // Consume on success
@@ -2432,15 +2773,19 @@ pub async fn retry_prompt(
             let mut challenges = antigravity_state.challenges.lock().await;
             challenges.remove(&input.session_id);
         }
-        emit_exec_trace(&app,"antigravity:validation_passed");
+        emit_exec_trace(&app, "antigravity:validation_passed");
     } else {
-        emit_exec_trace(&app,"antigravity:bypassed (empty governance file — user opted out)");
+        emit_exec_trace(
+            &app,
+            "antigravity:bypassed (empty governance file — user opted out)",
+        );
     }
 
     // 1. Delete the old response and error rows for this model in this session
     sqlx::query!(
         "DELETE FROM session_responses WHERE session_id = ? AND model_id = ?",
-        input.session_id, input.model_id
+        input.session_id,
+        input.model_id
     )
     .execute(&*state.pool)
     .await
@@ -2448,7 +2793,8 @@ pub async fn retry_prompt(
 
     sqlx::query!(
         "DELETE FROM session_errors WHERE session_id = ? AND model_id = ?",
-        input.session_id, input.model_id
+        input.session_id,
+        input.model_id
     )
     .execute(&*state.pool)
     .await
@@ -2469,19 +2815,43 @@ pub async fn retry_prompt(
     // Phase 8C Enforcements for P2P/Bridge models
     if model.source_class.contains("bridge") || model.source_class == "p2p_friend_share" {
         if model.health_status.as_deref() != Some("online") {
-            let err = format!("Execution blocked: Bridge node '{}' is not online.", model.display_name);
-            emit_exec_trace(&app,&err);
-            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+            let err = format!(
+                "Execution blocked: Bridge node '{}' is not online.",
+                model.display_name
+            );
+            emit_exec_trace(&app, &err);
+            return Err(crate::error::TrierError::new(
+                "BRIDGE_ERROR",
+                crate::error::ErrorSeverity::High,
+                "P2P Bridge Blocked",
+                &err,
+            )
+            .to_string_err());
         }
         if model.shareable == 0 {
-            let err = format!("Execution blocked: Bridge node '{}' is not marked as shareable.", model.display_name);
-            emit_exec_trace(&app,&err);
-            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+            let err = format!(
+                "Execution blocked: Bridge node '{}' is not marked as shareable.",
+                model.display_name
+            );
+            emit_exec_trace(&app, &err);
+            return Err(crate::error::TrierError::new(
+                "BRIDGE_ERROR",
+                crate::error::ErrorSeverity::High,
+                "P2P Bridge Blocked",
+                &err,
+            )
+            .to_string_err());
         }
         if model.cost_tier != "free" && model.cost_tier != "local" {
             let err = format!("Execution blocked: Bridge node '{}' has a paid cost tier, which is not allowed for P2P sharing.", model.display_name);
-            emit_exec_trace(&app,&err);
-            return Err(crate::error::TrierError::new("BRIDGE_ERROR", crate::error::ErrorSeverity::High, "P2P Bridge Blocked", &err).to_string_err());
+            emit_exec_trace(&app, &err);
+            return Err(crate::error::TrierError::new(
+                "BRIDGE_ERROR",
+                crate::error::ErrorSeverity::High,
+                "P2P Bridge Blocked",
+                &err,
+            )
+            .to_string_err());
         }
     }
 
@@ -2502,7 +2872,7 @@ pub async fn retry_prompt(
     // 4. Create new session_responses row
     let response_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
-    
+
     let _ = sqlx::query(
         "UPDATE sessions
          SET session_state    = 'in_progress',
@@ -2511,7 +2881,7 @@ pub async fn retry_prompt(
              closed_at        = NULL,
              last_activity_at = ?
          WHERE id = ?
-           AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')"
+           AND session_state IN ('soft_closed', 'closed_complete', 'abandoned')",
     )
     .bind(&now)
     .bind(&input.session_id)
@@ -2521,7 +2891,10 @@ pub async fn retry_prompt(
     sqlx::query!(
         "INSERT INTO session_responses (id, session_id, model_id, started_at)
          VALUES (?, ?, ?, ?)",
-        response_id, input.session_id, input.model_id, now
+        response_id,
+        input.session_id,
+        input.model_id,
+        now
     )
     .execute(&*state.pool)
     .await
@@ -2537,11 +2910,14 @@ pub async fn retry_prompt(
     .execute(&*state.pool)
     .await;
 
-    let _ = app.emit("metrics:start", serde_json::json!({
-        "session_id": input.session_id,
-        "model_id": input.model_id,
-        "start_ts": now
-    }));
+    let _ = app.emit(
+        "metrics:start",
+        serde_json::json!({
+            "session_id": input.session_id,
+            "model_id": input.model_id,
+            "start_ts": now
+        }),
+    );
 
     // 5. Build adapter and run task
     let (tx, mut rx) = tokio::sync::mpsc::channel(100);
@@ -2563,21 +2939,38 @@ pub async fn retry_prompt(
             entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
             let mut total_size = 0usize;
             for path in entries {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 if let Ok(file_content) = fs::read_to_string(&path) {
                     total_size += file_content.len();
                     if total_size > 204800 {
-                        let err_msg = format!("Governance content exceeds 200KB limit (file: {}). Execution blocked.", name);
-                        emit_exec_trace(&app,&err_msg);
-                        let _ = tx.send(crate::adapters::AdapterEvent::Error(
-                            crate::error::TrierError::new("GOVERNANCE_BLOCKED", crate::error::ErrorSeverity::Critical, "Governance Validation Failed", &err_msg)
+                        let err_msg = format!(
+                            "Governance content exceeds 200KB limit (file: {}). Execution blocked.",
+                            name
+                        );
+                        emit_exec_trace(&app, &err_msg);
+                        let _ = tx
+                            .send(crate::adapters::AdapterEvent::Error(
+                                crate::error::TrierError::new(
+                                    "GOVERNANCE_BLOCKED",
+                                    crate::error::ErrorSeverity::Critical,
+                                    "Governance Validation Failed",
+                                    &err_msg,
+                                )
                                 .with_resource("~/.more_ai/governance")
                                 .with_fix("Reduce governance files to under 200KB total.")
-                                .to_string_err()
-                        )).await;
+                                .to_string_err(),
+                            ))
+                            .await;
                         return Ok(());
                     }
-                    governance_content.push_str(&format!("--- Governance: {} ---\n{}\n\n", name, file_content));
+                    governance_content.push_str(&format!(
+                        "--- Governance: {} ---\n{}\n\n",
+                        name, file_content
+                    ));
                 }
             }
         }
@@ -2585,7 +2978,9 @@ pub async fn retry_prompt(
     let rt_context = build_realtime_context().await;
     let sys_prompt_adapter = {
         let mut parts = vec![rt_context];
-        if !governance_content.is_empty() { parts.push(governance_content); }
+        if !governance_content.is_empty() {
+            parts.push(governance_content);
+        }
         Some(parts.join("\n"))
     };
 
@@ -2593,30 +2988,50 @@ pub async fn retry_prompt(
     let trust_config = match crate::commands::governance::get_model_trust_state() {
         Ok(c) => c,
         Err(e) => {
-            let _ = tx.send(crate::adapters::AdapterEvent::Error(format!("Governance blocked: {}", e))).await;
+            let _ = tx
+                .send(crate::adapters::AdapterEvent::Error(format!(
+                    "Governance blocked: {}",
+                    e
+                )))
+                .await;
             return Ok(());
         }
     };
 
     let sc = model.source_class.clone();
-    let policy = trust_config.model_overrides.get(&input.model_id)
+    let policy = trust_config
+        .model_overrides
+        .get(&input.model_id)
         .or_else(|| trust_config.source_class_policies.get(&sc))
         .unwrap_or(&trust_config.default_policy);
-        
+
     let _ = app.emit("stream:trace", serde_json::json!({
         "timestamp": Utc::now().to_rfc3339(),
         "message": format!("🛡️ Trust Profile ({}): risk={:?}, actions={:?}", input.model_id, policy.risk_level, policy.allowed_actions)
     }));
 
-    let has_suggest = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Suggest);
-    let has_draft = policy.allowed_actions.contains(&crate::commands::governance::AllowedAction::Draft);
+    let has_suggest = policy
+        .allowed_actions
+        .contains(&crate::commands::governance::AllowedAction::Suggest);
+    let has_draft = policy
+        .allowed_actions
+        .contains(&crate::commands::governance::AllowedAction::Draft);
     if !has_suggest && !has_draft {
         let msg = format!("Trust policy violation: model '{}' is not authorized to execute prompts (requires Suggest or Draft action).", input.model_id);
-        let _ = app.emit("stream:trace", serde_json::json!({
-            "timestamp": Utc::now().to_rfc3339(),
-            "message": msg.clone()
-        }));
-        return Err(crate::error::TrierError::new("BOUNDARY_VIOLATION", crate::error::ErrorSeverity::High, "Boundary Policy Blocked", &msg).to_string_err());
+        let _ = app.emit(
+            "stream:trace",
+            serde_json::json!({
+                "timestamp": Utc::now().to_rfc3339(),
+                "message": msg.clone()
+            }),
+        );
+        return Err(crate::error::TrierError::new(
+            "BOUNDARY_VIOLATION",
+            crate::error::ErrorSeverity::High,
+            "Boundary Policy Blocked",
+            &msg,
+        )
+        .to_string_err());
     }
 
     let session_id_adapter = input.session_id.clone();
@@ -2643,17 +3058,59 @@ pub async fn retry_prompt(
             return;
         }
 
+        // Streaming gateway path for retry/governance dispatch
+        let offering_id_gw2: Option<String> = sqlx::query_scalar(
+            "SELECT offering_id FROM model_aliases WHERE alias_value = ? LIMIT 1"
+        )
+        .bind(&m_id_adapter)
+        .fetch_optional(&*_pool_adapter)
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(oid) = offering_id_gw2 {
+            let msgs2 = vec![crate::phase6_execution_gateway::Message {
+                role: "user".to_string(),
+                content: vec![crate::phase6_execution_gateway::ContentBlock::Text { text: prompt_adapter.clone() }],
+            }];
+            let gw_req2 = crate::phase6_execution_gateway::ExecutionRequest {
+                offering_id: oid,
+                operation_kind: crate::phase6_execution_gateway::OperationKind::ChatCompletion,
+                messages: msgs2,
+                requested_capabilities: vec![],
+                system_prompt: Some(sys_prompt_adapter.clone()),
+                max_tokens: None,
+                temperature: None,
+                timeout_secs: 120,
+                cancellation_token: None,
+                trace_id: session_id_adapter.clone(),
+                tools: None,
+                response_format: None,
+            };
+            if let Err(e) = crate::phase6_execution_gateway::ModelExecutionGateway::execute_streaming(
+                &*_pool_adapter,
+                &gw_req2,
+                tx_adapter.clone(),
+                ct_adapter,
+            ).await {
+                let _ = tx_adapter.send(AdapterEvent::Error(e.message)).await;
+            }
+            return;
+        }
+
         let adapter: Arc<dyn ModelAdapter> = match provider_type.as_str() {
-            "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together" |
-            "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp" |
-            "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
-            // AUDIT-HIGH-013: TestAdapter only reachable in debug builds.
+            "openai" | "azure_openai" | "deepseek" | "openrouter" | "groq" | "together"
+            | "mistral" | "perplexity" | "xai" | "ollama" | "lm_studio" | "vllm" | "llama_cpp"
+            | "custom_openai" | "bridge" | "anthropic" | "google" => Arc::new(OpenAIAdapter),
             #[cfg(debug_assertions)]
             "test_adapter" => Arc::new(TestAdapter),
             _ => {
-                let _ = tx_adapter.send(AdapterEvent::Error(
-                    format!("Unknown provider type '{}' — model cannot be used for chat.", provider_type)
-                )).await;
+                let _ = tx_adapter
+                    .send(AdapterEvent::Error(format!(
+                        "Unknown provider type '{}' — model cannot be used for chat.",
+                        provider_type
+                    )))
+                    .await;
                 return;
             }
         };
@@ -2663,28 +3120,28 @@ pub async fn retry_prompt(
             Ok(k) if !k.is_empty() => Some(k),
             Ok(_) => None,
             Err(e) => {
-                let _ = tx_adapter.send(AdapterEvent::Error(
-                    format!("API key error: {e}")
-                )).await;
+                let _ = tx_adapter.send(AdapterEvent::Error(format!("API key error: {e}"))).await;
                 return;
             }
         };
 
-        let result = adapter.stream_prompt(
-            session_id_adapter,
-            m_id_adapter,
-            prompt_adapter,
-            sys_prompt_adapter,
-            None, // retry does not carry conversation history
-            None, // retry does not re-send images
-            api_key,
-            endpoint_url,
-            model_name,
-            cert_fingerprint,
-            None, // single-model governance path — no per-agent cap
-            ct_adapter,
-            tx_adapter.clone(),
-        ).await;
+        let result = adapter
+            .stream_prompt(
+                session_id_adapter,
+                m_id_adapter,
+                prompt_adapter,
+                sys_prompt_adapter,
+                None, // retry does not carry conversation history
+                None, // retry does not re-send images
+                api_key,
+                endpoint_url,
+                model_name,
+                cert_fingerprint,
+                None, // single-model governance path — no per-agent cap
+                ct_adapter,
+                tx_adapter.clone(),
+            )
+            .await;
 
         if let Err(e) = result {
             let _ = tx_adapter.send(AdapterEvent::Error(e)).await;
@@ -2696,7 +3153,7 @@ pub async fn retry_prompt(
     let session_id_rx = input.session_id.clone();
     let m_id_rx = input.model_id.clone();
     let response_id_rx = response_id.clone();
-    
+
     let provider_type_rx = model.provider_type.clone();
     let in_cost_rx = model.input_cost_per_mtok;
     let out_cost_rx = model.output_cost_per_mtok;
@@ -2714,7 +3171,10 @@ pub async fn retry_prompt(
         while let Some(event) = rx.recv().await {
             let now = Utc::now().to_rfc3339();
             match event {
-                AdapterEvent::Usage { input_tokens, output_tokens } => {
+                AdapterEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
                     actual_tokens_in = Some(input_tokens as i64);
                     actual_tokens_out = Some(output_tokens as i64);
                 }
@@ -2728,7 +3188,10 @@ pub async fn retry_prompt(
                         chunk: chunk_text,
                         timestamp: now,
                     };
-                    let _ = app_handle_for_rx.emit(&format!("stream:chunk:{}:{}", session_id_rx, m_id_rx), payload);
+                    let _ = app_handle_for_rx.emit(
+                        &format!("stream:chunk:{}:{}", session_id_rx, m_id_rx),
+                        payload,
+                    );
 
                     if last_flush.elapsed() >= flush_interval {
                         let _ = sqlx::query!(
@@ -2741,12 +3204,18 @@ pub async fn retry_prompt(
                 AdapterEvent::Done => {
                     let end_ts_dt = chrono::Utc::now();
                     let end_ts_str = end_ts_dt.to_rfc3339();
-                    
+
                     let out_bytes = full_text.len() as i64;
                     let final_tokens_in = actual_tokens_in.unwrap_or(0);
                     let final_tokens_out = actual_tokens_out.unwrap_or_else(|| out_bytes / 4);
-                    let actual_cost = compute_response_cost(final_tokens_in, final_tokens_out, in_cost_rx, out_cost_rx, &provider_type_rx);
-                    
+                    let actual_cost = compute_response_cost(
+                        final_tokens_in,
+                        final_tokens_out,
+                        in_cost_rx,
+                        out_cost_rx,
+                        &provider_type_rx,
+                    );
+
                     let _ = sqlx::query!(
                         "UPDATE session_responses
                          SET content = ?, chunks_received = ?, status = 'complete', completed_at = ?,
@@ -2767,18 +3236,23 @@ pub async fn retry_prompt(
                              WHERE session_id = sessions.id
                          ),
                              last_activity_at = ?
-                         WHERE id = ?"
+                         WHERE id = ?",
                     )
                     .bind(&end_ts_str)
                     .bind(&session_id_rx)
-                    .execute(&pool_rx).await;
+                    .execute(&pool_rx)
+                    .await;
 
                     let start_row = sqlx::query!("SELECT start_ts FROM execution_metrics WHERE session_id = ? AND model_id = ?", session_id_rx, m_id_rx).fetch_optional(&pool_rx).await.unwrap_or(None);
                     let latency_ms = if let Some(r) = start_row {
                         if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
                             (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
-                        } else { 0 }
-                    } else { 0 };
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
                     let _ = sqlx::query!(
                         "UPDATE execution_metrics
                          SET end_ts = ?, latency_ms = ?, status = 'success', output_bytes = ?, token_estimate_out = ?, token_estimate_in = CASE WHEN ? > 0 THEN ? ELSE token_estimate_in END
@@ -2789,18 +3263,34 @@ pub async fn retry_prompt(
                     ).execute(&pool_rx).await;
 
                     // Finalize sessions.status when all models have reached a terminal state.
-                    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
-                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    let total: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?",
+                    )
+                    .bind(&session_id_rx)
+                    .fetch_one(&pool_rx)
+                    .await
+                    .unwrap_or(0);
                     let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
                         .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
                     if total > 0 && done >= total {
                         let errors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'error'")
                             .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
-                        let final_sess = if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
-                        let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?")
-                            .bind(final_sess).bind(&end_ts_str).bind(&session_id_rx)
-                            .execute(&pool_rx).await;
-                            
+                        let final_sess = if errors == 0 {
+                            "complete"
+                        } else if errors < total {
+                            "partial"
+                        } else {
+                            "error"
+                        };
+                        let _ = sqlx::query(
+                            "UPDATE sessions SET status = ?, completed_at = ? WHERE id = ?",
+                        )
+                        .bind(final_sess)
+                        .bind(&end_ts_str)
+                        .bind(&session_id_rx)
+                        .execute(&pool_rx)
+                        .await;
+
                         let _ = sqlx::query("UPDATE sessions SET first_pass = CASE WHEN correction_count = 0 THEN 1 ELSE 0 END, session_state = CASE WHEN correction_count = 0 THEN 'soft_closed' ELSE session_state END WHERE id = ? AND first_pass IS NULL")
                             .bind(&session_id_rx)
                             .execute(&pool_rx).await;
@@ -2814,15 +3304,21 @@ pub async fn retry_prompt(
                         model_id: m_id_rx.clone(),
                         timestamp: end_ts_str,
                     };
-                    let _ = app_handle_for_rx.emit(&format!("stream:done:{}:{}", session_id_rx, m_id_rx), payload);
+                    let _ = app_handle_for_rx.emit(
+                        &format!("stream:done:{}:{}", session_id_rx, m_id_rx),
+                        payload,
+                    );
                     let _ = app_handle_for_rx.emit("session:updated", ());
 
-                    let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
-                        "session_id": session_id_rx,
-                        "model_id": m_id_rx,
-                        "latency_ms": latency_ms,
-                        "status": "success"
-                    }));
+                    let _ = app_handle_for_rx.emit(
+                        "metrics:end",
+                        serde_json::json!({
+                            "session_id": session_id_rx,
+                            "model_id": m_id_rx,
+                            "latency_ms": latency_ms,
+                            "status": "success"
+                        }),
+                    );
                     break;
                 }
                 // O7 — accumulate cache tokens in debate/chain path too
@@ -2832,7 +3328,11 @@ pub async fn retry_prompt(
                     }
                 }
                 AdapterEvent::Error(err_msg) => {
-                    let final_status = if err_msg == "Cancelled by user" { "cancelled" } else { "error" };
+                    let final_status = if err_msg == "Cancelled by user" {
+                        "cancelled"
+                    } else {
+                        "error"
+                    };
                     let end_ts_dt = chrono::Utc::now();
                     let end_ts_str = end_ts_dt.to_rfc3339();
 
@@ -2864,7 +3364,9 @@ pub async fn retry_prompt(
                             let _ = sqlx::query!(
                                 "UPDATE models SET health_status = 'offline' WHERE id = ?",
                                 m_id_rx
-                            ).execute(&pool_rx).await;
+                            )
+                            .execute(&pool_rx)
+                            .await;
                             if let Ok(Some(failed)) = sqlx::query!(
                                 "SELECT provider_type, cost_tier, endpoint_url FROM models WHERE id = ?",
                                 m_id_rx
@@ -2900,8 +3402,12 @@ pub async fn retry_prompt(
                     let latency_ms = if let Some(r) = start_row {
                         if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&r.start_ts) {
                             (end_ts_dt - st.with_timezone(&chrono::Utc)).num_milliseconds()
-                        } else { 0 }
-                    } else { 0 };
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
 
                     let out_bytes = full_text.len() as i64;
                     let final_tokens_in = actual_tokens_in.unwrap_or(0);
@@ -2917,8 +3423,13 @@ pub async fn retry_prompt(
                     ).execute(&pool_rx).await;
 
                     // Finalize sessions.status when all models have reached a terminal state.
-                    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?")
-                        .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
+                    let total: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM execution_metrics WHERE session_id = ?",
+                    )
+                    .bind(&session_id_rx)
+                    .fetch_one(&pool_rx)
+                    .await
+                    .unwrap_or(0);
                     let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status IN ('complete','error','cancelled')")
                         .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
                     if total > 0 && done >= total {
@@ -2926,7 +3437,15 @@ pub async fn retry_prompt(
                             .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
                         let cancelled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_responses WHERE session_id = ? AND status = 'cancelled'")
                             .bind(&session_id_rx).fetch_one(&pool_rx).await.unwrap_or(0);
-                        let final_sess = if cancelled == total { "cancelled" } else if errors == 0 { "complete" } else if errors < total { "partial" } else { "error" };
+                        let final_sess = if cancelled == total {
+                            "cancelled"
+                        } else if errors == 0 {
+                            "complete"
+                        } else if errors < total {
+                            "partial"
+                        } else {
+                            "error"
+                        };
                         let _ = sqlx::query("UPDATE sessions SET status = ?, completed_at = ?, last_activity_at = ? WHERE id = ?")
                             .bind(final_sess).bind(&end_ts_str).bind(&end_ts_str).bind(&session_id_rx)
                             .execute(&pool_rx).await;
@@ -2945,15 +3464,21 @@ pub async fn retry_prompt(
                         error: err_msg.clone(),
                         timestamp: end_ts_str,
                     };
-                    let _ = app_handle_for_rx.emit(&format!("stream:error:{}:{}", session_id_rx, m_id_rx), payload);
+                    let _ = app_handle_for_rx.emit(
+                        &format!("stream:error:{}:{}", session_id_rx, m_id_rx),
+                        payload,
+                    );
                     let _ = app_handle_for_rx.emit("session:updated", ());
 
-                    let _ = app_handle_for_rx.emit("metrics:end", serde_json::json!({
-                        "session_id": session_id_rx,
-                        "model_id": m_id_rx,
-                        "latency_ms": latency_ms,
-                        "status": final_status
-                    }));
+                    let _ = app_handle_for_rx.emit(
+                        "metrics:end",
+                        serde_json::json!({
+                            "session_id": session_id_rx,
+                            "model_id": m_id_rx,
+                            "latency_ms": latency_ms,
+                            "status": final_status
+                        }),
+                    );
                     break;
                 }
             }
@@ -2968,9 +3493,9 @@ pub async fn retry_prompt(
 #[derive(serde::Serialize)]
 pub struct LocalTokenEstimate {
     pub estimated_tokens: u32,
-    pub ctx_size:         u32,
-    pub percent:          f32,
-    pub turns_loaded:     u32,
+    pub ctx_size: u32,
+    pub percent: f32,
+    pub turns_loaded: u32,
 }
 
 /// Estimate the total token load that would be sent to a local llama.cpp model.
@@ -2981,12 +3506,12 @@ pub struct LocalTokenEstimate {
 /// the real server-side trim in `execute_prompt` is the authoritative enforcement.
 #[tauri::command]
 pub async fn estimate_local_prompt_tokens(
-    state:           State<'_, crate::AppState>,
+    state: State<'_, crate::AppState>,
     conversation_id: Option<String>,
-    prompt:          String,
-    system_prompt:   Option<String>,
-    history_depth:   Option<usize>,
-    ctx_size:        u32,
+    prompt: String,
+    system_prompt: Option<String>,
+    history_depth: Option<usize>,
+    ctx_size: u32,
 ) -> Result<LocalTokenEstimate, String> {
     let history: Vec<(String, String)> = if let Some(ref conv_id) = conversation_id {
         let rows = sqlx::query(
@@ -3005,9 +3530,9 @@ pub async fn estimate_local_prompt_tokens(
         let mut current_parts: Vec<String> = Vec::new();
 
         for row in &rows {
-            let t: i64          = row.get("turn");
-            let role: String    = row.get("role");
-            let label: String   = row.get("model_label");
+            let t: i64 = row.get("turn");
+            let role: String = row.get("role");
+            let label: String = row.get("model_label");
             let content: String = row.get("content");
 
             if t != current_turn {
@@ -3039,20 +3564,26 @@ pub async fn estimate_local_prompt_tokens(
         Vec::new()
     };
 
-    let turns_loaded  = (history.len() / 2) as u32;
-    let sys_chars     = system_prompt.as_deref().unwrap_or("").len();
-    let prompt_chars  = prompt.len();
-    let history_chars: usize = history.iter()
+    let turns_loaded = (history.len() / 2) as u32;
+    let sys_chars = system_prompt.as_deref().unwrap_or("").len();
+    let prompt_chars = prompt.len();
+    let history_chars: usize = history
+        .iter()
         .map(|(role, content)| role.len() + content.len() + 4)
         .sum();
     let estimated = ((sys_chars + prompt_chars + history_chars) / 4) as u32;
-    let percent   = if ctx_size > 0 {
+    let percent = if ctx_size > 0 {
         (estimated as f32 / ctx_size as f32) * 100.0
     } else {
         0.0
     };
 
-    Ok(LocalTokenEstimate { estimated_tokens: estimated, ctx_size, percent, turns_loaded })
+    Ok(LocalTokenEstimate {
+        estimated_tokens: estimated,
+        ctx_size,
+        percent,
+        turns_loaded,
+    })
 }
 
 // ── Unit tests ────────────────────────────────────────────────────────────────
@@ -3067,7 +3598,7 @@ pub async fn record_correction_event(
          SET correction_count = correction_count + 1,
              first_pass       = 0,
              last_activity_at = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(chrono::Utc::now().to_rfc3339())
     .bind(&session_id)
@@ -3090,7 +3621,7 @@ pub async fn mark_session_gate_passed(
              SET gate_passed      = 1,
                  session_state    = 'soft_closed',
                  last_activity_at = ?
-             WHERE id = ?"
+             WHERE id = ?",
         )
         .bind(&now)
         .bind(&session_id)
@@ -3102,7 +3633,7 @@ pub async fn mark_session_gate_passed(
             "UPDATE sessions
              SET gate_passed      = 0,
                  last_activity_at = ?
-             WHERE id = ?"
+             WHERE id = ?",
         )
         .bind(&now)
         .bind(&session_id)
@@ -3139,7 +3670,10 @@ mod tests {
     fn depth_trim_keeps_last_n_turns() {
         let out = apply_trim(make_history(40), Some(10));
         assert_eq!(out.len(), 20, "depth=10 must keep exactly 20 messages");
-        assert_eq!(out[0].1, "message 20", "must retain the LAST 10 turns, not the first");
+        assert_eq!(
+            out[0].1, "message 20",
+            "must retain the LAST 10 turns, not the first"
+        );
     }
 
     #[test]
@@ -3151,7 +3685,11 @@ mod tests {
     #[test]
     fn no_depth_limit_passes_all_messages() {
         let out = apply_trim(make_history(40), None);
-        assert_eq!(out.len(), 40, "no depth limit must pass all messages through");
+        assert_eq!(
+            out.len(),
+            40,
+            "no depth limit must pass all messages through"
+        );
     }
 
     #[test]
@@ -3185,10 +3723,13 @@ pub fn compute_response_cost(
     provider_type: &str,
 ) -> f64 {
     // Free providers always cost $0.00 — never compute a price for them
-    if matches!(provider_type, "ollama" | "llama_cpp" | "vllm" | "bitnet" | "embedded") {
+    if matches!(
+        provider_type,
+        "ollama" | "llama_cpp" | "vllm" | "bitnet" | "embedded"
+    ) {
         return 0.0;
     }
-    let in_rate  = input_cost_per_mtok.unwrap_or(0.0)  / 1_000_000.0;
+    let in_rate = input_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0;
     let out_rate = output_cost_per_mtok.unwrap_or(0.0) / 1_000_000.0;
     (input_tokens as f64 * in_rate) + (output_tokens as f64 * out_rate)
 }

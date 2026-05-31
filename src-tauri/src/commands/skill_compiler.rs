@@ -16,7 +16,7 @@
 //! Any change to the plan (even a renamed step) produces a different hash.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::{HashMap, VecDeque};
 use tauri::State;
@@ -32,13 +32,13 @@ pub const COMPILER_VERSION: &str = "1.0.0";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct WorkerBinding {
-    pub worker_id:       String,
-    pub worker_name:     String,
-    pub endpoint_port:   Option<u16>,
+    pub worker_id: String,
+    pub worker_name: String,
+    pub endpoint_port: Option<u16>,
     pub required_vram_gb: f32,
     pub timeout_seconds: u64,
-    pub retry_count:     u32,
-    pub worker_type:     String,
+    pub retry_count: u32,
+    pub worker_type: String,
 }
 
 // ─────────────────────────────────────────────
@@ -47,10 +47,10 @@ pub struct WorkerBinding {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CompiledStep {
-    pub step_id:    String,
-    pub action:     String,
-    pub worker:     WorkerBinding,
-    pub params:     serde_json::Value,
+    pub step_id: String,
+    pub action: String,
+    pub worker: WorkerBinding,
+    pub params: serde_json::Value,
     pub depends_on: Vec<String>,
 }
 
@@ -60,12 +60,12 @@ pub struct CompiledStep {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SandboxRules {
-    pub network_allowed:    bool,
+    pub network_allowed: bool,
     pub filesystem_allowed: bool,
     /// Allowed read/write paths declared in plan (empty = no FS access)
-    pub allowed_paths:      Vec<String>,
+    pub allowed_paths: Vec<String>,
     /// Total VRAM ceiling for this skill execution in GB
-    pub vram_budget_gb:     f32,
+    pub vram_budget_gb: f32,
 }
 
 // ─────────────────────────────────────────────
@@ -75,20 +75,20 @@ pub struct SandboxRules {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CompiledSkill {
     /// Deterministic identifier — SHA-256 of canonical plan content
-    pub compilation_hash:   String,
-    pub compiler_version:   String,
-    pub compiled_at:        String,
-    pub name:               String,
-    pub version:            String,
-    pub description:        Option<String>,
+    pub compilation_hash: String,
+    pub compiler_version: String,
+    pub compiled_at: String,
+    pub name: String,
+    pub version: String,
+    pub description: Option<String>,
     /// Step IDs in topological execution order
-    pub execution_order:    Vec<String>,
-    pub steps:              Vec<CompiledStep>,
-    pub sandbox:            SandboxRules,
-    pub outputs:            Vec<serde_json::Value>,
-    pub inputs:             Vec<serde_json::Value>,
+    pub execution_order: Vec<String>,
+    pub steps: Vec<CompiledStep>,
+    pub sandbox: SandboxRules,
+    pub outputs: Vec<serde_json::Value>,
+    pub inputs: Vec<serde_json::Value>,
     /// Full original plan JSON, sealed for audit
-    pub plan_snapshot:      serde_json::Value,
+    pub plan_snapshot: serde_json::Value,
 }
 
 // ─────────────────────────────────────────────
@@ -97,8 +97,8 @@ pub struct CompiledSkill {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct CompileError {
-    pub code:             String,
-    pub message:          String,
+    pub code: String,
+    pub message: String,
     pub validation_report: Option<ValidationReport>,
 }
 
@@ -113,12 +113,19 @@ impl CompileError {
     fn resolve(step_id: &str, action: &str) -> Self {
         CompileError {
             code: "SKB-E-RESOLVE".to_string(),
-            message: format!("step '{}': action '{}' is not on the allowlist", step_id, action),
+            message: format!(
+                "step '{}': action '{}' is not on the allowlist",
+                step_id, action
+            ),
             validation_report: None,
         }
     }
     fn other(msg: &str) -> Self {
-        CompileError { code: "SKB-E-COMPILE".to_string(), message: msg.to_string(), validation_report: None }
+        CompileError {
+            code: "SKB-E-COMPILE".to_string(),
+            message: msg.to_string(),
+            validation_report: None,
+        }
     }
 }
 
@@ -130,35 +137,35 @@ impl CompileError {
 
 fn builtin_worker(action: &str) -> WorkerBinding {
     let (vram, timeout, retry, wtype) = match action {
-        "generate_text"     => (0.0_f32, 120_u64, 3_u32, "text"),
-        "generate_image"    => (4.0,     300,      2,     "image"),
-        "generate_audio"    => (2.0,     180,      2,     "audio"),
-        "transcribe_audio"  => (1.5,     120,      3,     "audio"),
-        "summarize_text"    => (0.0,     60,       3,     "text"),
-        "generate_blog_post"=> (0.0,     120,      3,     "text"),
-        "web_search"        => (0.0,     30,       3,     "research"),
-        "fetch_video_metadata"=>(0.0,    15,       3,     "research"),
-        "extract_vocals"    => (3.0,     300,      1,     "audio"),
-        "read_file"         => (0.0,     10,       1,     "filesystem"),
-        "write_file"        => (0.0,     10,       1,     "filesystem"),
-        "sanitize_content"  => (0.0,     5,        1,     "builtin"),
-        _                   => (0.0,     60,       1,     "builtin"),
+        "generate_text" => (0.0_f32, 120_u64, 3_u32, "text"),
+        "generate_image" => (4.0, 300, 2, "image"),
+        "generate_audio" => (2.0, 180, 2, "audio"),
+        "transcribe_audio" => (1.5, 120, 3, "audio"),
+        "summarize_text" => (0.0, 60, 3, "text"),
+        "generate_blog_post" => (0.0, 120, 3, "text"),
+        "web_search" => (0.0, 30, 3, "research"),
+        "fetch_video_metadata" => (0.0, 15, 3, "research"),
+        "extract_vocals" => (3.0, 300, 1, "audio"),
+        "read_file" => (0.0, 10, 1, "filesystem"),
+        "write_file" => (0.0, 10, 1, "filesystem"),
+        "sanitize_content" => (0.0, 5, 1, "builtin"),
+        _ => (0.0, 60, 1, "builtin"),
     };
     WorkerBinding {
-        worker_id:        format!("builtin:{action}"),
-        worker_name:      format!("Builtin:{}", capitalize_first(action)),
-        endpoint_port:    None,
+        worker_id: format!("builtin:{action}"),
+        worker_name: format!("Builtin:{}", capitalize_first(action)),
+        endpoint_port: None,
         required_vram_gb: vram,
-        timeout_seconds:  timeout,
-        retry_count:      retry,
-        worker_type:      wtype.to_string(),
+        timeout_seconds: timeout,
+        retry_count: retry,
+        worker_type: wtype.to_string(),
     }
 }
 
 fn capitalize_first(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
-        None    => String::new(),
+        None => String::new(),
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
     }
 }
@@ -168,18 +175,20 @@ fn capitalize_first(s: &str) -> String {
 // ─────────────────────────────────────────────
 
 fn resolve_worker(action: &str) -> Option<WorkerBinding> {
-    if !ALLOWED_ACTIONS.contains(&action) { return None; }
+    if !ALLOWED_ACTIONS.contains(&action) {
+        return None;
+    }
 
     // Try registry first (registered network workers take priority)
     if let Some(reg) = registry_lookup(action) {
         return Some(WorkerBinding {
-            worker_id:        reg.id.clone(),
-            worker_name:      reg.name.clone(),
-            endpoint_port:    reg.endpoint_port,
+            worker_id: reg.id.clone(),
+            worker_name: reg.name.clone(),
+            endpoint_port: reg.endpoint_port,
             required_vram_gb: reg.required_vram_gb,
-            timeout_seconds:  reg.timeout_seconds,
-            retry_count:      reg.retry_policy_count,
-            worker_type:      reg.worker_type.clone(),
+            timeout_seconds: reg.timeout_seconds,
+            retry_count: reg.retry_policy_count,
+            worker_type: reg.worker_type.clone(),
         });
     }
 
@@ -193,7 +202,7 @@ fn resolve_worker(action: &str) -> Option<WorkerBinding> {
 
 fn execution_order(steps: &[serde_json::Value]) -> Result<Vec<String>, String> {
     let mut in_degree: HashMap<String, usize> = HashMap::new();
-    let mut adj:       HashMap<String, Vec<String>> = HashMap::new();
+    let mut adj: HashMap<String, Vec<String>> = HashMap::new();
 
     for s in steps {
         let id = s["id"].as_str().unwrap_or("").to_string();
@@ -213,7 +222,8 @@ fn execution_order(steps: &[serde_json::Value]) -> Result<Vec<String>, String> {
         }
     }
 
-    let mut queue: VecDeque<String> = in_degree.iter()
+    let mut queue: VecDeque<String> = in_degree
+        .iter()
         .filter(|(_, &deg)| deg == 0)
         .map(|(id, _)| id.clone())
         .collect();
@@ -224,7 +234,9 @@ fn execution_order(steps: &[serde_json::Value]) -> Result<Vec<String>, String> {
         for neighbor in adj.get(&node).cloned().unwrap_or_default() {
             let deg = in_degree.entry(neighbor.clone()).or_insert(1);
             *deg -= 1;
-            if *deg == 0 { queue.push_back(neighbor); }
+            if *deg == 0 {
+                queue.push_back(neighbor);
+            }
         }
     }
 
@@ -265,9 +277,17 @@ fn compute_hash(
         hasher.update(b";");
     }
     hasher.update(b"|");
-    hasher.update(if sandbox.network_allowed    { b"net:1" } else { b"net:0" });
+    hasher.update(if sandbox.network_allowed {
+        b"net:1"
+    } else {
+        b"net:0"
+    });
     hasher.update(b"|");
-    hasher.update(if sandbox.filesystem_allowed { b"fs:1"  } else { b"fs:0"  });
+    hasher.update(if sandbox.filesystem_allowed {
+        b"fs:1"
+    } else {
+        b"fs:0"
+    });
     hex::encode(hasher.finalize())
 }
 
@@ -283,27 +303,39 @@ pub fn compile_skill(plan_json: &serde_json::Value) -> Result<CompiledSkill, Com
     }
 
     let skill = &plan_json["skill"];
-    let name        = skill["name"].as_str().unwrap_or("").to_string();
-    let version     = skill.get("version").and_then(|v| v.as_str()).unwrap_or("1.0.0").to_string();
-    let description = skill.get("description").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let name = skill["name"].as_str().unwrap_or("").to_string();
+    let version = skill
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("1.0.0")
+        .to_string();
+    let description = skill
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
-    let steps_json  = skill["steps"].as_array().cloned().unwrap_or_default();
-    let outputs     = skill["outputs"].as_array().cloned().unwrap_or_default();
-    let inputs      = skill["inputs"].as_array().cloned().unwrap_or_default();
-    let perms_json  = &skill["permissions"];
+    let steps_json = skill["steps"].as_array().cloned().unwrap_or_default();
+    let outputs = skill["outputs"].as_array().cloned().unwrap_or_default();
+    let inputs = skill["inputs"].as_array().cloned().unwrap_or_default();
+    let perms_json = &skill["permissions"];
 
     // ── Step 2: Resolve workers ───────────────────────────
     let mut compiled_steps: Vec<CompiledStep> = Vec::with_capacity(steps_json.len());
 
     for s in &steps_json {
         let step_id = s["id"].as_str().unwrap_or("").to_string();
-        let action  = s["action"].as_str().unwrap_or("");
+        let action = s["action"].as_str().unwrap_or("");
 
-        let worker = resolve_worker(action)
-            .ok_or_else(|| CompileError::resolve(&step_id, action))?;
+        let worker =
+            resolve_worker(action).ok_or_else(|| CompileError::resolve(&step_id, action))?;
 
-        let depends_on: Vec<String> = s["depends_on"].as_array()
-            .map(|arr| arr.iter().filter_map(|d| d.as_str().map(String::from)).collect())
+        let depends_on: Vec<String> = s["depends_on"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|d| d.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         // params = everything in the step except id, action, depends_on
@@ -320,28 +352,38 @@ pub fn compile_skill(plan_json: &serde_json::Value) -> Result<CompiledSkill, Com
             step_id,
             action: action.to_string(),
             worker,
-            params:     serde_json::Value::Object(params),
+            params: serde_json::Value::Object(params),
             depends_on,
         });
     }
 
     // ── Step 3: Topological order ─────────────────────────
-    let exec_order = execution_order(&steps_json)
-        .map_err(|e| CompileError::other(&e))?;
+    let exec_order = execution_order(&steps_json).map_err(|e| CompileError::other(&e))?;
 
     // ── Step 4: Sandbox rules ─────────────────────────────
-    let network_allowed    = perms_json["network"].as_bool().unwrap_or(false);
+    let network_allowed = perms_json["network"].as_bool().unwrap_or(false);
     let filesystem_allowed = perms_json["filesystem"].as_bool().unwrap_or(false);
-    let allowed_paths: Vec<String> = perms_json["allowed_paths"].as_array()
-        .map(|arr| arr.iter().filter_map(|p| p.as_str().map(String::from)).collect())
+    let allowed_paths: Vec<String> = perms_json["allowed_paths"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| p.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     // VRAM budget = max required_vram_gb across all steps (steps run sequentially by default)
-    let vram_budget_gb = compiled_steps.iter()
+    let vram_budget_gb = compiled_steps
+        .iter()
         .map(|s| s.worker.required_vram_gb)
         .fold(0.0_f32, f32::max);
 
-    let sandbox = SandboxRules { network_allowed, filesystem_allowed, allowed_paths, vram_budget_gb };
+    let sandbox = SandboxRules {
+        network_allowed,
+        filesystem_allowed,
+        allowed_paths,
+        vram_budget_gb,
+    };
 
     // ── Step 5: Compilation hash ──────────────────────────
     let compilation_hash = compute_hash(&name, &version, &exec_order, &compiled_steps, &sandbox);
@@ -356,10 +398,10 @@ pub fn compile_skill(plan_json: &serde_json::Value) -> Result<CompiledSkill, Com
         version,
         description,
         execution_order: exec_order,
-        steps:  compiled_steps,
+        steps: compiled_steps,
         sandbox,
         outputs: outputs.to_vec(),
-        inputs:  inputs.to_vec(),
+        inputs: inputs.to_vec(),
         plan_snapshot: plan_json.clone(),
     })
 }
@@ -372,8 +414,8 @@ pub fn compile_skill(plan_json: &serde_json::Value) -> Result<CompiledSkill, Com
 /// The frontend passes this directly to `register_skill` as `compiled_skill_json`.
 #[tauri::command]
 pub fn compile_skill_plan(skill_json: String) -> Result<String, String> {
-    let parsed: serde_json::Value = serde_json::from_str(&skill_json)
-        .map_err(|e| format!("Invalid JSON: {e}"))?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&skill_json).map_err(|e| format!("Invalid JSON: {e}"))?;
 
     compile_skill(&parsed)
         .map(|cs| serde_json::to_string(&cs).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}")))
@@ -423,7 +465,7 @@ pub async fn generate_skill_plan(
 
     // Look up model details
     let row = sqlx::query(
-        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ? AND enabled = 1"
+        "SELECT endpoint_url, model_name, api_key_ref FROM models WHERE id = ? AND enabled = 1",
     )
     .bind(&model_id)
     .fetch_optional(pool)
@@ -432,8 +474,8 @@ pub async fn generate_skill_plan(
     .ok_or_else(|| format!("Model '{model_id}' not found or disabled"))?;
 
     let endpoint_url: String = row.get("endpoint_url");
-    let model_name: String   = row.get("model_name");
-    let api_key_ref: String  = row.get("api_key_ref");
+    let model_name: String = row.get("model_name");
+    let api_key_ref: String = row.get("api_key_ref");
 
     let api_key = crate::key_store::retrieve_key(&api_key_ref)
         .await
@@ -481,7 +523,10 @@ pub async fn generate_skill_plan(
             ]
         });
         let resp = client
-            .post(format!("{}/chat/completions", endpoint_url.trim_end_matches('/')))
+            .post(format!(
+                "{}/chat/completions",
+                endpoint_url.trim_end_matches('/')
+            ))
             .bearer_auth(&api_key)
             .header("content-type", "application/json")
             .json(&body)
@@ -495,7 +540,10 @@ pub async fn generate_skill_plan(
             return Err(format!("API returned {status}: {text}"));
         }
         let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string()
+        v["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
     };
 
     // Strip any markdown code fences the model may have added

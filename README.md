@@ -124,7 +124,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 ## Security
 
 - Fail-closed by design — any missing governance check hard-blocks execution
-- API keys encrypted AES-256-GCM in SQLite on Windows; macOS/Linux prefer OS Keychain / Secret Service with AES-256-GCM fallback
+- API keys protected with Windows DPAPI user-bound envelopes in isolated SQLite; macOS/Linux prefer OS Keychain / Secret Service with AES-256-GCM fallback
 - API keys zeroized in memory after use
 - TLS certificate validation enforced on all outbound requests
 - SSRF, path traversal, and command injection prevention in all Rust handlers
@@ -142,7 +142,7 @@ More AI is a local-first desktop application (Windows, macOS, Linux) that unifie
 | Editor | Monaco Editor (VS Code engine) |
 | Backend | Rust (async, Tokio) |
 | Database | SQLite via SQLx with versioned migrations |
-| Key storage | AES-256-GCM SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
+| Key storage | DPAPI user-bound envelopes in isolated SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
 | Testing | Playwright (194 tests, 0 failures) |
 
 ---

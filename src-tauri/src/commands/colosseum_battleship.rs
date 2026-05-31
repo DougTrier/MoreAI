@@ -13,11 +13,11 @@ pub const GRID_SIZE: usize = 10;
 
 // Standard fleet: name, size
 const FLEET: &[(&str, usize)] = &[
-    ("Carrier",    5),
+    ("Carrier", 5),
     ("Battleship", 4),
-    ("Cruiser",    3),
-    ("Submarine",  3),
-    ("Destroyer",  2),
+    ("Cruiser", 3),
+    ("Submarine", 3),
+    ("Destroyer", 2),
 ];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -33,8 +33,8 @@ pub struct Ship {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BattleshipState {
-    pub phase: String,     // "shooting" | "complete"
-    pub outcome: String,   // "pending" | "player_win" | "house_win"
+    pub phase: String,   // "shooting" | "complete"
+    pub outcome: String, // "pending" | "player_win" | "house_win"
     pub turn_number: i32,
     pub is_player_turn: bool,
     /// Agent's fleet (house tries to sink these)
@@ -54,7 +54,9 @@ pub struct BattleshipState {
 
 fn coord_to_rc(coord: &str) -> Option<(usize, usize)> {
     let coord = coord.trim().to_uppercase();
-    if coord.len() < 2 { return None; }
+    if coord.len() < 2 {
+        return None;
+    }
     let row_char = coord.chars().next()?;
     let col_str = &coord[1..];
     let row = (row_char as usize).checked_sub('A' as usize)?;
@@ -98,18 +100,31 @@ fn place_fleet_randomly() -> Vec<Ship> {
             } else {
                 (GRID_SIZE - size, GRID_SIZE)
             };
-            if max_r == 0 || max_c == 0 { continue; }
+            if max_r == 0 || max_c == 0 {
+                continue;
+            }
             let start_r = rng.gen_range(0..max_r);
             let start_c = rng.gen_range(0..max_c);
 
-            let positions: Vec<(usize, usize)> = (0..size).map(|i| {
-                if horizontal { (start_r, start_c + i) } else { (start_r + i, start_c) }
-            }).collect();
+            let positions: Vec<(usize, usize)> = (0..size)
+                .map(|i| {
+                    if horizontal {
+                        (start_r, start_c + i)
+                    } else {
+                        (start_r + i, start_c)
+                    }
+                })
+                .collect();
 
-            if positions.iter().any(|&(r, c)| occupied[r][c]) { continue; }
+            if positions.iter().any(|&(r, c)| occupied[r][c]) {
+                continue;
+            }
 
-            for &(r, c) in &positions { occupied[r][c] = true; }
-            let coord_positions: Vec<String> = positions.iter().map(|&(r, c)| rc_to_coord(r, c)).collect();
+            for &(r, c) in &positions {
+                occupied[r][c] = true;
+            }
+            let coord_positions: Vec<String> =
+                positions.iter().map(|&(r, c)| rc_to_coord(r, c)).collect();
             fleet.push(Ship {
                 name: name.to_string(),
                 size,
@@ -156,18 +171,32 @@ pub fn format_prompt(state: &BattleshipState) -> String {
     if state.player_shots.is_empty() {
         p.push_str("No shots fired yet. Use a systematic search pattern.\n");
     } else {
-        let hits: Vec<&String> = state.player_shots.iter()
-            .filter(|(_, v)| v.as_str() == "hit").map(|(k, _)| k).collect();
-        let misses: Vec<&String> = state.player_shots.iter()
-            .filter(|(_, v)| v.as_str() == "miss").map(|(k, _)| k).collect();
+        let hits: Vec<&String> = state
+            .player_shots
+            .iter()
+            .filter(|(_, v)| v.as_str() == "hit")
+            .map(|(k, _)| k)
+            .collect();
+        let misses: Vec<&String> = state
+            .player_shots
+            .iter()
+            .filter(|(_, v)| v.as_str() == "miss")
+            .map(|(k, _)| k)
+            .collect();
 
         if !hits.is_empty() {
             let mut hs: Vec<&&String> = hits.iter().collect();
             hs.sort();
-            p.push_str(&format!("Confirmed hits: {}\n", hs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+            p.push_str(&format!(
+                "Confirmed hits: {}\n",
+                hs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            ));
         }
         if !misses.is_empty() {
-            p.push_str(&format!("Shots fired (misses): {} misses total\n", misses.len()));
+            p.push_str(&format!(
+                "Shots fired (misses): {} misses total\n",
+                misses.len()
+            ));
         }
     }
 
@@ -188,7 +217,14 @@ pub fn format_prompt(state: &BattleshipState) -> String {
     if fired.is_empty() {
         p.push_str("  (none yet)\n");
     } else {
-        p.push_str(&format!("  {}\n", fired.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+        p.push_str(&format!(
+            "  {}\n",
+            fired
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     p.push_str("\nRespond with EXACTLY one coordinate (e.g. B5) and nothing else.\nCoordinate:");
     p
@@ -200,7 +236,10 @@ pub fn parse_action(response: &str) -> String {
     let upper = response.trim().to_uppercase();
     // Find tokens matching A-J followed by 1-10
     for token in upper.split_whitespace() {
-        let clean: String = token.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let clean: String = token
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
         if clean.len() >= 2 && clean.len() <= 3 {
             let first = clean.chars().next().unwrap_or('A');
             if first >= 'A' && first <= 'J' {
@@ -246,7 +285,14 @@ pub fn apply_player_shot(mut state: BattleshipState, coord: &str) -> (Battleship
         }
     }
 
-    state.player_shots.insert(coord.clone(), if hit { "hit".to_string() } else { "miss".to_string() });
+    state.player_shots.insert(
+        coord.clone(),
+        if hit {
+            "hit".to_string()
+        } else {
+            "miss".to_string()
+        },
+    );
     state.turn_number += 1;
 
     // Check win condition
@@ -279,17 +325,24 @@ pub fn apply_player_shot(mut state: BattleshipState, coord: &str) -> (Battleship
             col.checked_sub(1).map(|c| rc_to_coord(row, c)),
             Some(rc_to_coord(row, col.saturating_add(1).min(GRID_SIZE - 1))),
         ];
-        let near_hit = neighbors.iter().flatten().any(|n| {
-            state.player_shots.get(n).map_or(false, |r| r == "hit")
-        });
-        if near_hit { 0.8 } else { 0.5 }
+        let near_hit = neighbors
+            .iter()
+            .flatten()
+            .any(|n| state.player_shots.get(n).map_or(false, |r| r == "hit"));
+        if near_hit {
+            0.8
+        } else {
+            0.5
+        }
     };
 
     (state, adjacent_hit, true)
 }
 
 fn house_fire(mut state: BattleshipState) -> BattleshipState {
-    if state.house_remaining_targets.is_empty() { return state; }
+    if state.house_remaining_targets.is_empty() {
+        return state;
+    }
     let target = state.house_remaining_targets.remove(0);
 
     let mut hit = false;
@@ -304,7 +357,14 @@ fn house_fire(mut state: BattleshipState) -> BattleshipState {
         }
     }
 
-    state.house_shots.insert(target, if hit { "hit".to_string() } else { "miss".to_string() });
+    state.house_shots.insert(
+        target,
+        if hit {
+            "hit".to_string()
+        } else {
+            "miss".to_string()
+        },
+    );
     state
 }
 
@@ -313,8 +373,13 @@ pub fn is_complete(state: &BattleshipState) -> bool {
 }
 
 pub fn legal_actions(state: &BattleshipState) -> Vec<String> {
-    if is_complete(state) { return vec![]; }
-    all_coords().into_iter().filter(|c| !state.player_shots.contains_key(c)).collect()
+    if is_complete(state) {
+        return vec![];
+    }
+    all_coords()
+        .into_iter()
+        .filter(|c| !state.player_shots.contains_key(c))
+        .collect()
 }
 
 // ─── Persistence ──────────────────────────────────────────────────────────────

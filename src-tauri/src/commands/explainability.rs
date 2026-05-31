@@ -79,7 +79,9 @@ pub fn generate_justification(
         }
         "branch_throttle" => {
             let vram = evidence["vram_pct"].as_f64().unwrap_or(0.0);
-            let model = evidence["throttle_model"].as_str().unwrap_or("smaller model");
+            let model = evidence["throttle_model"]
+                .as_str()
+                .unwrap_or("smaller model");
             tier = if vram > 90.0 { "elevated" } else { "standard" };
             text = format!(
                 "Branch throttled: VRAM usage {:.1}% exceeded threshold. Rerouted to '{}' to prevent OOM. Low-priority swarm branches paused.",
@@ -99,7 +101,9 @@ pub fn generate_justification(
         "governance_tier_change" => {
             let from = evidence["from_tier"].as_str().unwrap_or("standard");
             let to = evidence["to_tier"].as_str().unwrap_or("elevated");
-            let trigger = evidence["trigger"].as_str().unwrap_or("risk threshold exceeded");
+            let trigger = evidence["trigger"]
+                .as_str()
+                .unwrap_or("risk threshold exceeded");
             tier = to;
             let from_idx = tier_index(from);
             let to_idx = tier_index(to);
@@ -115,11 +119,22 @@ pub fn generate_justification(
             let consumed = evidence["consumed_tokens"].as_i64().unwrap_or(0);
             let budget = evidence["budget_tokens"].as_i64().unwrap_or(0);
             let decision = evidence["decision"].as_str().unwrap_or("approved");
-            tier = if decision == "denied" { "elevated" } else { "standard" };
+            tier = if decision == "denied" {
+                "elevated"
+            } else {
+                "standard"
+            };
             text = format!(
                 "Budget extension {} for session {}: consumed {}/{} tokens. {}",
-                decision, session, consumed, budget,
-                if decision == "denied" { "Session rolled back to last checkpoint." } else { "Execution continues with extended budget." }
+                decision,
+                session,
+                consumed,
+                budget,
+                if decision == "denied" {
+                    "Session rolled back to last checkpoint."
+                } else {
+                    "Execution continues with extended budget."
+                }
             );
         }
         "resource_block" => {
@@ -173,7 +188,9 @@ pub async fn log_decision(
     request: JustificationRequest,
 ) -> Result<ExplainabilityEntry, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let id = uuid::Uuid::new_v4().to_string();
     let actor = request.actor.unwrap_or_else(|| "system".to_string());
 

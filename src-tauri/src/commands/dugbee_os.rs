@@ -19,77 +19,78 @@ use chrono::Local;
 fn known_exe(name_lower: &str) -> Option<&'static str> {
     Some(match name_lower {
         // System utilities
-        "notepad"                                       => "notepad.exe",
-        "calculator" | "calc"                           => "calc.exe",
-        "paint"                                         => "mspaint.exe",
-        "file explorer" | "explorer" | "files"          => "explorer.exe",
-        "task manager" | "taskmgr"                      => "taskmgr.exe",
-        "control panel"                                 => "control.exe",
-        "cmd" | "command prompt"                        => "cmd.exe",
-        "powershell"                                    => "powershell.exe",
-        "terminal" | "windows terminal"                 => "wt.exe",
-        "regedit" | "registry"                          => "regedit.exe",
-        "snipping tool" | "snip"                        => "SnippingTool.exe",
-        "sticky notes"                                  => "Microsoft.MicrosoftStickyNotes",
-        "clock" | "alarms" | "alarm"                    => "ms-clock:",
-        "camera"                                        => "microsoft.windows.camera:",
-        "photos"                                        => "ms-photos:",
+        "notepad" => "notepad.exe",
+        "calculator" | "calc" => "calc.exe",
+        "paint" => "mspaint.exe",
+        "file explorer" | "explorer" | "files" => "explorer.exe",
+        "task manager" | "taskmgr" => "taskmgr.exe",
+        "control panel" => "control.exe",
+        "cmd" | "command prompt" => "cmd.exe",
+        "powershell" => "powershell.exe",
+        "terminal" | "windows terminal" => "wt.exe",
+        "regedit" | "registry" => "regedit.exe",
+        "snipping tool" | "snip" => "SnippingTool.exe",
+        "sticky notes" => "Microsoft.MicrosoftStickyNotes",
+        "clock" | "alarms" | "alarm" => "ms-clock:",
+        "camera" => "microsoft.windows.camera:",
+        "photos" => "ms-photos:",
 
         // Windows Settings (protocol)
-        "settings" | "windows settings"                 => "ms-settings:",
-        "display settings"                              => "ms-settings:display",
-        "sound settings" | "audio settings"             => "ms-settings:sound",
-        "microphone settings" | "mic settings"
-        | "microphone privacy" | "mic privacy"          => "ms-settings:privacy-microphone",
-        "wifi settings" | "wifi" | "network settings"   => "ms-settings:network",
-        "bluetooth"                                     => "ms-settings:bluetooth",
-        "store" | "microsoft store"                     => "ms-windows-store:",
+        "settings" | "windows settings" => "ms-settings:",
+        "display settings" => "ms-settings:display",
+        "sound settings" | "audio settings" => "ms-settings:sound",
+        "microphone settings" | "mic settings" | "microphone privacy" | "mic privacy" => {
+            "ms-settings:privacy-microphone"
+        }
+        "wifi settings" | "wifi" | "network settings" => "ms-settings:network",
+        "bluetooth" => "ms-settings:bluetooth",
+        "store" | "microsoft store" => "ms-windows-store:",
 
         // Browsers
-        "chrome" | "google chrome"                      => "chrome.exe",
-        "firefox" | "mozilla firefox"                   => "firefox.exe",
-        "edge" | "microsoft edge"                       => "msedge.exe",
-        "brave"                                         => "brave.exe",
-        "opera"                                         => "opera.exe",
+        "chrome" | "google chrome" => "chrome.exe",
+        "firefox" | "mozilla firefox" => "firefox.exe",
+        "edge" | "microsoft edge" => "msedge.exe",
+        "brave" => "brave.exe",
+        "opera" => "opera.exe",
 
         // Microsoft Office
-        "word" | "microsoft word"                       => "winword.exe",
-        "excel" | "microsoft excel"                     => "excel.exe",
-        "powerpoint" | "microsoft powerpoint"           => "powerpnt.exe",
-        "outlook" | "microsoft outlook"                 => "outlook.exe",
-        "teams" | "microsoft teams"                     => "ms-teams:",
-        "onenote" | "one note"                          => "onenote.exe",
-        "access"                                        => "msaccess.exe",
+        "word" | "microsoft word" => "winword.exe",
+        "excel" | "microsoft excel" => "excel.exe",
+        "powerpoint" | "microsoft powerpoint" => "powerpnt.exe",
+        "outlook" | "microsoft outlook" => "outlook.exe",
+        "teams" | "microsoft teams" => "ms-teams:",
+        "onenote" | "one note" => "onenote.exe",
+        "access" => "msaccess.exe",
 
         // Dev tools
-        "vs code" | "visual studio code" | "vscode"     => "code.exe",
-        "visual studio"                                 => "devenv.exe",
-        "git bash"                                      => "git-bash.exe",
-        "winmerge"                                      => "winmerge.exe",
+        "vs code" | "visual studio code" | "vscode" => "code.exe",
+        "visual studio" => "devenv.exe",
+        "git bash" => "git-bash.exe",
+        "winmerge" => "winmerge.exe",
 
         // Communication / Social
-        "discord"                                       => "discord.exe",
-        "slack"                                         => "slack.exe",
-        "zoom"                                          => "zoom.exe",
-        "telegram"                                      => "telegram.exe",
-        "signal"                                        => "signal.exe",
-        "skype"                                         => "skype.exe",
+        "discord" => "discord.exe",
+        "slack" => "slack.exe",
+        "zoom" => "zoom.exe",
+        "telegram" => "telegram.exe",
+        "signal" => "signal.exe",
+        "skype" => "skype.exe",
 
         // Media / Games
-        "spotify"                                       => "spotify.exe",
-        "vlc" | "vlc media player"                     => "vlc.exe",
-        "steam"                                         => "steam.exe",
-        "obs" | "obs studio"                            => "obs64.exe",
-        "itunes"                                        => "itunes.exe",
-        "windows media player"                          => "wmplayer.exe",
+        "spotify" => "spotify.exe",
+        "vlc" | "vlc media player" => "vlc.exe",
+        "steam" => "steam.exe",
+        "obs" | "obs studio" => "obs64.exe",
+        "itunes" => "itunes.exe",
+        "windows media player" => "wmplayer.exe",
 
         // Productivity
-        "notion"                                        => "notion.exe",
-        "obsidian"                                      => "obsidian.exe",
-        "1password"                                     => "1password.exe",
+        "notion" => "notion.exe",
+        "obsidian" => "obsidian.exe",
+        "1password" => "1password.exe",
 
         // AI Apps (by common desktop app names)
-        "chatgpt" | "open ai" | "openai"                => "ChatGPT.exe",
+        "chatgpt" | "open ai" | "openai" => "ChatGPT.exe",
 
         _ => return None,
     })
@@ -160,7 +161,11 @@ fn launch_via_start(target: &str, display_name: &str) -> Result<String, String> 
     #[cfg(not(target_os = "windows"))]
     {
         // macOS / Linux: use `open` / `xdg-open`
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
         let status = std::process::Command::new(opener)
             .arg(target)
             .status()

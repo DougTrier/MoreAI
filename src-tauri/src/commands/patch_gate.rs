@@ -1,8 +1,8 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SprintPlan {
@@ -73,7 +73,10 @@ pub async fn validate_sprint_plan(plan_json: String) -> Result<PlanValidation, S
 
     if let Some(files) = plan.get("files_to_change").and_then(|v| v.as_array()) {
         if files.is_empty() {
-            warnings.push("files_to_change is empty — did you forget to list what will be modified?".to_string());
+            warnings.push(
+                "files_to_change is empty — did you forget to list what will be modified?"
+                    .to_string(),
+            );
         }
     }
 
@@ -89,13 +92,21 @@ pub async fn validate_patch_diff(diff_text: String) -> Result<DiffValidation, St
     let lines: Vec<&str> = diff_text.lines().collect();
 
     // Detect unified diff markers
-    let has_diff_header = lines.iter().any(|l| l.starts_with("--- ") || l.starts_with("+++ "));
+    let has_diff_header = lines
+        .iter()
+        .any(|l| l.starts_with("--- ") || l.starts_with("+++ "));
     let has_hunk_header = lines.iter().any(|l| l.starts_with("@@"));
     let hunk_count = lines.iter().filter(|l| l.starts_with("@@")).count();
 
     // Full-file rewrite: if >80% of lines are additions with no removals and >50 lines
-    let plus_lines = lines.iter().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count();
-    let minus_lines = lines.iter().filter(|l| l.starts_with('-') && !l.starts_with("---")).count();
+    let plus_lines = lines
+        .iter()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .count();
+    let minus_lines = lines
+        .iter()
+        .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+        .count();
     let total_changed = plus_lines + minus_lines;
     let full_rewrite = total_changed > 50 && minus_lines == 0 && plus_lines > 50;
 
@@ -128,16 +139,16 @@ pub async fn record_patch_attempt(
     let plan_result = validate_sprint_plan(plan_json.clone()).await?;
     let diff_result = validate_patch_diff(diff_text.clone()).await?;
 
-    let rejection = diff_result
-        .rejection_reason
-        .clone()
-        .or_else(|| {
-            if !plan_result.valid {
-                Some(format!("Plan missing fields: {}", plan_result.missing_fields.join(", ")))
-            } else {
-                None
-            }
-        });
+    let rejection = diff_result.rejection_reason.clone().or_else(|| {
+        if !plan_result.valid {
+            Some(format!(
+                "Plan missing fields: {}",
+                plan_result.missing_fields.join(", ")
+            ))
+        } else {
+            None
+        }
+    });
 
     let plan_valid = plan_result.valid as i64;
     let diff_valid = diff_result.valid as i64;
@@ -177,7 +188,8 @@ pub async fn get_patch_history(
         "SELECT id, session_id, plan_valid, diff_valid, rejection_reason, attempted_at
          FROM patch_attempts WHERE session_id = ?
          ORDER BY attempted_at DESC LIMIT ?",
-        session_id, lim
+        session_id,
+        lim
     )
     .fetch_all(&*state.pool)
     .await

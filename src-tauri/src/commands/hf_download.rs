@@ -77,19 +77,24 @@ pub async fn download_bitnet_gguf(
     let tag = format!("hf.co/{}", hf_repo);
 
     let emit = |status: &str, percent: f64, done: bool, error: Option<String>| {
-        let _ = app.emit("ollama:pull_progress", crate::commands::ollama::PullProgress {
-            model: tag.clone(),
-            status: status.to_string(),
-            total: None,
-            completed: None,
-            percent: Some(percent),
-            done,
-            error,
-        });
+        let _ = app.emit(
+            "ollama:pull_progress",
+            crate::commands::ollama::PullProgress {
+                model: tag.clone(),
+                status: status.to_string(),
+                total: None,
+                completed: None,
+                percent: Some(percent),
+                done,
+                error,
+            },
+        );
     };
 
     // Retrieve stored HF token (empty string → None → unauthenticated)
-    let raw = crate::key_store::retrieve_key("__hf_token__").await.unwrap_or_default();
+    let raw = crate::key_store::retrieve_key("__hf_token__")
+        .await
+        .unwrap_or_default();
     let hf_token: Option<String> = if raw.is_empty() { None } else { Some(raw) };
 
     let client = reqwest::Client::builder()
@@ -102,9 +107,13 @@ pub async fn download_bitnet_gguf(
     emit("Fetching model info…", 0.0, false, None);
     let api_url = format!("https://huggingface.co/api/models/{}?blobs=true", hf_repo);
     let mut req = client.get(&api_url);
-    if let Some(ref tok) = hf_token { req = req.bearer_auth(tok); }
+    if let Some(ref tok) = hf_token {
+        req = req.bearer_auth(tok);
+    }
 
-    let resp = req.send().await
+    let resp = req
+        .send()
+        .await
         .map_err(|e| format!("Cannot reach HuggingFace: {}", e))?;
 
     // 401/403 = invalid/missing token; 404 = valid token but license not yet accepted
@@ -123,10 +132,14 @@ pub async fn download_bitnet_gguf(
         return Err(msg);
     }
 
-    let info: HfModelInfo = resp.json().await
+    let info: HfModelInfo = resp
+        .json()
+        .await
         .map_err(|e| format!("Cannot parse HuggingFace response: {}", e))?;
 
-    let gguf_files: Vec<_> = info.siblings.into_iter()
+    let gguf_files: Vec<_> = info
+        .siblings
+        .into_iter()
         .filter(|f| f.rfilename.to_lowercase().ends_with(".gguf"))
         .collect();
 
@@ -141,12 +154,16 @@ pub async fn download_bitnet_gguf(
     // architecture). For standard-quant repos, prefer Q4_K_M as the best quality/size tradeoff.
     // Fall back to smallest if no preferred format matches.
     let preferred_patterns = ["tq1_0", "tq2_0", "q4_k_m", "q4_k_s", "q4_0", "q2_k"];
-    let target = preferred_patterns.iter()
+    let target = preferred_patterns
+        .iter()
         .find_map(|pat| {
-            gguf_files.iter().find(|f| f.rfilename.to_lowercase().contains(pat))
+            gguf_files
+                .iter()
+                .find(|f| f.rfilename.to_lowercase().contains(pat))
         })
         .unwrap_or_else(|| {
-            gguf_files.iter()
+            gguf_files
+                .iter()
                 .min_by_key(|f| f.size.unwrap_or(u64::MAX))
                 .unwrap()
         });
@@ -154,22 +171,34 @@ pub async fn download_bitnet_gguf(
     // 2. Download GGUF file ---------------------------------------------------
     let save_dir = dirs::home_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join(".more_ai").join("models").join("bitnet");
+        .join(".more_ai")
+        .join("models")
+        .join("bitnet");
     std::fs::create_dir_all(&save_dir)
         .map_err(|e| format!("Cannot create save directory: {}", e))?;
     let gguf_path = save_dir.join(format!("{}.gguf", local_name));
 
-    emit(&format!("Downloading {}…", target.rfilename), 1.0, false, None);
+    emit(
+        &format!("Downloading {}…", target.rfilename),
+        1.0,
+        false,
+        None,
+    );
 
     let dl_url = format!(
         "https://huggingface.co/{}/resolve/main/{}",
         hf_repo, target.rfilename
     );
     let mut dl_req = client.get(&dl_url);
-    if let Some(ref tok) = hf_token { dl_req = dl_req.bearer_auth(tok); }
+    if let Some(ref tok) = hf_token {
+        dl_req = dl_req.bearer_auth(tok);
+    }
 
-    let dl_resp = dl_req.send().await
-        .map_err(|e| { let m = format!("Download failed: {}", e); emit(&m, 0.0, false, Some(m.clone())); m })?;
+    let dl_resp = dl_req.send().await.map_err(|e| {
+        let m = format!("Download failed: {}", e);
+        emit(&m, 0.0, false, Some(m.clone()));
+        m
+    })?;
 
     if matches!(dl_resp.status().as_u16(), 401 | 403 | 404) {
         let msg = format!(
@@ -187,19 +216,24 @@ pub async fn download_bitnet_gguf(
 
     let total_bytes = dl_resp.content_length().or(target.size).unwrap_or(0);
     let mut downloaded: u64 = 0;
-    let mut out = tokio::fs::File::create(&gguf_path).await
+    let mut out = tokio::fs::File::create(&gguf_path)
+        .await
         .map_err(|e| format!("Cannot create output file: {}", e))?;
     let mut stream = dl_resp.bytes_stream();
     let mut last_emit = std::time::Instant::now();
 
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| format!("Stream error: {}", e))?;
-        out.write_all(&chunk).await.map_err(|e| format!("Write error: {}", e))?;
+        out.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Write error: {}", e))?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed().as_millis() >= 300 {
             let pct = if total_bytes > 0 {
                 (downloaded as f64 / total_bytes as f64) * 97.0 // reserve last 3% for ollama create
-            } else { 0.0 };
+            } else {
+                0.0
+            };
             emit(&format!("Downloading… {:.1}%", pct), pct, false, None);
             last_emit = std::time::Instant::now();
         }
@@ -211,12 +245,14 @@ pub async fn download_bitnet_gguf(
     {
         let now = chrono::Utc::now().to_rfc3339();
         let endpoint = "http://127.0.0.1:11435/v1".to_string();
-        let tagged   = format!("{}:latest", local_name);
-        let display  = local_name.replace(['-', '_'], " ")
+        let tagged = format!("{}:latest", local_name);
+        let display = local_name
+            .replace(['-', '_'], " ")
             .split_whitespace()
             .map(|w| {
                 let mut c = w.chars();
-                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>()
@@ -226,7 +262,10 @@ pub async fn download_bitnet_gguf(
         let updated = sqlx::query!(
             "UPDATE models SET endpoint_url = ?, provider_type = 'llama_cpp', updated_at = ?
              WHERE model_name = ? OR model_name = ?",
-            endpoint, now, local_name, tagged
+            endpoint,
+            now,
+            local_name,
+            tagged
         )
         .execute(&*state.pool)
         .await
@@ -274,17 +313,20 @@ fn is_model_file(filename: &str) -> bool {
 }
 
 fn emit_error(app: &AppHandle, model_id: &str, msg: String) {
-    let _ = app.emit("hf:download_progress", HfDownloadProgress {
-        model_id: model_id.to_string(),
-        filename: String::new(),
-        file_index: 0,
-        file_count: 0,
-        bytes_downloaded: 0,
-        total_bytes: 0,
-        percent: 0.0,
-        done: false,
-        error: Some(msg),
-    });
+    let _ = app.emit(
+        "hf:download_progress",
+        HfDownloadProgress {
+            model_id: model_id.to_string(),
+            filename: String::new(),
+            file_index: 0,
+            file_count: 0,
+            bytes_downloaded: 0,
+            total_bytes: 0,
+            percent: 0.0,
+            done: false,
+            error: Some(msg),
+        },
+    );
 }
 
 // ── Command ───────────────────────────────────────────────────────────────────
@@ -293,8 +335,8 @@ fn emit_error(app: &AppHandle, model_id: &str, msg: String) {
 pub async fn download_hf_model(
     app: AppHandle,
     _state: tauri::State<'_, crate::AppState>,
-    repo_id: String,   // e.g. "black-forest-labs/FLUX.1-schnell"
-    model_id: String,  // catalogue ID — used as the event key
+    repo_id: String,  // e.g. "black-forest-labs/FLUX.1-schnell"
+    model_id: String, // catalogue ID — used as the event key
 ) -> Result<(), String> {
     let raw = crate::key_store::retrieve_key("__hf_token__")
         .await
@@ -313,7 +355,9 @@ pub async fn download_hf_model(
         req = req.bearer_auth(tok);
     }
 
-    let resp = req.send().await
+    let resp = req
+        .send()
+        .await
         .map_err(|e| format!("Cannot reach Hugging Face: {}", e))?;
 
     if resp.status() == 401 || resp.status() == 403 {
@@ -330,10 +374,13 @@ pub async fn download_hf_model(
         return Err(msg);
     }
 
-    let info: HfModelInfo = resp.json().await
+    let info: HfModelInfo = resp
+        .json()
+        .await
         .map_err(|e| format!("Failed to parse HF model info: {}", e))?;
 
-    let files: Vec<HfFileMeta> = info.siblings
+    let files: Vec<HfFileMeta> = info
+        .siblings
         .into_iter()
         .filter(|f| is_model_file(&f.rfilename))
         .collect();
@@ -345,13 +392,14 @@ pub async fn download_hf_model(
     }
 
     // ── 2. Resolve download directory ────────────────────────────────────────
-    let data_dir = app.path().app_data_dir()
+    let data_dir = app
+        .path()
+        .app_data_dir()
         .map_err(|e| format!("Cannot resolve app data dir: {}", e))?;
     let safe_repo = repo_id.replace('/', "__");
     let model_dir = data_dir.join("hf_models").join(&safe_repo);
 
-    std::fs::create_dir_all(&model_dir)
-        .map_err(|e| format!("Cannot create model dir: {}", e))?;
+    std::fs::create_dir_all(&model_dir).map_err(|e| format!("Cannot create model dir: {}", e))?;
 
     let file_count = files.len();
 
@@ -367,17 +415,20 @@ pub async fn download_hf_model(
         // Skip if already complete
         if let (Ok(meta), Some(expected)) = (std::fs::metadata(&dest), file.size) {
             if meta.len() == expected {
-                let _ = app.emit("hf:download_progress", HfDownloadProgress {
-                    model_id: model_id.clone(),
-                    filename: file.rfilename.clone(),
-                    file_index: idx + 1,
-                    file_count,
-                    bytes_downloaded: expected,
-                    total_bytes: expected,
-                    percent: 100.0,
-                    done: false,
-                    error: None,
-                });
+                let _ = app.emit(
+                    "hf:download_progress",
+                    HfDownloadProgress {
+                        model_id: model_id.clone(),
+                        filename: file.rfilename.clone(),
+                        file_index: idx + 1,
+                        file_count,
+                        bytes_downloaded: expected,
+                        total_bytes: expected,
+                        percent: 100.0,
+                        done: false,
+                        error: None,
+                    },
+                );
                 continue;
             }
         }
@@ -392,12 +443,11 @@ pub async fn download_hf_model(
             dl_req = dl_req.bearer_auth(tok);
         }
 
-        let dl_resp = dl_req.send().await
-            .map_err(|e| {
-                let msg = format!("Download failed for '{}': {}", file.rfilename, e);
-                emit_error(&app, &model_id, msg.clone());
-                msg
-            })?;
+        let dl_resp = dl_req.send().await.map_err(|e| {
+            let msg = format!("Download failed for '{}': {}", file.rfilename, e);
+            emit_error(&app, &model_id, msg.clone());
+            msg
+        })?;
 
         if dl_resp.status() == 401 || dl_resp.status() == 403 {
             let msg = format!(
@@ -415,16 +465,18 @@ pub async fn download_hf_model(
 
         let total_bytes = dl_resp.content_length().or(file.size).unwrap_or(0);
         let mut downloaded: u64 = 0;
-        let mut out = tokio::fs::File::create(&dest).await
+        let mut out = tokio::fs::File::create(&dest)
+            .await
             .map_err(|e| format!("Cannot create '{:?}': {}", dest, e))?;
 
         let mut stream = dl_resp.bytes_stream();
         let mut last_emit = std::time::Instant::now();
 
         while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res
-                .map_err(|e| format!("Stream error on '{}': {}", file.rfilename, e))?;
-            out.write_all(&chunk).await
+            let chunk =
+                chunk_res.map_err(|e| format!("Stream error on '{}': {}", file.rfilename, e))?;
+            out.write_all(&chunk)
+                .await
                 .map_err(|e| format!("Write error on '{}': {}", file.rfilename, e))?;
             downloaded += chunk.len() as u64;
 
@@ -434,17 +486,20 @@ pub async fn download_hf_model(
                 } else {
                     0.0
                 };
-                let _ = app.emit("hf:download_progress", HfDownloadProgress {
-                    model_id: model_id.clone(),
-                    filename: file.rfilename.clone(),
-                    file_index: idx + 1,
-                    file_count,
-                    bytes_downloaded: downloaded,
-                    total_bytes,
-                    percent,
-                    done: false,
-                    error: None,
-                });
+                let _ = app.emit(
+                    "hf:download_progress",
+                    HfDownloadProgress {
+                        model_id: model_id.clone(),
+                        filename: file.rfilename.clone(),
+                        file_index: idx + 1,
+                        file_count,
+                        bytes_downloaded: downloaded,
+                        total_bytes,
+                        percent,
+                        done: false,
+                        error: None,
+                    },
+                );
                 last_emit = std::time::Instant::now();
             }
         }
@@ -453,17 +508,20 @@ pub async fn download_hf_model(
     }
 
     // ── 4. Done ───────────────────────────────────────────────────────────────
-    let _ = app.emit("hf:download_progress", HfDownloadProgress {
-        model_id: model_id.clone(),
-        filename: String::new(),
-        file_index: file_count,
-        file_count,
-        bytes_downloaded: 0,
-        total_bytes: 0,
-        percent: 100.0,
-        done: true,
-        error: None,
-    });
+    let _ = app.emit(
+        "hf:download_progress",
+        HfDownloadProgress {
+            model_id: model_id.clone(),
+            filename: String::new(),
+            file_index: file_count,
+            file_count,
+            bytes_downloaded: 0,
+            total_bytes: 0,
+            percent: 100.0,
+            done: true,
+            error: None,
+        },
+    );
 
     Ok(())
 }

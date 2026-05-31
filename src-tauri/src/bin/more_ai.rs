@@ -114,21 +114,23 @@ fn main() {
 
 fn handle_auth(args: &[String]) {
     match args.first().map(|s| s.as_str()) {
-        Some("show") => {
-            match read_token() {
-                Some(t) => {
-                    let hint = if t.len() > 4 { format!("••••{}", &t[t.len()-4..]) } else { "••••".into() };
-                    println!("CLI auth token hint: {hint}");
-                    println!("Token file: {}", token_file_path().display());
-                }
-                None => {
-                    eprintln!("No CLI auth token configured.");
-                    eprintln!("Run: more-ai auth setup <token>");
-                    eprintln!("Get your token from: More AI → Settings → CLI → Auth Token");
-                    process::exit(2);
-                }
+        Some("show") => match read_token() {
+            Some(t) => {
+                let hint = if t.len() > 4 {
+                    format!("••••{}", &t[t.len() - 4..])
+                } else {
+                    "••••".into()
+                };
+                println!("CLI auth token hint: {hint}");
+                println!("Token file: {}", token_file_path().display());
             }
-        }
+            None => {
+                eprintln!("No CLI auth token configured.");
+                eprintln!("Run: more-ai auth setup <token>");
+                eprintln!("Get your token from: More AI → Settings → CLI → Auth Token");
+                process::exit(2);
+            }
+        },
         Some("setup") => {
             let token = match args.get(1) {
                 Some(t) => t.trim().to_string(),
@@ -190,19 +192,17 @@ fn build_ws_message(args: &[String], _token: &str) -> serde_json::Value {
         "ping" => serde_json::json!({ "type": "ping" }),
         "status" => serde_json::json!({ "type": "status" }),
         "roster" => serde_json::json!({ "type": "roster" }),
-        "mode" => {
-            match args.get(1).map(|s| s.as_str()) {
-                Some("get") | None => serde_json::json!({ "type": "mode_get" }),
-                Some("set") => {
-                    let mode = args.get(2).cloned().unwrap_or_default();
-                    serde_json::json!({ "type": "mode_set", "mode": mode })
-                }
-                Some(other) => {
-                    eprintln!("more-ai mode: unknown subcommand '{other}'");
-                    process::exit(1);
-                }
+        "mode" => match args.get(1).map(|s| s.as_str()) {
+            Some("get") | None => serde_json::json!({ "type": "mode_get" }),
+            Some("set") => {
+                let mode = args.get(2).cloned().unwrap_or_default();
+                serde_json::json!({ "type": "mode_set", "mode": mode })
             }
-        }
+            Some(other) => {
+                eprintln!("more-ai mode: unknown subcommand '{other}'");
+                process::exit(1);
+            }
+        },
         "send" => {
             // more-ai send <target> <command> [--key value ...]
             let target = args.get(1).cloned().unwrap_or_default();
@@ -339,9 +339,15 @@ fn print_response(v: &serde_json::Value) {
         Some("pong") => println!("✓ pong — More AI is running"),
         Some("status") => {
             println!("More AI Status");
-            println!("  Mode:               {}", v["mode"].as_str().unwrap_or("?"));
+            println!(
+                "  Mode:               {}",
+                v["mode"].as_str().unwrap_or("?")
+            );
             println!("  Pending approvals:  {}", v["pending_approvals"]);
-            println!("  Connected from:     {}", v["connected_from"].as_str().unwrap_or("?"));
+            println!(
+                "  Connected from:     {}",
+                v["connected_from"].as_str().unwrap_or("?")
+            );
             if let Some(t) = v.get("transport") {
                 println!("  Transports:");
                 println!("    internal_bus:      {}", t["internal_bus"]);
@@ -355,8 +361,13 @@ fn print_response(v: &serde_json::Value) {
             println!("CLI Roster:");
             if let Some(agents) = v["agents"].as_array() {
                 for a in agents {
-                    let online_marker = if a["online"].as_bool().unwrap_or(false) { "●" } else { "○" };
-                    println!("  {online_marker} {} — {} ({})",
+                    let online_marker = if a["online"].as_bool().unwrap_or(false) {
+                        "●"
+                    } else {
+                        "○"
+                    };
+                    println!(
+                        "  {online_marker} {} — {} ({})",
                         a["target_prefix"].as_str().unwrap_or("?"),
                         a["label"].as_str().unwrap_or("?"),
                         a["transport"].as_str().unwrap_or("?"),
@@ -376,7 +387,7 @@ fn print_response(v: &serde_json::Value) {
         Some("response") => {
             let status = v["status"].as_str().unwrap_or("?");
             let result = v["result"].as_str().unwrap_or("");
-            let error  = v["error"].as_str().unwrap_or("");
+            let error = v["error"].as_str().unwrap_or("");
             let cmd_id = v["command_id"].as_str().unwrap_or("?");
 
             if status == "completed" {
@@ -395,7 +406,10 @@ fn print_response(v: &serde_json::Value) {
             eprintln!("✗ Error: {}", v["reason"].as_str().unwrap_or("unknown"));
         }
         _ => {
-            println!("{}", serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string()));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+            );
         }
     }
 }

@@ -33,7 +33,7 @@
 //! For OpenAI, `stream_options: { include_usage: true }` is mandatory — without it,
 //! the final chunk omits the `usage` field entirely and the engine falls back to estimates.
 
-use super::{ModelAdapter, AdapterEvent, ImageAttachment};
+use super::{AdapterEvent, ImageAttachment, ModelAdapter};
 use async_trait::async_trait;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
@@ -203,13 +203,14 @@ fn build_oai_content(text: String, images: &[ImageAttachment], vision_capable: b
             if images.len() == 1 { " was" } else { "s were" }
         ));
     }
-    let mut parts: Vec<OaiPart> = images.iter().map(|img| {
-        OaiPart::ImageUrl {
+    let mut parts: Vec<OaiPart> = images
+        .iter()
+        .map(|img| OaiPart::ImageUrl {
             image_url: OaiImageUrl {
                 url: format!("data:{};base64,{}", img.media_type, img.base64_data),
             },
-        }
-    }).collect();
+        })
+        .collect();
     parts.push(OaiPart::Text { text });
     OaiContent::Parts(parts)
 }
@@ -244,9 +245,11 @@ impl ModelAdapter for OpenAIAdapter {
                 let _ = rustls::crypto::ring::default_provider().install_default();
                 let config = rustls::ClientConfig::builder()
                     .dangerous()
-                    .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::PinnedCertVerifier {
-                        expected_fingerprint: pinned,
-                    }))
+                    .with_custom_certificate_verifier(std::sync::Arc::new(
+                        crate::tls::PinnedCertVerifier {
+                            expected_fingerprint: pinned,
+                        },
+                    ))
                     .with_no_client_auth();
                 client_builder = client_builder.use_preconfigured_tls(config);
             }
@@ -255,7 +258,8 @@ impl ModelAdapter for OpenAIAdapter {
 
         let imgs = images.unwrap_or_default();
         let is_anthropic = endpoint_url.contains("api.anthropic.com");
-        let is_google_image = endpoint_url.contains("googleapis.com") && is_google_image_model(&model_name);
+        let is_google_image =
+            endpoint_url.contains("googleapis.com") && is_google_image_model(&model_name);
         let vision_ok = is_vision_capable(&endpoint_url, &model_name);
 
         if is_google_image {
@@ -303,7 +307,9 @@ impl ModelAdapter for OpenAIAdapter {
                 return Err(format!("API error ({}): {}", status, body));
             }
 
-            let resp: serde_json::Value = response.json().await
+            let resp: serde_json::Value = response
+                .json()
+                .await
                 .map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
 
             if let Some(parts) = resp["candidates"][0]["content"]["parts"].as_array() {
@@ -318,7 +324,12 @@ impl ModelAdapter for OpenAIAdapter {
                             }
                         }
                     } else if let Some(text) = part["text"].as_str() {
-                        if !text.is_empty() && tx.send(AdapterEvent::Chunk(text.to_string())).await.is_err() {
+                        if !text.is_empty()
+                            && tx
+                                .send(AdapterEvent::Chunk(text.to_string()))
+                                .await
+                                .is_err()
+                        {
                             return Err("Channel closed".to_string());
                         }
                     }
@@ -329,7 +340,12 @@ impl ModelAdapter for OpenAIAdapter {
                 let input = usage["promptTokenCount"].as_u64().unwrap_or(0) as u32;
                 let output = usage["candidatesTokenCount"].as_u64().unwrap_or(0) as u32;
                 if input > 0 || output > 0 {
-                    let _ = tx.send(AdapterEvent::Usage { input_tokens: input, output_tokens: output }).await;
+                    let _ = tx
+                        .send(AdapterEvent::Usage {
+                            input_tokens: input,
+                            output_tokens: output,
+                        })
+                        .await;
                 }
             }
         } else if is_anthropic {
@@ -384,16 +400,19 @@ impl ModelAdapter for OpenAIAdapter {
                 serde_json::json!(prompt)
             } else {
                 // Multimodal: image parts first, then text
-                let mut parts: Vec<serde_json::Value> = imgs.iter().map(|img| {
-                    serde_json::json!({
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": img.media_type,
-                            "data": img.base64_data
-                        }
+                let mut parts: Vec<serde_json::Value> = imgs
+                    .iter()
+                    .map(|img| {
+                        serde_json::json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": img.media_type,
+                                "data": img.base64_data
+                            }
+                        })
                     })
-                }).collect();
+                    .collect();
                 parts.push(serde_json::json!({ "type": "text", "text": prompt }));
                 serde_json::Value::Array(parts)
             };
@@ -445,10 +464,13 @@ impl ModelAdapter for OpenAIAdapter {
                                 "message_start" => {
                                     if let Some(msg) = ev.message {
                                         if let Some(usage) = msg.usage {
-                                            anthropic_input_tokens = usage.input_tokens.unwrap_or(0);
+                                            anthropic_input_tokens =
+                                                usage.input_tokens.unwrap_or(0);
                                             // O7: track prompt cache performance
-                                            cache_read_tokens = usage.cache_read_input_tokens.unwrap_or(0);
-                                            cache_creation_tokens = usage.cache_creation_input_tokens.unwrap_or(0);
+                                            cache_read_tokens =
+                                                usage.cache_read_input_tokens.unwrap_or(0);
+                                            cache_creation_tokens =
+                                                usage.cache_creation_input_tokens.unwrap_or(0);
                                         }
                                     }
                                 }
@@ -469,7 +491,8 @@ impl ModelAdapter for OpenAIAdapter {
                                                         tx.capacity()
                                                     );
                                                 }
-                                                if tx.send(AdapterEvent::Chunk(text)).await.is_err() {
+                                                if tx.send(AdapterEvent::Chunk(text)).await.is_err()
+                                                {
                                                     return Err("Channel closed".to_string());
                                                 }
                                             }
@@ -481,7 +504,8 @@ impl ModelAdapter for OpenAIAdapter {
                                     // Anthropic sends {"type":"error","error":{"type":"...","message":"..."}}
                                     // mid-stream on overload or auth failures. Without this arm
                                     // the loop waits forever for message_stop.
-                                    let msg = ev.error
+                                    let msg = ev
+                                        .error
                                         .as_ref()
                                         .and_then(|e| e.get("message"))
                                         .and_then(|m| m.as_str())
@@ -499,21 +523,29 @@ impl ModelAdapter for OpenAIAdapter {
             // O7: Emit CacheHit event with the number of tokens read from cache.
             // The engine wires this to context_tokens_saved in execution_traces.
             if cache_read_tokens > 0 {
-                let _ = tx.send(AdapterEvent::CacheHit(cache_read_tokens.to_string())).await;
+                let _ = tx
+                    .send(AdapterEvent::CacheHit(cache_read_tokens.to_string()))
+                    .await;
             }
             // Also emit cache creation count as a separate metric (tokens written to cache this turn)
             if cache_creation_tokens > 0 {
-                let _ = tx.send(AdapterEvent::CacheHit(format!("creation:{cache_creation_tokens}"))).await;
+                let _ = tx
+                    .send(AdapterEvent::CacheHit(format!(
+                        "creation:{cache_creation_tokens}"
+                    )))
+                    .await;
             }
 
             // Emit Usage just before Done. input_tokens comes from `message_start`,
             // output_tokens from `message_delta`. Both are 0 only if the API returned no
             // usage data at all (e.g., network truncation before message_start).
             if anthropic_input_tokens > 0 || anthropic_output_tokens > 0 {
-                let _ = tx.send(AdapterEvent::Usage {
-                    input_tokens: anthropic_input_tokens,
-                    output_tokens: anthropic_output_tokens,
-                }).await;
+                let _ = tx
+                    .send(AdapterEvent::Usage {
+                        input_tokens: anthropic_input_tokens,
+                        output_tokens: anthropic_output_tokens,
+                    })
+                    .await;
             }
         } else {
             // ── OpenAI-compatible API ──
@@ -582,7 +614,9 @@ impl ModelAdapter for OpenAIAdapter {
                 model: effective_model,
                 messages,
                 stream: true,
-                stream_options: Some(StreamOptions { include_usage: true }),
+                stream_options: Some(StreamOptions {
+                    include_usage: true,
+                }),
                 max_tokens: oai_max_tokens,
                 max_completion_tokens: oai_max_completion_tokens,
             };
@@ -620,23 +654,24 @@ impl ModelAdapter for OpenAIAdapter {
                 }
                 // 90-second idle timeout per chunk — converts silent hangs (rate limit,
                 // dropped connection, misconfigured OR model) into a visible error.
-                let next = tokio::time::timeout(
-                    std::time::Duration::from_secs(90),
-                    stream.next(),
-                ).await;
+                let next =
+                    tokio::time::timeout(std::time::Duration::from_secs(90), stream.next()).await;
                 let event_res = match next {
-                    Err(_) => return Err(
-                        "Model did not respond within 90 s — possible rate limit, \
+                    Err(_) => {
+                        return Err("Model did not respond within 90 s — possible rate limit, \
                          network issue, or unsupported model. Check your API key and \
-                         try again.".to_string()
-                    ),
+                         try again."
+                            .to_string())
+                    }
                     Ok(None) => break,
                     Ok(Some(r)) => r,
                 };
                 match event_res {
                     Ok(event) => {
                         let data = event.data;
-                        if data == "[DONE]" { break; }
+                        if data == "[DONE]" {
+                            break;
+                        }
                         if let Ok(chunk) = serde_json::from_str::<ChatChunk>(&data) {
                             if let Some(usage) = chunk.usage {
                                 oai_usage = Some((
@@ -667,7 +702,11 @@ impl ModelAdapter for OpenAIAdapter {
                                 if let Some(content) = &choice.delta.content {
                                     if !content.is_empty() {
                                         content_chunks += 1;
-                                        if tx.send(AdapterEvent::Chunk(content.clone())).await.is_err() {
+                                        if tx
+                                            .send(AdapterEvent::Chunk(content.clone()))
+                                            .await
+                                            .is_err()
+                                        {
                                             return Err("Channel closed".to_string());
                                         }
                                     }
@@ -678,7 +717,8 @@ impl ModelAdapter for OpenAIAdapter {
                             // the stream (Google, DeepSeek, and others do this on auth/quota
                             // failures). Without this we silently skip and hang waiting for [DONE].
                             if let Some(err) = val.get("error") {
-                                let msg = err.get("message")
+                                let msg = err
+                                    .get("message")
                                     .and_then(|m| m.as_str())
                                     .unwrap_or("API stream error");
                                 return Err(format!("API error: {}", msg));
@@ -694,7 +734,12 @@ impl ModelAdapter for OpenAIAdapter {
             // If `stream_options.include_usage` was not sent in the request, this will
             // always be None and the engine will fall back to byte-based estimates.
             if let Some((input, output)) = oai_usage {
-                let _ = tx.send(AdapterEvent::Usage { input_tokens: input, output_tokens: output }).await;
+                let _ = tx
+                    .send(AdapterEvent::Usage {
+                        input_tokens: input,
+                        output_tokens: output,
+                    })
+                    .await;
             }
 
             // Guard: if the stream completed successfully but no content was emitted,

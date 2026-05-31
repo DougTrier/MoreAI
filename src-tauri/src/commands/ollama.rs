@@ -30,10 +30,7 @@ struct OllamaChunk {
 }
 
 #[tauri::command]
-pub async fn pull_ollama_model(
-    app: tauri::AppHandle,
-    model_name: String,
-) -> Result<(), String> {
+pub async fn pull_ollama_model(app: tauri::AppHandle, model_name: String) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
         .build()
@@ -47,7 +44,10 @@ pub async fn pull_ollama_model(
         .send()
         .await
         .map_err(|e| {
-            format!("Cannot reach Ollama at localhost:11434 — is it running? ({})", e)
+            format!(
+                "Cannot reach Ollama at localhost:11434 — is it running? ({})",
+                e
+            )
         })?;
 
     if !response.status().is_success() {
@@ -245,12 +245,16 @@ pub async fn launch_ollama() -> Result<(), String> {
                 return Ok(());
             }
         }
-        Err("Ollama executable not found. Please download and install it from ollama.com/download".to_string())
+        Err(
+            "Ollama executable not found. Please download and install it from ollama.com/download"
+                .to_string(),
+        )
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg("-a").arg("Ollama")
+            .arg("-a")
+            .arg("Ollama")
             .spawn()
             .map_err(|e| format!("Failed to launch Ollama: {e}"))?;
         Ok(())
@@ -281,7 +285,10 @@ async fn register_ollama_model_in_db(
 ) -> Result<(), String> {
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let display = model_name.split(':').next().unwrap_or(model_name)
+    let display = model_name
+        .split(':')
+        .next()
+        .unwrap_or(model_name)
         .replace(['-', '_'], " ");
     let endpoint = "http://127.0.0.1:11434/v1";
     sqlx::query!(
@@ -289,7 +296,12 @@ async fn register_ollama_model_in_db(
            (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
             model_name, enabled, supports_streaming, cost_tier, shareable, created_at, updated_at)
          VALUES (?, ?, 'ollama', ?, 'local_llm', '', ?, 1, 1, 'free', 0, ?, ?)",
-        id, display, endpoint, model_name, now, now
+        id,
+        display,
+        endpoint,
+        model_name,
+        now,
+        now
     )
     .execute(pool)
     .await
@@ -319,7 +331,11 @@ pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String>
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    let response = match client.get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE)).send().await {
+    let response = match client
+        .get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE))
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(_) => return Ok(scan_ollama_models_from_disk()),
     };
@@ -333,11 +349,15 @@ pub async fn list_local_ollama_models() -> Result<Vec<OllamaLocalModel>, String>
         Err(_) => return Ok(scan_ollama_models_from_disk()),
     };
 
-    let api_models: Vec<OllamaLocalModel> = tags.models.into_iter().map(|m| OllamaLocalModel {
-        name: m.name,
-        size_bytes: m.size,
-        modified_at: m.modified_at,
-    }).collect();
+    let api_models: Vec<OllamaLocalModel> = tags
+        .models
+        .into_iter()
+        .map(|m| OllamaLocalModel {
+            name: m.name,
+            size_bytes: m.size,
+            modified_at: m.modified_at,
+        })
+        .collect();
 
     // Always merge API results with a disk scan of the configured models path.
     // This ensures models on the custom OLLAMA_MODELS path (F:\cache\ollama\models)
@@ -380,14 +400,19 @@ fn scan_ollama_models_from_disk() -> Vec<OllamaLocalModel> {
 
     for family_entry in family_dirs.flatten() {
         let family_path = family_entry.path();
-        if !family_path.is_dir() { continue; }
+        if !family_path.is_dir() {
+            continue;
+        }
 
-        let family_name = family_path.file_name()
+        let family_name = family_path
+            .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
 
-        if family_name.is_empty() { continue; }
+        if family_name.is_empty() {
+            continue;
+        }
 
         let tag_files = match std::fs::read_dir(&family_path) {
             Ok(d) => d,
@@ -396,14 +421,19 @@ fn scan_ollama_models_from_disk() -> Vec<OllamaLocalModel> {
 
         for tag_entry in tag_files.flatten() {
             let tag_path = tag_entry.path();
-            if !tag_path.is_file() { continue; }
+            if !tag_path.is_file() {
+                continue;
+            }
 
-            let tag_name = tag_path.file_name()
+            let tag_name = tag_path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
 
-            if tag_name.is_empty() { continue; }
+            if tag_name.is_empty() {
+                continue;
+            }
 
             let model_name = format!("{family_name}:{tag_name}");
 
@@ -411,7 +441,8 @@ fn scan_ollama_models_from_disk() -> Vec<OllamaLocalModel> {
             let size_bytes = read_manifest_size(&tag_path);
 
             // Use file modification time as modified_at (unix seconds string)
-            let modified_at = tag_path.metadata()
+            let modified_at = tag_path
+                .metadata()
                 .and_then(|m| m.modified())
                 .map(|t| {
                     t.duration_since(std::time::UNIX_EPOCH)
@@ -437,9 +468,13 @@ fn scan_ollama_models_from_disk() -> Vec<OllamaLocalModel> {
 /// Returns 0 on any error (size unknown, but model still shows in the list).
 fn read_manifest_size(manifest_path: &std::path::Path) -> u64 {
     #[derive(serde::Deserialize)]
-    struct Layer { size: Option<u64> }
+    struct Layer {
+        size: Option<u64>,
+    }
     #[derive(serde::Deserialize)]
-    struct Manifest { layers: Option<Vec<Layer>> }
+    struct Manifest {
+        layers: Option<Vec<Layer>>,
+    }
 
     let raw = match std::fs::read_to_string(manifest_path) {
         Ok(r) => r,
@@ -451,7 +486,8 @@ fn read_manifest_size(manifest_path: &std::path::Path) -> u64 {
         Err(_) => return 0,
     };
 
-    manifest.layers
+    manifest
+        .layers
         .unwrap_or_default()
         .iter()
         .map(|l| l.size.unwrap_or(0))
@@ -483,7 +519,10 @@ pub async fn chat_ollama_model(
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
     let response = client
-        .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+        .post(format!(
+            "{}/api/generate",
+            super::ollama_server::OLLAMA_BASE
+        ))
         .json(&serde_json::json!({
             "model": model_name,
             "prompt": prompt,
@@ -508,7 +547,9 @@ pub async fn chat_ollama_model(
         while let Some(pos) = buf.find('\n') {
             let line = buf[..pos].trim().to_string();
             buf.drain(..=pos);
-            if line.is_empty() { continue; }
+            if line.is_empty() {
+                continue;
+            }
 
             if let Ok(parsed) = serde_json::from_str::<OllamaGenerateChunk>(&line) {
                 if let Some(token) = parsed.response.filter(|s| !s.is_empty()) {
@@ -575,7 +616,12 @@ pub fn get_ollama_models_path() -> String {
         }
     }
     dirs::home_dir()
-        .map(|h| h.join(".ollama").join("models").to_string_lossy().to_string())
+        .map(|h| {
+            h.join(".ollama")
+                .join("models")
+                .to_string_lossy()
+                .to_string()
+        })
         .unwrap_or_else(|| "~/.ollama/models".to_string())
 }
 
@@ -614,17 +660,22 @@ pub fn open_ollama_models_folder() -> Result<(), String> {
     let models_root = std::path::PathBuf::from(get_ollama_models_path());
 
     let path = [
-        models_root.join("manifests").join("registry.ollama.ai").join("library"),
+        models_root
+            .join("manifests")
+            .join("registry.ollama.ai")
+            .join("library"),
         models_root.join("manifests").join("registry.ollama.ai"),
         models_root.join("manifests"),
         models_root.clone(),
     ]
     .into_iter()
     .find(|p| p.exists())
-    .ok_or_else(|| format!(
-        "Ollama models folder not found at: {}",
-        models_root.display()
-    ))?;
+    .ok_or_else(|| {
+        format!(
+            "Ollama models folder not found at: {}",
+            models_root.display()
+        )
+    })?;
 
     #[cfg(target_os = "windows")]
     std::process::Command::new("explorer")
@@ -678,7 +729,8 @@ pub fn run_ollama_pull_in_terminal(model_name: String, local_name: String) -> Re
         };
 
         // Build a self-contained PowerShell direct-download script
-        format!(r#"
+        format!(
+            r#"
 $ErrorActionPreference = 'Stop'
 $repo = '{hf_repo}'
 $modelName = '{safe_name}'
@@ -739,7 +791,10 @@ Write-Host "SUCCESS: '$modelName' is ready in Ollama." -ForegroundColor Green
 Write-Host "Click Refresh in the More AI BitNet panel to see it as installed." -ForegroundColor Gray
 Write-Host ""
 Read-Host "Press Enter to close"
-"#, hf_repo = hf_repo, safe_name = safe_name)
+"#,
+            hf_repo = hf_repo,
+            safe_name = safe_name
+        )
     } else {
         format!("ollama pull {}", model_name)
     };
@@ -754,9 +809,20 @@ Read-Host "Press Enter to close"
 
         // Try Windows Terminal first
         let wt = std::process::Command::new("wt")
-            .args(["new-tab", "--", "powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", &tmp_str])
+            .args([
+                "new-tab",
+                "--",
+                "powershell",
+                "-NoExit",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &tmp_str,
+            ])
             .spawn();
-        if wt.is_ok() { return Ok(()); }
+        if wt.is_ok() {
+            return Ok(());
+        }
 
         // Fall back to plain PowerShell window
         std::process::Command::new("powershell")
@@ -786,7 +852,11 @@ Read-Host "Press Enter to close"
             .map_err(|e| format!("Could not write temp script: {e}"))?;
         let tmp_str = tmp.to_string_lossy().into_owned();
         for term in &["x-terminal-emulator", "gnome-terminal", "xterm"] {
-            if std::process::Command::new(term).args(["-e", &tmp_str]).spawn().is_ok() {
+            if std::process::Command::new(term)
+                .args(["-e", &tmp_str])
+                .spawn()
+                .is_ok()
+            {
                 return Ok(());
             }
         }
@@ -828,7 +898,11 @@ pub async fn get_ollama_ps() -> Result<Vec<OllamaRunningModel>, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = match client.get(format!("{}/api/ps", super::ollama_server::OLLAMA_BASE)).send().await {
+    let resp = match client
+        .get(format!("{}/api/ps", super::ollama_server::OLLAMA_BASE))
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(_) => return Ok(vec![]),
     };
@@ -842,19 +916,23 @@ pub async fn get_ollama_ps() -> Result<Vec<OllamaRunningModel>, String> {
         Err(_) => return Ok(vec![]),
     };
 
-    let models = ps.models.into_iter().map(|m| {
-        let frac = if m.size > 0 {
-            (m.size_vram as f64 / m.size as f64).min(1.0)
-        } else {
-            0.0
-        };
-        OllamaRunningModel {
-            name: m.name,
-            size_bytes: m.size,
-            size_vram: m.size_vram,
-            vram_fraction: frac,
-        }
-    }).collect();
+    let models = ps
+        .models
+        .into_iter()
+        .map(|m| {
+            let frac = if m.size > 0 {
+                (m.size_vram as f64 / m.size as f64).min(1.0)
+            } else {
+                0.0
+            };
+            OllamaRunningModel {
+                name: m.name,
+                size_bytes: m.size,
+                size_vram: m.size_vram,
+                vram_fraction: frac,
+            }
+        })
+        .collect();
 
     Ok(models)
 }

@@ -35,7 +35,10 @@ fn intent_store() -> &'static std::sync::Mutex<HashMap<String, (String, Instant)
 /// Returns the token string.
 fn issue_intent_token(app_id: &str) -> String {
     let token = Uuid::new_v4().to_string();
-    let mut store = intent_store().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut store = intent_store().lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     // Sweep expired tokens (TTL 60 s) on every issue to prevent unbounded growth.
     store.retain(|_, (_, issued)| issued.elapsed().as_secs() < 60);
     store.insert(token.clone(), (app_id.to_string(), Instant::now()));
@@ -44,12 +47,16 @@ fn issue_intent_token(app_id: &str) -> String {
 
 /// Validate and consume an intent token. Returns `Ok(())` if valid for `app_id`.
 fn consume_intent_token(token: &str, app_id: &str) -> Result<(), String> {
-    let mut store = intent_store().lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let mut store = intent_store().lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     match store.get(token) {
         None => Err("Invalid or already-consumed intent token".to_string()),
-        Some((tid, issued)) if tid != app_id => {
-            Err(format!("Intent token was issued for app '{}', not '{}'", tid, app_id))
-        }
+        Some((tid, issued)) if tid != app_id => Err(format!(
+            "Intent token was issued for app '{}', not '{}'",
+            tid, app_id
+        )),
         Some((_, issued)) if issued.elapsed().as_secs() >= 60 => {
             store.remove(token);
             Err("Intent token expired (>60 s)".to_string())
@@ -172,15 +179,46 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "cli".into(),
             script_api: None,
             capabilities: vec![
-                CapabilityDef { capability_id: "transcode".into(),          description: "Convert a media file to another format".into() },
-                CapabilityDef { capability_id: "extract_audio".into(),      description: "Extract audio track from a video file".into() },
-                CapabilityDef { capability_id: "trim".into(),               description: "Trim a media file between two timestamps".into() },
-                CapabilityDef { capability_id: "concat".into(),             description: "Concatenate multiple media files".into() },
-                CapabilityDef { capability_id: "generate_thumbnail".into(), description: "Extract a single frame as a still image".into() },
-                CapabilityDef { capability_id: "add_subtitles".into(),      description: "Burn a subtitle track into a video".into() },
+                CapabilityDef {
+                    capability_id: "transcode".into(),
+                    description: "Convert a media file to another format".into(),
+                },
+                CapabilityDef {
+                    capability_id: "extract_audio".into(),
+                    description: "Extract audio track from a video file".into(),
+                },
+                CapabilityDef {
+                    capability_id: "trim".into(),
+                    description: "Trim a media file between two timestamps".into(),
+                },
+                CapabilityDef {
+                    capability_id: "concat".into(),
+                    description: "Concatenate multiple media files".into(),
+                },
+                CapabilityDef {
+                    capability_id: "generate_thumbnail".into(),
+                    description: "Extract a single frame as a still image".into(),
+                },
+                CapabilityDef {
+                    capability_id: "add_subtitles".into(),
+                    description: "Burn a subtitle track into a video".into(),
+                },
             ],
-            allowed_actions: vec!["transcode","extract_audio","trim","concat","generate_thumbnail","add_subtitles"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["network_upload","delete_source"].into_iter().map(String::from).collect(),
+            allowed_actions: vec![
+                "transcode",
+                "extract_audio",
+                "trim",
+                "concat",
+                "generate_thumbnail",
+                "add_subtitles",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            blocked_actions: vec!["network_upload", "delete_source"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "imagemagick".into(),
@@ -188,15 +226,46 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "cli".into(),
             script_api: None,
             capabilities: vec![
-                CapabilityDef { capability_id: "resize".into(),         description: "Resize an image to specified dimensions".into() },
-                CapabilityDef { capability_id: "convert_format".into(), description: "Convert image to another format".into() },
-                CapabilityDef { capability_id: "crop".into(),           description: "Crop image to a region".into() },
-                CapabilityDef { capability_id: "add_text".into(),       description: "Overlay text on an image".into() },
-                CapabilityDef { capability_id: "composite".into(),      description: "Merge two images together".into() },
-                CapabilityDef { capability_id: "apply_filter".into(),   description: "Apply a filter or effect".into() },
+                CapabilityDef {
+                    capability_id: "resize".into(),
+                    description: "Resize an image to specified dimensions".into(),
+                },
+                CapabilityDef {
+                    capability_id: "convert_format".into(),
+                    description: "Convert image to another format".into(),
+                },
+                CapabilityDef {
+                    capability_id: "crop".into(),
+                    description: "Crop image to a region".into(),
+                },
+                CapabilityDef {
+                    capability_id: "add_text".into(),
+                    description: "Overlay text on an image".into(),
+                },
+                CapabilityDef {
+                    capability_id: "composite".into(),
+                    description: "Merge two images together".into(),
+                },
+                CapabilityDef {
+                    capability_id: "apply_filter".into(),
+                    description: "Apply a filter or effect".into(),
+                },
             ],
-            allowed_actions: vec!["resize","convert_format","crop","add_text","composite","apply_filter"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["delete_source","network_upload"].into_iter().map(String::from).collect(),
+            allowed_actions: vec![
+                "resize",
+                "convert_format",
+                "crop",
+                "add_text",
+                "composite",
+                "apply_filter",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            blocked_actions: vec!["delete_source", "network_upload"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "blender".into(),
@@ -204,17 +273,56 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "scripted".into(),
             script_api: Some("Python bpy API".into()),
             capabilities: vec![
-                CapabilityDef { capability_id: "open_file".into(),      description: "Open a .blend project file".into() },
-                CapabilityDef { capability_id: "render_scene".into(),   description: "Render the active scene to image or video".into() },
-                CapabilityDef { capability_id: "import_obj".into(),     description: "Import an OBJ model into the scene".into() },
-                CapabilityDef { capability_id: "import_fbx".into(),     description: "Import an FBX model into the scene".into() },
-                CapabilityDef { capability_id: "export_obj".into(),     description: "Export the scene as OBJ".into() },
-                CapabilityDef { capability_id: "apply_material".into(), description: "Apply a material to a named object".into() },
-                CapabilityDef { capability_id: "set_camera".into(),     description: "Position and configure the render camera".into() },
-                CapabilityDef { capability_id: "batch_render".into(),   description: "Render a range of animation frames".into() },
+                CapabilityDef {
+                    capability_id: "open_file".into(),
+                    description: "Open a .blend project file".into(),
+                },
+                CapabilityDef {
+                    capability_id: "render_scene".into(),
+                    description: "Render the active scene to image or video".into(),
+                },
+                CapabilityDef {
+                    capability_id: "import_obj".into(),
+                    description: "Import an OBJ model into the scene".into(),
+                },
+                CapabilityDef {
+                    capability_id: "import_fbx".into(),
+                    description: "Import an FBX model into the scene".into(),
+                },
+                CapabilityDef {
+                    capability_id: "export_obj".into(),
+                    description: "Export the scene as OBJ".into(),
+                },
+                CapabilityDef {
+                    capability_id: "apply_material".into(),
+                    description: "Apply a material to a named object".into(),
+                },
+                CapabilityDef {
+                    capability_id: "set_camera".into(),
+                    description: "Position and configure the render camera".into(),
+                },
+                CapabilityDef {
+                    capability_id: "batch_render".into(),
+                    description: "Render a range of animation frames".into(),
+                },
             ],
-            allowed_actions: vec!["open_file","render_scene","import_obj","import_fbx","export_obj","apply_material","set_camera","batch_render"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["delete_files","network_upload"].into_iter().map(String::from).collect(),
+            allowed_actions: vec![
+                "open_file",
+                "render_scene",
+                "import_obj",
+                "import_fbx",
+                "export_obj",
+                "apply_material",
+                "set_camera",
+                "batch_render",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            blocked_actions: vec!["delete_files", "network_upload"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "inkscape".into(),
@@ -222,13 +330,31 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "cli".into(),
             script_api: None,
             capabilities: vec![
-                CapabilityDef { capability_id: "export_png".into(),      description: "Export SVG to PNG at a given DPI".into() },
-                CapabilityDef { capability_id: "export_pdf".into(),      description: "Export SVG to PDF".into() },
-                CapabilityDef { capability_id: "convert_format".into(),  description: "Convert between SVG and other vector formats".into() },
-                CapabilityDef { capability_id: "batch_export".into(),    description: "Export all objects as individual PNG files".into() },
+                CapabilityDef {
+                    capability_id: "export_png".into(),
+                    description: "Export SVG to PNG at a given DPI".into(),
+                },
+                CapabilityDef {
+                    capability_id: "export_pdf".into(),
+                    description: "Export SVG to PDF".into(),
+                },
+                CapabilityDef {
+                    capability_id: "convert_format".into(),
+                    description: "Convert between SVG and other vector formats".into(),
+                },
+                CapabilityDef {
+                    capability_id: "batch_export".into(),
+                    description: "Export all objects as individual PNG files".into(),
+                },
             ],
-            allowed_actions: vec!["export_png","export_pdf","convert_format","batch_export"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["delete_source","network_upload"].into_iter().map(String::from).collect(),
+            allowed_actions: vec!["export_png", "export_pdf", "convert_format", "batch_export"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            blocked_actions: vec!["delete_source", "network_upload"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "davinci_resolve".into(),
@@ -236,15 +362,46 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "scripted".into(),
             script_api: Some("Resolve Python API".into()),
             capabilities: vec![
-                CapabilityDef { capability_id: "import_media".into(),    description: "Import media files into the media pool".into() },
-                CapabilityDef { capability_id: "create_timeline".into(), description: "Create a new timeline".into() },
-                CapabilityDef { capability_id: "add_to_timeline".into(), description: "Add a clip to the active timeline".into() },
-                CapabilityDef { capability_id: "apply_grade".into(),     description: "Apply a colour grade preset".into() },
-                CapabilityDef { capability_id: "export_render".into(),   description: "Export the project as a video file".into() },
-                CapabilityDef { capability_id: "add_title".into(),       description: "Add a title card to the timeline".into() },
+                CapabilityDef {
+                    capability_id: "import_media".into(),
+                    description: "Import media files into the media pool".into(),
+                },
+                CapabilityDef {
+                    capability_id: "create_timeline".into(),
+                    description: "Create a new timeline".into(),
+                },
+                CapabilityDef {
+                    capability_id: "add_to_timeline".into(),
+                    description: "Add a clip to the active timeline".into(),
+                },
+                CapabilityDef {
+                    capability_id: "apply_grade".into(),
+                    description: "Apply a colour grade preset".into(),
+                },
+                CapabilityDef {
+                    capability_id: "export_render".into(),
+                    description: "Export the project as a video file".into(),
+                },
+                CapabilityDef {
+                    capability_id: "add_title".into(),
+                    description: "Add a title card to the timeline".into(),
+                },
             ],
-            allowed_actions: vec!["import_media","create_timeline","add_to_timeline","apply_grade","export_render","add_title"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["delete_media","network_upload","purchase"].into_iter().map(String::from).collect(),
+            allowed_actions: vec![
+                "import_media",
+                "create_timeline",
+                "add_to_timeline",
+                "apply_grade",
+                "export_render",
+                "add_title",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            blocked_actions: vec!["delete_media", "network_upload", "purchase"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "vs_code".into(),
@@ -252,13 +409,31 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "scripted".into(),
             script_api: Some("VS Code CLI / Extension API".into()),
             capabilities: vec![
-                CapabilityDef { capability_id: "open_file".into(),      description: "Open a file or folder in VS Code".into() },
-                CapabilityDef { capability_id: "open_workspace".into(), description: "Open a workspace by path".into() },
-                CapabilityDef { capability_id: "run_task".into(),       description: "Run a configured VS Code task".into() },
-                CapabilityDef { capability_id: "run_command".into(),    description: "Execute a VS Code command by its command ID".into() },
+                CapabilityDef {
+                    capability_id: "open_file".into(),
+                    description: "Open a file or folder in VS Code".into(),
+                },
+                CapabilityDef {
+                    capability_id: "open_workspace".into(),
+                    description: "Open a workspace by path".into(),
+                },
+                CapabilityDef {
+                    capability_id: "run_task".into(),
+                    description: "Run a configured VS Code task".into(),
+                },
+                CapabilityDef {
+                    capability_id: "run_command".into(),
+                    description: "Execute a VS Code command by its command ID".into(),
+                },
             ],
-            allowed_actions: vec!["open_file","open_workspace","run_task","run_command"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["install_extension","delete_files","network_upload"].into_iter().map(String::from).collect(),
+            allowed_actions: vec!["open_file", "open_workspace", "run_task", "run_command"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            blocked_actions: vec!["install_extension", "delete_files", "network_upload"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
         KnownAppTemplate {
             id: "gimp".into(),
@@ -266,15 +441,46 @@ pub fn known_app_templates() -> Vec<KnownAppTemplate> {
             execution_mode: "scripted".into(),
             script_api: Some("Script-Fu / Python-Fu".into()),
             capabilities: vec![
-                CapabilityDef { capability_id: "open_file".into(),     description: "Open an image file".into() },
-                CapabilityDef { capability_id: "resize".into(),        description: "Resize the canvas or image".into() },
-                CapabilityDef { capability_id: "apply_filter".into(),  description: "Apply a named filter to the active layer".into() },
-                CapabilityDef { capability_id: "add_text".into(),      description: "Add a text layer".into() },
-                CapabilityDef { capability_id: "export_png".into(),    description: "Flatten and export as PNG".into() },
-                CapabilityDef { capability_id: "color_correct".into(), description: "Apply brightness/contrast/colour corrections".into() },
+                CapabilityDef {
+                    capability_id: "open_file".into(),
+                    description: "Open an image file".into(),
+                },
+                CapabilityDef {
+                    capability_id: "resize".into(),
+                    description: "Resize the canvas or image".into(),
+                },
+                CapabilityDef {
+                    capability_id: "apply_filter".into(),
+                    description: "Apply a named filter to the active layer".into(),
+                },
+                CapabilityDef {
+                    capability_id: "add_text".into(),
+                    description: "Add a text layer".into(),
+                },
+                CapabilityDef {
+                    capability_id: "export_png".into(),
+                    description: "Flatten and export as PNG".into(),
+                },
+                CapabilityDef {
+                    capability_id: "color_correct".into(),
+                    description: "Apply brightness/contrast/colour corrections".into(),
+                },
             ],
-            allowed_actions: vec!["open_file","resize","apply_filter","add_text","export_png","color_correct"].into_iter().map(String::from).collect(),
-            blocked_actions: vec!["delete_source","network_upload"].into_iter().map(String::from).collect(),
+            allowed_actions: vec![
+                "open_file",
+                "resize",
+                "apply_filter",
+                "add_text",
+                "export_png",
+                "color_correct",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            blocked_actions: vec!["delete_source", "network_upload"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
         },
     ]
 }
@@ -292,7 +498,7 @@ fn to_json_vec(v: &[String]) -> String {
 async fn fetch_capabilities(pool: &SqlitePool, app_id: &str) -> Vec<AppCapability> {
     sqlx::query(
         "SELECT id, app_id, capability_id, description, params_schema
-         FROM app_capabilities WHERE app_id = ? ORDER BY capability_id"
+         FROM app_capabilities WHERE app_id = ? ORDER BY capability_id",
     )
     .bind(app_id)
     .fetch_all(pool)
@@ -300,10 +506,10 @@ async fn fetch_capabilities(pool: &SqlitePool, app_id: &str) -> Vec<AppCapabilit
     .unwrap_or_default()
     .iter()
     .map(|r| AppCapability {
-        id:            r.get("id"),
-        app_id:        r.get("app_id"),
+        id: r.get("id"),
+        app_id: r.get("app_id"),
         capability_id: r.get("capability_id"),
-        description:   r.get("description"),
+        description: r.get("description"),
         params_schema: r.get("params_schema"),
     })
     .collect()
@@ -354,16 +560,26 @@ pub async fn register_external_app(
            blocked_actions  = excluded.blocked_actions,
            notes            = excluded.notes,
            authorized       = 1,
-           updated_at       = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+           updated_at       = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
     )
-    .bind(&app_id).bind(&display_name).bind(&exe_path).bind(&execution_mode)
-    .bind(&version_pattern).bind(&script_api).bind(&allowed).bind(&blocked).bind(&notes)
+    .bind(&app_id)
+    .bind(&display_name)
+    .bind(&exe_path)
+    .bind(&execution_mode)
+    .bind(&version_pattern)
+    .bind(&script_api)
+    .bind(&allowed)
+    .bind(&blocked)
+    .bind(&notes)
     .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     sqlx::query("DELETE FROM app_capabilities WHERE app_id = ?")
-        .bind(&app_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        .bind(&app_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     for cap in &capabilities {
         let id = Uuid::new_v4().to_string();
@@ -388,18 +604,23 @@ pub async fn list_external_apps(
         "SELECT a.id, a.display_name, a.execution_mode, a.authorized,
                 (SELECT COUNT(*) FROM app_capabilities WHERE app_id = a.id) AS capability_count,
                 (SELECT COUNT(*) FROM app_executions   WHERE app_id = a.id) AS execution_count
-         FROM external_apps a ORDER BY a.display_name"
+         FROM external_apps a ORDER BY a.display_name",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| ExternalAppSummary {
-        id:               r.get("id"),
-        display_name:     r.get("display_name"),
-        execution_mode:   r.get("execution_mode"),
-        authorized:       r.get::<i64, _>("authorized") != 0,
-        capability_count: r.get("capability_count"),
-        execution_count:  r.get("execution_count"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| ExternalAppSummary {
+            id: r.get("id"),
+            display_name: r.get("display_name"),
+            execution_mode: r.get("execution_mode"),
+            authorized: r.get::<i64, _>("authorized") != 0,
+            capability_count: r.get("capability_count"),
+            execution_count: r.get("execution_count"),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -412,9 +633,12 @@ pub async fn get_external_app(
         "SELECT id, display_name, exe_path, execution_mode, version_pattern, script_api,
                 allowed_actions, blocked_actions, execution_context, requires_approval,
                 authorized, notes, created_at, updated_at
-         FROM external_apps WHERE id = ?"
+         FROM external_apps WHERE id = ?",
     )
-    .bind(&app_id).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    .bind(&app_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let caps = fetch_capabilities(pool, &app_id).await;
 
@@ -422,29 +646,26 @@ pub async fn get_external_app(
     let blocked_str: String = row.get("blocked_actions");
 
     Ok(ExternalApp {
-        id:                row.get("id"),
-        display_name:      row.get("display_name"),
-        exe_path:          row.get("exe_path"),
-        execution_mode:    row.get("execution_mode"),
-        version_pattern:   row.get("version_pattern"),
-        script_api:        row.get("script_api"),
-        allowed_actions:   parse_json_vec(&allowed_str),
-        blocked_actions:   parse_json_vec(&blocked_str),
+        id: row.get("id"),
+        display_name: row.get("display_name"),
+        exe_path: row.get("exe_path"),
+        execution_mode: row.get("execution_mode"),
+        version_pattern: row.get("version_pattern"),
+        script_api: row.get("script_api"),
+        allowed_actions: parse_json_vec(&allowed_str),
+        blocked_actions: parse_json_vec(&blocked_str),
         execution_context: row.get("execution_context"),
         requires_approval: row.get::<i64, _>("requires_approval") != 0,
-        authorized:        row.get::<i64, _>("authorized") != 0,
-        notes:             row.get("notes"),
-        capabilities:      caps,
-        created_at:        row.get("created_at"),
-        updated_at:        row.get("updated_at"),
+        authorized: row.get::<i64, _>("authorized") != 0,
+        notes: row.get("notes"),
+        capabilities: caps,
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     })
 }
 
 #[tauri::command]
-pub async fn revoke_external_app(
-    state: State<'_, AppState>,
-    app_id: String,
-) -> Result<(), String> {
+pub async fn revoke_external_app(state: State<'_, AppState>, app_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query(
         "UPDATE external_apps SET authorized = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
@@ -467,13 +688,13 @@ pub async fn restore_external_app(
 }
 
 #[tauri::command]
-pub async fn delete_external_app(
-    state: State<'_, AppState>,
-    app_id: String,
-) -> Result<(), String> {
+pub async fn delete_external_app(state: State<'_, AppState>, app_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query("DELETE FROM external_apps WHERE id = ?")
-        .bind(&app_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&app_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -503,20 +724,30 @@ pub async fn preflight_app_actions(
 
     let row = sqlx::query(
         "SELECT display_name, allowed_actions, blocked_actions, requires_approval
-         FROM external_apps WHERE id = ? AND authorized = 1"
+         FROM external_apps WHERE id = ? AND authorized = 1",
     )
-    .bind(&app_id).fetch_one(pool).await
+    .bind(&app_id)
+    .fetch_one(pool)
+    .await
     .map_err(|_| format!("App '{}' not found or not authorized", app_id))?;
 
-    let app_name: String           = row.get("display_name");
-    let allowed_str: String        = row.get("allowed_actions");
-    let blocked_str: String        = row.get("blocked_actions");
-    let allowed                    = parse_json_vec(&allowed_str);
-    let blocked                    = parse_json_vec(&blocked_str);
-    let requires_approval          = row.get::<i64, _>("requires_approval") != 0;
+    let app_name: String = row.get("display_name");
+    let allowed_str: String = row.get("allowed_actions");
+    let blocked_str: String = row.get("blocked_actions");
+    let allowed = parse_json_vec(&allowed_str);
+    let blocked = parse_json_vec(&blocked_str);
+    let requires_approval = row.get::<i64, _>("requires_approval") != 0;
 
-    let blocked_hits: Vec<String> = actions.iter().filter(|a| blocked.contains(a)).cloned().collect();
-    let unknown: Vec<String>      = actions.iter().filter(|a| !allowed.contains(a) && !blocked.contains(a)).cloned().collect();
+    let blocked_hits: Vec<String> = actions
+        .iter()
+        .filter(|a| blocked.contains(a))
+        .cloned()
+        .collect();
+    let unknown: Vec<String> = actions
+        .iter()
+        .filter(|a| !allowed.contains(a) && !blocked.contains(a))
+        .cloned()
+        .collect();
 
     // AUDIT-MED-002: Unknown actions are NOT approved — they must be declared in the
     // app's capability contract. Previously unknown actions incorrectly passed because
@@ -524,7 +755,10 @@ pub async fn preflight_app_actions(
     let approved_by_policy = blocked_hits.is_empty() && unknown.is_empty();
 
     let warning = if !blocked_hits.is_empty() {
-        Some(format!("Blocked actions: {}. These will not execute.", blocked_hits.join(", ")))
+        Some(format!(
+            "Blocked actions: {}. These will not execute.",
+            blocked_hits.join(", ")
+        ))
     } else if !unknown.is_empty() {
         Some(format!(
             "Unknown capabilities: {}. Not declared in this app's contract — execution blocked.",
@@ -543,10 +777,15 @@ pub async fn preflight_app_actions(
     };
 
     Ok(PreflightSummary {
-        app_id, app_name, actions,
-        blocked: blocked_hits, unknown,
-        approved_by_policy, requires_user_approval: requires_approval,
-        warning, intent_token,
+        app_id,
+        app_name,
+        actions,
+        blocked: blocked_hits,
+        unknown,
+        approved_by_policy,
+        requires_user_approval: requires_approval,
+        warning,
+        intent_token,
     })
 }
 
@@ -565,18 +804,22 @@ pub async fn log_app_execution(
     let pool: &SqlitePool = &*state.pool;
 
     // AUDIT-MED-002: Verify the app is still authorized (cannot be bypassed).
-    let authorized: Option<i64> = sqlx::query_scalar(
-        "SELECT authorized FROM external_apps WHERE id = ?",
-    )
-    .bind(&app_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .flatten();
+    let authorized: Option<i64> =
+        sqlx::query_scalar("SELECT authorized FROM external_apps WHERE id = ?")
+            .bind(&app_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .flatten();
 
     match authorized {
         None => return Err(format!("App '{}' is not registered", app_id)),
-        Some(0) => return Err(format!("App '{}' is not authorized — revoked or never approved", app_id)),
+        Some(0) => {
+            return Err(format!(
+                "App '{}' is not authorized — revoked or never approved",
+                app_id
+            ))
+        }
         _ => {}
     }
 
@@ -608,11 +851,18 @@ pub async fn log_app_execution(
     sqlx::query(
         "INSERT INTO app_executions
            (id, app_id, capability_ids, script_text, output_path, status, error, executed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+         VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
     )
-    .bind(&id).bind(&app_id).bind(&cap_json)
-    .bind(&script_text).bind(&output_path).bind(&status).bind(&error)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&id)
+    .bind(&app_id)
+    .bind(&cap_json)
+    .bind(&script_text)
+    .bind(&output_path)
+    .bind(&status)
+    .bind(&error)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(id)
 }
@@ -630,17 +880,23 @@ pub async fn list_app_executions(
     )
     .bind(&app_id).bind(limit).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| AppExecution {
-        id:             r.get("id"),
-        app_id:         r.get("app_id"),
-        capability_ids: { let s: String = r.get("capability_ids"); parse_json_vec(&s) },
-        script_text:    r.get("script_text"),
-        output_path:    r.get("output_path"),
-        status:         r.get("status"),
-        error:          r.get("error"),
-        executed_at:    r.get("executed_at"),
-        created_at:     r.get("created_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| AppExecution {
+            id: r.get("id"),
+            app_id: r.get("app_id"),
+            capability_ids: {
+                let s: String = r.get("capability_ids");
+                parse_json_vec(&s)
+            },
+            script_text: r.get("script_text"),
+            output_path: r.get("output_path"),
+            status: r.get("status"),
+            error: r.get("error"),
+            executed_at: r.get("executed_at"),
+            created_at: r.get("created_at"),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -655,17 +911,23 @@ pub async fn list_all_app_executions(
     )
     .bind(limit).fetch_all(pool).await.map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| AppExecution {
-        id:             r.get("id"),
-        app_id:         r.get("app_id"),
-        capability_ids: { let s: String = r.get("capability_ids"); parse_json_vec(&s) },
-        script_text:    r.get("script_text"),
-        output_path:    r.get("output_path"),
-        status:         r.get("status"),
-        error:          r.get("error"),
-        executed_at:    r.get("executed_at"),
-        created_at:     r.get("created_at"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| AppExecution {
+            id: r.get("id"),
+            app_id: r.get("app_id"),
+            capability_ids: {
+                let s: String = r.get("capability_ids");
+                parse_json_vec(&s)
+            },
+            script_text: r.get("script_text"),
+            output_path: r.get("output_path"),
+            status: r.get("status"),
+            error: r.get("error"),
+            executed_at: r.get("executed_at"),
+            created_at: r.get("created_at"),
+        })
+        .collect())
 }
 
 // ── Phase 30B: Windows registry scanner ──────────────────────────────────────
@@ -677,17 +939,30 @@ pub async fn scan_installed_apps() -> Result<Vec<ScannedApp>, String> {
         let mut apps: Vec<ScannedApp> = Vec::new();
 
         let uninstall_paths = [
-            (winreg::enums::HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (winreg::enums::HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-            (winreg::enums::HKEY_CURRENT_USER,  r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (
+                winreg::enums::HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                winreg::enums::HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                winreg::enums::HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
         ];
 
         for (hive, path) in &uninstall_paths {
             let root = RegKey::predef(*hive);
-            let Ok(uninstall_key) = root.open_subkey(path) else { continue };
+            let Ok(uninstall_key) = root.open_subkey(path) else {
+                continue;
+            };
 
             for subkey_name in uninstall_key.enum_keys().flatten() {
-                let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else { continue };
+                let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else {
+                    continue;
+                };
 
                 let name: String = match subkey.get_value("DisplayName") {
                     Ok(v) => v,
@@ -695,17 +970,27 @@ pub async fn scan_installed_apps() -> Result<Vec<ScannedApp>, String> {
                 };
 
                 let is_system: u32 = subkey.get_value("SystemComponent").unwrap_or(0);
-                if is_system != 0 { continue; }
-                if name.starts_with("Security Update") || name.starts_with("Update for")
-                    || name.starts_with("Hotfix") { continue; }
+                if is_system != 0 {
+                    continue;
+                }
+                if name.starts_with("Security Update")
+                    || name.starts_with("Update for")
+                    || name.starts_with("Hotfix")
+                {
+                    continue;
+                }
 
                 let version: Option<String> = subkey.get_value("DisplayVersion").ok();
                 let publisher: Option<String> = subkey.get_value("Publisher").ok();
-                let install_location: Option<String> = subkey.get_value("InstallLocation").ok()
+                let install_location: Option<String> = subkey
+                    .get_value("InstallLocation")
+                    .ok()
                     .filter(|s: &String| !s.is_empty());
 
                 let exe_path: Option<String> = {
-                    let icon: Option<String> = subkey.get_value("DisplayIcon").ok()
+                    let icon: Option<String> = subkey
+                        .get_value("DisplayIcon")
+                        .ok()
                         .filter(|s: &String| s.to_lowercase().ends_with(".exe"));
                     if icon.is_some() {
                         icon
@@ -713,7 +998,11 @@ pub async fn scan_installed_apps() -> Result<Vec<ScannedApp>, String> {
                         let loc_path = std::path::Path::new(loc.trim_end_matches('\\'));
                         let stem = name.replace([' ', '-'], "").to_lowercase();
                         let candidate = loc_path.join(format!("{}.exe", stem));
-                        if candidate.exists() { Some(candidate.to_string_lossy().into_owned()) } else { None }
+                        if candidate.exists() {
+                            Some(candidate.to_string_lossy().into_owned())
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
@@ -726,7 +1015,13 @@ pub async fn scan_installed_apps() -> Result<Vec<ScannedApp>, String> {
                     continue;
                 }
 
-                apps.push(ScannedApp { name, version, publisher, install_location, exe_path });
+                apps.push(ScannedApp {
+                    name,
+                    version,
+                    publisher,
+                    install_location,
+                    exe_path,
+                });
             }
         }
 

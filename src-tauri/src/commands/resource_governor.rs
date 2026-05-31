@@ -91,7 +91,9 @@ pub async fn check_resource_headroom(
 ) -> Result<ResourceHeadroomCheck, String> {
     let pool = &*state.pool;
     let scope_key = scope.as_deref().unwrap_or("global");
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     // Load quota for this scope, fallback to global.
     let quota_row = sqlx::query(
@@ -115,7 +117,8 @@ pub async fn check_resource_headroom(
                 r.try_get("max_cpu_pct").unwrap_or(80.0f64),
                 r.try_get::<i64, _>("max_concurrent").unwrap_or(4),
                 r.try_get("throttle_at_vram_pct").unwrap_or(90.0f64),
-                r.try_get("throttle_model").unwrap_or_else(|_| "auto".to_string()),
+                r.try_get("throttle_model")
+                    .unwrap_or_else(|_| "auto".to_string()),
             )
         } else {
             (8192.0, 16384.0, 80.0, 4i64, 90.0, "auto".to_string())
@@ -211,7 +214,10 @@ pub async fn check_resource_headroom(
             vram_pct, throttle_pct
         ))
     } else if ram_pct > 80.0 {
-        Some(format!("RAM pressure {:.1}% — throttling to conserve memory", ram_pct))
+        Some(format!(
+            "RAM pressure {:.1}% — throttling to conserve memory",
+            ram_pct
+        ))
     } else {
         None
     };
@@ -224,7 +230,11 @@ pub async fn check_resource_headroom(
     Ok(ResourceHeadroomCheck {
         allowed: true,
         throttle: should_throttle,
-        throttle_model: if should_throttle { Some(throttle_model) } else { None },
+        throttle_model: if should_throttle {
+            Some(throttle_model)
+        } else {
+            None
+        },
         block_reason: None,
         current: snapshot,
     })
@@ -237,7 +247,9 @@ pub async fn sample_resource_snapshot(
     app: AppHandle,
 ) -> Result<ResourceSnapshot, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let snap = sample_resources();
 
     let snap_id = uuid::Uuid::new_v4().to_string();
@@ -290,7 +302,9 @@ pub async fn get_resource_quota(
             max_cpu_pct: r.try_get("max_cpu_pct").unwrap_or(80.0),
             max_concurrent: r.try_get("max_concurrent").unwrap_or(4),
             throttle_at_vram_pct: r.try_get("throttle_at_vram_pct").unwrap_or(90.0),
-            throttle_model: r.try_get("throttle_model").unwrap_or_else(|_| "auto".to_string()),
+            throttle_model: r
+                .try_get("throttle_model")
+                .unwrap_or_else(|_| "auto".to_string()),
             created_at: r.try_get("created_at").unwrap_or_default(),
             updated_at: r.try_get("updated_at").unwrap_or_default(),
         });
@@ -318,7 +332,9 @@ pub async fn set_resource_quota(
     quota: ResourceQuota,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query(

@@ -31,10 +31,10 @@
 //   screen_get_mode         — read current observe mode
 //   screen_ask_about        — send the screen context to the brain for contextual Q&A
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::sync::{OnceLock, RwLock};
 use tauri::{command, State};
-use crate::AppState;
 
 // ---------------------------------------------------------------------------
 // Observe mode state
@@ -51,19 +51,19 @@ pub enum ObserveMode {
 impl ObserveMode {
     fn from_str(s: &str) -> Self {
         match s {
-            "suggest"  => ObserveMode::Suggest,
+            "suggest" => ObserveMode::Suggest,
             "assisted" => ObserveMode::Assisted,
-            "guided"   => ObserveMode::Guided,
-            _          => ObserveMode::ObserveOnly,
+            "guided" => ObserveMode::Guided,
+            _ => ObserveMode::ObserveOnly,
         }
     }
 
     fn as_str(&self) -> &str {
         match self {
             ObserveMode::ObserveOnly => "observe_only",
-            ObserveMode::Suggest     => "suggest",
-            ObserveMode::Assisted    => "assisted",
-            ObserveMode::Guided      => "guided",
+            ObserveMode::Suggest => "suggest",
+            ObserveMode::Assisted => "assisted",
+            ObserveMode::Guided => "guided",
         }
     }
 }
@@ -108,10 +108,10 @@ pub struct ScreenContext {
 /// Get the foreground window title and process name on Windows.
 #[cfg(target_os = "windows")]
 pub fn get_active_window() -> ActiveWindow {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::Foundation::CloseHandle;
     use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
 
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -131,7 +131,10 @@ pub fn get_active_window() -> ActiveWindow {
                 let mut size: u32 = 512;
                 let pwstr = PWSTR(name_buf.as_mut_ptr());
                 let ok = windows::Win32::System::Threading::QueryFullProcessImageNameW(
-                    handle, windows::Win32::System::Threading::PROCESS_NAME_WIN32, pwstr, &mut size
+                    handle,
+                    windows::Win32::System::Threading::PROCESS_NAME_WIN32,
+                    pwstr,
+                    &mut size,
                 );
                 let _ = CloseHandle(handle);
                 if ok.is_ok() {
@@ -153,7 +156,10 @@ pub fn get_active_window() -> ActiveWindow {
             String::new()
         };
 
-        ActiveWindow { process_name, window_title }
+        ActiveWindow {
+            process_name,
+            window_title,
+        }
     }
 }
 
@@ -226,11 +232,7 @@ static PLAYBOOKS: &[Playbook] = &[
     Playbook {
         id: "vsphere",
         app_name: "vSphere Client",
-        title_keywords: &[
-            "vsphere client",
-            "vmware vsphere",
-            "vcenter",
-        ],
+        title_keywords: &["vsphere client", "vmware vsphere", "vcenter"],
         process_keywords: &["vmwarevsphereclient", "vsphere-client"],
         tip: "I can help you navigate VM management, check host health, browse datastores, \
               and review resource pools. I will NOT suggest VM power operations \
@@ -255,11 +257,7 @@ static PLAYBOOKS: &[Playbook] = &[
     Playbook {
         id: "powershell",
         app_name: "Windows PowerShell",
-        title_keywords: &[
-            "windows powershell",
-            "powershell",
-            "pwsh",
-        ],
+        title_keywords: &["windows powershell", "powershell", "pwsh"],
         process_keywords: &["powershell.exe", "pwsh.exe"],
         tip: "I can help with PowerShell syntax, cmdlet discovery, pipeline patterns, \
               error handling, and module usage. Tell me what you're trying to accomplish.",
@@ -281,10 +279,7 @@ static PLAYBOOKS: &[Playbook] = &[
     Playbook {
         id: "dns_manager",
         app_name: "DNS Manager",
-        title_keywords: &[
-            "dns manager",
-            "dnsmgmt",
-        ],
+        title_keywords: &["dns manager", "dnsmgmt"],
         process_keywords: &["dnsmgmt.msc", "mmc"],
         tip: "I can help you navigate DNS zones, check record types, configure forwarders, \
               and troubleshoot resolution failures. I will NOT suggest deleting DNS records.",
@@ -305,11 +300,7 @@ static PLAYBOOKS: &[Playbook] = &[
     Playbook {
         id: "gpo",
         app_name: "Group Policy Management",
-        title_keywords: &[
-            "group policy management",
-            "gpmc",
-            "group policy",
-        ],
+        title_keywords: &["group policy management", "gpmc", "group policy"],
         process_keywords: &["gpmc.msc", "mmc"],
         tip: "I can explain GPO structure, scope, WMI filter syntax, and inheritance. \
               I will NOT suggest creating, linking, or modifying GPOs — those changes \
@@ -369,7 +360,7 @@ static PLAYBOOKS: &[Playbook] = &[
 
 /// Find the best playbook match for the active window.
 fn find_playbook(window: &ActiveWindow) -> Option<&'static Playbook> {
-    let title_lower  = window.window_title.to_lowercase();
+    let title_lower = window.window_title.to_lowercase();
     let process_lower = window.process_name.to_lowercase();
 
     // Score each playbook
@@ -402,17 +393,17 @@ fn find_playbook(window: &ActiveWindow) -> Option<&'static Playbook> {
 /// Get the current screen context without AppState (used by bee.rs dispatch_skill).
 pub fn get_screen_context_quick() -> ScreenContext {
     let window = get_active_window();
-    let mode   = observe_mode_state().read().unwrap().as_str().to_string();
+    let mode = observe_mode_state().read().unwrap().as_str().to_string();
 
     match find_playbook(&window) {
         Some(pb) => ScreenContext {
             active_window: window,
-            app_name:      pb.app_name.to_string(),
-            playbook_id:   Some(pb.id.to_string()),
-            dugbee_tip:    pb.tip.to_string(),
+            app_name: pb.app_name.to_string(),
+            playbook_id: Some(pb.id.to_string()),
+            dugbee_tip: pb.tip.to_string(),
             can_help_with: pb.can_help_with.iter().map(|s| s.to_string()).collect(),
-            hard_blocked:  pb.hard_blocked.iter().map(|s| s.to_string()).collect(),
-            observe_mode:  mode,
+            hard_blocked: pb.hard_blocked.iter().map(|s| s.to_string()).collect(),
+            observe_mode: mode,
         },
         None => ScreenContext {
             app_name: if window.window_title.is_empty() {
@@ -420,14 +411,15 @@ pub fn get_screen_context_quick() -> ScreenContext {
             } else {
                 window.window_title.clone()
             },
-            playbook_id:   None,
-            dugbee_tip:    "I'm watching this window but I don't have a specific playbook for it yet. \
+            playbook_id: None,
+            dugbee_tip:
+                "I'm watching this window but I don't have a specific playbook for it yet. \
                             Tell me what you're working on and I'll do my best to help."
-                .to_string(),
+                    .to_string(),
             can_help_with: vec!["Ask me anything about what you're working on".to_string()],
-            hard_blocked:  vec![],
+            hard_blocked: vec![],
             active_window: window,
-            observe_mode:  mode,
+            observe_mode: mode,
         },
     }
 }

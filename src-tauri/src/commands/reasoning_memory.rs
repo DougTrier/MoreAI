@@ -56,18 +56,18 @@ fn parse_applies_to(json: &str) -> Vec<String> {
 fn row_to_pattern(r: &sqlx::sqlite::SqliteRow) -> ReasoningPattern {
     let applies_str: String = r.get("applies_to");
     ReasoningPattern {
-        id:                 r.get("id"),
-        pattern_type:       r.get("pattern_type"),
-        context:            r.get("context"),
-        observation:        r.get("observation"),
+        id: r.get("id"),
+        pattern_type: r.get("pattern_type"),
+        context: r.get("context"),
+        observation: r.get("observation"),
         recommended_action: r.get("recommended_action"),
-        confidence:         r.get("confidence"),
-        observed_count:     r.get("observed_count"),
-        last_observed:      r.get("last_observed"),
-        source:             r.get("source"),
-        applies_to:         parse_applies_to(&applies_str),
-        suppressed:         r.get::<i64, _>("suppressed") != 0,
-        created_at:         r.get("created_at"),
+        confidence: r.get("confidence"),
+        observed_count: r.get("observed_count"),
+        last_observed: r.get("last_observed"),
+        source: r.get("source"),
+        applies_to: parse_applies_to(&applies_str),
+        suppressed: r.get::<i64, _>("suppressed") != 0,
+        created_at: r.get("created_at"),
     }
 }
 
@@ -87,11 +87,14 @@ pub async fn list_reasoning_patterns(
          FROM reasoning_memory
          WHERE (? IS NULL OR pattern_type = ?)
            AND (? OR suppressed = 0)
-         ORDER BY confidence DESC, last_observed DESC"
+         ORDER BY confidence DESC, last_observed DESC",
     )
-    .bind(&filter_type).bind(&filter_type)
+    .bind(&filter_type)
+    .bind(&filter_type)
     .bind(include_suppressed)
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(rows.iter().map(row_to_pattern).collect())
 }
@@ -113,10 +116,14 @@ pub async fn record_pattern(
     let existing = sqlx::query(
         "SELECT id FROM reasoning_memory
          WHERE pattern_type = ? AND context = ? AND observation = ? AND suppressed = 0
-         LIMIT 1"
+         LIMIT 1",
     )
-    .bind(&pattern_type).bind(&context).bind(&observation)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    .bind(&pattern_type)
+    .bind(&context)
+    .bind(&observation)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     if let Some(row) = existing {
         let id: String = row.get("id");
@@ -126,10 +133,13 @@ pub async fn record_pattern(
              SET observed_count = observed_count + 1,
                  confidence = MIN(0.99, (confidence * observed_count + ?) / (observed_count + 1)),
                  last_observed = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE id = ?"
+             WHERE id = ?",
         )
-        .bind(confidence).bind(&id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(confidence)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
         return Ok(id);
     }
 
@@ -138,29 +148,36 @@ pub async fn record_pattern(
         "INSERT INTO reasoning_memory
              (id, pattern_type, context, observation, recommended_action,
               confidence, applies_to)
-         VALUES (?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&id).bind(&pattern_type).bind(&context).bind(&observation)
-    .bind(&recommended_action).bind(confidence).bind(&applies_json)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&id)
+    .bind(&pattern_type)
+    .bind(&context)
+    .bind(&observation)
+    .bind(&recommended_action)
+    .bind(confidence)
+    .bind(&applies_json)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(id)
 }
 
 #[tauri::command]
-pub async fn confirm_pattern(
-    state: State<'_, AppState>,
-    pattern_id: String,
-) -> Result<(), String> {
+pub async fn confirm_pattern(state: State<'_, AppState>, pattern_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query(
         "UPDATE reasoning_memory
          SET source = 'user_confirmed',
              confidence = MIN(0.99, confidence + 0.1),
              last_observed = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ?"
+         WHERE id = ?",
     )
-    .bind(&pattern_id).execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&pattern_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -171,29 +188,32 @@ pub async fn suppress_pattern(
 ) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query("UPDATE reasoning_memory SET suppressed = 1 WHERE id = ?")
-        .bind(&pattern_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&pattern_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn restore_pattern(
-    state: State<'_, AppState>,
-    pattern_id: String,
-) -> Result<(), String> {
+pub async fn restore_pattern(state: State<'_, AppState>, pattern_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query("UPDATE reasoning_memory SET suppressed = 0 WHERE id = ?")
-        .bind(&pattern_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&pattern_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn delete_pattern(
-    state: State<'_, AppState>,
-    pattern_id: String,
-) -> Result<(), String> {
+pub async fn delete_pattern(state: State<'_, AppState>, pattern_id: String) -> Result<(), String> {
     let pool: &SqlitePool = &*state.pool;
     sqlx::query("DELETE FROM reasoning_memory WHERE id = ?")
-        .bind(&pattern_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&pattern_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -211,15 +231,20 @@ pub async fn get_patterns_for_context(
                 applies_to, suppressed, created_at
          FROM reasoning_memory
          WHERE suppressed = 0
-         ORDER BY confidence DESC"
+         ORDER BY confidence DESC",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // Filter in-process: keep patterns whose applies_to overlaps context_tags
-    let patterns: Vec<ReasoningPattern> = rows.iter()
+    let patterns: Vec<ReasoningPattern> = rows
+        .iter()
         .map(row_to_pattern)
         .filter(|p| {
-            if p.applies_to.is_empty() { return true; }
+            if p.applies_to.is_empty() {
+                return true;
+            }
             p.applies_to.iter().any(|tag| context_tags.contains(tag))
         })
         .collect();
@@ -256,7 +281,8 @@ pub async fn detect_workflow_failure(
         recommended,
         0.6,
         applies_to,
-    ).await?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -290,7 +316,8 @@ pub async fn detect_resource_conflict(
         recommended,
         0.7,
         applies_to,
-    ).await?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -313,18 +340,26 @@ pub async fn record_routing_outcome(
         "SELECT id, observed_count, confidence FROM reasoning_memory
          WHERE pattern_type = 'routing_insight' AND suppressed = 0
            AND context = ? AND applies_to LIKE ?
-         LIMIT 1"
+         LIMIT 1",
     )
     .bind(&task_type)
     .bind(format!("%model:{}%", model_id))
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // Compute a blended confidence signal from latency + quality + success
     let signal = {
         let base = if success { 0.6 } else { 0.2 };
         let q = quality_score.map(|q| q / 100.0).unwrap_or(0.5);
         // Latency bonus: under 3s = +0.1, over 15s = -0.1
-        let lat = if latency_ms < 3000 { 0.1 } else if latency_ms > 15_000 { -0.1 } else { 0.0 };
+        let lat = if latency_ms < 3000 {
+            0.1
+        } else if latency_ms > 15_000 {
+            -0.1
+        } else {
+            0.0
+        };
         (base * 0.5 + q * 0.4 + lat + 0.1).clamp(0.1, 0.95)
     };
 
@@ -338,17 +373,26 @@ pub async fn record_routing_outcome(
                  last_observed = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                  source = CASE WHEN observed_count + 1 >= 5 AND source = 'auto'
                                THEN 'auto' ELSE source END
-             WHERE id = ?"
+             WHERE id = ?",
         )
-        .bind(count).bind(signal).bind(count).bind(&id)
-        .execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(count)
+        .bind(signal)
+        .bind(count)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     } else {
         // Only create the pattern record after 1st observation (will strengthen with repeat calls)
         let observation = format!(
             "Model '{}' used for task type '{}': {}ms latency, {} success{}",
-            model_name, task_type, latency_ms,
+            model_name,
+            task_type,
+            latency_ms,
             if success { "✓" } else { "✗" },
-            quality_score.map(|q| format!(", {:.0}% quality", q)).unwrap_or_default()
+            quality_score
+                .map(|q| format!(", {:.0}% quality", q))
+                .unwrap_or_default()
         );
         let recommended = format!(
             "Consider preferring '{}' for '{}' tasks on this machine",

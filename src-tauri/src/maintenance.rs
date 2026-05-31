@@ -104,9 +104,8 @@ async fn checkpoint_score_table(
     cutoff_expr: &str,
 ) -> Result<i64, String> {
     // Count rows to be deleted
-    let count_sql = format!(
-        "SELECT COUNT(*) as cnt FROM {table_name} WHERE {timestamp_col} < {cutoff_expr}"
-    );
+    let count_sql =
+        format!("SELECT COUNT(*) as cnt FROM {table_name} WHERE {timestamp_col} < {cutoff_expr}");
     let count: i64 = sqlx::query_scalar(&count_sql)
         .fetch_one(score_pool)
         .await
@@ -188,9 +187,8 @@ async fn checkpoint_provenance_table(
     timestamp_col: &str,
     cutoff_expr: &str,
 ) -> Result<i64, String> {
-    let count_sql = format!(
-        "SELECT COUNT(*) as cnt FROM {table_name} WHERE {timestamp_col} < {cutoff_expr}"
-    );
+    let count_sql =
+        format!("SELECT COUNT(*) as cnt FROM {table_name} WHERE {timestamp_col} < {cutoff_expr}");
     let count: i64 = sqlx::query_scalar(&count_sql)
         .fetch_one(prov_pool)
         .await
@@ -258,7 +256,7 @@ pub async fn run_session_state_transitions(main_pool: &sqlx::SqlitePool) -> Resu
          SET session_state = 'closed_complete',
              closed_at     = datetime('now')
          WHERE session_state = 'soft_closed'
-           AND last_activity_at < datetime('now', '-7 days')"
+           AND last_activity_at < datetime('now', '-7 days')",
     )
     .execute(main_pool)
     .await
@@ -269,7 +267,7 @@ pub async fn run_session_state_transitions(main_pool: &sqlx::SqlitePool) -> Resu
          SET session_state = 'abandoned'
          WHERE session_state = 'in_progress'
            AND gate_passed IS NOT 1
-           AND last_activity_at < datetime('now', '-7 days')"
+           AND last_activity_at < datetime('now', '-7 days')",
     )
     .execute(main_pool)
     .await
@@ -285,28 +283,22 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     let score_pool = crate::score_store::get_score_pool();
     let prov_pool = crate::provenance_store::get_provenance_pool();
 
-    let runs_cutoff = format!(
-        "datetime('now', '-{} months')",
-        cfg.retention_months_runs
-    );
-    let audits_cutoff = format!(
-        "datetime('now', '-{} months')",
-        cfg.retention_months_audits
-    );
-    let blocks_cutoff = format!(
-        "datetime('now', '-{} months')",
-        cfg.retention_months_runs
-    );
+    let runs_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_runs);
+    let audits_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_audits);
+    let blocks_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_runs);
 
     // --- Main DB: session_responses rollup and pruning ---
     #[derive(sqlx::FromRow)]
-    struct RollupPair { model_id: Option<String>, month: Option<String> }
-    
+    struct RollupPair {
+        model_id: Option<String>,
+        month: Option<String>,
+    }
+
     let pairs = sqlx::query_as::<_, RollupPair>(
         "SELECT DISTINCT sr.model_id, strftime('%Y-%m', s.created_at) AS month
          FROM session_responses sr
          JOIN sessions s ON sr.session_id = s.id
-         WHERE s.created_at < datetime('now', '-90 days') AND sr.model_id IS NOT NULL"
+         WHERE s.created_at < datetime('now', '-90 days') AND sr.model_id IS NOT NULL",
     )
     .fetch_all(main_pool)
     .await
@@ -322,7 +314,7 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
         "DELETE FROM session_responses
          WHERE session_id IN (
              SELECT id FROM sessions WHERE created_at < datetime('now', '-90 days')
-         )"
+         )",
     )
     .execute(main_pool)
     .await
@@ -348,7 +340,7 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
 
     sqlx::query(
         "DELETE FROM lane_unreliable_events
-         WHERE recorded_at < datetime('now', '-90 days')"
+         WHERE recorded_at < datetime('now', '-90 days')",
     )
     .execute(score_pool)
     .await
@@ -362,8 +354,7 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     // --- Provenance DB: checkpoint then delete ---
     checkpoint_provenance_table(prov_pool, "code_blocks", "written_at", &blocks_cutoff).await?;
     // block_revisions uses revised_at; same retention window as runs
-    checkpoint_provenance_table(prov_pool, "block_revisions", "revised_at", &blocks_cutoff)
-        .await?;
+    checkpoint_provenance_table(prov_pool, "block_revisions", "revised_at", &blocks_cutoff).await?;
 
     sqlx::query(&format!(
         "DELETE FROM code_blocks WHERE written_at < {blocks_cutoff}"
@@ -386,13 +377,11 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
 
     // --- Update last_maintenance_at in main DB ---
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "UPDATE db_maintenance_config SET last_maintenance_at = ? WHERE id = 'singleton'",
-    )
-    .bind(&now)
-    .execute(main_pool)
-    .await
-    .map_err(|e| format!("Failed to update last_maintenance_at: {e}"))?;
+    sqlx::query("UPDATE db_maintenance_config SET last_maintenance_at = ? WHERE id = 'singleton'")
+        .bind(&now)
+        .execute(main_pool)
+        .await
+        .map_err(|e| format!("Failed to update last_maintenance_at: {e}"))?;
 
     println!("[More AI] maintenance: completed at {now}");
     Ok(())
@@ -420,8 +409,8 @@ pub async fn should_run_maintenance(main_pool: &sqlx::SqlitePool) -> bool {
             last_maintenance_at: Some(ts),
         })) => {
             // Parse the timestamp; if we can't, assume maintenance is overdue.
-            let last = chrono::DateTime::parse_from_rfc3339(&ts)
-                .map(|dt| dt.with_timezone(&chrono::Utc));
+            let last =
+                chrono::DateTime::parse_from_rfc3339(&ts).map(|dt| dt.with_timezone(&chrono::Utc));
             match last {
                 Ok(dt) => {
                     let age = chrono::Utc::now().signed_duration_since(dt);
@@ -464,7 +453,11 @@ pub async fn get_db_stats(app_data_dir: std::path::PathBuf) -> DbStats {
         .unwrap_or(0);
 
     let get_file_mb = |filename: &str| -> f64 {
-        app_data_dir.join(filename).metadata().map(|m| m.len() as f64 / 1_048_576.0).unwrap_or(0.0)
+        app_data_dir
+            .join(filename)
+            .metadata()
+            .map(|m| m.len() as f64 / 1_048_576.0)
+            .unwrap_or(0.0)
     };
 
     DbStats {
@@ -532,13 +525,18 @@ pub async fn run_db_maintenance_now(
 
     let after = get_db_stats(app_data_dir).await;
 
-    let runs_removed = before.model_runs_count.saturating_sub(after.model_runs_count);
-    let audits_removed =
-        before.audit_events_count.saturating_sub(after.audit_events_count);
-    let blocks_removed =
-        before.code_blocks_count.saturating_sub(after.code_blocks_count);
-    let revisions_removed =
-        before.block_revisions_count.saturating_sub(after.block_revisions_count);
+    let runs_removed = before
+        .model_runs_count
+        .saturating_sub(after.model_runs_count);
+    let audits_removed = before
+        .audit_events_count
+        .saturating_sub(after.audit_events_count);
+    let blocks_removed = before
+        .code_blocks_count
+        .saturating_sub(after.code_blocks_count);
+    let revisions_removed = before
+        .block_revisions_count
+        .saturating_sub(after.block_revisions_count);
 
     let summary = format!(
         "Cleaned {runs_removed} run(s), {audits_removed} audit event(s), \

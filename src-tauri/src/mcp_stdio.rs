@@ -21,8 +21,9 @@
 //!
 //! SECURITY:
 //!   - API keys are read from keys.db — never included in tool responses (AI-6)
-//!   - File I/O: write_file is guarded by MCP_WRITE_DENY_FILENAMES + governance-dir block
-//!     (AUDIT-CRIT-002). read_file is guarded by MCP_READ_DENY_FILENAMES blocking secrets.
+//!   - File I/O requires MORE_AI_MCP_WORKSPACE_ROOT and stays inside that approved root.
+//!     write_file also blocks protected filenames and governance paths (AUDIT-CRIT-002).
+//!     read_file also blocks secret filenames from AI context.
 //!   - No telemetry, no network calls except to AI providers the user has configured
 
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,27 @@ const MCP_READ_DENY_FILENAMES: &[&str] = &[
     ".npmrc", ".pypirc", ".netrc", ".aws", "credentials",
     "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
 ];
+
+const MCP_WORKSPACE_ROOT_ENV: &str = "MORE_AI_MCP_WORKSPACE_ROOT";
+
+fn mcp_workspace_root() -> Result<PathBuf, String> {
+    let configured = std::env::var(MCP_WORKSPACE_ROOT_ENV).map_err(|_| {
+        format!(
+            "MCP filesystem tools are disabled until {MCP_WORKSPACE_ROOT_ENV} is set to an approved workspace root."
+        )
+    })?;
+    let root = PathBuf::from(configured);
+    let canonical = root
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve approved MCP workspace root '{}': {e}", root.display()))?;
+    if !canonical.is_dir() {
+        return Err(format!(
+            "Approved MCP workspace root '{}' is not a directory.",
+            canonical.display()
+        ));
+    }
+    Ok(canonical)
+}
 
 /// Guard write_file operations against protected filenames and governance dir.
 fn mcp_check_write_denylist(path: &std::path::Path) -> Result<(), String> {
@@ -155,11 +177,11 @@ fn tool_list() -> Value {
         },
         {
             "name": "write_file",
-            "description": "Write text content to a file on disk. Creates parent directories if needed. Use this to place generated code or content directly into the active project.",
+            "description": "Write text content inside the explicitly approved MCP workspace root. Creates parent directories if needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path":    { "type": "string", "description": "Absolute or relative file path to write" },
+                    "path":    { "type": "string", "description": "Relative path, or absolute path inside the approved MCP workspace root" },
                     "content": { "type": "string", "description": "Text content to write to the file" }
                 },
                 "required": ["path", "content"]
@@ -167,22 +189,22 @@ fn tool_list() -> Value {
         },
         {
             "name": "read_file",
-            "description": "Read a file from disk and return its content as text.",
+            "description": "Read a text file inside the explicitly approved MCP workspace root.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Absolute or relative file path to read" }
+                    "path": { "type": "string", "description": "Relative path, or absolute path inside the approved MCP workspace root" }
                 },
                 "required": ["path"]
             }
         },
         {
             "name": "list_directory",
-            "description": "List files and subdirectories at a given path.",
+            "description": "List files and subdirectories inside the explicitly approved MCP workspace root.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Directory path to list" }
+                    "path": { "type": "string", "description": "Relative directory path, or absolute path inside the approved MCP workspace root" }
                 },
                 "required": ["path"]
             }
@@ -353,7 +375,8 @@ async fn tool_chat(
 // ── Tool: write_file ──────────────────────────────────────────────────────────
 
 fn tool_write_file(path: &str, content: &str) -> Result<Value, String> {
-    let p = PathBuf::from(path);
+    let root = mcp_workspace_root()?;
+    let p = crate::path_boundary::resolve_write_within_root(&root, std::path::Path::new(path))?;
     // AUDIT-CRIT-002: Enforce write denylist — blocks governance, DB, and secret files.
     mcp_check_write_denylist(&p)?;
     if let Some(parent) = p.parent() {
@@ -370,20 +393,23 @@ fn tool_write_file(path: &str, content: &str) -> Result<Value, String> {
 // ── Tool: read_file ───────────────────────────────────────────────────────────
 
 fn tool_read_file(path: &str) -> Result<Value, String> {
-    let p = PathBuf::from(path);
+    let root = mcp_workspace_root()?;
+    let p = crate::path_boundary::resolve_existing_within_root(&root, std::path::Path::new(path))?;
     // AUDIT-CRIT-002: Enforce read denylist — blocks secrets, .env files, and key material
     // from being exposed to AI context via MCP read_file calls.
     mcp_check_read_denylist(&p)?;
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("Cannot read {path}: {e}"))?;
+    let content = std::fs::read_to_string(&p)
+        .map_err(|e| format!("Cannot read {}: {e}", p.display()))?;
     Ok(text_content(&content))
 }
 
 // ── Tool: list_directory ──────────────────────────────────────────────────────
 
 fn tool_list_directory(path: &str) -> Result<Value, String> {
-    let entries = std::fs::read_dir(path)
-        .map_err(|e| format!("Cannot read directory {path}: {e}"))?;
+    let root = mcp_workspace_root()?;
+    let p = crate::path_boundary::resolve_existing_within_root(&root, std::path::Path::new(path))?;
+    let entries = std::fs::read_dir(&p)
+        .map_err(|e| format!("Cannot read directory {}: {e}", p.display()))?;
 
     let mut lines = Vec::new();
     for entry in entries.flatten() {

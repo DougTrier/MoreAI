@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use crate::AppState;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use chrono::Utc;
 use uuid::Uuid;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PipelineConfig {
@@ -49,33 +49,53 @@ pub async fn generate_starter_workflows(
     // using `fast_model_id` to generate these dynamically based on the `job_description`.
     // For local-first deterministic execution per AI-13 & Task 6.6, we will build
     // 5 baseline starter workflow templates in Rust.
-    
+
     let now = Utc::now().to_rfc3339();
     let mut pipelines = Vec::new();
 
     let templates = vec![
-        ("Client Proposal Generator", "Generates personalized proposals based on a simple input form.", vec![
-            serde_json::json!({ "type": "prompt", "content": "Draft a client proposal for [CLIENT_NAME] based on these notes: [NOTES]" })
-        ]),
-        ("Audit Report Synthesizer", "Summarizes weekly metrics into a concise audit report.", vec![
-            serde_json::json!({ "type": "prompt", "content": "Summarize the following audit metrics into a 3-paragraph executive report: [METRICS]" })
-        ]),
-        ("Content Calendar Builder", "Generates a 30-day content calendar from a single core theme.", vec![
-            serde_json::json!({ "type": "prompt", "content": "Create a 30-day social media content calendar focusing on the theme: [THEME]" })
-        ]),
-        ("Status Email Pack", "Drafts 3 variations of project status updates.", vec![
-            serde_json::json!({ "type": "prompt", "content": "Write 3 different project status update emails (formal, casual, urgent) based on this update: [UPDATE]" })
-        ]),
-        ("Performance Summary", "Aggregates performance reviews into a single summary.", vec![
-            serde_json::json!({ "type": "prompt", "content": "Aggregate these performance review notes into a final quarterly summary: [NOTES]" })
-        ]),
+        (
+            "Client Proposal Generator",
+            "Generates personalized proposals based on a simple input form.",
+            vec![
+                serde_json::json!({ "type": "prompt", "content": "Draft a client proposal for [CLIENT_NAME] based on these notes: [NOTES]" }),
+            ],
+        ),
+        (
+            "Audit Report Synthesizer",
+            "Summarizes weekly metrics into a concise audit report.",
+            vec![
+                serde_json::json!({ "type": "prompt", "content": "Summarize the following audit metrics into a 3-paragraph executive report: [METRICS]" }),
+            ],
+        ),
+        (
+            "Content Calendar Builder",
+            "Generates a 30-day content calendar from a single core theme.",
+            vec![
+                serde_json::json!({ "type": "prompt", "content": "Create a 30-day social media content calendar focusing on the theme: [THEME]" }),
+            ],
+        ),
+        (
+            "Status Email Pack",
+            "Drafts 3 variations of project status updates.",
+            vec![
+                serde_json::json!({ "type": "prompt", "content": "Write 3 different project status update emails (formal, casual, urgent) based on this update: [UPDATE]" }),
+            ],
+        ),
+        (
+            "Performance Summary",
+            "Aggregates performance reviews into a single summary.",
+            vec![
+                serde_json::json!({ "type": "prompt", "content": "Aggregate these performance review notes into a final quarterly summary: [NOTES]" }),
+            ],
+        ),
     ];
 
     for (name, desc, steps) in templates {
         let id = Uuid::new_v4().to_string();
         let nodes_json = serde_json::to_string(&steps).unwrap();
         let edges_json = "[]".to_string(); // Simple linear or single-node pipelines
-        
+
         // Auto-save generated pipelines (Task 6.7)
         // Note: Assuming `multi_app_pipelines` exists from prior tasks. If not, this will error safely.
         sqlx::query!(

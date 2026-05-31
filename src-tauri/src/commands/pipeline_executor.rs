@@ -28,12 +28,12 @@ use super::multi_app_pipeline::PipelineStep;
 
 // ── Worker HTTP endpoints ──────────────────────────────────────────────────────
 
-const MUSIC_URL:       &str = "http://127.0.0.1:7861/generate";
-const VIDEO_URL:       &str = "http://127.0.0.1:7862/generate";
-const VOICE_URL:       &str = "http://127.0.0.1:7864/clone";
-const SFX_URL_BASE:    &str = "http://127.0.0.1:7866/generate";
-const TRANSLATE_URL:   &str = "http://127.0.0.1:7868/translate";
-const OLLAMA_URL:      &str = "http://127.0.0.1:11434/api/generate";
+const MUSIC_URL: &str = "http://127.0.0.1:7861/generate";
+const VIDEO_URL: &str = "http://127.0.0.1:7862/generate";
+const VOICE_URL: &str = "http://127.0.0.1:7864/clone";
+const SFX_URL_BASE: &str = "http://127.0.0.1:7866/generate";
+const TRANSLATE_URL: &str = "http://127.0.0.1:7868/translate";
+const OLLAMA_URL: &str = "http://127.0.0.1:11434/api/generate";
 
 // ── Public entry point ─────────────────────────────────────────────────────────
 
@@ -53,12 +53,11 @@ pub fn spawn_pipeline_executor(pool: SqlitePool, _app: AppHandle) {
 // ── Polling tick ───────────────────────────────────────────────────────────────
 
 async fn tick(pool: &SqlitePool) {
-    let approved = sqlx::query(
-        "SELECT id, definition_id FROM pipeline_runs WHERE status = 'approved'"
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    let approved =
+        sqlx::query("SELECT id, definition_id FROM pipeline_runs WHERE status = 'approved'")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
     for row in approved {
         let run_id: String = row.get("id");
@@ -76,7 +75,9 @@ async fn tick(pool: &SqlitePool) {
         .map(|r| r.rows_affected() > 0)
         .unwrap_or(false);
 
-        if !claimed { continue; }
+        if !claimed {
+            continue;
+        }
 
         let pool_c = pool.clone();
         tauri::async_runtime::spawn(async move {
@@ -89,22 +90,19 @@ async fn tick(pool: &SqlitePool) {
 
 async fn execute_run(pool: &SqlitePool, run_id: String, def_id: String) {
     // Load definition steps
-    let steps_json = match sqlx::query(
-        "SELECT steps_json FROM pipeline_definitions WHERE id = ?"
-    )
-    .bind(&def_id)
-    .fetch_one(pool)
-    .await
+    let steps_json = match sqlx::query("SELECT steps_json FROM pipeline_definitions WHERE id = ?")
+        .bind(&def_id)
+        .fetch_one(pool)
+        .await
     {
-        Ok(r)  => r.get::<String, _>("steps_json"),
+        Ok(r) => r.get::<String, _>("steps_json"),
         Err(e) => {
             finalize_run(pool, &run_id, "failed", Some(&e.to_string())).await;
             return;
         }
     };
 
-    let all_steps: Vec<PipelineStep> =
-        serde_json::from_str(&steps_json).unwrap_or_default();
+    let all_steps: Vec<PipelineStep> = serde_json::from_str(&steps_json).unwrap_or_default();
 
     if all_steps.is_empty() {
         finalize_run(pool, &run_id, "success", None).await;
@@ -117,30 +115,43 @@ async fn execute_run(pool: &SqlitePool, run_id: String, def_id: String) {
     let mut pending: Vec<PipelineStep> = all_steps;
 
     loop {
-        if pending.is_empty() { break; }
+        if pending.is_empty() {
+            break;
+        }
 
         // Partition: ready (all deps satisfied) vs still waiting
-        let (ready, still_pending): (Vec<_>, Vec<_>) =
-            pending.into_iter().partition(|s| {
-                s.depends_on.iter().all(|dep| completed.contains_key(dep))
-            });
+        let (ready, still_pending): (Vec<_>, Vec<_>) = pending
+            .into_iter()
+            .partition(|s| s.depends_on.iter().all(|dep| completed.contains_key(dep)));
 
         if ready.is_empty() {
             // Remaining steps can never proceed — their deps failed/skipped
             for s in &still_pending {
-                mark_step(pool, &run_id, &s.id, "skipped", None,
-                    Some("Skipped: dependency failed or unreachable")).await;
+                mark_step(
+                    pool,
+                    &run_id,
+                    &s.id,
+                    "skipped",
+                    None,
+                    Some("Skipped: dependency failed or unreachable"),
+                )
+                .await;
             }
             break;
         }
 
         // Dispatch the ready wave concurrently
-        let wave_futures: Vec<_> = ready.iter().map(|step| {
-            // Pass the first resolved dep's output as this step's input
-            let input = step.depends_on.first()
-                .and_then(|d| completed.get(d).and_then(|p| p.clone()));
-            dispatch_step(pool, &run_id, step, input)
-        }).collect();
+        let wave_futures: Vec<_> = ready
+            .iter()
+            .map(|step| {
+                // Pass the first resolved dep's output as this step's input
+                let input = step
+                    .depends_on
+                    .first()
+                    .and_then(|d| completed.get(d).and_then(|p| p.clone()));
+                dispatch_step(pool, &run_id, step, input)
+            })
+            .collect();
 
         let wave_results = futures::future::join_all(wave_futures).await;
 
@@ -148,8 +159,10 @@ async fn execute_run(pool: &SqlitePool, run_id: String, def_id: String) {
 
         for (step, result) in ready.iter().zip(wave_results.into_iter()) {
             match result {
-                Ok(out) => { completed.insert(step.id.clone(), out); }
-                Err(_)  => {
+                Ok(out) => {
+                    completed.insert(step.id.clone(), out);
+                }
+                Err(_) => {
                     any_failed = true;
                     completed.insert(step.id.clone(), None); // mark as "settled" so deps can skip
                 }
@@ -216,12 +229,13 @@ async fn dispatch_internal(
         "music" => dispatch_music(action, &body).await,
         "video" => dispatch_video(action, &body).await,
         "voice" | "tts" => dispatch_voice(action, &body).await,
-        "sfx"   => dispatch_sfx(action, &body).await,
+        "sfx" => dispatch_sfx(action, &body).await,
         "translation" => dispatch_translation(action, &body).await,
         "writing" | "knowledge" => dispatch_ollama(action, &body).await,
         "state" => {
             // Pure in-pipeline data pass-through — no external call
-            let out = body.get("value")
+            let out = body
+                .get("value")
                 .or(body.get("output"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
@@ -233,10 +247,7 @@ async fn dispatch_internal(
 
 // ── Per-worker HTTP calls ─────────────────────────────────────────────────────
 
-async fn dispatch_music(
-    _action: &str,
-    body: &serde_json::Value,
-) -> Result<Option<String>, String> {
+async fn dispatch_music(_action: &str, body: &serde_json::Value) -> Result<Option<String>, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(7200))
         .build()
@@ -255,15 +266,14 @@ async fn dispatch_music(
     }
 
     #[derive(serde::Deserialize)]
-    struct GenResp { mp3_path: Option<String> }
+    struct GenResp {
+        mp3_path: Option<String>,
+    }
     let g: GenResp = resp.json().await.map_err(|e| e.to_string())?;
     Ok(g.mp3_path)
 }
 
-async fn dispatch_video(
-    _action: &str,
-    body: &serde_json::Value,
-) -> Result<Option<String>, String> {
+async fn dispatch_video(_action: &str, body: &serde_json::Value) -> Result<Option<String>, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(3600))
         .build()
@@ -284,10 +294,7 @@ async fn dispatch_video(
     consume_sse_stream(resp, "video_path").await
 }
 
-async fn dispatch_voice(
-    _action: &str,
-    body: &serde_json::Value,
-) -> Result<Option<String>, String> {
+async fn dispatch_voice(_action: &str, body: &serde_json::Value) -> Result<Option<String>, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
         .build()
@@ -308,10 +315,7 @@ async fn dispatch_voice(
     consume_sse_stream(resp, "audio_path").await
 }
 
-async fn dispatch_sfx(
-    _action: &str,
-    body: &serde_json::Value,
-) -> Result<Option<String>, String> {
+async fn dispatch_sfx(_action: &str, body: &serde_json::Value) -> Result<Option<String>, String> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let url = format!("{}?session_id={}", SFX_URL_BASE, session_id);
 
@@ -357,23 +361,26 @@ async fn dispatch_translation(
     }
 
     #[derive(serde::Deserialize)]
-    struct TransResp { translated_text: Option<String> }
+    struct TransResp {
+        translated_text: Option<String>,
+    }
     let t: TransResp = resp.json().await.map_err(|e| e.to_string())?;
     // Translation produces text, not a file path — store as a sentinel
-    Ok(t.translated_text.map(|_| String::new()).or(Some(String::new())))
+    Ok(t.translated_text
+        .map(|_| String::new())
+        .or(Some(String::new())))
 }
 
-async fn dispatch_ollama(
-    action: &str,
-    body: &serde_json::Value,
-) -> Result<Option<String>, String> {
+async fn dispatch_ollama(action: &str, body: &serde_json::Value) -> Result<Option<String>, String> {
     // Pull prompt from params; fall back to action string
-    let prompt = body.get("prompt")
+    let prompt = body
+        .get("prompt")
         .or(body.get("inputs"))
         .and_then(|v| v.as_str())
         .unwrap_or(action);
 
-    let model = body.get("model")
+    let model = body
+        .get("model")
         .and_then(|v| v.as_str())
         .unwrap_or("llama3");
 
@@ -414,7 +421,7 @@ async fn dispatch_external(
     let app_id = step.app_id.as_deref().unwrap_or("");
 
     let row = sqlx::query(
-        "SELECT exe_path, execution_mode FROM external_apps WHERE id = ? AND authorized = 1"
+        "SELECT exe_path, execution_mode FROM external_apps WHERE id = ? AND authorized = 1",
     )
     .bind(app_id)
     .fetch_optional(pool)
@@ -435,18 +442,26 @@ async fn dispatch_external(
             let mut cmd = tokio::process::Command::new(exe);
             cmd.arg(&step.action);
             if let Some(ref inp) = input_path {
-                if !inp.is_empty() { cmd.arg("--input").arg(inp); }
+                if !inp.is_empty() {
+                    cmd.arg("--input").arg(inp);
+                }
             }
             // Pass params as a JSON argument
             let params_str = serde_json::to_string(&step.params).unwrap_or_else(|_| "{}".into());
             cmd.arg("--params").arg(&params_str);
 
-            let output = cmd.output().await
+            let output = cmd
+                .output()
+                .await
                 .map_err(|e| format!("Failed to exec '{exe}': {e}"))?;
 
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                Ok(if stdout.is_empty() { None } else { Some(stdout) })
+                Ok(if stdout.is_empty() {
+                    None
+                } else {
+                    Some(stdout)
+                })
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 Err(format!("App '{app_id}' exited with error: {stderr}"))
@@ -454,28 +469,40 @@ async fn dispatch_external(
         }
         "scripted" => {
             // For scripted mode, pass the action name as the script entry point
-            let script = step.params.get("script")
+            let script = step
+                .params
+                .get("script")
                 .and_then(|v| v.as_str())
                 .unwrap_or(&step.action);
 
             let mut cmd = tokio::process::Command::new(exe);
             cmd.arg(script);
             if let Some(ref inp) = input_path {
-                if !inp.is_empty() { cmd.arg(inp); }
+                if !inp.is_empty() {
+                    cmd.arg(inp);
+                }
             }
 
-            let output = cmd.output().await
+            let output = cmd
+                .output()
+                .await
                 .map_err(|e| format!("Failed to exec scripted '{exe}': {e}"))?;
 
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                Ok(if stdout.is_empty() { None } else { Some(stdout) })
+                Ok(if stdout.is_empty() {
+                    None
+                } else {
+                    Some(stdout)
+                })
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 Err(format!("Scripted app '{app_id}' error: {stderr}"))
             }
         }
-        other => Err(format!("Unsupported execution_mode '{other}' for app '{app_id}'")),
+        other => Err(format!(
+            "Unsupported execution_mode '{other}' for app '{app_id}'"
+        )),
     }
 }
 
@@ -492,11 +519,12 @@ async fn consume_sse_stream(
 
     while let Some(event) = stream.next().await {
         let event = event.map_err(|e| format!("SSE error: {e}"))?;
-        if event.data.trim().is_empty() { continue; }
+        if event.data.trim().is_empty() {
+            continue;
+        }
 
         let data: serde_json::Value =
-            serde_json::from_str(&event.data)
-                .unwrap_or(serde_json::json!({ "raw": &event.data }));
+            serde_json::from_str(&event.data).unwrap_or(serde_json::json!({ "raw": &event.data }));
 
         match data["type"].as_str() {
             Some("done") => {
@@ -504,7 +532,8 @@ async fn consume_sse_stream(
                 return Ok(out);
             }
             Some("error") => {
-                let msg = data["message"].as_str()
+                let msg = data["message"]
+                    .as_str()
                     .unwrap_or("Worker reported an error")
                     .to_string();
                 return Err(msg);
@@ -549,7 +578,7 @@ async fn mark_step(
 async fn finalize_run(pool: &SqlitePool, run_id: &str, status: &str, error: Option<&str>) {
     // Compute lineage hash from all step hashes
     let hashes: Vec<String> = sqlx::query(
-        "SELECT step_hash FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at"
+        "SELECT step_hash FROM pipeline_run_steps WHERE run_id = ? ORDER BY created_at",
     )
     .bind(run_id)
     .fetch_all(pool)
@@ -561,14 +590,18 @@ async fn finalize_run(pool: &SqlitePool, run_id: &str, status: &str, error: Opti
 
     let lineage = {
         use sha2::{Digest, Sha256};
-        hex::encode(Sha256::new().chain_update(hashes.join("|").as_bytes()).finalize())
+        hex::encode(
+            Sha256::new()
+                .chain_update(hashes.join("|").as_bytes())
+                .finalize(),
+        )
     };
 
     let _ = sqlx::query(
         "UPDATE pipeline_runs \
          SET status = ?, error = ?, lineage_hash = ?, \
              completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(status)
     .bind(error)

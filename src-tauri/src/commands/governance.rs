@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::collections::HashMap;
-use sha2::{Digest, Sha256};
-use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -107,7 +107,8 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
     let path_str = governance_dir.to_string_lossy().to_string();
 
     // governance_dir is ~/.more_ai/governance; parent() is ~/.more_ai — no second home_dir() call needed.
-    let health_path = governance_dir.parent()
+    let health_path = governance_dir
+        .parent()
         .unwrap_or(&governance_dir)
         .join("governance_health.json");
 
@@ -153,7 +154,8 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
         });
     }
 
-    let mut entries: Vec<PathBuf> = read_result.unwrap()
+    let mut entries: Vec<PathBuf> = read_result
+        .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "md"))
         .collect();
@@ -167,8 +169,12 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
     let mut invalid_count = 0;
 
     for path in entries {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+
         let modified_at = fs::metadata(&path)
             .ok()
             .and_then(|m| m.modified().ok())
@@ -216,7 +222,9 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
                 size: bytes.len(),
                 content: None,
                 is_valid: false,
-                error_message: Some("UTF-8 BOM detected. Convert to UTF-8 without BOM.".to_string()),
+                error_message: Some(
+                    "UTF-8 BOM detected. Convert to UTF-8 without BOM.".to_string(),
+                ),
                 modified_at,
             });
             continue;
@@ -241,7 +249,7 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
 
         valid_count += 1;
         total_size += content.len();
-        
+
         hasher.update(name.as_bytes());
         hasher.update(content.as_bytes());
 
@@ -261,11 +269,14 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
     // M-006: Only write health file when validation outcome changes.
     // Repeated preflight calls during normal execution produce no disk I/O.
     // RFC3339 UTC strings sort lexicographically by time, so string comparison is reliable.
-    let last_was_valid = match (&health.last_success_timestamp, &health.last_failure_timestamp) {
+    let last_was_valid = match (
+        &health.last_success_timestamp,
+        &health.last_failure_timestamp,
+    ) {
         (Some(s), Some(f)) => s > f, // most recent timestamp determines previous state
-        (Some(_), None) => true,      // only success recorded → was valid
-        (None, Some(_)) => false,     // only failure recorded → was invalid
-        (None, None) => !is_valid,    // no history → force write on first call
+        (Some(_), None) => true,     // only success recorded → was valid
+        (None, Some(_)) => false,    // only failure recorded → was invalid
+        (None, None) => !is_valid,   // no history → force write on first call
     };
 
     if is_valid != last_was_valid {
@@ -281,7 +292,11 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
     }
 
     let total_scanned = files.len();
-    let final_hash = if is_valid { Some(hex::encode(hasher.finalize())) } else { None };
+    let final_hash = if is_valid {
+        Some(hex::encode(hasher.finalize()))
+    } else {
+        None
+    };
 
     Ok(GovernanceState {
         path: path_str,
@@ -290,7 +305,11 @@ pub fn get_governance_state() -> Result<GovernanceState, String> {
         files,
         total_size,
         hash: final_hash,
-        error_message: if !is_valid { Some("Governance validation failed. See file details.".to_string()) } else { None },
+        error_message: if !is_valid {
+            Some("Governance validation failed. See file details.".to_string())
+        } else {
+            None
+        },
         total_scanned,
         valid_count,
         invalid_count,
@@ -371,7 +390,7 @@ pub fn open_governance_folder_in_os() -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to open folder: {}", e))?;
     }
-    
+
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
@@ -406,34 +425,45 @@ pub fn get_model_trust_state() -> Result<ModelTrustConfig, String> {
     let content = fs::read_to_string(&trust_file)
         .map_err(|e| format!("Failed to read model_trust.json: {}", e))?;
 
-    let config: ModelTrustConfig = serde_json::from_str(&content)
-        .map_err(|e| format!("Malformed model_trust.json: {}", e))?;
+    let config: ModelTrustConfig =
+        serde_json::from_str(&content).map_err(|e| format!("Malformed model_trust.json: {}", e))?;
 
     Ok(config)
 }
 
-pub async fn evaluate_trust_policy(pool: &sqlx::SqlitePool, model_id: &str) -> Result<TrustPolicy, String> {
+pub async fn evaluate_trust_policy(
+    pool: &sqlx::SqlitePool,
+    model_id: &str,
+) -> Result<TrustPolicy, String> {
     let source_class: String = sqlx::query_scalar("SELECT source_class FROM models WHERE id = ?")
         .bind(model_id)
         .fetch_optional(pool)
         .await
         .map_err(|e| format!("DB error fetching model: {}", e))?
         .unwrap_or_else(|| "unknown".to_string());
-        
+
     let config = get_model_trust_state()?;
-    let policy = config.model_overrides.get(model_id)
+    let policy = config
+        .model_overrides
+        .get(model_id)
         .or_else(|| config.source_class_policies.get(&source_class))
         .unwrap_or(&config.default_policy)
         .clone();
-        
+
     Ok(policy)
 }
 
-pub async fn evaluate_action_permission(pool: &sqlx::SqlitePool, model_id: &str, action: AllowedAction) -> Result<(), String> {
+pub async fn evaluate_action_permission(
+    pool: &sqlx::SqlitePool,
+    model_id: &str,
+    action: AllowedAction,
+) -> Result<(), String> {
     let policy = evaluate_trust_policy(pool, model_id).await?;
     if !policy.allowed_actions.contains(&action) {
-        return Err(format!("Trust policy violation: action '{:?}' is not permitted for model {}", action, model_id));
+        return Err(format!(
+            "Trust policy violation: action '{:?}' is not permitted for model {}",
+            action, model_id
+        ));
     }
     Ok(())
 }
-

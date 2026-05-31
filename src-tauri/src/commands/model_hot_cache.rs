@@ -33,8 +33,8 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::AppState;
 use super::ollama_server::OLLAMA_BASE;
+use crate::AppState;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -57,37 +57,37 @@ const DEFAULT_KEEP_ALIVE_SECS: u64 = 900;
 
 #[derive(Debug, Serialize)]
 pub struct HotCacheWarmResult {
-    pub preloaded:     Vec<String>,   // model names that were sent a keep_alive ping
-    pub already_hot:   Vec<String>,   // already in VRAM — no action needed
-    pub skipped_vram:  Vec<String>,   // skipped because VRAM ceiling would be exceeded
-    pub skipped_conf:  Vec<String>,   // skipped because DNA confidence < threshold
-    pub vram_used_bytes: u64,         // total VRAM in use by Ollama at scan time
+    pub preloaded: Vec<String>, // model names that were sent a keep_alive ping
+    pub already_hot: Vec<String>, // already in VRAM — no action needed
+    pub skipped_vram: Vec<String>, // skipped because VRAM ceiling would be exceeded
+    pub skipped_conf: Vec<String>, // skipped because DNA confidence < threshold
+    pub vram_used_bytes: u64,   // total VRAM in use by Ollama at scan time
 }
 
 #[derive(Debug, Serialize)]
 pub struct HotCacheModel {
-    pub name:          String,
-    pub size_bytes:    u64,
-    pub size_vram:     u64,
+    pub name: String,
+    pub size_bytes: u64,
+    pub size_vram: u64,
     pub vram_fraction: f64,
-    pub loaded_at:     Option<String>,
+    pub loaded_at: Option<String>,
     pub dna_confidence: Option<f64>,
-    pub trigger_type:  Option<String>,
+    pub trigger_type: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct HotCacheStatus {
-    pub models:        Vec<HotCacheModel>,
-    pub total_vram:    u64,    // sum of size_vram across all loaded models
-    pub max_models:    usize,  // MAX_HOT_MODELS constant
-    pub vram_ceiling:  u64,    // VRAM_CEILING_BYTES constant
+    pub models: Vec<HotCacheModel>,
+    pub total_vram: u64,   // sum of size_vram across all loaded models
+    pub max_models: usize, // MAX_HOT_MODELS constant
+    pub vram_ceiling: u64, // VRAM_CEILING_BYTES constant
 }
 
 #[derive(Debug, Serialize)]
 pub struct HotCacheStats {
-    pub total_preloads:   i64,
-    pub total_evictions:  i64,
-    pub dna_triggered:    i64,
+    pub total_preloads: i64,
+    pub total_evictions: i64,
+    pub dna_triggered: i64,
     pub recency_triggered: i64,
     pub avg_dna_confidence: f64,
 }
@@ -102,8 +102,8 @@ struct OllamaPsResponse {
 
 #[derive(serde::Deserialize)]
 struct OllamaPsModel {
-    name:      String,
-    size:      u64,
+    name: String,
+    size: u64,
     size_vram: u64,
 }
 
@@ -115,9 +115,11 @@ async fn get_running_models(client: &reqwest::Client) -> Vec<OllamaPsModel> {
         .await;
 
     match resp {
-        Ok(r) if r.status().is_success() => {
-            r.json::<OllamaPsResponse>().await.map(|p| p.models).unwrap_or_default()
-        }
+        Ok(r) if r.status().is_success() => r
+            .json::<OllamaPsResponse>()
+            .await
+            .map(|p| p.models)
+            .unwrap_or_default(),
         _ => vec![],
     }
 }
@@ -146,14 +148,14 @@ async fn send_keep_alive(client: &reqwest::Client, model: &str, keep_alive_str: 
 /// models with a 15-minute keep_alive.  VRAM-gated — stops if ceiling is hit.
 #[tauri::command]
 pub async fn warm_hot_cache(
-    state:            State<'_, AppState>,
-    keep_alive_mins:  Option<u64>,
+    state: State<'_, AppState>,
+    keep_alive_mins: Option<u64>,
 ) -> Result<HotCacheWarmResult, String> {
     let pool = &*state.pool;
     let keep_secs = keep_alive_mins
         .map(|m| m.min(60) * 60)
         .unwrap_or(DEFAULT_KEEP_ALIVE_SECS);
-    let keep_str  = format!("{}m", keep_secs / 60);
+    let keep_str = format!("{}m", keep_secs / 60);
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -183,7 +185,7 @@ pub async fn warm_hot_cache(
     .into_iter()
     .filter_map(|row| {
         let model_id: String = row.try_get("model_id").ok()?;
-        let rate: f64        = row.try_get("acceptance_rate").ok()?;
+        let rate: f64 = row.try_get("acceptance_rate").ok()?;
         // Only Ollama models (no ':' separator that would indicate a provider prefix,
         // or explicitly prefixed 'ollama:')
         if model_id.starts_with("ollama:") || (!model_id.contains('/') && !model_id.contains('@')) {
@@ -232,15 +234,17 @@ pub async fn warm_hot_cache(
     candidates.retain(|(name, _, _)| seen.insert(name.clone()));
 
     // ── 4. Gate and preload ──────────────────────────────────────────────────
-    let mut preloaded    = Vec::new();
-    let mut already_hot  = Vec::new();
+    let mut preloaded = Vec::new();
+    let mut already_hot = Vec::new();
     let mut skipped_vram = Vec::new();
     let mut skipped_conf = Vec::new();
-    let mut vram_used    = total_vram_used;
-    let now              = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let mut vram_used = total_vram_used;
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     for (model_name, confidence, trigger) in &candidates {
-        if preloaded.len() + already_hot.len() >= MAX_HOT_MODELS { break; }
+        if preloaded.len() + already_hot.len() >= MAX_HOT_MODELS {
+            break;
+        }
 
         // Already loaded — just update DB keep_alive record
         if running_names.contains(model_name) {
@@ -299,9 +303,7 @@ pub async fn warm_hot_cache(
 /// Return the current state of the hot cache by querying Ollama /api/ps live,
 /// merged with the most recent DB metadata for each loaded model.
 #[tauri::command]
-pub async fn get_hot_cache_status(
-    state: State<'_, AppState>,
-) -> Result<HotCacheStatus, String> {
+pub async fn get_hot_cache_status(state: State<'_, AppState>) -> Result<HotCacheStatus, String> {
     let pool = &*state.pool;
 
     let client = reqwest::Client::builder()
@@ -324,9 +326,9 @@ pub async fn get_hot_cache_status(
         // Fetch most recent DB record for this model
         #[derive(sqlx::FromRow)]
         struct DbRow {
-            loaded_at:      String,
+            loaded_at: String,
             dna_confidence: f64,
-            trigger_type:   String,
+            trigger_type: String,
         }
 
         let meta = sqlx::query_as::<_, DbRow>(
@@ -342,20 +344,20 @@ pub async fn get_hot_cache_status(
         .unwrap_or(None);
 
         models.push(HotCacheModel {
-            name:           rm.name.clone(),
-            size_bytes:     rm.size,
-            size_vram:      rm.size_vram,
-            vram_fraction:  vram_frac,
-            loaded_at:      meta.as_ref().map(|m| m.loaded_at.clone()),
+            name: rm.name.clone(),
+            size_bytes: rm.size,
+            size_vram: rm.size_vram,
+            vram_fraction: vram_frac,
+            loaded_at: meta.as_ref().map(|m| m.loaded_at.clone()),
             dna_confidence: meta.as_ref().map(|m| m.dna_confidence),
-            trigger_type:   meta.as_ref().map(|m| m.trigger_type.clone()),
+            trigger_type: meta.as_ref().map(|m| m.trigger_type.clone()),
         });
     }
 
     Ok(HotCacheStatus {
         models,
         total_vram,
-        max_models:   MAX_HOT_MODELS,
+        max_models: MAX_HOT_MODELS,
         vram_ceiling: VRAM_CEILING_BYTES,
     })
 }
@@ -364,7 +366,7 @@ pub async fn get_hot_cache_status(
 /// Ollama releases the VRAM immediately rather than waiting for the natural timeout.
 #[tauri::command]
 pub async fn evict_hot_cache_model(
-    state:      State<'_, AppState>,
+    state: State<'_, AppState>,
     model_name: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
@@ -397,18 +399,18 @@ pub async fn evict_hot_cache_model(
 #[tauri::command]
 pub async fn get_hot_cache_stats(
     state: State<'_, AppState>,
-    days:  Option<i64>,
+    days: Option<i64>,
 ) -> Result<HotCacheStats, String> {
     let pool = &*state.pool;
     let days = days.unwrap_or(30).max(1);
 
     #[derive(sqlx::FromRow)]
     struct StatsRow {
-        total_preloads:    i64,
-        total_evictions:   i64,
-        dna_triggered:     i64,
+        total_preloads: i64,
+        total_evictions: i64,
+        dna_triggered: i64,
         recency_triggered: i64,
-        avg_confidence:    f64,
+        avg_confidence: f64,
     }
 
     let row = sqlx::query_as::<_, StatsRow>(
@@ -427,9 +429,9 @@ pub async fn get_hot_cache_stats(
     .map_err(|e| format!("DB error: {e}"))?;
 
     Ok(HotCacheStats {
-        total_preloads:    row.total_preloads,
-        total_evictions:   row.total_evictions,
-        dna_triggered:     row.dna_triggered,
+        total_preloads: row.total_preloads,
+        total_evictions: row.total_evictions,
+        dna_triggered: row.dna_triggered,
         recency_triggered: row.recency_triggered,
         avg_dna_confidence: row.avg_confidence,
     })

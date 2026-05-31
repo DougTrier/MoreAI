@@ -1,7 +1,6 @@
 /// Shared utilities for Python sidecar server lifecycle management.
 /// All Python server modules should use these helpers to reduce duplication.
 /// CAT-8-001
-
 use std::time::Duration;
 
 /// Find a usable Python executable: system python3/python/py, then bundled embed.
@@ -23,7 +22,12 @@ pub fn find_python() -> Option<String> {
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let candidates = [
         dirs::home_dir().map(|h| h.join(".more_ai").join("python_embed").join("python.exe")),
-        Some(data_dir.join("more.ai").join("python_embed").join("python.exe")),
+        Some(
+            data_dir
+                .join("more.ai")
+                .join("python_embed")
+                .join("python.exe"),
+        ),
     ];
     for maybe in candidates.iter().flatten() {
         if maybe.exists() {

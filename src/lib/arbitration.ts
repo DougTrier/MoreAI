@@ -21,10 +21,10 @@ export function buildArbitrationPacket(
   }
 ): ArbitrationPacket {
   // Strip secrets/API keys (simple regex redaction pass)
-  const secretsRegex = /(?:api[_-]?key|bearer\s+token|secret[_-]?key|password)['"\s:=]+[A-Za-z0-9_\-\.]{16,}/gi;
+  const secretsRegex = /(?:api[_-]?key|bearer\s+token|secret[_-]?key|password)['"\s:=]+[A-Za-z0-9_.-]{16,}/gi;
   
-  let safeUserPrompt = lastUserPrompt.replace(secretsRegex, '[REDACTED_SECRET]');
-  let safeLlmResponse = localLlmResponse.replace(secretsRegex, '[REDACTED_SECRET]');
+  const safeUserPrompt = lastUserPrompt.replace(secretsRegex, '[REDACTED_SECRET]');
+  const safeLlmResponse = localLlmResponse.replace(secretsRegex, '[REDACTED_SECRET]');
 
   // Trim to <= 1,500 tokens. Using a rough estimation of 4 chars = 1 token.
   // 1500 tokens = ~6000 chars.
@@ -46,9 +46,9 @@ export function buildArbitrationPacket(
     }
   }
 
-  let finalCode = options?.codeSnippet ? options.codeSnippet.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
-  let finalErrors = options?.errors ? options.errors.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
-  let finalTests = options?.testResults ? options.testResults.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
+  const finalCode = options?.codeSnippet ? options.codeSnippet.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
+  const finalErrors = options?.errors ? options.errors.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
+  const finalTests = options?.testResults ? options.testResults.replace(secretsRegex, '[REDACTED_SECRET]') : undefined;
 
   const estimatedTokens = Math.ceil((finalPrompt.length + finalLlm.length + (finalCode?.length || 0) + (finalErrors?.length || 0) + (finalTests?.length || 0)) / 4);
 

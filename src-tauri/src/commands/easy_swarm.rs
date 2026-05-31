@@ -286,13 +286,17 @@ pub struct BitNetCandidateInfo {
 /// Return the full BitNet browser model list from the registry.
 /// These are the entries shown in the dropdown in BitNetModelBrowser.
 #[tauri::command]
-pub async fn list_bitnet_browser_models(app: tauri::AppHandle) -> Result<Vec<BitNetBrowserModel>, String> {
+pub async fn list_bitnet_browser_models(
+    app: tauri::AppHandle,
+) -> Result<Vec<BitNetBrowserModel>, String> {
     let registry = load_model_registry(&app)?;
     Ok(registry.bitnet_models)
 }
 
 #[tauri::command]
-pub async fn list_bitnet_candidates(app: tauri::AppHandle) -> Result<Vec<BitNetCandidateInfo>, String> {
+pub async fn list_bitnet_candidates(
+    app: tauri::AppHandle,
+) -> Result<Vec<BitNetCandidateInfo>, String> {
     let registry = load_model_registry(&app)?;
     let mut deduped_tags = std::collections::HashSet::new();
     let mut candidates = Vec::new();

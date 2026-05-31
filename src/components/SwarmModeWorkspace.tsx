@@ -494,7 +494,7 @@ export default function SwarmModeWorkspace() {
 
   const handleCustomizeTemplate = (template: SwarmTemplate) => {
     let roles: { role: string }[] = [];
-    try { roles = JSON.parse(template.lanes_json); } catch(e){}
+    try { roles = JSON.parse(template.lanes_json); } catch(_e){}
 
     const newBranches: SwarmBranch[] = roles.map((r, i) => ({
       id: `t_${i}`,

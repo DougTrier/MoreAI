@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! workflow_reflector.rs — Workflow Reflection Engine
 //! ===================================================
@@ -61,7 +61,9 @@ pub async fn reflect_on_session(
         let model_id: String = m.try_get("model_id").unwrap_or_default();
         let name: String = m.try_get("name").unwrap_or_else(|_| model_id.clone());
         let latency: i64 = m.try_get("latency").unwrap_or(0);
-        let status: String = m.try_get("status").unwrap_or_else(|_| "unknown".to_string());
+        let status: String = m
+            .try_get("status")
+            .unwrap_or_else(|_| "unknown".to_string());
         let retries: i64 = m.try_get("retries").unwrap_or(0);
         match status.as_str() {
             "complete" => {
@@ -103,8 +105,14 @@ pub async fn reflect_on_session(
                (id, session_id, what_worked, what_failed, bottlenecks,
                 underperforming_models, unnecessary_context, overall_quality_score)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
-        id, session_id, worked_json, failed_json, bottleneck_json,
-        underperf_json, context_json, avg_quality
+        id,
+        session_id,
+        worked_json,
+        failed_json,
+        bottleneck_json,
+        underperf_json,
+        context_json,
+        avg_quality
     )
     .execute(pool)
     .await
@@ -121,7 +129,9 @@ pub async fn reflect_on_session(
         unnecessary_context: Vec::new(),
         overall_quality_score: avg_quality,
         user_annotation: None,
-        created_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        created_at: chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string(),
     })
 }
 
@@ -144,19 +154,23 @@ pub async fn get_workflow_lessons(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| WorkflowLesson {
-        id: r.id.unwrap_or_default(),
-        session_id: r.session_id,
-        pipeline_id: r.pipeline_id,
-        what_worked: serde_json::from_str(&r.what_worked).unwrap_or_default(),
-        what_failed: serde_json::from_str(&r.what_failed).unwrap_or_default(),
-        bottlenecks: serde_json::from_str(&r.bottlenecks).unwrap_or_default(),
-        underperforming_models: serde_json::from_str(&r.underperforming_models).unwrap_or_default(),
-        unnecessary_context: serde_json::from_str(&r.unnecessary_context).unwrap_or_default(),
-        overall_quality_score: r.overall_quality_score,
-        user_annotation: r.user_annotation,
-        created_at: r.created_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| WorkflowLesson {
+            id: r.id.unwrap_or_default(),
+            session_id: r.session_id,
+            pipeline_id: r.pipeline_id,
+            what_worked: serde_json::from_str(&r.what_worked).unwrap_or_default(),
+            what_failed: serde_json::from_str(&r.what_failed).unwrap_or_default(),
+            bottlenecks: serde_json::from_str(&r.bottlenecks).unwrap_or_default(),
+            underperforming_models: serde_json::from_str(&r.underperforming_models)
+                .unwrap_or_default(),
+            unnecessary_context: serde_json::from_str(&r.unnecessary_context).unwrap_or_default(),
+            overall_quality_score: r.overall_quality_score,
+            user_annotation: r.user_annotation,
+            created_at: r.created_at,
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -168,7 +182,8 @@ pub async fn annotate_workflow_lesson(
     let pool = &*state.pool;
     sqlx::query!(
         "UPDATE workflow_lessons SET user_annotation = ? WHERE id = ?",
-        annotation, id
+        annotation,
+        id
     )
     .execute(pool)
     .await

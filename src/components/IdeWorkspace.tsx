@@ -538,7 +538,72 @@ function ApiKeyOnboarding({ onClose, onOpenSettings }: { onClose: () => void; on
   );
 }
 
-// ── End ApiKeyOnboarding ────────────────────────────────────────────────────
+// ── OrchManualModelPicker ────────────────────────────────────────────────────
+// Extracted + memoized so typing in the task textarea does NOT re-render the
+// model list (which can have 100+ rows). CSS :hover used instead of JS handlers.
+
+const _orchPickerStyle = `
+.orch-model-row { padding:7px 10px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; border-left:3px solid transparent; transition:background 0.1s; }
+.orch-model-row:hover { background:rgba(255,255,255,0.05); }
+.orch-model-row--selected { background:rgba(99,102,241,0.18)!important; border-left-color:#6366f1; }
+`;
+
+const OrchManualModelPicker = React.memo(function OrchManualModelPicker({
+  localModels, onlineModels, selectedId, onSelect, disabled,
+}: {
+  localModels: { id: string; display_name: string; model_name: string }[];
+  onlineModels: { id: string; display_name: string; model_name: string; cost_tier: string }[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <style>{_orchPickerStyle}</style>
+      <div style={{ border: '1px solid #444', borderRadius: 6, overflow: 'hidden', maxHeight: 220, overflowY: 'auto', background: 'rgba(0,0,0,0.4)' }}>
+        {localModels.length > 0 && (
+          <>
+            <div style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700, color: '#6366f1', background: 'rgba(99,102,241,0.08)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Local Models</div>
+            {localModels.map(m => (
+              <div key={m.id} className={`orch-model-row${selectedId === m.id ? ' orch-model-row--selected' : ''}`}
+                onClick={() => !disabled && onSelect(m.id)}>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text, #ccc)', fontWeight: selectedId === m.id ? 600 : 400 }}>{m.display_name}</div>
+                  <div style={{ fontSize: 10, color: 'var(--color-muted, #666)', marginTop: 1 }}>{m.model_name}</div>
+                </div>
+                <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid rgba(74,222,128,0.2)', flexShrink: 0 }}>local</span>
+              </div>
+            ))}
+          </>
+        )}
+        {onlineModels.length > 0 && (
+          <>
+            <div style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700, color: '#f59e0b', background: 'rgba(245,158,11,0.08)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Online API Models</div>
+            {onlineModels.map(m => {
+              const tc = m.cost_tier === 'premium' ? '#f87171' : m.cost_tier === 'mid' ? '#f59e0b' : '#4ade80';
+              const tb = m.cost_tier === 'premium' ? 'rgba(248,113,113,0.12)' : m.cost_tier === 'mid' ? 'rgba(245,158,11,0.12)' : 'rgba(74,222,128,0.12)';
+              return (
+                <div key={m.id} className={`orch-model-row${selectedId === m.id ? ' orch-model-row--selected' : ''}`}
+                  onClick={() => !disabled && onSelect(m.id)}>
+                  <div>
+                    <div style={{ fontSize: 12, color: 'var(--color-text, #ccc)', fontWeight: selectedId === m.id ? 600 : 400 }}>{m.display_name}</div>
+                    <div style={{ fontSize: 10, color: 'var(--color-muted, #666)', marginTop: 1 }}>{m.model_name}</div>
+                  </div>
+                  <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: tb, color: tc, border: `1px solid ${tc}33`, flexShrink: 0, textTransform: 'capitalize' }}>{m.cost_tier}</span>
+                </div>
+              );
+            })}
+          </>
+        )}
+        {localModels.length === 0 && onlineModels.length === 0 && (
+          <div style={{ padding: 12, fontSize: 12, color: '#666', textAlign: 'center' }}>No models available — add models in the model bar first.</div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+// ── End OrchManualModelPicker ─────────────────────────────────────────────────
 
 export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false }: IdeWorkspaceProps) {
   const { t } = useTranslation();
@@ -714,14 +779,18 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   interface OrchestratorStatus { session_id: string; phase: string; workers_total: number; workers_done: number; workers_failed: number; plan?: OrchestratorPlan; worker_results: OrchestratorWorkerResult[]; synthesis?: string; error?: string; }
   const [orchOpen, setOrchOpen] = useState(false);
   const [orchTask, setOrchTask] = useState('');
-  const [orchTier, setOrchTier] = useState<'budget' | 'balanced' | 'performance'>(
-    () => (localStorage.getItem('ide_orch_tier') as 'budget' | 'balanced' | 'performance' | null) ?? 'balanced'
+  const [orchTier, setOrchTier] = useState<'budget' | 'balanced' | 'performance' | 'manual'>(
+    () => (localStorage.getItem('ide_orch_tier') as 'budget' | 'balanced' | 'performance' | 'manual' | null) ?? 'balanced'
+  );
+  const [orchManualModelId, setOrchManualModelId] = useState<string>(
+    () => localStorage.getItem('ide_orch_manual_model') ?? ''
   );
   const [conductorTier, setConductorTier] = useState<'budget' | 'balanced' | 'performance'>(() => {
     try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as 'budget' | 'balanced' | 'performance'; } catch { return 'balanced'; }
   });
   const [conductorHardwareNote, setConductorHardwareNote] = useState<string>('');
   const [conductorTaskType, setConductorTaskType] = useState<string>('');
+  const [orchCapabilityId, setOrchCapabilityId] = useState<string | null>(null);
   const [orchSessionId, setOrchSessionId] = useState<string | null>(null);
   const [orchStatus, setOrchStatus] = useState<OrchestratorStatus | null>(null);
   const [orchBusy, setOrchBusy] = useState(false);
@@ -731,7 +800,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   // Pick best model for the selected tier — local = Cost Effective (free to run);
   // online tiers: free/cheap → budget, mid → balanced, premium → performance.
-  const pickOrchModel = (tier: 'budget' | 'balanced' | 'performance'): string | null => {
+  // Manual → user-selected model ID.
+  const pickOrchModel = (tier: 'budget' | 'balanced' | 'performance' | 'manual'): string | null => {
+    if (tier === 'manual') return orchManualModelId || null;
     const COST_RANK: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
     if (tier === 'budget') {
       // Local models are free — prefer them; fall back to free/cheap online
@@ -808,8 +879,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setOrchStatus(null);
     setOrchSessionId(null);
     try {
-      const sid = await invoke<string>('orchestrate_task', { taskDescription: task, modelId });
+      // Send opaque capabilityId (preferred) — falls back to workspaceRoot for compatibility.
+      const sid = await invoke<string>('orchestrate_task', {
+        task,
+        modelId,
+        capabilityId: orchCapabilityId ?? undefined,
+        workspaceRoot: orchCapabilityId ? undefined : (workspacePath ?? undefined),
+      });
       setOrchSessionId(sid);
+      setOrchBusy(false); // planning is now running in background; polling takes over
     } catch (e) {
       setOrchBusy(false);
       alert(`Orchestrate error: ${e}`);
@@ -820,7 +898,37 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     if (!orchSessionId) return;
     setOrchBusy(true);
     try {
-      await invoke('execute_orchestration', { sessionId: orchSessionId });
+      // Phase 9.3: determine if model is a cloud provider and require consent.
+      const selectedModel = allModels.find(m => m.id === orchResolvedModel);
+      const isCloud = selectedModel?.source_class === 'online_api';
+      if (isCloud) {
+        const ok = window.confirm(
+          `Cloud send consent required: This Orchestrate session will send up to 12K characters of source snippets ` +
+          `from your workspace to ${selectedModel?.display_name ?? 'a cloud model'}. ` +
+          `Allow?`
+        );
+        if (!ok) { setOrchBusy(false); return; }
+      }
+
+      // Phase 9.5: build worker model IDs — use same model for all workers by default.
+      // Future: expose per-subtask model selection in UI.
+      const subtaskCount = orchStatus?.plan?.subtasks.length ?? 0;
+      const workerModelIds = Array(subtaskCount).fill(orchResolvedModel);
+
+      await invoke('execute_orchestration', {
+        sessionId: orchSessionId,
+        cloudConsent: isCloud ? true : null,
+        workerModelIds: workerModelIds.length > 0 ? workerModelIds : null,
+      });
+      // Optimistically flip to 'executing' so the progress UI renders immediately.
+      setOrchStatus(prev => prev ? {
+        ...prev,
+        phase: 'executing',
+        workers_total: subtaskCount,
+        workers_done: 0,
+        workers_failed: 0,
+      } : prev);
+      setOrchBusy(false);
     } catch (e) {
       setOrchBusy(false);
       alert(`Execute error: ${e}`);
@@ -1306,6 +1414,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setFileContent('');
         setIsLoadingFolder(true);
         setP2pSandboxPath(null); // Clear sandbox mode on manual open
+        // Phase 9.2: register as the approved Orchestrate workspace and store the opaque capability ID.
+        invoke<string>('set_approved_orchestrate_workspace', { workspacePath: selected })
+          .then(capId => setOrchCapabilityId(capId))
+          .catch(() => {});
         // Load any existing project context for this workspace
         invoke<ProjectContextRecord | null>('get_active_project_context', { projectPath: selected })
           .then(ctx => setActiveProjectContext(ctx))
@@ -1709,6 +1821,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
           if (status.phase === 'done' || status.phase === 'cancelled' || status.phase === 'error') {
             if (orchPollRef.current) { clearInterval(orchPollRef.current); orchPollRef.current = null; }
             setOrchBusy(false);
+          } else if (status.phase === 'awaiting_approval') {
+            setOrchBusy(false); // plan is ready — enable the Approve button
           }
         })
         .catch(() => {});
@@ -1737,6 +1851,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_context_scope', contextScope); }, [contextScope]);
   useEffect(() => { try { localStorage.setItem('ide_instance_counts', JSON.stringify(ideInstanceCounts)); } catch {} }, [ideInstanceCounts]);
   useEffect(() => { localStorage.setItem('ide_orch_tier', orchTier); }, [orchTier]);
+  useEffect(() => { localStorage.setItem('ide_orch_manual_model', orchManualModelId); }, [orchManualModelId]);
   useEffect(() => { localStorage.setItem('agent_plan_first', String(planFirst)); }, [planFirst]);
 
   // 3-E: Trigger tooltip overlay when user first enters agent mode after first-run completion
@@ -2590,17 +2705,58 @@ Rules:
         return;
       }
 
-      let [executionPrompt, workspaceSysPrompt] = await Promise.all([
+      const [baseExecutionPrompt, workspaceSysPrompt] = await Promise.all([
         Promise.resolve(isContinue
           ? 'Continue your conversation with each other. Build on what was just discussed and keep writing code.'
           : overridePrompt.trim()),
         buildWorkspaceSystemPrompt(),
       ]);
+      let executionPrompt = baseExecutionPrompt;
 
       if (debugContextAttached && !isContinue) {
         const { buildDebugContext } = await import('../lib/consoleCapture');
         executionPrompt = `${executionPrompt}\n\n${buildDebugContext()}`;
         setDebugContextAttached(false);
+      }
+
+      // Phase 8: Staged Conductor execution path.
+      // When a conductor model and workers are both present, use the real staged
+      // execute_conductor_session instead of concurrent execute_prompt.
+      if (isConductorMode && conductorModelId && orchestraIds.length > 0 && !isContinue) {
+        const conductorSessionId = 'conductor_' + crypto.randomUUID();
+        setIsExecuting(true);
+        setActiveSessionId(conductorSessionId);
+        activeSessionIdRef.current = conductorSessionId;
+        try {
+          const result = await invoke<{
+            session_id: string; plan: string;
+            worker_results: {model_id: string; model_name: string; directive: string; output: string; status: string; cost_usd: number}[];
+            synthesis: string; total_cost_usd: number; status: string;
+          }>('execute_conductor_session', {
+            conductorModelId,
+            workerModelIds: orchestraIds,
+            task: executionPrompt,
+            workspacePath: workspacePath ?? undefined,
+          });
+          // Surface the synthesis as the conductor's response.
+          const conductorMsg: IdeMessage = {
+            id: `${conductorSessionId}:conductor`,
+            role: 'assistant',
+            content: `## Conductor Plan\n\`\`\`json\n${result.plan.slice(0, 500)}\n\`\`\`\n\n## Synthesis\n${result.synthesis}\n\n---\n*Session: ${result.session_id} · Cost: $${result.total_cost_usd.toFixed(4)} · Status: ${result.status}*`,
+            modelId: conductorModelId,
+            streaming: false,
+          };
+          ideHistoryRef.current = [...ideHistoryRef.current, conductorMsg];
+          setIdeMessages(prev => [...prev, conductorMsg]);
+        } catch (e) {
+          setSendError(`Conductor session failed: ${String(e)}`);
+        } finally {
+          setIsExecuting(false);
+          setIsSending(false);
+          setPromptText('');
+          setContextFiles([]);
+        }
+        return;
       }
 
       const sessionId = 'ide_' + crypto.randomUUID();
@@ -2701,12 +2857,13 @@ Rules:
             ? subAgentNames.map((n, i) => `  Agent ${i + 1}: ${n}`).join('\n')
             : '  ⚠ NO SUB-AGENTS ASSIGNED — you cannot complete this task. Tell the user to assign a team.') +
           '\n\n== HOW TO CONDUCT ==\n' +
+          '⚠ CURRENT LIMITATION: All agents run concurrently on the original user prompt.\n' +
+          'Workers do NOT receive your delegation plan as input — they respond independently.\n' +
+          'Your role here is to write a coordination plan and then synthesize worker responses.\n\n' +
           'When given a task:\n' +
           '  1. Read your planning documents (below) to understand the goals.\n' +
-          '  2. Write a clear delegation plan: assign specific subtasks to each named agent.\n' +
-          '  3. Each agent will see your message and act on their assigned portion.\n' +
-          '  4. After agents respond, synthesize their results into a final answer.\n' +
-          '  5. If a task requires file access, make it clear that agents must read the actual files.\n\n' +
+          '  2. Write your delegation plan: assign subtasks to each named agent.\n' +
+          '  3. Synthesize the worker responses into a final answer.\n\n' +
           '== CONDUCTOR PLANNING DOCUMENTS ==\n' +
           'Read these to understand what needs to be done. Do NOT treat them as audit results.\n' +
           fileContentParts.join('');
@@ -3192,6 +3349,7 @@ Rules:
           plan_first:            shouldPlanFirst,
           user_context_hint:     userContextHint,
           domain_trust_hint:     domainTrustHint,
+          per_file_confirm:      agentAllowWrite && agentPerFileConfirm,
         },
       });
     } catch (e: any) {
@@ -4561,7 +4719,7 @@ Rules:
           const isConductorQualified = (m: ModelRecord): boolean => {
             if (!m.enabled) return false;
             // Always include if Colosseum-certified — badge trumps spec
-            if (m.role_badges.includes('conductor')) return true;
+            if ((m.role_badges ?? []).includes('conductor')) return true;
             // Spec path: API models (null context = catalog gap, include) or large local
             const ctx = m.max_context_tokens;
             if (m.source_class === 'local_llm') return ctx != null && ctx >= CONDUCTOR_MIN_CTX;
@@ -4587,9 +4745,10 @@ Rules:
               : ` [${Math.round(ctx / 1_000)}K]`;
           };
           const optionLabel = (m: ModelRecord): string => {
-            const certified = m.role_badges.includes('conductor');
+            const roleBadges = m.role_badges ?? [];
+            const certified = roleBadges.includes('conductor');
             const prefix = certified ? '🏆' : '⭐';
-            const rolePfx = badgePrefix(m.role_badges.filter(r => r !== 'conductor'));
+            const rolePfx = badgePrefix(roleBadges.filter(r => r !== 'conductor'));
             const costBadge = getCostBadge(m);
             return `${prefix}${rolePfx}${costBadge ? ' ' + costBadge : ''} ${m.display_name}${ctxLabel(m)}`;
           };
@@ -6929,6 +7088,26 @@ Rules:
 
             {/* body */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+
+              {/* What Orchestrate does */}
+              <div style={{
+                background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.25)',
+                borderRadius: 8, padding: '10px 12px', marginBottom: 14, fontSize: 11,
+                color: 'var(--color-muted, #aaa)', lineHeight: 1.6,
+              }}>
+                <div style={{ fontWeight: 700, color: '#a5b4fc', marginBottom: 4 }}>🔍 What Orchestrate does</div>
+                <div>A <strong style={{ color: 'var(--color-text, #ccc)' }}>read-only analysis pipeline</strong> — not a coding tool.</div>
+                <div style={{ marginTop: 4 }}>
+                  1. <strong style={{ color: 'var(--color-text, #ccc)' }}>Decomposes</strong> your task into 2–8 parallel subtasks.<br/>
+                  2. <strong style={{ color: 'var(--color-text, #ccc)' }}>Workers</strong> analyze your actual source files simultaneously.<br/>
+                  3. <strong style={{ color: 'var(--color-text, #ccc)' }}>Synthesizes</strong> findings into one unified report you can save.
+                </div>
+                <div style={{ marginTop: 6, padding: '4px 8px', background: 'rgba(248,113,113,0.08)', borderRadius: 4, color: '#fca5a5', fontSize: 10 }}>
+                  ⚠ Workers report findings — they do not write or modify code.
+                  Use the IDE Agent (Write Code tab) for actual coding tasks.
+                </div>
+              </div>
+
               {/* task input */}
               {(!orchStatus || orchStatus.phase === 'error') && (
                 <>
@@ -6952,11 +7131,12 @@ Rules:
                   <label style={{ fontSize: 12, color: 'var(--color-muted, #888)', display: 'block', marginBottom: 6 }}>
                     Budget tier
                   </label>
-                  <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
                     {([
                       { value: 'budget'      as const, label: '💰 Cost Effective', title: 'Free and cheap-tier models — lowest cost per token' },
                       { value: 'balanced'    as const, label: '⚖️ Middle Ground',   title: 'Balanced mix of quality and cost' },
                       { value: 'performance' as const, label: '🚀 Top End',          title: 'Premium models — best quality, higher cost' },
+                      { value: 'manual'      as const, label: '🎛️ Manual',           title: 'Choose any model yourself' },
                     ]).map(opt => (
                       <button
                         key={opt.value}
@@ -6964,7 +7144,7 @@ Rules:
                         disabled={orchBusy}
                         onClick={() => setOrchTier(opt.value)}
                         style={{
-                          flex: 1, padding: '6px 4px', fontSize: 11, fontWeight: orchTier === opt.value ? 700 : 400,
+                          flex: 1, minWidth: 70, padding: '6px 4px', fontSize: 11, fontWeight: orchTier === opt.value ? 700 : 400,
                           borderRadius: 6, cursor: orchBusy ? 'not-allowed' : 'pointer',
                           border: orchTier === opt.value ? '2px solid var(--color-accent, #f59e0b)' : '1px solid #444',
                           background: orchTier === opt.value ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.04)',
@@ -6976,6 +7156,19 @@ Rules:
                       </button>
                     ))}
                   </div>
+
+                  {/* Manual tier — custom dark model picker.
+                      Uses CSS class hover (no JS handlers) to avoid re-renders on every keystroke. */}
+                  {orchTier === 'manual' && (
+                    <OrchManualModelPicker
+                      localModels={localModels}
+                      onlineModels={onlineModels}
+                      selectedId={orchManualModelId}
+                      onSelect={setOrchManualModelId}
+                      disabled={orchBusy}
+                    />
+                  )}
+
                   {/* show which model will be resolved */}
                   {(() => {
                     const m = pickOrchModel(orchTier);
@@ -6984,6 +7177,10 @@ Rules:
                       <div style={{ fontSize: 11, color: 'var(--color-muted, #888)', marginBottom: 14 }}>
                         Will use: <strong style={{ color: 'var(--color-text, #ccc)' }}>{rec.display_name}</strong>
                         {rec.source_class === 'local_llm' ? ' (local)' : ` · ${rec.cost_tier}`}
+                      </div>
+                    ) : orchTier === 'manual' && !orchManualModelId ? (
+                      <div style={{ fontSize: 11, color: '#f59e0b', marginBottom: 14 }}>
+                        Select a model above to continue.
                       </div>
                     ) : (
                       <div style={{ fontSize: 11, color: '#f87171', marginBottom: 14 }}>
@@ -7104,34 +7301,110 @@ Rules:
               {orchStatus?.phase === 'done' && (
                 <>
                   <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: '#4ade80' }}>✅ Orchestration Complete</div>
+
+                  {/* Synthesis — selectable text */}
                   {orchStatus.synthesis && (
-                    <div style={{
-                      background: 'rgba(255,255,255,0.04)', border: '1px solid #2a3a2a',
-                      borderRadius: 6, padding: '12px 14px', fontSize: 12, lineHeight: 1.6,
-                      color: 'var(--color-text, #ccc)', whiteSpace: 'pre-wrap', marginBottom: 14,
-                      maxHeight: '50vh', overflowY: 'auto',
-                    }}>
-                      {orchStatus.synthesis}
-                    </div>
-                  )}
-                  {/* per-worker collapsible results */}
-                  {orchStatus.worker_results.map(wr => (
-                    <details key={wr.subtask_id} style={{ marginBottom: 8 }}>
-                      <summary style={{ fontSize: 11, color: 'var(--color-muted, #888)', cursor: 'pointer' }}>
-                        {wr.status === 'done' ? '✅' : '❌'} Worker: {wr.subtask_title}
-                      </summary>
-                      <div style={{ fontSize: 11, padding: '6px 12px', color: 'var(--color-text, #ccc)', whiteSpace: 'pre-wrap' }}>
-                        {wr.error ? wr.error : wr.output}
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-muted, #888)' }}>📋 Synthesis</span>
+                        <button
+                          onClick={() => navigator.clipboard.writeText(orchStatus.synthesis ?? '')}
+                          style={{ fontSize: 10, padding: '2px 8px', borderRadius: 4, background: 'rgba(255,255,255,0.08)', color: 'var(--color-muted, #888)', border: '1px solid #333', cursor: 'pointer' }}
+                        >Copy</button>
                       </div>
-                    </details>
-                  ))}
-                  <button
-                    onClick={handleOrchReset}
-                    style={{
-                      width: '100%', padding: '8px 0', borderRadius: 6, fontSize: 13, fontWeight: 600,
-                      background: 'rgba(255,255,255,0.08)', color: 'var(--color-text, #ccc)', border: '1px solid #444', cursor: 'pointer',
-                    }}
-                  >🔄 Start New Orchestration</button>
+                      <div style={{
+                        background: 'rgba(255,255,255,0.04)', border: '1px solid #2a3a2a',
+                        borderRadius: 6, padding: '12px 14px', fontSize: 12, lineHeight: 1.6,
+                        color: 'var(--color-text, #ccc)', whiteSpace: 'pre-wrap', marginBottom: 10,
+                        maxHeight: '40vh', overflowY: 'auto',
+                        userSelect: 'text', WebkitUserSelect: 'text',
+                      }}>
+                        {orchStatus.synthesis}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Per-worker results — selectable text + per-worker copy/save */}
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-muted, #888)', marginBottom: 6 }}>
+                      👷 Worker Outputs ({orchStatus.worker_results.length})
+                    </div>
+                    {orchStatus.worker_results.map(wr => {
+                      const content = wr.error ? wr.error : wr.output;
+                      return (
+                        <details key={wr.subtask_id} style={{ marginBottom: 8, border: '1px solid #2a2a2a', borderRadius: 6 }}>
+                          <summary style={{
+                            fontSize: 12, color: 'var(--color-text, #ccc)', cursor: 'pointer',
+                            padding: '8px 10px', display: 'flex', alignItems: 'center', gap: 6,
+                            background: 'rgba(255,255,255,0.03)', borderRadius: '6px 6px 0 0',
+                          }}>
+                            <span style={{ flexShrink: 0 }}>{wr.status === 'done' ? '✅' : '❌'}</span>
+                            <span style={{ flex: 1, fontWeight: 500 }}>{wr.subtask_title}</span>
+                            <span
+                              onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(content); }}
+                              style={{ fontSize: 10, padding: '2px 6px', borderRadius: 3, background: 'rgba(255,255,255,0.08)', color: '#888', border: '1px solid #333', cursor: 'pointer', flexShrink: 0 }}
+                            >Copy</span>
+                            <span
+                              onClick={async (e) => {
+                                e.preventDefault();
+                                try {
+                                  const { save } = await import('@tauri-apps/plugin-dialog');
+                                  const path = await save({
+                                    defaultPath: `${wr.subtask_title.replace(/[^a-z0-9]/gi, '_')}.md`,
+                                    filters: [{ name: 'Markdown', extensions: ['md'] }, { name: 'Text', extensions: ['txt'] }],
+                                  });
+                                  if (path) { const { writeTextFile } = await import('@tauri-apps/plugin-fs'); await writeTextFile(path, content); }
+                                } catch {}
+                              }}
+                              style={{ fontSize: 10, padding: '2px 6px', borderRadius: 3, background: 'rgba(74,222,128,0.1)', color: '#4ade80', border: '1px solid #1a4a2a', cursor: 'pointer', flexShrink: 0 }}
+                            >Save</span>
+                          </summary>
+                          <div style={{
+                            fontSize: 11, padding: '10px 12px', color: 'var(--color-text, #ccc)',
+                            whiteSpace: 'pre-wrap', maxHeight: '30vh', overflowY: 'auto',
+                            userSelect: 'text', WebkitUserSelect: 'text',
+                          }}>
+                            {content || '(no output)'}
+                          </div>
+                        </details>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                    <button
+                      onClick={async () => {
+                        if (!orchStatus) return;
+                        // Build a complete report: synthesis + all worker outputs
+                        const workerSections = orchStatus.worker_results.map(wr =>
+                          `## Worker: ${wr.subtask_title}\n**Status:** ${wr.status}\n\n${wr.error ? wr.error : wr.output}`
+                        ).join('\n\n---\n\n');
+                        const fullReport = [
+                          orchStatus.synthesis ? `## Synthesis\n\n${orchStatus.synthesis}` : '',
+                          workerSections ? `## Worker Outputs\n\n${workerSections}` : '',
+                        ].filter(Boolean).join('\n\n---\n\n');
+                        try {
+                          const { save } = await import('@tauri-apps/plugin-dialog');
+                          const path = await save({
+                            defaultPath: workspacePath ? `${workspacePath}/Swarm Report.md` : 'Swarm Report.md',
+                            filters: [{ name: 'Markdown', extensions: ['md'] }, { name: 'Text', extensions: ['txt'] }],
+                          });
+                          if (path) { const { writeTextFile } = await import('@tauri-apps/plugin-fs'); await writeTextFile(path, fullReport); }
+                        } catch (e) { alert(`Save failed: ${e}`); }
+                      }}
+                      style={{
+                        flex: 1, padding: '8px 0', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                        background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid #1a4a2a', cursor: 'pointer',
+                      }}
+                    >💾 Save Full Report (Synthesis + All Workers)</button>
+                    <button
+                      onClick={handleOrchReset}
+                      style={{
+                        flex: 1, padding: '8px 0', borderRadius: 6, fontSize: 13, fontWeight: 600,
+                        background: 'rgba(255,255,255,0.08)', color: 'var(--color-text, #ccc)', border: '1px solid #444', cursor: 'pointer',
+                      }}
+                    >🔄 New Orchestration</button>
+                  </div>
                 </>
               )}
             </div>
@@ -7142,4 +7415,3 @@ Rules:
     </div>
   );
 }
-

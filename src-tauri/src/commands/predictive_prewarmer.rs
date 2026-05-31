@@ -9,8 +9,8 @@
 use crate::AppState;
 use chrono::{Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::State;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,21 +60,20 @@ pub async fn get_prewarm_prediction(
     .collect();
 
     // Strategy 2: Models from user behavior profile (preferred models)
-    let profile_models: Vec<String> = sqlx::query(
-        "SELECT preferred_models FROM user_behavior_profile LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .and_then(|row| row.try_get::<String, _>("preferred_models").ok())
-    .and_then(|s| {
-        let map: std::collections::HashMap<String, f64> = serde_json::from_str(&s).ok()?;
-        let mut sorted: Vec<(String, f64)> = map.into_iter().collect();
-        sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        Some(sorted.into_iter().take(2).map(|(k, _)| k).collect())
-    })
-    .unwrap_or_default();
+    let profile_models: Vec<String> =
+        sqlx::query("SELECT preferred_models FROM user_behavior_profile LIMIT 1")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|row| row.try_get::<String, _>("preferred_models").ok())
+            .and_then(|s| {
+                let map: std::collections::HashMap<String, f64> = serde_json::from_str(&s).ok()?;
+                let mut sorted: Vec<(String, f64)> = map.into_iter().collect();
+                sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                Some(sorted.into_iter().take(2).map(|(k, _)| k).collect())
+            })
+            .unwrap_or_default();
 
     // Merge and deduplicate predicted models
     let mut predicted_models: Vec<String> = Vec::new();
@@ -103,7 +102,11 @@ pub async fn get_prewarm_prediction(
     .collect();
 
     let hour = now.hour();
-    let base_confidence: f64 = if !predicted_models.is_empty() { 0.72 } else { 0.30 };
+    let base_confidence: f64 = if !predicted_models.is_empty() {
+        0.72
+    } else {
+        0.30
+    };
     let confidence = if (8..=22).contains(&(hour as i32)) {
         (base_confidence + 0.1).min(1.0)
     } else {
@@ -142,7 +145,10 @@ pub async fn trigger_prewarming(
         last_prewarm_at: Some(now),
         enabled: true,
     };
-    *PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }) = Some(status);
+    *PREWARM_STATUS.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = Some(status);
 
     // Keepalive ping for local Ollama models to keep them in VRAM
     for model_id in &prediction.predicted_models {
@@ -151,7 +157,10 @@ pub async fn trigger_prewarming(
             let _ = tokio::spawn(async move {
                 let client = reqwest::Client::new();
                 let _ = client
-                    .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+                    .post(format!(
+                        "{}/api/generate",
+                        super::ollama_server::OLLAMA_BASE
+                    ))
                     .json(&serde_json::json!({
                         "model": model_name,
                         "prompt": "",
@@ -172,7 +181,13 @@ pub async fn trigger_prewarming(
 #[tauri::command]
 pub fn get_prewarming_status() -> PrewarmStatus {
     // Acquire locks independently to avoid ordering deadlock with trigger_prewarming.
-    let status = PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() }).clone();
+    let status = PREWARM_STATUS
+        .lock()
+        .unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        })
+        .clone();
     let enabled = PREWARM_ENABLED.load(Ordering::Relaxed);
     status.unwrap_or(PrewarmStatus {
         models_prewarmed: Vec::new(),
@@ -205,7 +220,7 @@ pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool)
            WHERE start_ts >= datetime('now', '-2 hours')
              AND model_id IS NOT NULL
              AND (model_id LIKE 'ollama:%' OR model_id NOT LIKE '%:%')
-           ORDER BY start_ts DESC LIMIT 5"#
+           ORDER BY start_ts DESC LIMIT 5"#,
     )
     .fetch_all(pool)
     .await
@@ -214,8 +229,13 @@ pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool)
     .map(|r| r.get::<String, _>(0))
     .collect();
 
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    let mut status = PREWARM_STATUS.lock().unwrap_or_else(|e| { eprintln!("[MUTEX-POISON] {}:{}", file!(), line!()); e.into_inner() });
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    let mut status = PREWARM_STATUS.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
     *status = Some(PrewarmStatus {
         models_prewarmed: recent.clone(),
         kb_chunks_prefetched: 0,
@@ -230,7 +250,10 @@ pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool)
         tokio::spawn(async move {
             let client = reqwest::Client::new();
             let _ = client
-                .post(format!("{}/api/generate", super::ollama_server::OLLAMA_BASE))
+                .post(format!(
+                    "{}/api/generate",
+                    super::ollama_server::OLLAMA_BASE
+                ))
                 .json(&serde_json::json!({
                     "model": model_name,
                     "prompt": "",

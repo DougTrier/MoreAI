@@ -1,7 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import React, { useState } from 'react';
-// @ts-ignore
+// @ts-expect-error -- music service types are supplied by the optional sidecar bundle.
 import { MusicService, MusicGenerationProgress } from '../services/musicService';
 import { useTranslation } from '../i18n';
 

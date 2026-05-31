@@ -72,12 +72,12 @@ impl SwarmMode {
     /// Human-readable label for UI display and audit logs.
     pub fn label(&self) -> &'static str {
         match self {
-            SwarmMode::Standard    => "Standard Swarm",
-            SwarmMode::Fractal     => "Fractal Swarm",
+            SwarmMode::Standard => "Standard Swarm",
+            SwarmMode::Fractal => "Fractal Swarm",
             SwarmMode::Adversarial => "Adversarial Security Swarm",
-            SwarmMode::Shadow      => "Shadow Swarm",
-            SwarmMode::RedTeam     => "Red Team Swarm",
-            SwarmMode::Easy        => "Easy Swarm",
+            SwarmMode::Shadow => "Shadow Swarm",
+            SwarmMode::RedTeam => "Red Team Swarm",
+            SwarmMode::Easy => "Easy Swarm",
         }
     }
 
@@ -89,7 +89,10 @@ impl SwarmMode {
 
     /// Returns `true` if this mode requires an active `AppHandle` for Tauri events.
     pub fn requires_app_handle(&self) -> bool {
-        matches!(self, SwarmMode::Standard | SwarmMode::Fractal | SwarmMode::Shadow | SwarmMode::Easy)
+        matches!(
+            self,
+            SwarmMode::Standard | SwarmMode::Fractal | SwarmMode::Shadow | SwarmMode::Easy
+        )
     }
 }
 
@@ -143,7 +146,12 @@ pub struct SwarmResponse {
 
 impl SwarmResponse {
     /// Convenience constructor for a successful response.
-    pub fn ok(run_id: String, mode: SwarmMode, output: Option<String>, result_json: Option<serde_json::Value>) -> Self {
+    pub fn ok(
+        run_id: String,
+        mode: SwarmMode,
+        output: Option<String>,
+        result_json: Option<serde_json::Value>,
+    ) -> Self {
         SwarmResponse {
             run_id,
             mode,
@@ -188,10 +196,10 @@ impl SwarmResponse {
 /// Allows the frontend to render mode selection UI without hard-coded labels.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SwarmModeDescriptor {
-    pub mode:             SwarmMode,
-    pub label:            &'static str,
-    pub makes_llm_calls:  bool,
-    pub description:      &'static str,
+    pub mode: SwarmMode,
+    pub label: &'static str,
+    pub makes_llm_calls: bool,
+    pub description: &'static str,
 }
 
 /// Return the capability descriptor for every registered swarm mode.
@@ -297,7 +305,12 @@ pub async fn dispatch_swarm(
 
         SwarmMode::Adversarial => {
             // Adversarial Security Swarm — deterministic scan in adversarial_swarm.rs
-            match super::adversarial_swarm::run_adversary_check(req.goal.clone(), "text".to_string()).await {
+            match super::adversarial_swarm::run_adversary_check(
+                req.goal.clone(),
+                "text".to_string(),
+            )
+            .await
+            {
                 Ok(report) => {
                     let verdict = report.verdict.clone();
                     let result_json = serde_json::to_value(&report).ok();
@@ -315,7 +328,12 @@ pub async fn dispatch_swarm(
                             "verdict={} blocking={} warnings={}",
                             verdict, report.blocking_count, report.warning_count
                         );
-                        SwarmResponse::ok(req.run_id, SwarmMode::Adversarial, Some(summary), result_json)
+                        SwarmResponse::ok(
+                            req.run_id,
+                            SwarmMode::Adversarial,
+                            Some(summary),
+                            result_json,
+                        )
                     }
                 }
                 Err(e) => SwarmResponse::err(req.run_id, SwarmMode::Adversarial, e),

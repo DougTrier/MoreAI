@@ -30,24 +30,24 @@ use std::sync::{Mutex, OnceLock};
 /// are instant (no network hit).
 #[derive(Clone, Debug)]
 pub struct UserLocation {
-    pub city:     String,
-    pub region:   String,
-    pub country:  String,
-    pub lat:      f64,
-    pub lon:      f64,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+    pub lat: f64,
+    pub lon: f64,
     pub timezone: String,
 }
 
 #[derive(Deserialize)]
 struct IpApiResponse {
-    status:      String,
-    city:        Option<String>,
+    status: String,
+    city: Option<String>,
     #[serde(rename = "regionName")]
     region_name: Option<String>,
-    country:     Option<String>,
-    lat:         Option<f64>,
-    lon:         Option<f64>,
-    timezone:    Option<String>,
+    country: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    timezone: Option<String>,
 }
 
 /// Session cache — populated on first call, reused forever.
@@ -88,11 +88,11 @@ pub async fn get_user_location() -> Option<UserLocation> {
     }
 
     let loc = UserLocation {
-        city:     resp.city.unwrap_or_default(),
-        region:   resp.region_name.unwrap_or_default(),
-        country:  resp.country.unwrap_or_default(),
-        lat:      resp.lat.unwrap_or(0.0),
-        lon:      resp.lon.unwrap_or(0.0),
+        city: resp.city.unwrap_or_default(),
+        region: resp.region_name.unwrap_or_default(),
+        country: resp.country.unwrap_or_default(),
+        lat: resp.lat.unwrap_or(0.0),
+        lon: resp.lon.unwrap_or(0.0),
         timezone: resp.timezone.unwrap_or_default(),
     };
 
@@ -110,18 +110,18 @@ pub async fn get_user_location() -> Option<UserLocation> {
 /// Returns a spoken string listing 5 headlines.
 pub async fn get_news(category: &str) -> Result<String, String> {
     let (feed_url, label) = match category {
-        "tech" | "technology" =>
-            ("https://feeds.bbci.co.uk/news/technology/rss.xml",  "tech"),
-        "world" =>
-            ("https://feeds.bbci.co.uk/news/world/rss.xml",        "world"),
-        "us" | "america" | "united states" =>
-            ("https://feeds.bbci.co.uk/news/us-and-canada/rss.xml","U.S."),
-        "science" | "health" =>
-            ("https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "science"),
-        "sports" | "sport" =>
-            ("https://feeds.bbci.co.uk/sport/rss.xml",             "sports"),
-        _ =>
-            ("https://feeds.bbci.co.uk/news/rss.xml",              "top"),
+        "tech" | "technology" => ("https://feeds.bbci.co.uk/news/technology/rss.xml", "tech"),
+        "world" => ("https://feeds.bbci.co.uk/news/world/rss.xml", "world"),
+        "us" | "america" | "united states" => (
+            "https://feeds.bbci.co.uk/news/us-and-canada/rss.xml",
+            "U.S.",
+        ),
+        "science" | "health" => (
+            "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+            "science",
+        ),
+        "sports" | "sport" => ("https://feeds.bbci.co.uk/sport/rss.xml", "sports"),
+        _ => ("https://feeds.bbci.co.uk/news/rss.xml", "top"),
     };
 
     let client = reqwest::Client::builder()
@@ -151,7 +151,9 @@ pub async fn get_news(category: &str) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join(". ");
 
-    Ok(format!("Here are the {label} headlines from BBC News: {items}."))
+    Ok(format!(
+        "Here are the {label} headlines from BBC News: {items}."
+    ))
 }
 
 /// Extract up to `limit` `<title>` strings from `<item>` elements in an RSS feed.
@@ -162,11 +164,15 @@ fn extract_item_titles(xml: &str, limit: usize) -> Vec<String> {
 
     while titles.len() < limit && pos < xml.len() {
         // Find next <item (handles both <item> and <item attr="...">)
-        let Some(item_off) = xml[pos..].find("<item") else { break };
+        let Some(item_off) = xml[pos..].find("<item") else {
+            break;
+        };
         let item_start = pos + item_off;
 
         // Find matching </item>
-        let Some(item_end_off) = xml[item_start..].find("</item>") else { break };
+        let Some(item_end_off) = xml[item_start..].find("</item>") else {
+            break;
+        };
         let item_end = item_start + item_end_off + 7;
 
         let item_xml = &xml[item_start..item_end];
@@ -183,12 +189,12 @@ fn extract_item_titles(xml: &str, limit: usize) -> Vec<String> {
                     .trim();
                 // Decode common HTML entities
                 let decoded = stripped
-                    .replace("&amp;",  "&")
+                    .replace("&amp;", "&")
                     .replace("&quot;", "\"")
                     .replace("&apos;", "'")
-                    .replace("&#39;",  "'")
-                    .replace("&lt;",   "<")
-                    .replace("&gt;",   ">")
+                    .replace("&#39;", "'")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
                     .replace("&nbsp;", " ");
                 let title = decoded.trim().to_string();
                 if !title.is_empty() {
@@ -241,10 +247,10 @@ fn humanize_weather(raw: &str) -> String {
 
     // ── Speed units ─────────────────────────────────────────────────────────
     // Insert space before "miles / kilometers" so "8miles" reads cleanly
-    s = s.replace("mph",  " miles per hour");
+    s = s.replace("mph", " miles per hour");
     s = s.replace("km/h", " kilometers per hour");
-    s = s.replace("kmh",  " kilometers per hour");
-    s = s.replace("kph",  " kilometers per hour");
+    s = s.replace("kmh", " kilometers per hour");
+    s = s.replace("kph", " kilometers per hour");
 
     // ── Temperature ─────────────────────────────────────────────────────────
     s = s.replace("°F", " degrees Fahrenheit");
@@ -275,8 +281,9 @@ pub async fn get_weather(location: &str) -> Result<String, String> {
     // for a labelled result. Fall back to "?" for auto-detect if ip-api is unavailable.
     let location_part = if location.is_empty() || location == "?" {
         match get_user_location().await {
-            Some(ul) if !ul.city.is_empty() =>
-                urlencoding_simple(&format!("{}, {}", ul.city, ul.region)),
+            Some(ul) if !ul.city.is_empty() => {
+                urlencoding_simple(&format!("{}, {}", ul.city, ul.region))
+            }
             _ => "?".to_string(),
         }
     } else {
@@ -300,7 +307,8 @@ pub async fn get_weather(location: &str) -> Result<String, String> {
     let trimmed = text.trim().to_string();
     if trimmed.is_empty()
         || trimmed.to_lowercase().contains("unknown location")
-        || trimmed.starts_with("<!") {
+        || trimmed.starts_with("<!")
+    {
         return Err(format!("I couldn't find weather data for '{location}'."));
     }
     Ok(humanize_weather(&trimmed))
@@ -368,10 +376,10 @@ pub async fn get_distance(from: &str, to: &str) -> Result<String, String> {
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let (lat2, lon2, name2) = geocode(&client, to).await?;
 
-    let miles  = haversine_miles(lat1, lon1, lat2, lon2);
-    let km     = miles * 1.60934;
+    let miles = haversine_miles(lat1, lon1, lat2, lon2);
+    let km = miles * 1.60934;
     let miles_fmt = format_number(miles.round() as u64);
-    let km_fmt    = format_number(km.round() as u64);
+    let km_fmt = format_number(km.round() as u64);
 
     // Shorten display names to the first comma-separated segment (city/region level)
     let short1 = short_place(&name1);
@@ -454,7 +462,7 @@ pub fn evaluate_math(expr: &str) -> Option<String> {
         .replace("multiplied by", "*")
         .replace("plus", "+")
         .replace("minus", "-")
-        .replace("x", "*")     // handle "5 x 3"
+        .replace("x", "*") // handle "5 x 3"
         .replace("÷", "/")
         .replace("×", "*")
         .replace("²", "^2")
@@ -471,20 +479,24 @@ pub fn evaluate_math(expr: &str) -> Option<String> {
         '-' => a - b,
         '*' => a * b,
         '/' => {
-            if b == 0.0 { return Some("Division by zero — that's undefined! 🤔".to_string()); }
+            if b == 0.0 {
+                return Some("Division by zero — that's undefined! 🤔".to_string());
+            }
             a / b
         }
         '^' => a.powf(b),
         '%' => a % b,
-        _   => return None,
+        _ => return None,
     };
 
     // Format: drop decimal if result is a whole number
     let result_str = if result.fract() == 0.0 && result.abs() < 1e15 {
-        format_number(result.abs() as u64)
-            .pipe_if(result < 0.0, |s| format!("-{s}"))
+        format_number(result.abs() as u64).pipe_if(result < 0.0, |s| format!("-{s}"))
     } else {
-        format!("{result:.4}").trim_end_matches('0').trim_end_matches('.').to_string()
+        format!("{result:.4}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
     };
 
     Some(format!("That's {result_str}."))
@@ -496,9 +508,13 @@ fn extract_binary_op(text: &str) -> Option<(f64, char, f64)> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     // Slide a window of 3 tokens looking for: <number> <op> <number>
     for window in tokens.windows(3) {
-        let Ok(a)   = window[0].parse::<f64>() else { continue };
-        let op_str  = window[1];
-        let Ok(b)   = window[2].parse::<f64>() else { continue };
+        let Ok(a) = window[0].parse::<f64>() else {
+            continue;
+        };
+        let op_str = window[1];
+        let Ok(b) = window[2].parse::<f64>() else {
+            continue;
+        };
         let op = match op_str {
             "+" => '+',
             "-" => '-',
@@ -506,7 +522,7 @@ fn extract_binary_op(text: &str) -> Option<(f64, char, f64)> {
             "/" => '/',
             "^" => '^',
             "%" => '%',
-            _   => continue,
+            _ => continue,
         };
         return Some((a, op, b));
     }
@@ -539,7 +555,11 @@ fn urlencoding_simple(s: &str) -> String {
 
 trait PipeIf: Sized {
     fn pipe_if(self, cond: bool, f: impl FnOnce(Self) -> Self) -> Self {
-        if cond { f(self) } else { self }
+        if cond {
+            f(self)
+        } else {
+            self
+        }
     }
 }
 
@@ -584,10 +604,15 @@ pub async fn get_weather_forecast(location: &str, days: u8) -> Result<String, St
     let url = format!("https://wttr.in/{}?format=j1", urlencoding_simple(&loc));
     let json: serde_json::Value = client
         .get(&url)
-        .send().await.map_err(|e| format!("Forecast request failed: {e}"))?
-        .json().await.map_err(|e| format!("Forecast parse failed: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("Forecast request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Forecast parse failed: {e}"))?;
 
-    let weather = json["weather"].as_array()
+    let weather = json["weather"]
+        .as_array()
         .ok_or("Unexpected forecast response format")?;
 
     let day_labels = ["Today", "Tomorrow", "Day after tomorrow"];
@@ -637,15 +662,21 @@ pub async fn get_weather_yesterday(location: &str) -> Result<String, String> {
 
     let url = format!(
         "https://wttr.in/{}?date={}&format=j1",
-        urlencoding_simple(&loc), yesterday
+        urlencoding_simple(&loc),
+        yesterday
     );
 
     let json: serde_json::Value = client
         .get(&url)
-        .send().await.map_err(|e| format!("Historical request failed: {e}"))?
-        .json().await.map_err(|e| format!("Historical parse failed: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("Historical request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Historical parse failed: {e}"))?;
 
-    let weather = json["weather"].as_array()
+    let weather = json["weather"]
+        .as_array()
         .and_then(|a| a.first())
         .ok_or("No historical data available")?;
 
@@ -657,7 +688,10 @@ pub async fn get_weather_yesterday(location: &str) -> Result<String, String> {
         .and_then(|v| v["value"].as_str())
         .unwrap_or(&loc);
 
-    Ok(format!("Yesterday in {nearest}: {}", describe_day(weather, "yesterday")))
+    Ok(format!(
+        "Yesterday in {nearest}: {}",
+        describe_day(weather, "yesterday")
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -675,8 +709,12 @@ pub async fn get_weather_alerts(lat: f64, lon: f64) -> Result<String, String> {
     let json: serde_json::Value = client
         .get(&url)
         .header("Accept", "application/geo+json")
-        .send().await.map_err(|e| format!("Alerts request failed: {e}"))?
-        .json().await.map_err(|e| format!("Alerts parse failed: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("Alerts request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Alerts parse failed: {e}"))?;
 
     let features = match json["features"].as_array() {
         Some(f) if !f.is_empty() => f,
@@ -686,14 +724,14 @@ pub async fn get_weather_alerts(lat: f64, lon: f64) -> Result<String, String> {
     let mut lines: Vec<String> = Vec::new();
     for feat in features.iter().take(3) {
         let props = &feat["properties"];
-        let event    = props["event"].as_str().unwrap_or("Weather Alert");
+        let event = props["event"].as_str().unwrap_or("Weather Alert");
         let headline = props["headline"].as_str().unwrap_or(event);
         let severity = props["severity"].as_str().unwrap_or("");
         let prefix = match severity {
-            "Extreme"  => "⚠️⚠️ EXTREME — ",
-            "Severe"   => "⚠️ Severe — ",
+            "Extreme" => "⚠️⚠️ EXTREME — ",
+            "Severe" => "⚠️ Severe — ",
             "Moderate" => "⚡ Moderate — ",
-            _          => "",
+            _ => "",
         };
         lines.push(format!("{prefix}{headline}"));
     }
@@ -713,10 +751,10 @@ pub async fn get_weather_alerts(lat: f64, lon: f64) -> Result<String, String> {
 
 #[derive(Clone, Debug)]
 pub struct Alarm {
-    pub id:      String,
+    pub id: String,
     pub fire_at: chrono::DateTime<chrono::Local>,
-    pub label:   Option<String>,
-    pub fired:   bool,
+    pub label: Option<String>,
+    pub fired: bool,
 }
 
 static ALARM_STORE: OnceLock<Mutex<Vec<Alarm>>> = OnceLock::new();
@@ -777,12 +815,14 @@ fn parse_alarm_time(s: &str) -> Option<chrono::DateTime<chrono::Local>> {
 
     // Apply AM/PM
     let hour_24 = match is_pm_hint {
-        Some(true)  if hour < 12 => hour + 12,
+        Some(true) if hour < 12 => hour + 12,
         Some(false) if hour == 12 => 0,
         _ => hour,
     };
 
-    if hour_24 > 23 || min > 59 { return None; }
+    if hour_24 > 23 || min > 59 {
+        return None;
+    }
 
     let today = Local::now().date_naive();
     let naive = NaiveTime::from_hms_opt(hour_24, min, 0)?;
@@ -808,7 +848,12 @@ pub fn set_alarm(time_str: &str) -> Result<String, String> {
     alarm_store()
         .lock()
         .map_err(|_| "Alarm store lock error".to_string())?
-        .push(Alarm { id, fire_at, label: None, fired: false });
+        .push(Alarm {
+            id,
+            fire_at,
+            label: None,
+            fired: false,
+        });
 
     Ok(format!("Alarm set for {human_time}."))
 }
@@ -816,7 +861,7 @@ pub fn set_alarm(time_str: &str) -> Result<String, String> {
 /// Cancel all pending (unfired) alarms.
 pub fn cancel_alarms() -> String {
     let mut store = match alarm_store().lock() {
-        Ok(g)  => g,
+        Ok(g) => g,
         Err(_) => return "Could not access alarm store.".to_string(),
     };
     let pending = store.iter().filter(|a| !a.fired).count();
@@ -824,7 +869,10 @@ pub fn cancel_alarms() -> String {
     if pending == 0 {
         "No active alarms to cancel.".to_string()
     } else {
-        format!("Cancelled {pending} alarm{}.", if pending == 1 { "" } else { "s" })
+        format!(
+            "Cancelled {pending} alarm{}.",
+            if pending == 1 { "" } else { "s" }
+        )
     }
 }
 
@@ -840,13 +888,17 @@ pub fn start_alarm_ticker(app: tauri::AppHandle) {
 
             let to_fire: Vec<(String, chrono::DateTime<chrono::Local>)> = {
                 let mut store = match alarm_store().lock() {
-                    Ok(g)  => g,
+                    Ok(g) => g,
                     Err(_) => continue,
                 };
                 let now = chrono::Local::now();
-                store.iter_mut()
+                store
+                    .iter_mut()
                     .filter(|a| !a.fired && a.fire_at <= now)
-                    .map(|a| { a.fired = true; (a.id.clone(), a.fire_at) })
+                    .map(|a| {
+                        a.fired = true;
+                        (a.id.clone(), a.fire_at)
+                    })
                     .collect()
             };
 
@@ -861,7 +913,10 @@ pub fn start_alarm_ticker(app: tauri::AppHandle) {
                     format!("Good evening! It's {human}.")
                 };
                 use tauri::Emitter;
-                let _ = app.emit("bee:alarm_fired", serde_json::json!({ "message": greeting }));
+                let _ = app.emit(
+                    "bee:alarm_fired",
+                    serde_json::json!({ "message": greeting }),
+                );
             }
         }
     });

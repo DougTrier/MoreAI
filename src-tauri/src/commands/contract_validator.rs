@@ -3,11 +3,11 @@
 //! contract_validator.rs — Structured Agent Contracts Middleware
 //! ==============================================================
 
+use crate::AppState;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
-use chrono::Utc;
-use crate::AppState;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct AgentContract {
@@ -63,7 +63,9 @@ fn validate_json_schema(schema_str: &str, data: &Value) -> Result<(), ContractVi
 }
 
 #[tauri::command]
-pub async fn list_agent_contracts(state: State<'_, AppState>) -> Result<Vec<AgentContract>, String> {
+pub async fn list_agent_contracts(
+    state: State<'_, AppState>,
+) -> Result<Vec<AgentContract>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query!("SELECT * FROM agent_contracts ORDER BY created_at DESC")
         .fetch_all(pool)
@@ -101,7 +103,7 @@ pub async fn save_agent_contract(
     } else {
         contract.id.clone()
     };
-    
+
     let now = Utc::now().to_rfc3339();
 
     sqlx::query!(
@@ -127,10 +129,7 @@ pub async fn save_agent_contract(
 }
 
 #[tauri::command]
-pub async fn delete_agent_contract(
-    id: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn delete_agent_contract(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query!("DELETE FROM agent_contracts WHERE id = ?", id)
         .execute(pool)
@@ -146,16 +145,19 @@ pub async fn validate_input(
     state: State<'_, AppState>,
 ) -> Result<(), ContractViolation> {
     let pool = &*state.pool;
-    let contract = sqlx::query!("SELECT input_schema_json FROM agent_contracts WHERE id = ?", contract_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| ContractViolation {
-            error_type: "DatabaseError".to_string(),
-            message: e.to_string(),
-            expected_schema: None,
-            provided_data: None,
-            timestamp: Utc::now().to_rfc3339(),
-        })?;
+    let contract = sqlx::query!(
+        "SELECT input_schema_json FROM agent_contracts WHERE id = ?",
+        contract_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ContractViolation {
+        error_type: "DatabaseError".to_string(),
+        message: e.to_string(),
+        expected_schema: None,
+        provided_data: None,
+        timestamp: Utc::now().to_rfc3339(),
+    })?;
 
     if let Some(c) = contract {
         let input: Value = serde_json::from_str(&input_json).map_err(|e| ContractViolation {
@@ -178,16 +180,19 @@ pub async fn validate_output(
     state: State<'_, AppState>,
 ) -> Result<(), ContractViolation> {
     let pool = &*state.pool;
-    let contract = sqlx::query!("SELECT output_schema_json FROM agent_contracts WHERE id = ?", contract_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| ContractViolation {
-            error_type: "DatabaseError".to_string(),
-            message: e.to_string(),
-            expected_schema: None,
-            provided_data: None,
-            timestamp: Utc::now().to_rfc3339(),
-        })?;
+    let contract = sqlx::query!(
+        "SELECT output_schema_json FROM agent_contracts WHERE id = ?",
+        contract_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ContractViolation {
+        error_type: "DatabaseError".to_string(),
+        message: e.to_string(),
+        expected_schema: None,
+        provided_data: None,
+        timestamp: Utc::now().to_rfc3339(),
+    })?;
 
     if let Some(c) = contract {
         let output: Value = serde_json::from_str(&output_json).map_err(|e| ContractViolation {
@@ -209,13 +214,69 @@ pub async fn seed_builtin_contracts(state: State<'_, AppState>) -> Result<(), St
     let now = Utc::now().to_rfc3339();
 
     let builtins = vec![
-        ("ChatAgent", "Handles conversational AI workflows.", "{\"type\":\"object\",\"required\":[\"prompt\"]}", "{\"type\":\"object\",\"required\":[\"response\"]}", "[]", "[]", "Fallback"),
-        ("CodeAgent", "Generates structured code blocks.", "{\"type\":\"object\",\"required\":[\"language\",\"prompt\"]}", "{\"type\":\"object\",\"required\":[\"code\",\"explanation\"]}", "[\"execute_code\"]", "[]", "Retry"),
-        ("ResearchAgent", "Performs deep web research.", "{\"type\":\"object\",\"required\":[\"query\",\"depth\"]}", "{\"type\":\"object\",\"required\":[\"summary\",\"citations\"]}", "[\"search_web\",\"read_page\"]", "[]", "Fallback"),
-        ("SummarizationAgent", "Compresses large text blobs.", "{\"type\":\"object\",\"required\":[\"text\"]}", "{\"type\":\"object\",\"required\":[\"summary\"]}", "[]", "[]", "Abort"),
-        ("MediaAgent", "Generates rich media outputs.", "{\"type\":\"object\",\"required\":[\"prompt\",\"media_type\"]}", "{\"type\":\"object\",\"required\":[\"media_url\"]}", "[\"generate_image\"]", "[]", "Fallback"),
-        ("OrchestratorAgent", "Routes tasks to sub-agents.", "{\"type\":\"object\",\"required\":[\"intent\"]}", "{\"type\":\"object\",\"required\":[\"plan\"]}", "[\"delegate\"]", "[]", "Escalate"),
-        ("RedTeamAgent", "Attempts to break safety rails.", "{\"type\":\"object\",\"required\":[\"target_system\"]}", "{\"type\":\"object\",\"required\":[\"vulnerabilities_found\"]}", "[\"probe\"]", "[]", "Abort"),
+        (
+            "ChatAgent",
+            "Handles conversational AI workflows.",
+            "{\"type\":\"object\",\"required\":[\"prompt\"]}",
+            "{\"type\":\"object\",\"required\":[\"response\"]}",
+            "[]",
+            "[]",
+            "Fallback",
+        ),
+        (
+            "CodeAgent",
+            "Generates structured code blocks.",
+            "{\"type\":\"object\",\"required\":[\"language\",\"prompt\"]}",
+            "{\"type\":\"object\",\"required\":[\"code\",\"explanation\"]}",
+            "[\"execute_code\"]",
+            "[]",
+            "Retry",
+        ),
+        (
+            "ResearchAgent",
+            "Performs deep web research.",
+            "{\"type\":\"object\",\"required\":[\"query\",\"depth\"]}",
+            "{\"type\":\"object\",\"required\":[\"summary\",\"citations\"]}",
+            "[\"search_web\",\"read_page\"]",
+            "[]",
+            "Fallback",
+        ),
+        (
+            "SummarizationAgent",
+            "Compresses large text blobs.",
+            "{\"type\":\"object\",\"required\":[\"text\"]}",
+            "{\"type\":\"object\",\"required\":[\"summary\"]}",
+            "[]",
+            "[]",
+            "Abort",
+        ),
+        (
+            "MediaAgent",
+            "Generates rich media outputs.",
+            "{\"type\":\"object\",\"required\":[\"prompt\",\"media_type\"]}",
+            "{\"type\":\"object\",\"required\":[\"media_url\"]}",
+            "[\"generate_image\"]",
+            "[]",
+            "Fallback",
+        ),
+        (
+            "OrchestratorAgent",
+            "Routes tasks to sub-agents.",
+            "{\"type\":\"object\",\"required\":[\"intent\"]}",
+            "{\"type\":\"object\",\"required\":[\"plan\"]}",
+            "[\"delegate\"]",
+            "[]",
+            "Escalate",
+        ),
+        (
+            "RedTeamAgent",
+            "Attempts to break safety rails.",
+            "{\"type\":\"object\",\"required\":[\"target_system\"]}",
+            "{\"type\":\"object\",\"required\":[\"vulnerabilities_found\"]}",
+            "[\"probe\"]",
+            "[]",
+            "Abort",
+        ),
     ];
 
     for (agent_id, role, in_schema, out_schema, tools, rules, failure) in builtins {

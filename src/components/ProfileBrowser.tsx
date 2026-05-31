@@ -1,4 +1,8 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — Phase 12.1
+// Uses default mock peer and calls fake P2P knowledge backend.
+// Backend commands remain registered but return unavailable (Phase 1.11).
+// Do not add an app route until real P2P transport is implemented.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';

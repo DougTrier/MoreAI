@@ -23,12 +23,12 @@
 //!     timeout_s: 120
 //! ```
 
+use crate::commands::dag_compiler::{CompiledExecutionPlan, WorkflowStep};
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
-use crate::AppState;
-use crate::commands::dag_compiler::{WorkflowStep, CompiledExecutionPlan};
 
 // ── YAML schema types (Task 2.1) ──────────────────────────────────────────────
 
@@ -98,8 +98,8 @@ fn yaml_checksum(yaml: &str) -> String {
 
 /// Task 2.2: Parse YAML → CompiledExecutionPlan by routing through DAG compiler logic.
 fn parse_and_compile(yaml: &str) -> Result<PlaybookCompileResult, String> {
-    let manifest: PlaybookManifest = serde_yaml::from_str(yaml)
-        .map_err(|e| format!("YAML parse error: {e}"))?;
+    let manifest: PlaybookManifest =
+        serde_yaml::from_str(yaml).map_err(|e| format!("YAML parse error: {e}"))?;
 
     if manifest.steps.is_empty() {
         return Err("Playbook contains no steps".to_string());
@@ -129,29 +129,41 @@ fn parse_and_compile(yaml: &str) -> Result<PlaybookCompileResult, String> {
     }
 
     // Convert PlaybookStep → WorkflowStep
-    let workflow_steps: Vec<WorkflowStep> = manifest.steps.iter().map(|s| {
-        let params_json = match serde_json::to_string(&s.params) {
-            Ok(j) => j,
-            Err(_) => "{}".to_string(),
-        };
-        if let Some(ref cond) = s.condition {
-            warnings.push(format!("Step '{}' has condition '{}' — runtime evaluation not yet implemented", s.id, cond));
-        }
-        WorkflowStep {
-            step_id: s.id.clone(),
-            tool: s.tool.clone(),
-            model_id: s.model_id.clone(),
-            params_json,
-            depends_on: s.depends_on.clone(),
-            output_ref: s.outputs.first().cloned(),
-        }
-    }).collect();
+    let workflow_steps: Vec<WorkflowStep> = manifest
+        .steps
+        .iter()
+        .map(|s| {
+            let params_json = match serde_json::to_string(&s.params) {
+                Ok(j) => j,
+                Err(_) => "{}".to_string(),
+            };
+            if let Some(ref cond) = s.condition {
+                warnings.push(format!(
+                    "Step '{}' has condition '{}' — runtime evaluation not yet implemented",
+                    s.id, cond
+                ));
+            }
+            WorkflowStep {
+                step_id: s.id.clone(),
+                tool: s.tool.clone(),
+                model_id: s.model_id.clone(),
+                params_json,
+                depends_on: s.depends_on.clone(),
+                output_ref: s.outputs.first().cloned(),
+            }
+        })
+        .collect();
 
     // Use the same DAG compiler logic inline
     let plan = compile_steps(workflow_steps);
     let checksum = yaml_checksum(yaml);
 
-    Ok(PlaybookCompileResult { manifest, plan, checksum, warnings })
+    Ok(PlaybookCompileResult {
+        manifest,
+        plan,
+        checksum,
+        warnings,
+    })
 }
 
 fn compile_steps(steps: Vec<WorkflowStep>) -> CompiledExecutionPlan {
@@ -174,7 +186,9 @@ fn compile_steps(steps: Vec<WorkflowStep>) -> CompiledExecutionPlan {
             waves.push(ids);
             break;
         }
-        for id in &wave { completed.insert(id.clone()); }
+        for id in &wave {
+            completed.insert(id.clone());
+        }
         remaining.retain(|s| !completed.contains(&s.step_id));
         waves.push(wave);
     }
@@ -184,7 +198,9 @@ fn compile_steps(steps: Vec<WorkflowStep>) -> CompiledExecutionPlan {
 
     let mut step_wave: HashMap<String, usize> = HashMap::new();
     for (i, wave) in waves.iter().enumerate() {
-        for id in wave { step_wave.insert(id.clone(), i); }
+        for id in wave {
+            step_wave.insert(id.clone(), i);
+        }
     }
 
     // Fusion detection
@@ -202,20 +218,23 @@ fn compile_steps(steps: Vec<WorkflowStep>) -> CompiledExecutionPlan {
         }
     }
 
-    let compiled: Vec<CompiledStep> = steps.iter().map(|s| {
-        let wave = step_wave.get(&s.step_id).copied().unwrap_or(0);
-        let wave_size = waves.get(wave).map(|w| w.len()).unwrap_or(1);
-        CompiledStep {
-            step_id: s.step_id.clone(),
-            tool: s.tool.clone(),
-            model_id: s.model_id.clone(),
-            params_json: s.params_json.clone(),
-            depends_on: s.depends_on.clone(),
-            can_run_parallel: wave_size > 1,
-            execution_wave: wave,
-            fused_with: fused.get(&s.step_id).cloned(),
-        }
-    }).collect();
+    let compiled: Vec<CompiledStep> = steps
+        .iter()
+        .map(|s| {
+            let wave = step_wave.get(&s.step_id).copied().unwrap_or(0);
+            let wave_size = waves.get(wave).map(|w| w.len()).unwrap_or(1);
+            CompiledStep {
+                step_id: s.step_id.clone(),
+                tool: s.tool.clone(),
+                model_id: s.model_id.clone(),
+                params_json: s.params_json.clone(),
+                depends_on: s.depends_on.clone(),
+                can_run_parallel: wave_size > 1,
+                execution_wave: wave,
+                fused_with: fused.get(&s.step_id).cloned(),
+            }
+        })
+        .collect();
 
     CompiledExecutionPlan {
         plan_id: Uuid::new_v4().to_string(),
@@ -243,21 +262,28 @@ fn rewrite_playbook_for_parallelism(
         // For each (A, B) pair where B currently depends_on A but is independent,
         // replace B's dependency on A with A's own deps (inherit grandparent deps)
         let step_deps = step.depends_on.clone();
-        if step_deps.iter().any(|dep| pairs.contains(&(dep.as_str(), step.id.as_str()))) {
-            let freed: Vec<String> = step_deps.iter()
+        if step_deps
+            .iter()
+            .any(|dep| pairs.contains(&(dep.as_str(), step.id.as_str())))
+        {
+            let freed: Vec<String> = step_deps
+                .iter()
                 .filter(|dep| pairs.contains(&(dep.as_str(), step.id.as_str())))
                 .cloned()
                 .collect();
 
             // Find the deps of the freed step(s) to inherit
-            let inherited: Vec<String> = manifest.steps.iter()
+            let inherited: Vec<String> = manifest
+                .steps
+                .iter()
                 .filter(|s| freed.contains(&s.id))
                 .flat_map(|s| s.depends_on.clone())
                 .filter(|d| !freed.contains(d))
                 .collect();
 
             // Remove freed deps, add inherited ones, dedup
-            let mut new_deps: Vec<String> = step_deps.iter()
+            let mut new_deps: Vec<String> = step_deps
+                .iter()
                 .filter(|d| !freed.contains(d))
                 .cloned()
                 .collect();
@@ -270,26 +296,27 @@ fn rewrite_playbook_for_parallelism(
         }
     }
 
-    serde_yaml::to_string(&updated).unwrap_or_else(|_| {
-        serde_yaml::to_string(manifest).unwrap_or_default()
-    })
+    serde_yaml::to_string(&updated)
+        .unwrap_or_else(|_| serde_yaml::to_string(manifest).unwrap_or_default())
 }
 
 /// Task 2.3/2.4: Detect independent step pairs in a playbook.
 /// A pair (A, B) is "statically independent" if B depends_on A but
 /// none of A's declared outputs appear as template vars in B's params.
 fn find_parallelizable_pairs(manifest: &PlaybookManifest) -> Vec<(String, String)> {
-    let step_map: std::collections::HashMap<&str, &PlaybookStep> = manifest.steps
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
+    let step_map: std::collections::HashMap<&str, &PlaybookStep> =
+        manifest.steps.iter().map(|s| (s.id.as_str(), s)).collect();
 
     let mut pairs = vec![];
 
     for step_b in &manifest.steps {
-        if step_b.depends_on.len() != 1 { continue; }
+        if step_b.depends_on.len() != 1 {
+            continue;
+        }
         let dep_id = &step_b.depends_on[0];
-        let Some(step_a) = step_map.get(dep_id.as_str()) else { continue; };
+        let Some(step_a) = step_map.get(dep_id.as_str()) else {
+            continue;
+        };
 
         if step_a.outputs.is_empty() {
             // A declares no outputs → B can't depend on A's data → parallelizable
@@ -299,7 +326,9 @@ fn find_parallelizable_pairs(manifest: &PlaybookManifest) -> Vec<(String, String
 
         // Check if any of A's output names appear in B's params string
         let b_params_str = serde_yaml::to_string(&step_b.params).unwrap_or_default();
-        let any_used = step_a.outputs.iter()
+        let any_used = step_a
+            .outputs
+            .iter()
             .any(|out| b_params_str.contains(out.as_str()));
 
         if !any_used {
@@ -314,9 +343,7 @@ fn find_parallelizable_pairs(manifest: &PlaybookManifest) -> Vec<(String, String
 
 /// Task 2.2: Parse + compile a YAML playbook, returning the execution plan.
 #[tauri::command]
-pub async fn compile_playbook_yaml(
-    yaml_content: String,
-) -> Result<PlaybookCompileResult, String> {
+pub async fn compile_playbook_yaml(yaml_content: String) -> Result<PlaybookCompileResult, String> {
     parse_and_compile(&yaml_content)
 }
 
@@ -333,7 +360,11 @@ pub async fn save_playbook(
     // Validate YAML before saving
     let result = parse_and_compile(&yaml_content)?;
     let checksum = result.checksum.clone();
-    let version = result.manifest.version.clone().unwrap_or_else(|| "1.0".to_string());
+    let version = result
+        .manifest
+        .version
+        .clone()
+        .unwrap_or_else(|| "1.0".to_string());
     let desc = description.or(result.manifest.description.clone());
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -348,35 +379,49 @@ pub async fn save_playbook(
     .execute(pool).await.map_err(|e| e.to_string())?;
 
     Ok(PlaybookRecord {
-        id, name, version, description: desc,
-        yaml_content, checksum, is_optimized: false,
-        original_id: None, created_at: now.clone(), updated_at: now,
+        id,
+        name,
+        version,
+        description: desc,
+        yaml_content,
+        checksum,
+        is_optimized: false,
+        original_id: None,
+        created_at: now.clone(),
+        updated_at: now,
     })
 }
 
 #[tauri::command]
-pub async fn list_playbooks(
-    state: State<'_, AppState>,
-) -> Result<Vec<PlaybookRecord>, String> {
+pub async fn list_playbooks(state: State<'_, AppState>) -> Result<Vec<PlaybookRecord>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query(
         "SELECT id, name, version, description, yaml_content, checksum, \
                 is_optimized, original_id, created_at, updated_at \
-         FROM playbooks ORDER BY updated_at DESC"
+         FROM playbooks ORDER BY updated_at DESC",
     )
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| {
-        use sqlx::Row;
-        PlaybookRecord {
-            id: r.get("id"), name: r.get("name"),
-            version: r.get("version"), description: r.get("description"),
-            yaml_content: r.get("yaml_content"), checksum: r.get("checksum"),
-            is_optimized: r.get::<i64, _>("is_optimized") != 0,
-            original_id: r.get("original_id"),
-            created_at: r.get("created_at"), updated_at: r.get("updated_at"),
-        }
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            use sqlx::Row;
+            PlaybookRecord {
+                id: r.get("id"),
+                name: r.get("name"),
+                version: r.get("version"),
+                description: r.get("description"),
+                yaml_content: r.get("yaml_content"),
+                checksum: r.get("checksum"),
+                is_optimized: r.get::<i64, _>("is_optimized") != 0,
+                original_id: r.get("original_id"),
+                created_at: r.get("created_at"),
+                updated_at: r.get("updated_at"),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -388,20 +433,26 @@ pub async fn get_playbook(
     let row = sqlx::query(
         "SELECT id, name, version, description, yaml_content, checksum, \
                 is_optimized, original_id, created_at, updated_at \
-         FROM playbooks WHERE id = ?"
+         FROM playbooks WHERE id = ?",
     )
     .bind(&playbook_id)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?
     .ok_or_else(|| format!("Playbook '{playbook_id}' not found"))?;
 
     use sqlx::Row;
     Ok(PlaybookRecord {
-        id: row.get("id"), name: row.get("name"),
-        version: row.get("version"), description: row.get("description"),
-        yaml_content: row.get("yaml_content"), checksum: row.get("checksum"),
+        id: row.get("id"),
+        name: row.get("name"),
+        version: row.get("version"),
+        description: row.get("description"),
+        yaml_content: row.get("yaml_content"),
+        checksum: row.get("checksum"),
         is_optimized: row.get::<i64, _>("is_optimized") != 0,
         original_id: row.get("original_id"),
-        created_at: row.get("created_at"), updated_at: row.get("updated_at"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     })
 }
 
@@ -412,9 +463,15 @@ pub async fn delete_playbook(
 ) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query("DELETE FROM playbooks WHERE id = ?")
-        .bind(&playbook_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&playbook_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM playbook_runs WHERE playbook_id = ?")
-        .bind(&playbook_id).execute(pool).await.map_err(|e| e.to_string())?;
+        .bind(&playbook_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -452,20 +509,24 @@ pub async fn analyze_playbook_for_optimization(
 ) -> Result<PlaybookOptimizationResult, String> {
     let pool = &*state.pool;
 
-    let row = sqlx::query(
-        "SELECT id, name, yaml_content FROM playbooks WHERE id = ?"
-    )
-    .bind(&playbook_id)
-    .fetch_optional(pool).await.map_err(|e| e.to_string())?
-    .ok_or_else(|| format!("Playbook '{playbook_id}' not found"))?;
+    let row = sqlx::query("SELECT id, name, yaml_content FROM playbooks WHERE id = ?")
+        .bind(&playbook_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Playbook '{playbook_id}' not found"))?;
 
     use sqlx::Row;
     let yaml_content: String = row.get("yaml_content");
     let name: String = row.get("name");
 
     let run_count_row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM playbook_runs WHERE playbook_id = ? AND status = 'completed'"
-    ).bind(&playbook_id).fetch_one(pool).await.unwrap_or((0,));
+        "SELECT COUNT(*) FROM playbook_runs WHERE playbook_id = ? AND status = 'completed'",
+    )
+    .bind(&playbook_id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or((0,));
     let run_count = run_count_row.0 as usize;
 
     let result = parse_and_compile(&yaml_content)?;
@@ -496,7 +557,8 @@ pub async fn analyze_playbook_for_optimization(
     let new_checksum = yaml_checksum(&optimized_yaml);
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let proposal_id = Uuid::new_v4().to_string();
-    let pair_desc: Vec<String> = parallelizable.iter()
+    let pair_desc: Vec<String> = parallelizable
+        .iter()
         .map(|(a, b)| format!("'{a}' ∥ '{b}'"))
         .collect();
     let pairs_str = pair_desc.join(", ");
@@ -512,12 +574,18 @@ pub async fn analyze_playbook_for_optimization(
          (id, proposal_type, title, description, current_value, proposed_value, \
           expected_improvement, confidence, status, created_at) \
          VALUES (?, 'playbook_parallelize', ?, ?, ?, ?, \
-                 'Reduces critical path length — steps execute concurrently', ?, 'pending', ?)"
+                 'Reduces critical path length — steps execute concurrently', ?, 'pending', ?)",
     )
-    .bind(&proposal_id).bind(&title).bind(&desc)
-    .bind(&yaml_content).bind(&optimized_yaml)
-    .bind(confidence).bind(&now)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&proposal_id)
+    .bind(&title)
+    .bind(&desc)
+    .bind(&yaml_content)
+    .bind(&optimized_yaml)
+    .bind(confidence)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // Save the optimized playbook as a variant (not replacing the original)
     let opt_id = Uuid::new_v4().to_string();
@@ -548,7 +616,9 @@ pub async fn run_playbook_optimization_sweep(
 ) -> Result<Vec<PlaybookOptimizationResult>, String> {
     let pool = &*state.pool;
     let rows = sqlx::query("SELECT id FROM playbooks WHERE is_optimized = 0")
-        .fetch_all(pool).await.map_err(|e| e.to_string())?;
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let mut results = vec![];
     for row in rows {
@@ -574,22 +644,28 @@ pub async fn get_playbook_runs(
         "SELECT id, playbook_id, status, started_at, completed_at, \
                 step_results_json, error, created_at \
          FROM playbook_runs WHERE playbook_id = ? \
-         ORDER BY created_at DESC LIMIT ?"
+         ORDER BY created_at DESC LIMIT ?",
     )
-    .bind(&playbook_id).bind(lim)
-    .fetch_all(pool).await.map_err(|e| e.to_string())?;
+    .bind(&playbook_id)
+    .bind(lim)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(rows.into_iter().map(|r| {
-        use sqlx::Row;
-        serde_json::json!({
-            "id": r.get::<String, _>("id"),
-            "playbook_id": r.get::<String, _>("playbook_id"),
-            "status": r.get::<String, _>("status"),
-            "started_at": r.get::<Option<String>, _>("started_at"),
-            "completed_at": r.get::<Option<String>, _>("completed_at"),
-            "step_results_json": r.get::<String, _>("step_results_json"),
-            "error": r.get::<Option<String>, _>("error"),
-            "created_at": r.get::<String, _>("created_at"),
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            use sqlx::Row;
+            serde_json::json!({
+                "id": r.get::<String, _>("id"),
+                "playbook_id": r.get::<String, _>("playbook_id"),
+                "status": r.get::<String, _>("status"),
+                "started_at": r.get::<Option<String>, _>("started_at"),
+                "completed_at": r.get::<Option<String>, _>("completed_at"),
+                "step_results_json": r.get::<String, _>("step_results_json"),
+                "error": r.get::<Option<String>, _>("error"),
+                "created_at": r.get::<String, _>("created_at"),
+            })
         })
-    }).collect())
+        .collect())
 }

@@ -96,19 +96,26 @@ pub struct SimulationPreference {
 
 fn compute_plan_hash(steps: &[PlanStep], context: &PlanContext) -> String {
     let steps_json = serde_json::to_string(
-        &steps.iter().map(|s| serde_json::json!({
-            "step_id": s.step_id,
-            "action": s.action,
-            "worker": s.worker,
-            "params": s.params,
-            "depends_on": s.depends_on,
-        })).collect::<Vec<_>>()
-    ).unwrap_or_default();
+        &steps
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "step_id": s.step_id,
+                    "action": s.action,
+                    "worker": s.worker,
+                    "params": s.params,
+                    "depends_on": s.depends_on,
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_default();
     let ctx_json = serde_json::to_string(&serde_json::json!({
         "run_type": context.run_type,
         "tags": context.tags,
         "active_policies": context.active_policies,
-    })).unwrap_or_default();
+    }))
+    .unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(steps_json.as_bytes());
     hasher.update(ctx_json.as_bytes());
@@ -129,7 +136,16 @@ fn tokens_to_time(tokens: i64) -> f64 {
 }
 
 // Destructive action patterns that trigger policy checks
-const DESTRUCTIVE_ACTIONS: &[&str] = &["delete", "drop", "truncate", "wipe", "purge", "rm", "uninstall", "revoke"];
+const DESTRUCTIVE_ACTIONS: &[&str] = &[
+    "delete",
+    "drop",
+    "truncate",
+    "wipe",
+    "purge",
+    "rm",
+    "uninstall",
+    "revoke",
+];
 
 fn is_destructive(step: &PlanStep) -> bool {
     let action_lc = step.action.to_lowercase();
@@ -146,19 +162,26 @@ fn detect_cycles(steps: &[PlanStep]) -> Result<Vec<String>, Vec<String>> {
     use std::collections::{HashMap, HashSet};
 
     let ids: HashSet<&str> = steps.iter().map(|s| s.step_id.as_str()).collect();
-    let mut in_degree: HashMap<&str, usize> = steps.iter().map(|s| (s.step_id.as_str(), 0)).collect();
+    let mut in_degree: HashMap<&str, usize> =
+        steps.iter().map(|s| (s.step_id.as_str(), 0)).collect();
     let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
 
     for step in steps {
         for dep in &step.depends_on {
             if ids.contains(dep.as_str()) {
                 *in_degree.entry(step.step_id.as_str()).or_insert(0) += 1;
-                adj.entry(dep.as_str()).or_default().push(step.step_id.as_str());
+                adj.entry(dep.as_str())
+                    .or_default()
+                    .push(step.step_id.as_str());
             }
         }
     }
 
-    let mut queue: Vec<&str> = in_degree.iter().filter(|(_, &d)| d == 0).map(|(&id, _)| id).collect();
+    let mut queue: Vec<&str> = in_degree
+        .iter()
+        .filter(|(_, &d)| d == 0)
+        .map(|(&id, _)| id)
+        .collect();
     let mut visited = 0usize;
     let mut order = Vec::new();
 
@@ -178,7 +201,8 @@ fn detect_cycles(steps: &[PlanStep]) -> Result<Vec<String>, Vec<String>> {
 
     if visited < steps.len() {
         // Nodes not in `order` are in the cycle
-        let cycle_nodes: Vec<String> = steps.iter()
+        let cycle_nodes: Vec<String> = steps
+            .iter()
             .map(|s| s.step_id.as_str())
             .filter(|id| !order.iter().any(|o| o == id))
             .map(String::from)
@@ -191,7 +215,11 @@ fn detect_cycles(steps: &[PlanStep]) -> Result<Vec<String>, Vec<String>> {
 
 // ── Core Simulation ────────────────────────────────────────────────────────────
 
-async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::SqlitePool) -> SimulationReport {
+async fn run_simulation(
+    steps: &[PlanStep],
+    context: &PlanContext,
+    pool: &sqlx::SqlitePool,
+) -> SimulationReport {
     let plan_hash = compute_plan_hash(steps, context);
     let mut all_issues: Vec<SimIssue> = Vec::new();
     let mut step_results: Vec<StepSimResult> = Vec::new();
@@ -204,12 +232,16 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
         all_issues.push(SimIssue {
             severity: "error".into(),
             code: "cycle_detected".into(),
-            message: format!("Dependency cycle detected involving steps: {}", cycle_nodes.join(", ")),
+            message: format!(
+                "Dependency cycle detected involving steps: {}",
+                cycle_nodes.join(", ")
+            ),
             step_id: cycle_nodes.first().cloned(),
         });
     }
 
-    let known_ids: std::collections::HashSet<&str> = steps.iter().map(|s| s.step_id.as_str()).collect();
+    let known_ids: std::collections::HashSet<&str> =
+        steps.iter().map(|s| s.step_id.as_str()).collect();
 
     for step in steps {
         let mut step_issues: Vec<SimIssue> = Vec::new();
@@ -225,7 +257,10 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
                 step_issues.push(SimIssue {
                     severity: "warning".into(),
                     code: "unknown_dependency".into(),
-                    message: format!("Step '{}' depends on '{}' which is not in this plan.", step.step_id, dep),
+                    message: format!(
+                        "Step '{}' depends on '{}' which is not in this plan.",
+                        step.step_id, dep
+                    ),
                     step_id: Some(step.step_id.clone()),
                 });
             }
@@ -264,7 +299,10 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
             step_issues.push(SimIssue {
                 severity: "warning".into(),
                 code: "destructive_action".into(),
-                message: format!("Step '{}' contains a potentially destructive action: '{}'.", step.step_id, step.action),
+                message: format!(
+                    "Step '{}' contains a potentially destructive action: '{}'.",
+                    step.step_id, step.action
+                ),
                 step_id: Some(step.step_id.clone()),
             });
         }
@@ -287,10 +325,22 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
             }
         }
 
-        let worst = step_issues.iter().map(|i| i.severity.as_str()).max_by_key(|&s| match s {
-            "error" => 2, "warning" => 1, _ => 0,
-        }).unwrap_or("ok");
-        let status = if worst == "error" { "blocked" } else if worst == "warning" { "warning" } else { "ok" };
+        let worst = step_issues
+            .iter()
+            .map(|i| i.severity.as_str())
+            .max_by_key(|&s| match s {
+                "error" => 2,
+                "warning" => 1,
+                _ => 0,
+            })
+            .unwrap_or("ok");
+        let status = if worst == "error" {
+            "blocked"
+        } else if worst == "warning" {
+            "warning"
+        } else {
+            "ok"
+        };
 
         all_issues.extend(step_issues.clone());
         step_results.push(StepSimResult {
@@ -318,18 +368,24 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
 
         for row in rows {
             let applies_to_json: String = row.try_get("applies_to").unwrap_or_default();
-            let applies_to: Vec<String> = serde_json::from_str(&applies_to_json).unwrap_or_default();
+            let applies_to: Vec<String> =
+                serde_json::from_str(&applies_to_json).unwrap_or_default();
             let overlap = applies_to.iter().any(|t| context.tags.contains(t));
             if overlap || applies_to.is_empty() {
                 let confidence: f64 = row.try_get("confidence").unwrap_or(0.0);
                 let source: String = row.try_get("source").unwrap_or_default();
                 let pattern_type: String = row.try_get("pattern_type").unwrap_or_default();
                 let observation: String = row.try_get("observation").unwrap_or_default();
-                let recommended_action: String = row.try_get("recommended_action").unwrap_or_default();
+                let recommended_action: String =
+                    row.try_get("recommended_action").unwrap_or_default();
                 let id: String = row.try_get("id").unwrap_or_default();
 
                 if confidence >= 0.6 {
-                    let severity = if source == "user_confirmed" && confidence >= 0.8 { "warning" } else { "info" };
+                    let severity = if source == "user_confirmed" && confidence >= 0.8 {
+                        "warning"
+                    } else {
+                        "info"
+                    };
                     all_issues.push(SimIssue {
                         severity: severity.to_string(),
                         code: format!("pattern_{}", pattern_type),
@@ -367,7 +423,9 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
     // Determine risk level
     let has_blocking = all_issues.iter().any(|i| i.severity == "error");
     let has_warnings = all_issues.iter().any(|i| i.severity == "warning");
-    let high_conf_pattern = pattern_matches.iter().any(|p| p.confidence >= 0.8 && p.source == "user_confirmed");
+    let high_conf_pattern = pattern_matches
+        .iter()
+        .any(|p| p.confidence >= 0.8 && p.source == "user_confirmed");
 
     let risk_level = if has_blocking {
         "high"
@@ -377,8 +435,16 @@ async fn run_simulation(steps: &[PlanStep], context: &PlanContext, pool: &sqlx::
         "low"
     };
 
-    let blocking_issues: Vec<SimIssue> = all_issues.iter().filter(|i| i.severity == "error").cloned().collect();
-    let warnings: Vec<SimIssue> = all_issues.iter().filter(|i| i.severity == "warning").cloned().collect();
+    let blocking_issues: Vec<SimIssue> = all_issues
+        .iter()
+        .filter(|i| i.severity == "error")
+        .cloned()
+        .collect();
+    let warnings: Vec<SimIssue> = all_issues
+        .iter()
+        .filter(|i| i.severity == "warning")
+        .cloned()
+        .collect();
 
     SimulationReport {
         plan_hash,
@@ -402,7 +468,9 @@ async fn get_pref_raw(pool: &sqlx::SqlitePool) -> SimulationPreference {
 
     match row {
         Ok(r) => SimulationPreference {
-            trigger_level: r.try_get("trigger_level").unwrap_or_else(|_| "always".into()),
+            trigger_level: r
+                .try_get("trigger_level")
+                .unwrap_or_else(|_| "always".into()),
             min_cost_threshold_usd: r.try_get("min_cost_threshold_usd").unwrap_or(0.10),
             updated_at: r.try_get("updated_at").unwrap_or_default(),
         },
@@ -460,13 +528,11 @@ pub async fn get_simulation_report(
     report_id: String,
 ) -> Result<SimulationReport, String> {
     let pool: &sqlx::SqlitePool = &*state.pool;
-    let row = sqlx::query(
-        "SELECT report_json FROM simulation_reports WHERE id = ?"
-    )
-    .bind(&report_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row = sqlx::query("SELECT report_json FROM simulation_reports WHERE id = ?")
+        .bind(&report_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let json: String = row.try_get("report_json").map_err(|e| e.to_string())?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
@@ -482,24 +548,27 @@ pub async fn list_simulation_reports(
 
     let rows = sqlx::query(
         "SELECT id, run_id, plan_hash, risk_level, can_proceed, simulated_at
-         FROM simulation_reports ORDER BY simulated_at DESC LIMIT ?"
+         FROM simulation_reports ORDER BY simulated_at DESC LIMIT ?",
     )
     .bind(limit)
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    let items: Vec<serde_json::Value> = rows.iter().map(|r| {
-        let can_proceed: i64 = r.try_get("can_proceed").unwrap_or(1);
-        serde_json::json!({
-            "id": r.try_get::<String, _>("id").unwrap_or_default(),
-            "run_id": r.try_get::<Option<String>, _>("run_id").unwrap_or_default(),
-            "plan_hash": r.try_get::<String, _>("plan_hash").unwrap_or_default(),
-            "risk_level": r.try_get::<String, _>("risk_level").unwrap_or_default(),
-            "can_proceed": can_proceed == 1,
-            "simulated_at": r.try_get::<String, _>("simulated_at").unwrap_or_default(),
+    let items: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|r| {
+            let can_proceed: i64 = r.try_get("can_proceed").unwrap_or(1);
+            serde_json::json!({
+                "id": r.try_get::<String, _>("id").unwrap_or_default(),
+                "run_id": r.try_get::<Option<String>, _>("run_id").unwrap_or_default(),
+                "plan_hash": r.try_get::<String, _>("plan_hash").unwrap_or_default(),
+                "risk_level": r.try_get::<String, _>("risk_level").unwrap_or_default(),
+                "can_proceed": can_proceed == 1,
+                "simulated_at": r.try_get::<String, _>("simulated_at").unwrap_or_default(),
+            })
         })
-    }).collect();
+        .collect();
 
     Ok(items)
 }
@@ -521,14 +590,17 @@ pub async fn set_simulation_preference(
     let pool: &sqlx::SqlitePool = &*state.pool;
     let valid_levels = ["always", "medium_risk", "high_cost", "never"];
     if !valid_levels.contains(&trigger_level.as_str()) {
-        return Err(format!("trigger_level must be one of: {}", valid_levels.join(", ")));
+        return Err(format!(
+            "trigger_level must be one of: {}",
+            valid_levels.join(", ")
+        ));
     }
 
     sqlx::query(
         "UPDATE simulation_preferences
          SET trigger_level = ?, min_cost_threshold_usd = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = 1"
+         WHERE id = 1",
     )
     .bind(&trigger_level)
     .bind(min_cost_threshold_usd)

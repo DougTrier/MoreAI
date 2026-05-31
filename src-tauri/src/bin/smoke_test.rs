@@ -15,10 +15,8 @@ mod profile_migrations;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting Verification Engine Smoke Test...");
 
-    let pool = SqlitePoolOptions::new()
-        .connect("sqlite::memory:")
-        .await?;
-        
+    let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await?;
+
     profile_migrations::migrator().run(&pool).await?;
 
     // 2. Add a dummy task to TASK_LIST.md for testing
@@ -31,7 +29,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Parse tasks
     let tasks = parse_workspace_task_list_inner().await?;
-    let task = tasks.iter().find(|t| t.text == "TEMPORARY_SMOKE_TEST_TASK").expect("Task not found");
+    let task = tasks
+        .iter()
+        .find(|t| t.text == "TEMPORARY_SMOKE_TEST_TASK")
+        .expect("Task not found");
     let task_id = task.task_id.clone();
     let task_line_hash = task.line_hash.clone();
 
@@ -39,14 +40,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Attempt mark_task_complete with no verification -> blocked
     println!("Attempting mark_task_complete with no verification...");
-    let res = mark_task_complete_inner(
-        &pool,
-        task_id.clone(),
-        task_line_hash.clone(),
-        None,
-        None,
-    ).await;
-    
+    let res =
+        mark_task_complete_inner(&pool, task_id.clone(), task_line_hash.clone(), None, None).await;
+
     assert!(res.is_err(), "Expected error because task is unverified");
     println!("Successfully blocked unverified task: {:?}", res);
 
@@ -100,19 +96,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         task_line_hash.clone(),
         "approve".to_string(),
         "LGTM smoke test".to_string(),
-    ).await?;
+    )
+    .await?;
 
     // 7. Run mark_task_complete
     println!("Attempting mark_task_complete after verification...");
-    let res = mark_task_complete_inner(
-        &pool,
-        task_id.clone(),
-        task_line_hash.clone(),
-        None,
-        None,
-    ).await;
-    
-    assert!(res.is_ok(), "Expected ok because task is verified: {:?}", res);
+    let res =
+        mark_task_complete_inner(&pool, task_id.clone(), task_line_hash.clone(), None, None).await;
+
+    assert!(
+        res.is_ok(),
+        "Expected ok because task is verified: {:?}",
+        res
+    );
     println!("Successfully marked task complete: {:?}", res.unwrap());
 
     // 8. Confirm exactly one checkbox changed

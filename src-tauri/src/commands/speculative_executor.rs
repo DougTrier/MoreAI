@@ -63,8 +63,7 @@ static SPEC_CANCEL_TOKENS: std::sync::OnceLock<
 
 fn spec_cancel_registry(
 ) -> &'static tokio::sync::Mutex<std::collections::HashMap<String, CancellationToken>> {
-    SPEC_CANCEL_TOKENS
-        .get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+    SPEC_CANCEL_TOKENS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Cancel all tokens registered for the given IDs and remove them from the registry.
@@ -85,14 +84,26 @@ async fn cancel_spec_tokens(ids: &[String]) {
 
 /// Skills that may NEVER be executed speculatively, regardless of config.
 const BLOCKED_SKILLS_SPECULATIVE: &[&str] = &[
-    "shell_exec", "destructive_write", "git_force_push", "drop_database",
-    "delete_all", "file_write", "publish", "deploy", "send_email",
+    "shell_exec",
+    "destructive_write",
+    "git_force_push",
+    "drop_database",
+    "delete_all",
+    "file_write",
+    "publish",
+    "deploy",
+    "send_email",
 ];
 
 /// Default set of allowed skills (read-only / analysis tier).
 const DEFAULT_ALLOWED_SKILLS: &[&str] = &[
-    "code_review", "analysis", "documentation", "summarize",
-    "explain", "read_file", "search",
+    "code_review",
+    "analysis",
+    "documentation",
+    "summarize",
+    "explain",
+    "read_file",
+    "search",
 ];
 
 const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.85;
@@ -105,21 +116,24 @@ const DEFAULT_MAX_CONCURRENT: i64 = 2;
 /// User-configurable speculative execution settings.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SpeculativeConfig {
-    pub enabled:              bool,
+    pub enabled: bool,
     pub confidence_threshold: f64,
-    pub max_concurrent:       i64,
-    pub ttl_secs:             i64,
-    pub allowed_skills:       Vec<String>,
+    pub max_concurrent: i64,
+    pub ttl_secs: i64,
+    pub allowed_skills: Vec<String>,
 }
 
 impl Default for SpeculativeConfig {
     fn default() -> Self {
         Self {
-            enabled:              true,
+            enabled: true,
             confidence_threshold: DEFAULT_CONFIDENCE_THRESHOLD,
-            max_concurrent:       DEFAULT_MAX_CONCURRENT,
-            ttl_secs:             DEFAULT_TTL_SECS,
-            allowed_skills:       DEFAULT_ALLOWED_SKILLS.iter().map(|s| s.to_string()).collect(),
+            max_concurrent: DEFAULT_MAX_CONCURRENT,
+            ttl_secs: DEFAULT_TTL_SECS,
+            allowed_skills: DEFAULT_ALLOWED_SKILLS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         }
     }
 }
@@ -127,34 +141,34 @@ impl Default for SpeculativeConfig {
 /// A single speculative execution record.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SpeculativeExecution {
-    pub id:                  String,
-    pub trigger_id:          String,
-    pub trigger_type:        String,
+    pub id: String,
+    pub trigger_id: String,
+    pub trigger_type: String,
     pub context_fingerprint: String,
-    pub predicted_action:    String,
-    pub skill:               String,
-    pub model_id:            String,
-    pub confidence:          f64,
-    pub status:              String,
-    pub result_text:         Option<String>,
-    pub started_at:          String,
-    pub completed_at:        Option<String>,
-    pub hit_at:              Option<String>,
-    pub latency_ms:          Option<i64>,
-    pub created_at:          String,
+    pub predicted_action: String,
+    pub skill: String,
+    pub model_id: String,
+    pub confidence: f64,
+    pub status: String,
+    pub result_text: Option<String>,
+    pub started_at: String,
+    pub completed_at: Option<String>,
+    pub hit_at: Option<String>,
+    pub latency_ms: Option<i64>,
+    pub created_at: String,
 }
 
 /// Aggregate stats for the panel header.
 #[derive(Debug, Serialize)]
 pub struct SpeculativeStats {
-    pub total:           i64,
-    pub running:         i64,
-    pub ready:           i64,
-    pub hits:            i64,
-    pub misses:          i64,
-    pub expired:         i64,
-    pub hit_rate_pct:    f64,
-    pub avg_latency_ms:  Option<i64>,
+    pub total: i64,
+    pub running: i64,
+    pub ready: i64,
+    pub hits: i64,
+    pub misses: i64,
+    pub expired: i64,
+    pub hit_rate_pct: f64,
+    pub avg_latency_ms: Option<i64>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -173,13 +187,12 @@ fn trigger_hash(trigger_type: &str, context_fingerprint: &str) -> String {
 /// Load config from app_config table; returns Default if not stored.
 async fn load_config(pool: &sqlx::SqlitePool) -> SpeculativeConfig {
     use sqlx::Row;
-    let row = sqlx::query(
-        "SELECT value FROM app_config WHERE key = 'speculative_execution_config'",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let row =
+        sqlx::query("SELECT value FROM app_config WHERE key = 'speculative_execution_config'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
 
     if let Some(r) = row {
         let v: String = r.try_get("value").unwrap_or_default();
@@ -228,9 +241,15 @@ async fn pick_fast_ollama_model() -> Option<String> {
 
     // Preference order: small fast models first
     let preferred = [
-        "gemma3:1b", "qwen2.5:1.5b", "qwen2.5:0.5b",
-        "tinyllama", "phi3:mini", "llama3.2:1b",
-        "qwen2.5:3b", "phi3.5", "gemma3:4b",
+        "gemma3:1b",
+        "qwen2.5:1.5b",
+        "qwen2.5:0.5b",
+        "tinyllama",
+        "phi3:mini",
+        "llama3.2:1b",
+        "qwen2.5:3b",
+        "phi3.5",
+        "gemma3:4b",
     ];
 
     let names: Vec<String> = models
@@ -340,21 +359,41 @@ async fn expire_stale(pool: &sqlx::SqlitePool, ttl_secs: i64) {
 fn row_to_spec(row: &sqlx::sqlite::SqliteRow) -> SpeculativeExecution {
     use sqlx::Row;
     SpeculativeExecution {
-        id:                  row.try_get("id").unwrap_or_default(),
-        trigger_id:          row.try_get::<Option<String>, _>("trigger_id").ok().flatten().unwrap_or_default(),
-        trigger_type:        row.try_get::<Option<String>, _>("trigger_type").ok().flatten().unwrap_or_default(),
-        context_fingerprint: row.try_get::<Option<String>, _>("context_fingerprint").ok().flatten().unwrap_or_default(),
-        predicted_action:    row.try_get("predicted_action").unwrap_or_default(),
-        skill:               row.try_get::<Option<String>, _>("skill").ok().flatten().unwrap_or_default(),
-        model_id:            row.try_get::<Option<String>, _>("model_id").ok().flatten().unwrap_or_default(),
-        confidence:          row.try_get("confidence").unwrap_or(0.0),
-        status:              row.try_get("status").unwrap_or_default(),
-        result_text:         row.try_get("result_text").ok().flatten(),
-        started_at:          row.try_get("started_at").unwrap_or_default(),
-        completed_at:        row.try_get("completed_at").ok().flatten(),
-        hit_at:              row.try_get("hit_at").ok().flatten(),
-        latency_ms:          row.try_get("latency_ms").ok().flatten(),
-        created_at:          row.try_get("created_at").unwrap_or_default(),
+        id: row.try_get("id").unwrap_or_default(),
+        trigger_id: row
+            .try_get::<Option<String>, _>("trigger_id")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        trigger_type: row
+            .try_get::<Option<String>, _>("trigger_type")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        context_fingerprint: row
+            .try_get::<Option<String>, _>("context_fingerprint")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        predicted_action: row.try_get("predicted_action").unwrap_or_default(),
+        skill: row
+            .try_get::<Option<String>, _>("skill")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        model_id: row
+            .try_get::<Option<String>, _>("model_id")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        confidence: row.try_get("confidence").unwrap_or(0.0),
+        status: row.try_get("status").unwrap_or_default(),
+        result_text: row.try_get("result_text").ok().flatten(),
+        started_at: row.try_get("started_at").unwrap_or_default(),
+        completed_at: row.try_get("completed_at").ok().flatten(),
+        hit_at: row.try_get("hit_at").ok().flatten(),
+        latency_ms: row.try_get("latency_ms").ok().flatten(),
+        created_at: row.try_get("created_at").unwrap_or_default(),
     }
 }
 
@@ -374,7 +413,7 @@ pub async fn get_speculative_config(
 #[tauri::command]
 pub async fn set_speculative_config(
     config: SpeculativeConfig,
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
     let json = serde_json::to_string(&config).map_err(|e| e.to_string())?;
     sqlx::query(
@@ -398,12 +437,12 @@ pub async fn set_speculative_config(
 ///   - Max concurrent speculative executions already running
 #[tauri::command]
 pub async fn trigger_speculative_execution(
-    trigger_type:        String,
+    trigger_type: String,
     context_fingerprint: String,
-    _session_id:         Option<String>,
-    state:               State<'_, AppState>,
+    _session_id: Option<String>,
+    state: State<'_, AppState>,
 ) -> Result<Option<SpeculativeExecution>, String> {
-    let pool   = &*state.pool;
+    let pool = &*state.pool;
     let config = load_config(pool).await;
 
     if !config.enabled {
@@ -455,9 +494,13 @@ pub async fn trigger_speculative_execution(
 
     for row in &rows {
         let predicted_json: String = row.try_get("predicted_next").unwrap_or_default();
-        let confidence:     f64    = row.try_get("confidence").unwrap_or(0.5);
-        let outcome:        String = row.try_get("outcome").unwrap_or_default();
-        let outcome_boost = if outcome == "accepted" { 1.0_f64 } else { 0.6_f64 };
+        let confidence: f64 = row.try_get("confidence").unwrap_or(0.5);
+        let outcome: String = row.try_get("outcome").unwrap_or_default();
+        let outcome_boost = if outcome == "accepted" {
+            1.0_f64
+        } else {
+            0.6_f64
+        };
         let weight = confidence * outcome_boost;
 
         if let Ok(actions) = serde_json::from_str::<Vec<String>>(&predicted_json) {
@@ -470,9 +513,11 @@ pub async fn trigger_speculative_execution(
     }
 
     // Find the top prediction
-    let top = action_scores
-        .iter()
-        .max_by(|a, b| a.1.0.partial_cmp(&b.1.0).unwrap_or(std::cmp::Ordering::Equal));
+    let top = action_scores.iter().max_by(|a, b| {
+        a.1 .0
+            .partial_cmp(&b.1 .0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let (predicted_action, (score, _hit_count)) = match top {
         Some(t) => (t.0.clone(), *t.1),
@@ -498,7 +543,10 @@ pub async fn trigger_speculative_execution(
 
         if config.allowed_skills.contains(&first_word) {
             first_word
-        } else if config.allowed_skills.contains(&predicted_action.to_lowercase()) {
+        } else if config
+            .allowed_skills
+            .contains(&predicted_action.to_lowercase())
+        {
             predicted_action.to_lowercase()
         } else {
             // Default to 'analysis' if the action name doesn't directly match a skill
@@ -517,16 +565,14 @@ pub async fn trigger_speculative_execution(
     }
 
     // Pick the model
-    let model_id = best_model_for_skill(pool, &skill)
-        .await
-        .or_else(|| {
-            // Sync-in-async workaround: return None and let background task pick
-            None
-        });
+    let model_id = best_model_for_skill(pool, &skill).await.or_else(|| {
+        // Sync-in-async workaround: return None and let background task pick
+        None
+    });
 
-    let now         = chrono::Utc::now().to_rfc3339();
-    let spec_id     = Uuid::new_v4().to_string();
-    let prompt      = format!(
+    let now = chrono::Utc::now().to_rfc3339();
+    let spec_id = Uuid::new_v4().to_string();
+    let prompt = format!(
         "Context: {context_fingerprint}\nPredicted action: {predicted_action}\nSkill: {skill}"
     );
 
@@ -568,15 +614,18 @@ pub async fn trigger_speculative_execution(
     // (user acted before result was ready) or the app shuts down.
     let cancel_token = CancellationToken::new();
     let cancel_for_task = cancel_token.clone();
-    spec_cancel_registry().lock().await.insert(spec_id.clone(), cancel_token);
+    spec_cancel_registry()
+        .lock()
+        .await
+        .insert(spec_id.clone(), cancel_token);
 
     // Spawn the background inference
-    let pool_bg      = (*pool).clone();
-    let spec_id_bg   = spec_id.clone();
-    let action_bg    = predicted_action.clone();
-    let skill_bg     = skill.clone();
-    let fp_bg        = context_fingerprint.clone();
-    let model_bg     = model_id.unwrap_or_default();
+    let pool_bg = (*pool).clone();
+    let spec_id_bg = spec_id.clone();
+    let action_bg = predicted_action.clone();
+    let skill_bg = skill.clone();
+    let fp_bg = context_fingerprint.clone();
+    let model_bg = model_id.unwrap_or_default();
 
     tauri::async_runtime::spawn(async move {
         // Helper: remove this execution's token from registry on any exit path.
@@ -608,13 +657,11 @@ pub async fn trigger_speculative_execution(
 
         // Update model_id if we resolved it dynamically
         if model_bg.is_empty() {
-            let _ = sqlx::query(
-                "UPDATE speculative_executions SET model_id = ? WHERE id = ?",
-            )
-            .bind(&model)
-            .bind(&spec_id_bg)
-            .execute(&pool_bg)
-            .await;
+            let _ = sqlx::query("UPDATE speculative_executions SET model_id = ? WHERE id = ?")
+                .bind(&model)
+                .bind(&spec_id_bg)
+                .execute(&pool_bg)
+                .await;
         }
 
         // AUDIT-HIGH-004: wrap the Ollama HTTP call in select! — if the token is
@@ -682,11 +729,11 @@ pub async fn trigger_speculative_execution(
 /// Otherwise return None — the caller proceeds with normal execution.
 #[tauri::command]
 pub async fn claim_speculative_result(
-    predicted_action:    String,
+    predicted_action: String,
     context_fingerprint: String,
-    state:               State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Option<SpeculativeExecution>, String> {
-    let pool   = &*state.pool;
+    let pool = &*state.pool;
     let config = load_config(pool).await;
 
     // Expire stale rows lazily
@@ -714,17 +761,15 @@ pub async fn claim_speculative_result(
 
     if let Some(r) = row {
         let spec_id = r.try_get::<String, _>("id").unwrap_or_default();
-        let now     = chrono::Utc::now().to_rfc3339();
+        let now = chrono::Utc::now().to_rfc3339();
 
         // Mark as hit
-        sqlx::query(
-            "UPDATE speculative_executions SET status = 'hit', hit_at = ? WHERE id = ?",
-        )
-        .bind(&now)
-        .bind(&spec_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        sqlx::query("UPDATE speculative_executions SET status = 'hit', hit_at = ? WHERE id = ?")
+            .bind(&now)
+            .bind(&spec_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
         // Re-fetch the updated row
         let updated = sqlx::query(
@@ -776,10 +821,8 @@ pub async fn claim_speculative_result(
 
 /// Aggregate statistics for the panel header.
 #[tauri::command]
-pub async fn get_speculative_stats(
-    state: State<'_, AppState>,
-) -> Result<SpeculativeStats, String> {
-    let pool   = &*state.pool;
+pub async fn get_speculative_stats(state: State<'_, AppState>) -> Result<SpeculativeStats, String> {
+    let pool = &*state.pool;
     let config = load_config(pool).await;
     expire_stale(pool, config.ttl_secs).await;
 
@@ -800,35 +843,40 @@ pub async fn get_speculative_stats(
     .await
     .map_err(|e| e.to_string())?;
 
-    let total:   i64 = row.try_get("total").unwrap_or(0);
-    let hits:    i64 = row.try_get("hits").unwrap_or(0);
-    let misses:  i64 = row.try_get("misses").unwrap_or(0);
-    let settled  = hits + misses;
-    let hit_rate = if settled > 0 { hits as f64 / settled as f64 * 100.0 } else { 0.0 };
+    let total: i64 = row.try_get("total").unwrap_or(0);
+    let hits: i64 = row.try_get("hits").unwrap_or(0);
+    let misses: i64 = row.try_get("misses").unwrap_or(0);
+    let settled = hits + misses;
+    let hit_rate = if settled > 0 {
+        hits as f64 / settled as f64 * 100.0
+    } else {
+        0.0
+    };
 
     Ok(SpeculativeStats {
         total,
-        running:        row.try_get("running").unwrap_or(0),
-        ready:          row.try_get("ready").unwrap_or(0),
+        running: row.try_get("running").unwrap_or(0),
+        ready: row.try_get("ready").unwrap_or(0),
         hits,
         misses,
-        expired:        row.try_get("expired").unwrap_or(0),
-        hit_rate_pct:   hit_rate,
-        avg_latency_ms: row.try_get::<Option<f64>, _>("avg_latency")
-                            .ok()
-                            .flatten()
-                            .map(|v| v as i64),
+        expired: row.try_get("expired").unwrap_or(0),
+        hit_rate_pct: hit_rate,
+        avg_latency_ms: row
+            .try_get::<Option<f64>, _>("avg_latency")
+            .ok()
+            .flatten()
+            .map(|v| v as i64),
     })
 }
 
 /// List speculative executions, optionally filtered by status.
 #[tauri::command]
 pub async fn list_speculative_executions(
-    limit:  Option<i64>,
+    limit: Option<i64>,
     status: Option<String>,
-    state:  State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<SpeculativeExecution>, String> {
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
     let limit = limit.unwrap_or(50).max(1).min(200);
 
     let rows = if let Some(ref s) = status {

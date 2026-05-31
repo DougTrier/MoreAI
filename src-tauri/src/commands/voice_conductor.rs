@@ -80,13 +80,13 @@ pub enum BriefingPriority {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SpokenResponse {
     /// Who spoke (e.g. "Claude", "ChatGPT", "llama3:8b")
-    pub speaker:          String,
+    pub speaker: String,
     /// ≤100 words, no markdown, no lists — ready to be spoken aloud
-    pub spoken_summary:   String,
+    pub spoken_summary: String,
     /// True if the agent has more detail available ("show details" will fetch it)
     pub detail_available: bool,
     /// Tappable/speakable next-turn options
-    pub suggested_next:   Vec<String>,
+    pub suggested_next: Vec<String>,
 }
 
 // ── Briefing Contract ─────────────────────────────────────────────────────────
@@ -97,34 +97,34 @@ pub struct SpokenResponse {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct BriefingEvent {
     /// Unique briefing ID (e.g. "brfg_a1b2c3d4e5f6")
-    pub id:                String,
+    pub id: String,
     /// Agent that produced this briefing (e.g. "reviewer_01", "claude", "swarm_delegate")
-    pub agent_id:          String,
+    pub agent_id: String,
     /// Human-readable role label (e.g. "Reviewer", "Claude", "Swarm")
-    pub role:              String,
+    pub role: String,
     /// ≤2 sentences, spoken-friendly, no markdown, no bullet points
-    pub summary:           String,
+    pub summary: String,
     /// Reference to full detail output (optional, shown on "show details" request)
-    pub detail_ref:        Option<String>,
+    pub detail_ref: Option<String>,
     #[serde(default)]
-    pub priority:          BriefingPriority,
+    pub priority: BriefingPriority,
     /// True if the user must take an action (approve, dismiss, redirect)
-    pub action_needed:     bool,
+    pub action_needed: bool,
     /// Short reply options shown as tappable chips below DugBee's response
     pub suggested_replies: Vec<String>,
-    pub timestamp:         String,
+    pub timestamp: String,
 }
 
 // ── Participant ───────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Participant {
-    pub id:        String,
-    pub label:     String,
+    pub id: String,
+    pub label: String,
     /// "bee" | "claude" | "chatgpt" | "local" | "agent"
-    pub role:      String,
+    pub role: String,
     /// Currently holding the conversational floor
-    pub active:    bool,
+    pub active: bool,
     /// Service available (key configured, model running)
     pub available: bool,
 }
@@ -133,33 +133,33 @@ pub struct Participant {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ConductorState {
-    pub mode:          VoiceMode,
-    pub active_agent:  Option<String>,
+    pub mode: VoiceMode,
+    pub active_agent: Option<String>,
     /// Panel mode agents (exactly 2 when Panel mode is active)
-    pub panel_agents:  Vec<String>,
+    pub panel_agents: Vec<String>,
     /// Which panel agent speaks next (0-indexed)
-    pub panel_turn:    usize,
-    pub is_speaking:   bool,
-    pub is_listening:  bool,
-    pub queue_depth:   usize,
+    pub panel_turn: usize,
+    pub is_speaking: bool,
+    pub is_listening: bool,
+    pub queue_depth: usize,
     pub next_briefing: Option<BriefingEvent>,
-    pub participants:  Vec<Participant>,
-    pub stop_flag:     bool,
+    pub participants: Vec<Participant>,
+    pub stop_flag: bool,
 }
 
 // ── Internal state ────────────────────────────────────────────────────────────
 
 struct VoiceConductorInner {
-    mode:          VoiceMode,
-    active_agent:  Option<String>,
+    mode: VoiceMode,
+    active_agent: Option<String>,
     /// Panel mode: exactly two agents, DugBee moderates strict turn order
-    panel_agents:  Vec<String>,
+    panel_agents: Vec<String>,
     /// Which panel agent speaks next (0 or 1)
-    panel_turn:    usize,
-    is_speaking:   bool,
-    is_listening:  bool,
-    queue:         VecDeque<BriefingEvent>,
-    stop_flag:     bool,
+    panel_turn: usize,
+    is_speaking: bool,
+    is_listening: bool,
+    queue: VecDeque<BriefingEvent>,
+    stop_flag: bool,
 }
 
 static CONDUCTOR: OnceLock<RwLock<VoiceConductorInner>> = OnceLock::new();
@@ -167,14 +167,14 @@ static CONDUCTOR: OnceLock<RwLock<VoiceConductorInner>> = OnceLock::new();
 fn conductor() -> &'static RwLock<VoiceConductorInner> {
     CONDUCTOR.get_or_init(|| {
         RwLock::new(VoiceConductorInner {
-            mode:          VoiceMode::PushToTalk,
-            active_agent:  None,
-            panel_agents:  Vec::new(),
-            panel_turn:    0,
-            is_speaking:   false,
-            is_listening:  false,
-            queue:         VecDeque::new(),
-            stop_flag:     false,
+            mode: VoiceMode::PushToTalk,
+            active_agent: None,
+            panel_agents: Vec::new(),
+            panel_turn: 0,
+            is_speaking: false,
+            is_listening: false,
+            queue: VecDeque::new(),
+            stop_flag: false,
         })
     })
 }
@@ -185,31 +185,33 @@ fn build_participants(g: &VoiceConductorInner) -> Vec<Participant> {
     let active = g.active_agent.as_deref();
     vec![
         Participant {
-            id:        "dugbee".to_string(),
-            label:     "DugBee".to_string(),
-            role:      "bee".to_string(),
-            active:    active.is_none(),
+            id: "dugbee".to_string(),
+            label: "DugBee".to_string(),
+            role: "bee".to_string(),
+            active: active.is_none(),
             available: true,
         },
         Participant {
-            id:        "claude".to_string(),
-            label:     "Claude".to_string(),
-            role:      "claude".to_string(),
-            active:    active == Some("claude"),
+            id: "claude".to_string(),
+            label: "Claude".to_string(),
+            role: "claude".to_string(),
+            active: active == Some("claude"),
             available: true, // key check happens at query time
         },
         Participant {
-            id:        "chatgpt".to_string(),
-            label:     "ChatGPT".to_string(),
-            role:      "chatgpt".to_string(),
-            active:    active == Some("chatgpt"),
+            id: "chatgpt".to_string(),
+            label: "ChatGPT".to_string(),
+            role: "chatgpt".to_string(),
+            active: active == Some("chatgpt"),
             available: true,
         },
         Participant {
-            id:        "local".to_string(),
-            label:     "Local Model".to_string(),
-            role:      "local".to_string(),
-            active:    active.map(|a| !["claude", "chatgpt", "dugbee"].contains(&a)).unwrap_or(false),
+            id: "local".to_string(),
+            label: "Local Model".to_string(),
+            role: "local".to_string(),
+            active: active
+                .map(|a| !["claude", "chatgpt", "dugbee"].contains(&a))
+                .unwrap_or(false),
             available: true,
         },
     ]
@@ -225,23 +227,23 @@ fn new_briefing_id() -> String {
 
 /// Push a pre-formatted briefing from any internal agent.
 pub fn push_briefing_internal(
-    agent_id:         impl Into<String>,
-    role:             impl Into<String>,
-    summary:          impl Into<String>,
-    priority:         BriefingPriority,
-    action_needed:    bool,
+    agent_id: impl Into<String>,
+    role: impl Into<String>,
+    summary: impl Into<String>,
+    priority: BriefingPriority,
+    action_needed: bool,
     suggested_replies: Vec<String>,
 ) {
     let event = BriefingEvent {
-        id:                new_briefing_id(),
-        agent_id:          agent_id.into(),
-        role:              role.into(),
-        summary:           summary.into(),
-        detail_ref:        None,
+        id: new_briefing_id(),
+        agent_id: agent_id.into(),
+        role: role.into(),
+        summary: summary.into(),
+        detail_ref: None,
         priority,
         action_needed,
         suggested_replies,
-        timestamp:         Utc::now().to_rfc3339(),
+        timestamp: Utc::now().to_rfc3339(),
     };
     let mut g = conductor().write().unwrap();
     g.queue.push_back(event);
@@ -395,16 +397,16 @@ async fn query_ollama(model: &str, system: &str, user_text: &str) -> Result<Stri
 pub fn vc_get_state() -> ConductorState {
     let g = conductor().read().unwrap();
     ConductorState {
-        mode:          g.mode.clone(),
-        active_agent:  g.active_agent.clone(),
-        panel_agents:  g.panel_agents.clone(),
-        panel_turn:    g.panel_turn,
-        is_speaking:   g.is_speaking,
-        is_listening:  g.is_listening,
-        queue_depth:   g.queue.len(),
+        mode: g.mode.clone(),
+        active_agent: g.active_agent.clone(),
+        panel_agents: g.panel_agents.clone(),
+        panel_turn: g.panel_turn,
+        is_speaking: g.is_speaking,
+        is_listening: g.is_listening,
+        queue_depth: g.queue.len(),
         next_briefing: g.queue.front().cloned(),
-        participants:  build_participants(&g),
-        stop_flag:     g.stop_flag,
+        participants: build_participants(&g),
+        stop_flag: g.stop_flag,
     }
 }
 
@@ -479,8 +481,8 @@ pub fn vc_set_listening(is_listening: bool) {
 #[tauri::command]
 pub fn vc_stop_all() {
     let mut g = conductor().write().unwrap();
-    g.stop_flag    = true;
-    g.is_speaking  = false;
+    g.stop_flag = true;
+    g.is_speaking = false;
     g.is_listening = false;
 }
 
@@ -510,8 +512,8 @@ pub async fn vc_query_agent(agent_id: String, user_text: String) -> Result<Strin
 pub fn vc_set_panel_agents(agent_a: String, agent_b: String) {
     let mut g = conductor().write().unwrap();
     g.panel_agents = vec![agent_a, agent_b];
-    g.panel_turn   = 0;
-    g.mode         = VoiceMode::Panel;
+    g.panel_turn = 0;
+    g.mode = VoiceMode::Panel;
     g.active_agent = None; // panel manages its own routing
 }
 
@@ -520,8 +522,8 @@ pub fn vc_set_panel_agents(agent_a: String, agent_b: String) {
 pub fn vc_clear_panel() {
     let mut g = conductor().write().unwrap();
     g.panel_agents = Vec::new();
-    g.panel_turn   = 0;
-    g.mode         = VoiceMode::PushToTalk;
+    g.panel_turn = 0;
+    g.mode = VoiceMode::PushToTalk;
 }
 
 /// Run a full panel turn: query both panel agents sequentially and return both
@@ -536,7 +538,10 @@ pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, Str
     let agents = {
         let g = conductor().read().unwrap();
         if g.panel_agents.len() != 2 {
-            return Err("Panel mode requires exactly two agents. Use vc_set_panel_agents first.".to_string());
+            return Err(
+                "Panel mode requires exactly two agents. Use vc_set_panel_agents first."
+                    .to_string(),
+            );
         }
         g.panel_agents.clone()
     };
@@ -549,19 +554,19 @@ pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, Str
             break;
         }
 
-        let raw = query_agent_internal(agent_id, &user_text).await.unwrap_or_else(|e| {
-            format!("I had trouble reaching {agent_id}: {e}")
-        });
+        let raw = query_agent_internal(agent_id, &user_text)
+            .await
+            .unwrap_or_else(|e| format!("I had trouble reaching {agent_id}: {e}"));
 
         // Truncate to ~100 words for the spoken limit (20-45 seconds of speech)
         let spoken = truncate_to_spoken_limit(&raw, 100);
 
         let label = agent_label(agent_id);
         responses.push(SpokenResponse {
-            speaker:          label.clone(),
-            spoken_summary:   spoken,
+            speaker: label.clone(),
+            spoken_summary: spoken,
             detail_available: raw.split_whitespace().count() > 100,
-            suggested_next:   default_panel_suggestions(&label, &agents, i),
+            suggested_next: default_panel_suggestions(&label, &agents, i),
         });
     }
 
@@ -603,7 +608,7 @@ fn agent_label(agent_id: &str) -> String {
             // Capitalize first letter of model name
             let mut c = other.chars();
             match c.next() {
-                None    => String::new(),
+                None => String::new(),
                 Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
             }
         }

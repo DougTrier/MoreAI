@@ -1,10 +1,10 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // Phase 36 — Negotiated Autonomy Protocol
 
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use tauri::State;
-use crate::AppState;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ pub struct CreateProposalInput {
 #[derive(Debug, Deserialize)]
 pub struct RespondInput {
     pub proposal_id: String,
-    pub response: String,   // accept | accept_all | decline | renegotiate | abort
+    pub response: String, // accept | accept_all | decline | renegotiate | abort
     pub notes: Option<String>,
 }
 
@@ -66,23 +66,23 @@ fn map_proposal(row: &sqlx::sqlite::SqliteRow) -> AgentProposal {
     let steps_json: String = row.get("steps_requiring_upgrade");
     let steps: Vec<String> = serde_json::from_str(&steps_json).unwrap_or_default();
     AgentProposal {
-        id:                          row.get("id"),
-        session_id:                  row.get("session_id"),
-        round:                       row.get("round"),
-        proposer:                    row.get("proposer"),
-        current_profile:             row.get("current_profile"),
-        goal_completion_pct:         row.get("goal_completion_pct"),
-        current_cost_usd:            row.get("current_cost_usd"),
+        id: row.get("id"),
+        session_id: row.get("session_id"),
+        round: row.get("round"),
+        proposer: row.get("proposer"),
+        current_profile: row.get("current_profile"),
+        goal_completion_pct: row.get("goal_completion_pct"),
+        current_cost_usd: row.get("current_cost_usd"),
         proposed_additional_cost_usd: row.get("proposed_additional_cost_usd"),
         proposed_additional_time_sec: row.get("proposed_additional_time_sec"),
-        proposed_profile_upgrade:    row.get("proposed_profile_upgrade"),
-        rationale:                   row.get("rationale"),
-        steps_requiring_upgrade:     steps,
-        status:                      row.get("status"),
-        human_response:              row.get("human_response"),
-        expires_at:                  row.get("expires_at"),
-        responded_at:                row.get("responded_at"),
-        created_at:                  row.get("created_at"),
+        proposed_profile_upgrade: row.get("proposed_profile_upgrade"),
+        rationale: row.get("rationale"),
+        steps_requiring_upgrade: steps,
+        status: row.get("status"),
+        human_response: row.get("human_response"),
+        expires_at: row.get("expires_at"),
+        responded_at: row.get("responded_at"),
+        created_at: row.get("created_at"),
     }
 }
 
@@ -98,12 +98,16 @@ pub async fn create_agent_proposal(
     let now = chrono::Utc::now();
     let expiry_secs = input.expires_in_secs.unwrap_or(300);
     let expires_at = (now + chrono::Duration::seconds(expiry_secs))
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let created_at = now.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let round = input.round.unwrap_or(1);
-    let proposer = input.proposer.clone().unwrap_or_else(|| "agent".to_string());
-    let steps_json = serde_json::to_string(&input.steps_requiring_upgrade)
-        .unwrap_or_else(|_| "[]".to_string());
+    let proposer = input
+        .proposer
+        .clone()
+        .unwrap_or_else(|| "agent".to_string());
+    let steps_json =
+        serde_json::to_string(&input.steps_requiring_upgrade).unwrap_or_else(|_| "[]".to_string());
 
     sqlx::query(
         r#"INSERT INTO negotiation_proposals
@@ -111,17 +115,31 @@ pub async fn create_agent_proposal(
             current_cost_usd, proposed_additional_cost_usd, proposed_additional_time_sec,
             proposed_profile_upgrade, rationale, steps_requiring_upgrade,
             status, expires_at, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)"#
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)"#,
     )
-    .bind(&id).bind(&input.session_id).bind(round).bind(&proposer)
-    .bind(&input.current_profile).bind(input.goal_completion_pct)
-    .bind(input.current_cost_usd).bind(input.proposed_additional_cost_usd)
-    .bind(input.proposed_additional_time_sec).bind(&input.proposed_profile_upgrade)
-    .bind(&input.rationale).bind(&steps_json).bind(&expires_at).bind(&created_at)
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .bind(&id)
+    .bind(&input.session_id)
+    .bind(round)
+    .bind(&proposer)
+    .bind(&input.current_profile)
+    .bind(input.goal_completion_pct)
+    .bind(input.current_cost_usd)
+    .bind(input.proposed_additional_cost_usd)
+    .bind(input.proposed_additional_time_sec)
+    .bind(&input.proposed_profile_upgrade)
+    .bind(&input.rationale)
+    .bind(&steps_json)
+    .bind(&expires_at)
+    .bind(&created_at)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(AgentProposal {
-        id, session_id: input.session_id, round, proposer,
+        id,
+        session_id: input.session_id,
+        round,
+        proposer,
         current_profile: input.current_profile,
         goal_completion_pct: input.goal_completion_pct,
         current_cost_usd: input.current_cost_usd,
@@ -131,7 +149,10 @@ pub async fn create_agent_proposal(
         rationale: input.rationale,
         steps_requiring_upgrade: input.steps_requiring_upgrade,
         status: "pending".to_string(),
-        human_response: None, expires_at, responded_at: None, created_at,
+        human_response: None,
+        expires_at,
+        responded_at: None,
+        created_at,
     })
 }
 
@@ -147,8 +168,11 @@ pub async fn list_pending_proposals(
                   current_cost_usd, proposed_additional_cost_usd, proposed_additional_time_sec,
                   proposed_profile_upgrade, rationale, steps_requiring_upgrade,
                   status, human_response, expires_at, responded_at, created_at
-           FROM negotiation_proposals WHERE status = 'pending' ORDER BY created_at ASC"#
-    ).fetch_all(pool).await.map_err(|e| e.to_string())?;
+           FROM negotiation_proposals WHERE status = 'pending' ORDER BY created_at ASC"#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(rows.iter().map(map_proposal).collect())
 }
@@ -163,7 +187,9 @@ pub async fn respond_to_proposal(
     if !valid.contains(&input.response.as_str()) {
         return Err(format!("Invalid response: {}", input.response));
     }
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query(
         "UPDATE negotiation_proposals SET status=?, human_response=?, responded_at=? WHERE id=? AND status='pending'"
     )
@@ -193,8 +219,12 @@ pub async fn list_negotiation_log(
                   current_cost_usd, proposed_additional_cost_usd, proposed_additional_time_sec,
                   proposed_profile_upgrade, rationale, steps_requiring_upgrade,
                   status, human_response, expires_at, responded_at, created_at
-           FROM negotiation_proposals WHERE session_id=? ORDER BY created_at ASC"#
-    ).bind(&session_id).fetch_all(pool).await.map_err(|e| e.to_string())?;
+           FROM negotiation_proposals WHERE session_id=? ORDER BY created_at ASC"#,
+    )
+    .bind(&session_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(rows.iter().map(map_proposal).collect())
 }
@@ -209,10 +239,10 @@ pub async fn get_negotiation_preferences(
     ).fetch_one(pool).await.map_err(|e| e.to_string())?;
 
     Ok(NegotiationPreferences {
-        max_rounds:            row.get("max_rounds"),
-        default_expiry_secs:   row.get("default_expiry_secs"),
+        max_rounds: row.get("max_rounds"),
+        default_expiry_secs: row.get("default_expiry_secs"),
         auto_decline_on_expiry: row.get::<i64, _>("auto_decline_on_expiry") != 0,
-        notify_on_proposal:    row.get::<i64, _>("notify_on_proposal") != 0,
+        notify_on_proposal: row.get::<i64, _>("notify_on_proposal") != 0,
     })
 }
 
@@ -240,13 +270,19 @@ async fn fetch_proposal(pool: &sqlx::SqlitePool, id: &str) -> Result<AgentPropos
                   current_cost_usd, proposed_additional_cost_usd, proposed_additional_time_sec,
                   proposed_profile_upgrade, rationale, steps_requiring_upgrade,
                   status, human_response, expires_at, responded_at, created_at
-           FROM negotiation_proposals WHERE id=?"#
-    ).bind(id).fetch_one(pool).await.map_err(|e| e.to_string())?;
+           FROM negotiation_proposals WHERE id=?"#,
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(map_proposal(&row))
 }
 
 async fn expire_proposals(pool: &sqlx::SqlitePool) {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let _ = sqlx::query(
         "UPDATE negotiation_proposals SET status='expired' WHERE status='pending' AND expires_at < ?"
     ).bind(now).execute(pool).await;

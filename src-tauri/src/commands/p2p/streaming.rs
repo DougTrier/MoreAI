@@ -11,17 +11,16 @@ use bytes::Bytes;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rml_rtmp::handshake::{Handshake, HandshakeProcessResult, PeerType};
 use rml_rtmp::sessions::{
-    ClientSession, ClientSessionConfig, ClientSessionEvent, ClientSessionResult,
-    PublishRequestType,
+    ClientSession, ClientSessionConfig, ClientSessionEvent, ClientSessionResult, PublishRequestType,
 };
 use rml_rtmp::time::RtmpTimestamp;
 use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use std::io::{self, Read, Write};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -32,15 +31,24 @@ struct TlsHalf<T>(Arc<Mutex<T>>);
 
 impl<T: Read> Read for TlsHalf<T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.read(buf)
+        self.0
+            .lock()
+            .map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?
+            .read(buf)
     }
 }
 impl<T: Write> Write for TlsHalf<T> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.write(buf)
+        self.0
+            .lock()
+            .map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?
+            .write(buf)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.0.lock().map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?.flush()
+        self.0
+            .lock()
+            .map_err(|_| io::Error::new(io::ErrorKind::Other, "tls lock"))?
+            .flush()
     }
 }
 
@@ -51,20 +59,18 @@ use windows::{
     Win32::{
         Foundation::RECT,
         Graphics::Gdi::{
-            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-            GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-            DIB_RGB_COLORS,
+            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+            ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
         },
         Media::MediaFoundation::{
-            IMFMediaType, IMFSample, IMFTransform,
-            MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateMediaType, MFCreateMemoryBuffer,
-            MFCreateSample, MFMediaType_Audio, MFMediaType_Video, MFShutdown, MFStartup,
-            MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-            MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
-            MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
-            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
-            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-            MF_VERSION, MFSTARTUP_NOSOCKET, MFT_OUTPUT_DATA_BUFFER, MFT_MESSAGE_TYPE,
+            IMFMediaType, IMFSample, IMFTransform, MFAudioFormat_AAC, MFAudioFormat_PCM,
+            MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Audio,
+            MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
+            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MFT_MESSAGE_TYPE,
+            MFT_OUTPUT_DATA_BUFFER, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
+            MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+            MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+            MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION,
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         System::Com::{
@@ -118,34 +124,48 @@ unsafe fn capture_app_frame() -> Option<(Vec<u8>, u32, u32)> {
         _ => return None,
     };
     let mut rect = RECT::default();
-    if GetClientRect(hwnd, &mut rect).is_err() { return None; }
-    let raw_w = rect.right  - rect.left;
+    if GetClientRect(hwnd, &mut rect).is_err() {
+        return None;
+    }
+    let raw_w = rect.right - rect.left;
     let raw_h = rect.bottom - rect.top;
-    let width  = (raw_w & !1) as u32;
+    let width = (raw_w & !1) as u32;
     let height = (raw_h & !1) as u32;
-    if width == 0 || height == 0 { return None; }
+    if width == 0 || height == 0 {
+        return None;
+    }
 
     let screen_dc = GetDC(None);
-    if screen_dc.is_invalid() { return None; }
-    let mem_dc     = CreateCompatibleDC(screen_dc);
-    let bitmap     = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
+    if screen_dc.is_invalid() {
+        return None;
+    }
+    let mem_dc = CreateCompatibleDC(screen_dc);
+    let bitmap = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
     let old_bitmap = SelectObject(mem_dc, bitmap);
     let _ = PrintWindow(hwnd, mem_dc, PRINT_WINDOW_FLAGS(3));
 
     let mut bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
-            biSize:      std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth:     width as i32,
-            biHeight:    -(height as i32),
-            biPlanes:    1,
-            biBitCount:  32,
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
             biSizeImage: width * height * 4,
             ..Default::default()
         },
         ..Default::default()
     };
     let mut pixels = vec![0u8; (width * height * 4) as usize];
-    GetDIBits(mem_dc, bitmap, 0, height, Some(pixels.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS);
+    GetDIBits(
+        mem_dc,
+        bitmap,
+        0,
+        height,
+        Some(pixels.as_mut_ptr() as *mut _),
+        &mut bmi,
+        DIB_RGB_COLORS,
+    );
     SelectObject(mem_dc, old_bitmap);
     let _ = DeleteObject(bitmap);
     let _ = DeleteDC(mem_dc);
@@ -160,7 +180,7 @@ fn bgra_to_nv12_stream(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
     for row in 0..height {
         for col in 0..width {
             let src = (row * width + col) * 4;
-            let b = bgra[src]     as f32;
+            let b = bgra[src] as f32;
             let g = bgra[src + 1] as f32;
             let r = bgra[src + 2] as f32;
             nv12[row * width + col] =
@@ -171,13 +191,13 @@ fn bgra_to_nv12_stream(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
     for row in (0..height).step_by(2) {
         for col in (0..width).step_by(2) {
             let src = (row * width + col) * 4;
-            let b = bgra[src]     as f32;
+            let b = bgra[src] as f32;
             let g = bgra[src + 1] as f32;
             let r = bgra[src + 2] as f32;
             let u = (128.0 - 0.148 * r - 0.291 * g + 0.439 * b).clamp(16.0, 240.0) as u8;
             let v = (128.0 + 0.439 * r - 0.368 * g - 0.071 * b).clamp(16.0, 240.0) as u8;
             let idx = uv_base + (row / 2) * width + col;
-            nv12[idx]     = u;
+            nv12[idx] = u;
             nv12[idx + 1] = v;
         }
     }
@@ -187,28 +207,53 @@ fn bgra_to_nv12_stream(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
 /// Create and configure the Windows H.264 software encoder MFT.
 #[cfg(windows)]
 unsafe fn create_h264_encoder(
-    width: u32, height: u32, fps: u32, bitrate_bps: u32,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate_bps: u32,
 ) -> Result<IMFTransform, String> {
     let mft: IMFTransform = CoCreateInstance(&CLSID_MSH264_ENCODER, None, CLSCTX_INPROC_SERVER)
         .map_err(|e| format!("H264 MFT CoCreateInstance failed: {e}"))?;
 
     // Output type: H.264
     let out_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| e.to_string())?;
-    out_mt.SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(width, height)).map_err(|e| e.to_string())?;
-    out_mt.SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps, 1)).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| e.to_string())?;
-    mft.SetOutputType(0, &out_mt, 0).map_err(|e| format!("H264 SetOutputType failed: {e}"))?;
+    out_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(width, height))
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps, 1))
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+        .map_err(|e| e.to_string())?;
+    mft.SetOutputType(0, &out_mt, 0)
+        .map_err(|e| format!("H264 SetOutputType failed: {e}"))?;
 
     // Input type: NV12
     let in_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(|e| e.to_string())?;
-    in_mt.SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(width, height)).map_err(|e| e.to_string())?;
-    in_mt.SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps, 1)).map_err(|e| e.to_string())?;
-    mft.SetInputType(0, &in_mt, 0).map_err(|e| format!("H264 SetInputType failed: {e}"))?;
+    in_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(width, height))
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps, 1))
+        .map_err(|e| e.to_string())?;
+    mft.SetInputType(0, &in_mt, 0)
+        .map_err(|e| format!("H264 SetInputType failed: {e}"))?;
 
     mft.ProcessMessage(MFT_MSG_NOTIFY_BEGIN_STREAMING, 0).ok();
     mft.ProcessMessage(MFT_MSG_NOTIFY_START_OF_STREAM, 0).ok();
@@ -230,11 +275,16 @@ unsafe fn encode_h264_frame(
     buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
     std::ptr::copy_nonoverlapping(nv12.as_ptr(), ptr, nv12.len());
     buf.Unlock().map_err(|e| e.to_string())?;
-    buf.SetCurrentLength(nv12.len() as u32).map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(nv12.len() as u32)
+        .map_err(|e| e.to_string())?;
     let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
-    sample.SetSampleTime(timestamp_100ns).map_err(|e| e.to_string())?;
-    sample.SetSampleDuration(duration_100ns).map_err(|e| e.to_string())?;
+    sample
+        .SetSampleTime(timestamp_100ns)
+        .map_err(|e| e.to_string())?;
+    sample
+        .SetSampleDuration(duration_100ns)
+        .map_err(|e| e.to_string())?;
 
     mft.ProcessInput(0, &sample, 0)
         .map_err(|e| format!("H264 ProcessInput failed: {e}"))?;
@@ -258,7 +308,10 @@ unsafe fn encode_h264_frame(
                             let mut p: *mut u8 = std::ptr::null_mut();
                             let mut cur_len: u32 = 0;
                             if mbuf.Lock(&mut p, None, Some(&mut cur_len)).is_ok() {
-                                out_bytes.extend_from_slice(std::slice::from_raw_parts(p, cur_len as usize));
+                                out_bytes.extend_from_slice(std::slice::from_raw_parts(
+                                    p,
+                                    cur_len as usize,
+                                ));
                                 let _ = mbuf.Unlock();
                             }
                         }
@@ -266,7 +319,10 @@ unsafe fn encode_h264_frame(
                 }
             }
             Err(e) if e.code().0 == MF_E_NEED_MORE_INPUT => break,
-            Err(e) => { eprintln!("[stream] H264 ProcessOutput: {e}"); break; }
+            Err(e) => {
+                eprintln!("[stream] H264 ProcessOutput: {e}");
+                break;
+            }
         }
     }
     Ok(out_bytes)
@@ -281,25 +337,55 @@ unsafe fn create_aac_encoder() -> Result<IMFTransform, String> {
 
     // Output type: AAC
     let out_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000).map_err(|e| e.to_string())?; // 128 kbps
-    out_mt.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 1).map_err(|e| e.to_string())?;
-    mft.SetOutputType(0, &out_mt, 0).map_err(|e| format!("AAC SetOutputType failed: {e}"))?;
+    out_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000)
+        .map_err(|e| e.to_string())?; // 128 kbps
+    out_mt
+        .SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 1)
+        .map_err(|e| e.to_string())?;
+    mft.SetOutputType(0, &out_mt, 0)
+        .map_err(|e| format!("AAC SetOutputType failed: {e}"))?;
 
     // Input type: PCM
     let in_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 44100 * 2).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2).map_err(|e| e.to_string())?;
-    mft.SetInputType(0, &in_mt, 0).map_err(|e| format!("AAC SetInputType failed: {e}"))?;
+    in_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 44100 * 2)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)
+        .map_err(|e| e.to_string())?;
+    mft.SetInputType(0, &in_mt, 0)
+        .map_err(|e| format!("AAC SetInputType failed: {e}"))?;
 
     mft.ProcessMessage(MFT_MSG_NOTIFY_BEGIN_STREAMING, 0).ok();
     mft.ProcessMessage(MFT_MSG_NOTIFY_START_OF_STREAM, 0).ok();
@@ -320,11 +406,16 @@ unsafe fn encode_aac_chunk(
     buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
     std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, ptr, byte_len);
     buf.Unlock().map_err(|e| e.to_string())?;
-    buf.SetCurrentLength(byte_len as u32).map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(byte_len as u32)
+        .map_err(|e| e.to_string())?;
     let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
-    sample.SetSampleTime(timestamp_100ns).map_err(|e| e.to_string())?;
-    sample.SetSampleDuration(duration_100ns).map_err(|e| e.to_string())?;
+    sample
+        .SetSampleTime(timestamp_100ns)
+        .map_err(|e| e.to_string())?;
+    sample
+        .SetSampleDuration(duration_100ns)
+        .map_err(|e| e.to_string())?;
 
     mft.ProcessInput(0, &sample, 0)
         .map_err(|e| format!("AAC ProcessInput failed: {e}"))?;
@@ -347,7 +438,10 @@ unsafe fn encode_aac_chunk(
                             let mut p: *mut u8 = std::ptr::null_mut();
                             let mut cur_len: u32 = 0;
                             if mbuf.Lock(&mut p, None, Some(&mut cur_len)).is_ok() {
-                                out_bytes.extend_from_slice(std::slice::from_raw_parts(p, cur_len as usize));
+                                out_bytes.extend_from_slice(std::slice::from_raw_parts(
+                                    p,
+                                    cur_len as usize,
+                                ));
                                 let _ = mbuf.Unlock();
                             }
                         }
@@ -371,10 +465,18 @@ fn parse_annexb(data: &[u8]) -> Vec<Vec<u8>> {
     while i < len {
         // Find start code: 00 00 01 or 00 00 00 01
         let start = loop {
-            if i + 3 > len { return nalus; }
-            if data[i] == 0 && data[i+1] == 0 {
-                if data[i+2] == 1 { i += 3; break i; }
-                if i + 4 <= len && data[i+2] == 0 && data[i+3] == 1 { i += 4; break i; }
+            if i + 3 > len {
+                return nalus;
+            }
+            if data[i] == 0 && data[i + 1] == 0 {
+                if data[i + 2] == 1 {
+                    i += 3;
+                    break i;
+                }
+                if i + 4 <= len && data[i + 2] == 0 && data[i + 3] == 1 {
+                    i += 4;
+                    break i;
+                }
             }
             i += 1;
         };
@@ -382,9 +484,13 @@ fn parse_annexb(data: &[u8]) -> Vec<Vec<u8>> {
         let end = 'outer: {
             let mut j = start;
             while j + 3 <= len {
-                if data[j] == 0 && data[j+1] == 0 {
-                    if data[j+2] == 1 { break 'outer j; }
-                    if j + 4 <= len && data[j+2] == 0 && data[j+3] == 1 { break 'outer j; }
+                if data[j] == 0 && data[j + 1] == 0 {
+                    if data[j + 2] == 1 {
+                        break 'outer j;
+                    }
+                    if j + 4 <= len && data[j + 2] == 0 && data[j + 3] == 1 {
+                        break 'outer j;
+                    }
                 }
                 j += 1;
             }
@@ -401,16 +507,16 @@ fn parse_annexb(data: &[u8]) -> Vec<Vec<u8>> {
 /// Build an AVCDecoderConfigurationRecord (AVCC box) from SPS and PPS NALUs.
 fn build_avcc_record(sps: &[u8], pps: &[u8]) -> Vec<u8> {
     let mut rec = Vec::with_capacity(11 + sps.len() + pps.len());
-    rec.push(1);                         // configurationVersion
+    rec.push(1); // configurationVersion
     rec.push(if sps.len() > 1 { sps[1] } else { 0x42 }); // AVCProfileIndication
     rec.push(if sps.len() > 2 { sps[2] } else { 0x00 }); // profile_compatibility
     rec.push(if sps.len() > 3 { sps[3] } else { 0x1E }); // AVCLevelIndication
-    rec.push(0xFF);                       // lengthSizeMinusOne = 3 → 4-byte lengths
-    rec.push(0xE1);                       // numSequenceParameterSets = 1, top 3 bits = 111
+    rec.push(0xFF); // lengthSizeMinusOne = 3 → 4-byte lengths
+    rec.push(0xE1); // numSequenceParameterSets = 1, top 3 bits = 111
     rec.push((sps.len() >> 8) as u8);
     rec.push((sps.len() & 0xFF) as u8);
     rec.extend_from_slice(sps);
-    rec.push(1);                          // numPictureParameterSets
+    rec.push(1); // numPictureParameterSets
     rec.push((pps.len() >> 8) as u8);
     rec.push((pps.len() & 0xFF) as u8);
     rec.extend_from_slice(pps);
@@ -438,7 +544,7 @@ fn rtmp_avc_nalu_packet(nalus: &[Vec<u8>], is_keyframe: bool) -> Vec<u8> {
         let n = nalu.len() as u32;
         pkt.push((n >> 24) as u8);
         pkt.push((n >> 16) as u8);
-        pkt.push((n >>  8) as u8);
+        pkt.push((n >> 8) as u8);
         pkt.push((n & 0xFF) as u8);
         pkt.extend_from_slice(nalu);
     }
@@ -463,12 +569,39 @@ fn rtmp_aac_raw_packet(aac_data: &[u8]) -> Vec<u8> {
 // ── Platform URL table ────────────────────────────────────────────────────────
 
 /// Returns (host, port, app_name, stream_key, use_tls) for known platforms.
-fn platform_endpoint(platform: &str, stream_key: &str) -> Option<(String, u16, String, String, bool)> {
+fn platform_endpoint(
+    platform: &str,
+    stream_key: &str,
+) -> Option<(String, u16, String, String, bool)> {
     match platform.to_lowercase().as_str() {
-        "youtube"  => Some(("a.rtmp.youtube.com".into(), 1935, "live2".into(), stream_key.into(), false)),
-        "twitch"   => Some(("live.twitch.tv".into(), 1935, "app".into(), stream_key.into(), false)),
-        "kick"     => Some(("ingest.kick.com".into(), 1935, "live".into(), stream_key.into(), false)),
-        "facebook" => Some(("live-api-s.facebook.com".into(), 443, "rtmp".into(), stream_key.into(), true)),
+        "youtube" => Some((
+            "a.rtmp.youtube.com".into(),
+            1935,
+            "live2".into(),
+            stream_key.into(),
+            false,
+        )),
+        "twitch" => Some((
+            "live.twitch.tv".into(),
+            1935,
+            "app".into(),
+            stream_key.into(),
+            false,
+        )),
+        "kick" => Some((
+            "ingest.kick.com".into(),
+            1935,
+            "live".into(),
+            stream_key.into(),
+            false,
+        )),
+        "facebook" => Some((
+            "live-api-s.facebook.com".into(),
+            443,
+            "rtmp".into(),
+            stream_key.into(),
+            true,
+        )),
         _ => None,
     }
 }
@@ -482,7 +615,8 @@ fn friendly_rtmp_error(err: &str) -> String {
     } else if err.contains("No such host") || err.contains("os error 11001") {
         "Streaming server not found. Check your internet connection.".into()
     } else {
-        "Could not connect to the streaming server. Check your stream key and internet connection.".into()
+        "Could not connect to the streaming server. Check your stream key and internet connection."
+            .into()
     }
 }
 
@@ -526,9 +660,7 @@ pub async fn save_stream_key(
 }
 
 #[tauri::command]
-pub async fn get_configured_platforms(
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
+pub async fn get_configured_platforms(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     sqlx::query_scalar::<_, String>("SELECT platform FROM p2p_stream_keys")
         .fetch_all(&*state.pool)
         .await
@@ -536,10 +668,7 @@ pub async fn get_configured_platforms(
 }
 
 #[tauri::command]
-pub async fn delete_stream_key(
-    state: State<'_, AppState>,
-    platform: String,
-) -> Result<(), String> {
+pub async fn delete_stream_key(state: State<'_, AppState>, platform: String) -> Result<(), String> {
     let key_ref = format!("stream_key_{}", platform);
     crate::key_store::delete_key(&key_ref).await?;
     sqlx::query("DELETE FROM p2p_stream_keys WHERE platform = ?")
@@ -566,11 +695,17 @@ pub async fn start_stream(
     }
 
     let key_ref = format!("stream_key_{}", platform);
-    let stream_key = crate::key_store::retrieve_key(&key_ref).await
+    let stream_key = crate::key_store::retrieve_key(&key_ref)
+        .await
         .map_err(|_| "Stream key not found. Add it in Settings → P2P Streaming.".to_string())?;
 
     let (host, port, app_name, publish_key, use_tls) = platform_endpoint(&platform, &stream_key)
-        .ok_or_else(|| format!("{} streaming is not yet supported. Use YouTube, Twitch, Kick, or Facebook.", platform))?;
+        .ok_or_else(|| {
+            format!(
+                "{} streaming is not yet supported. Use YouTube, Twitch, Kick, or Facebook.",
+                platform
+            )
+        })?;
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_flag_task = Arc::clone(&stop_flag);
@@ -579,26 +714,51 @@ pub async fn start_stream(
 
     tokio::task::spawn_blocking(move || {
         let result = if use_tls {
-            run_rtmps_stream(host, port, app_name, publish_key, stop_flag_task.clone(), app_task.clone(), platform_task.clone())
+            run_rtmps_stream(
+                host,
+                port,
+                app_name,
+                publish_key,
+                stop_flag_task.clone(),
+                app_task.clone(),
+                platform_task.clone(),
+            )
         } else {
-            run_rtmp_stream(host, port, app_name, publish_key, stop_flag_task.clone(), app_task.clone(), platform_task.clone())
+            run_rtmp_stream(
+                host,
+                port,
+                app_name,
+                publish_key,
+                stop_flag_task.clone(),
+                app_task.clone(),
+                platform_task.clone(),
+            )
         };
         match result {
             Ok(()) => {
-                let _ = app_task.emit("stream:status_changed", serde_json::json!({
-                    "status": "offline",
-                    "platform": platform_task,
-                }));
+                let _ = app_task.emit(
+                    "stream:status_changed",
+                    serde_json::json!({
+                        "status": "offline",
+                        "platform": platform_task,
+                    }),
+                );
             }
             Err(e) => {
-                let _ = app_task.emit("stream:platform_error", serde_json::json!({
-                    "platform": platform_task,
-                    "reason": e,
-                }));
-                let _ = app_task.emit("stream:status_changed", serde_json::json!({
-                    "status": "offline",
-                    "platform": platform_task,
-                }));
+                let _ = app_task.emit(
+                    "stream:platform_error",
+                    serde_json::json!({
+                        "platform": platform_task,
+                        "reason": e,
+                    }),
+                );
+                let _ = app_task.emit(
+                    "stream:status_changed",
+                    serde_json::json!({
+                        "status": "offline",
+                        "platform": platform_task,
+                    }),
+                );
             }
         }
         // Remove the session when the task exits
@@ -607,7 +767,10 @@ pub async fn start_stream(
         }
     });
 
-    ACTIVE_STREAMS.lock().unwrap().push(StreamSession { stop_flag });
+    ACTIVE_STREAMS
+        .lock()
+        .unwrap()
+        .push(StreamSession { stop_flag });
     Ok(())
 }
 
@@ -618,7 +781,10 @@ pub async fn stop_stream(app: AppHandle) -> Result<(), String> {
             s.stop_flag.store(true, Ordering::Relaxed);
         }
     }
-    let _ = app.emit("stream:status_changed", serde_json::json!({ "status": "offline" }));
+    let _ = app.emit(
+        "stream:status_changed",
+        serde_json::json!({ "status": "offline" }),
+    );
     Ok(())
 }
 
@@ -634,14 +800,20 @@ pub async fn get_stream_status() -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn mute_stream_mic(app: AppHandle) -> Result<(), String> {
     MIC_MUTED.store(true, Ordering::Relaxed);
-    let _ = app.emit("stream:mic_state_changed", serde_json::json!({ "muted": true }));
+    let _ = app.emit(
+        "stream:mic_state_changed",
+        serde_json::json!({ "muted": true }),
+    );
     Ok(())
 }
 
 #[tauri::command]
 pub async fn unmute_stream_mic(app: AppHandle) -> Result<(), String> {
     MIC_MUTED.store(false, Ordering::Relaxed);
-    let _ = app.emit("stream:mic_state_changed", serde_json::json!({ "muted": false }));
+    let _ = app.emit(
+        "stream:mic_state_changed",
+        serde_json::json!({ "muted": false }),
+    );
     Ok(())
 }
 
@@ -674,16 +846,26 @@ fn run_rtmp_stream(
 
     let result = (|| {
         let addr = format!("{}:{}", host, port);
-        let tcp = TcpStream::connect(&addr)
-            .map_err(|e| friendly_rtmp_error(&e.to_string()))?;
-        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
-        tcp.set_write_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        let tcp = TcpStream::connect(&addr).map_err(|e| friendly_rtmp_error(&e.to_string()))?;
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .ok();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(10)))
+            .ok();
         let reader = tcp.try_clone().map_err(|e| e.to_string())?;
         let timeout_ref = tcp.try_clone().map_err(|e| e.to_string())?;
         run_rtmp_stream_inner(
-            reader, tcp,
-            move || { timeout_ref.set_read_timeout(Some(std::time::Duration::from_millis(5))).ok(); },
-            app_name, stream_key, stop_flag, app, platform,
+            reader,
+            tcp,
+            move || {
+                timeout_ref
+                    .set_read_timeout(Some(std::time::Duration::from_millis(5)))
+                    .ok();
+            },
+            app_name,
+            stream_key,
+            stop_flag,
+            app,
+            platform,
         )
     })();
 
@@ -713,22 +895,36 @@ fn run_rtmps_stream(
 
     let result = (|| {
         let addr = format!("{}:{}", host, port);
-        let tcp = TcpStream::connect(&addr)
-            .map_err(|e| friendly_rtmp_error(&e.to_string()))?;
-        tcp.set_read_timeout(Some(std::time::Duration::from_secs(15))).ok();
-        tcp.set_write_timeout(Some(std::time::Duration::from_secs(15))).ok();
+        let tcp = TcpStream::connect(&addr).map_err(|e| friendly_rtmp_error(&e.to_string()))?;
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(15)))
+            .ok();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(15)))
+            .ok();
         let timeout_ref = tcp.try_clone().map_err(|e| e.to_string())?;
-        let connector = native_tls::TlsConnector::new()
-            .map_err(|e| format!("TLS init failed: {}", e))?;
-        let tls = connector.connect(&host, tcp)
-            .map_err(|e| format!("TLS handshake failed — check your Facebook stream key: {}", e))?;
+        let connector =
+            native_tls::TlsConnector::new().map_err(|e| format!("TLS init failed: {}", e))?;
+        let tls = connector.connect(&host, tcp).map_err(|e| {
+            format!(
+                "TLS handshake failed — check your Facebook stream key: {}",
+                e
+            )
+        })?;
         let shared = Arc::new(Mutex::new(tls));
         let reader = TlsHalf(Arc::clone(&shared));
         let writer = TlsHalf(Arc::clone(&shared));
         run_rtmp_stream_inner(
-            reader, writer,
-            move || { timeout_ref.set_read_timeout(Some(std::time::Duration::from_millis(5))).ok(); },
-            app_name, stream_key, stop_flag, app, platform,
+            reader,
+            writer,
+            move || {
+                timeout_ref
+                    .set_read_timeout(Some(std::time::Duration::from_millis(5)))
+                    .ok();
+            },
+            app_name,
+            stream_key,
+            stop_flag,
+            app,
+            platform,
         )
     })();
 
@@ -758,7 +954,8 @@ where
 {
     // 2. RTMP handshake
     let mut handshake = Handshake::new(PeerType::Client);
-    let c0c1 = handshake.generate_outbound_p0_and_p1()
+    let c0c1 = handshake
+        .generate_outbound_p0_and_p1()
         .map_err(|e| format!("Handshake init failed: {:?}", e))?;
     writer.write_all(&c0c1).map_err(|e| e.to_string())?;
     writer.flush().map_err(|e| e.to_string())?;
@@ -769,7 +966,8 @@ where
         "Streaming server did not complete the handshake. Check your stream key.".to_string()
     })?;
 
-    let c2 = match handshake.process_bytes(&server_hs)
+    let c2 = match handshake
+        .process_bytes(&server_hs)
         .map_err(|e| format!("Handshake failed: {:?}", e))?
     {
         HandshakeProcessResult::InProgress { response_bytes } => response_bytes,
@@ -780,12 +978,13 @@ where
 
     // 3. Create RTMP client session
     let config = ClientSessionConfig::new();
-    let (mut session, initial) = ClientSession::new(config)
-        .map_err(|e| format!("Session init failed: {:?}", e))?;
+    let (mut session, initial) =
+        ClientSession::new(config).map_err(|e| format!("Session init failed: {:?}", e))?;
     send_session_results(&mut writer, initial)?;
 
     // 4. Request connection to the RTMP application
-    let conn_result = session.request_connection(app_name)
+    let conn_result = session
+        .request_connection(app_name)
         .map_err(|e| format!("Connection request failed: {:?}", e))?;
     send_session_result(&mut writer, conn_result)?;
 
@@ -816,7 +1015,8 @@ where
                         let start = (idx / channels) * channels;
                         (0..channels.min(data.len() - start))
                             .map(|c| data[start + c])
-                            .sum::<f32>() / channels as f32
+                            .sum::<f32>()
+                            / channels as f32
                     } else {
                         data[idx]
                     };
@@ -826,7 +1026,8 @@ where
             },
             |e| eprintln!("cpal stream error: {}", e),
             None,
-        ).ok()
+        )
+        .ok()
     });
     if let Some(ref s) = _mic_stream {
         let _ = s.play();
@@ -867,7 +1068,8 @@ where
         match reader.read(&mut buf) {
             Ok(0) => break, // server closed connection
             Ok(n) => {
-                let results = session.handle_input(&buf[..n])
+                let results = session
+                    .handle_input(&buf[..n])
                     .map_err(|e| format!("RTMP error: {:?}", e))?;
                 for result in results {
                     match result {
@@ -875,45 +1077,54 @@ where
                             writer.write_all(&packet.bytes).map_err(|e| e.to_string())?;
                             writer.flush().map_err(|e| e.to_string())?;
                         }
-                        ClientSessionResult::RaisedEvent(event) => {
-                            match event {
-                                ClientSessionEvent::ConnectionRequestAccepted => {
-                                    let pub_result = session
-                                        .request_publishing(stream_key.clone(), PublishRequestType::Live)
-                                        .map_err(|e| format!("Publish request failed: {:?}", e))?;
-                                    send_session_result(&mut writer, pub_result)?;
-                                }
-                                ClientSessionEvent::PublishRequestAccepted => {
-                                    publish_accepted = true;
-                                    let _ = app.emit("stream:live", serde_json::json!({ "platform": platform }));
-                                    let _ = app.emit("stream:status_changed", serde_json::json!({
+                        ClientSessionResult::RaisedEvent(event) => match event {
+                            ClientSessionEvent::ConnectionRequestAccepted => {
+                                let pub_result = session
+                                    .request_publishing(
+                                        stream_key.clone(),
+                                        PublishRequestType::Live,
+                                    )
+                                    .map_err(|e| format!("Publish request failed: {:?}", e))?;
+                                send_session_result(&mut writer, pub_result)?;
+                            }
+                            ClientSessionEvent::PublishRequestAccepted => {
+                                publish_accepted = true;
+                                let _ = app.emit(
+                                    "stream:live",
+                                    serde_json::json!({ "platform": platform }),
+                                );
+                                let _ = app.emit(
+                                    "stream:status_changed",
+                                    serde_json::json!({
                                         "status": "live",
                                         "platform": platform,
-                                    }));
-                                }
-                                ClientSessionEvent::ConnectionRequestRejected { description } => {
-                                    return Err(format!(
+                                    }),
+                                );
+                            }
+                            ClientSessionEvent::ConnectionRequestRejected { description } => {
+                                return Err(format!(
                                         "Streaming server rejected the connection: {}. Check your stream key.",
                                         description
                                     ));
-                                }
-                                ClientSessionEvent::UnhandleableOnStatusCode { code } => {
-                                    if code.contains("error") || code.contains("Error") {
-                                        return Err(format!(
+                            }
+                            ClientSessionEvent::UnhandleableOnStatusCode { code } => {
+                                if code.contains("error") || code.contains("Error") {
+                                    return Err(format!(
                                             "Streaming server returned an error ({}). Check your stream key.",
                                             code
                                         ));
-                                    }
                                 }
-                                _ => {}
                             }
-                        }
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.kind() == std::io::ErrorKind::TimedOut => {
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
                 // No data ready — fall through to media send
             }
             Err(e) => return Err(friendly_rtmp_error(&e.to_string())),
@@ -939,8 +1150,12 @@ where
                         // Initialize H.264 encoder on first valid frame
                         if h264_encoder.is_none() {
                             match unsafe { create_h264_encoder(width, height, 30, 2_500_000) } {
-                                Ok(enc) => { h264_encoder = Some(enc); }
-                                Err(e) => { eprintln!("[stream] H264 encoder init: {e}"); }
+                                Ok(enc) => {
+                                    h264_encoder = Some(enc);
+                                }
+                                Err(e) => {
+                                    eprintln!("[stream] H264 encoder init: {e}");
+                                }
                             }
                         }
 
@@ -951,19 +1166,30 @@ where
                             match unsafe { encode_h264_frame(enc, &nv12, ts, frame_dur as i64) } {
                                 Ok(annexb) if !annexb.is_empty() => {
                                     let nalus = parse_annexb(&annexb);
-                                    if nalus.is_empty() { video_frame_count += 1; continue; }
+                                    if nalus.is_empty() {
+                                        video_frame_count += 1;
+                                        continue;
+                                    }
 
                                     // Extract SPS/PPS from first keyframe and send sequence header
                                     if !video_headers_sent {
-                                        let sps = nalus.iter().find(|n| !n.is_empty() && (n[0] & 0x1F) == 7);
-                                        let pps = nalus.iter().find(|n| !n.is_empty() && (n[0] & 0x1F) == 8);
+                                        let sps = nalus
+                                            .iter()
+                                            .find(|n| !n.is_empty() && (n[0] & 0x1F) == 7);
+                                        let pps = nalus
+                                            .iter()
+                                            .find(|n| !n.is_empty() && (n[0] & 0x1F) == 8);
                                         if let (Some(sps), Some(pps)) = (sps, pps) {
                                             let hdr = rtmp_avc_sequence_header(sps, pps);
-                                            let vr = session.publish_video_data(
-                                                Bytes::from(hdr),
-                                                RtmpTimestamp::new(0),
-                                                false,
-                                            ).map_err(|e| format!("Video header publish failed: {:?}", e))?;
+                                            let vr = session
+                                                .publish_video_data(
+                                                    Bytes::from(hdr),
+                                                    RtmpTimestamp::new(0),
+                                                    false,
+                                                )
+                                                .map_err(|e| {
+                                                    format!("Video header publish failed: {:?}", e)
+                                                })?;
                                             send_session_result(&mut writer, vr)?;
                                             writer.flush().map_err(|e| e.to_string())?;
                                             video_headers_sent = true;
@@ -972,19 +1198,31 @@ where
 
                                     if video_headers_sent {
                                         // IDR frames have NALU type 5
-                                        let is_keyframe = nalus.iter().any(|n| !n.is_empty() && (n[0] & 0x1F) == 5);
+                                        let is_keyframe = nalus
+                                            .iter()
+                                            .any(|n| !n.is_empty() && (n[0] & 0x1F) == 5);
                                         // Filter to non-SPS/PPS NALUs for the data packet
-                                        let data_nalus: Vec<Vec<u8>> = nalus.into_iter()
-                                            .filter(|n| !n.is_empty() && (n[0] & 0x1F) != 7 && (n[0] & 0x1F) != 8)
+                                        let data_nalus: Vec<Vec<u8>> = nalus
+                                            .into_iter()
+                                            .filter(|n| {
+                                                !n.is_empty()
+                                                    && (n[0] & 0x1F) != 7
+                                                    && (n[0] & 0x1F) != 8
+                                            })
                                             .collect();
                                         if !data_nalus.is_empty() {
-                                            let pkt = rtmp_avc_nalu_packet(&data_nalus, is_keyframe);
+                                            let pkt =
+                                                rtmp_avc_nalu_packet(&data_nalus, is_keyframe);
                                             let ts_ms = (video_frame_count * 1000 / 30) as u32;
-                                            let vr = session.publish_video_data(
-                                                Bytes::from(pkt),
-                                                RtmpTimestamp::new(ts_ms),
-                                                false,
-                                            ).map_err(|e| format!("Video publish failed: {:?}", e))?;
+                                            let vr = session
+                                                .publish_video_data(
+                                                    Bytes::from(pkt),
+                                                    RtmpTimestamp::new(ts_ms),
+                                                    false,
+                                                )
+                                                .map_err(|e| {
+                                                    format!("Video publish failed: {:?}", e)
+                                                })?;
                                             send_session_result(&mut writer, vr)?;
                                             writer.flush().map_err(|e| e.to_string())?;
                                         }
@@ -1016,7 +1254,8 @@ where
         }
 
         // Convert f32 samples to i16 PCM
-        let pcm_i16: Vec<i16> = chunk.iter()
+        let pcm_i16: Vec<i16> = chunk
+            .iter()
             .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
             .collect();
 
@@ -1026,19 +1265,21 @@ where
             // Initialize AAC encoder on first use
             if aac_encoder.is_none() {
                 match unsafe { create_aac_encoder() } {
-                    Ok(enc) => { aac_encoder = Some(enc); }
-                    Err(e) => { eprintln!("[stream] AAC encoder init: {e}"); }
+                    Ok(enc) => {
+                        aac_encoder = Some(enc);
+                    }
+                    Err(e) => {
+                        eprintln!("[stream] AAC encoder init: {e}");
+                    }
                 }
             }
 
             // Send AAC sequence header once
             if aac_encoder.is_some() && !aac_seq_sent {
                 let hdr = rtmp_aac_sequence_header();
-                let ar = session.publish_audio_data(
-                    Bytes::from(hdr),
-                    RtmpTimestamp::new(0),
-                    false,
-                ).map_err(|e| format!("AAC header publish failed: {:?}", e))?;
+                let ar = session
+                    .publish_audio_data(Bytes::from(hdr), RtmpTimestamp::new(0), false)
+                    .map_err(|e| format!("AAC header publish failed: {:?}", e))?;
                 send_session_result(&mut writer, ar)?;
                 writer.flush().map_err(|e| e.to_string())?;
                 aac_seq_sent = true;
@@ -1051,11 +1292,13 @@ where
                     match unsafe { encode_aac_chunk(enc, &pcm_i16, aac_timestamp, chunk_dur) } {
                         Ok(aac_data) if !aac_data.is_empty() => {
                             let pkt = rtmp_aac_raw_packet(&aac_data);
-                            let ar = session.publish_audio_data(
-                                Bytes::from(pkt),
-                                RtmpTimestamp::new(timestamp_ms),
-                                false,
-                            ).map_err(|e| format!("AAC audio publish failed: {:?}", e))?;
+                            let ar = session
+                                .publish_audio_data(
+                                    Bytes::from(pkt),
+                                    RtmpTimestamp::new(timestamp_ms),
+                                    false,
+                                )
+                                .map_err(|e| format!("AAC audio publish failed: {:?}", e))?;
                             send_session_result(&mut writer, ar)?;
                             writer.flush().map_err(|e| e.to_string())?;
                         }
@@ -1075,11 +1318,13 @@ where
             for s in &pcm_i16 {
                 audio_payload.extend_from_slice(&s.to_le_bytes());
             }
-            let audio_result = session.publish_audio_data(
-                Bytes::from(audio_payload),
-                RtmpTimestamp::new(timestamp_ms),
-                false,
-            ).map_err(|e| format!("Audio publish failed: {:?}", e))?;
+            let audio_result = session
+                .publish_audio_data(
+                    Bytes::from(audio_payload),
+                    RtmpTimestamp::new(timestamp_ms),
+                    false,
+                )
+                .map_err(|e| format!("Audio publish failed: {:?}", e))?;
             send_session_result(&mut writer, audio_result)?;
             writer.flush().map_err(|e| e.to_string())?;
         }
@@ -1091,7 +1336,10 @@ where
     Ok(())
 }
 
-fn send_session_results(writer: &mut impl Write, results: Vec<ClientSessionResult>) -> Result<(), String> {
+fn send_session_results(
+    writer: &mut impl Write,
+    results: Vec<ClientSessionResult>,
+) -> Result<(), String> {
     for result in results {
         if let ClientSessionResult::OutboundResponse(packet) = result {
             writer.write_all(&packet.bytes).map_err(|e| e.to_string())?;

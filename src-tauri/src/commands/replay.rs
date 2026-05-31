@@ -29,16 +29,17 @@ pub fn create_replay_scenario(session_id: String) -> Result<ReplaySession, Strin
         original_session_id: session_id.clone(),
         prompt: "Analyze the security vulnerabilities in this module.".to_string(),
         model_id: "local-llama3-8b".to_string(),
-        context_files: vec![
-            ContextFileHash {
-                path: "src/main.rs".to_string(),
-                sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-            }
-        ],
+        context_files: vec![ContextFileHash {
+            path: "src/main.rs".to_string(),
+            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
+        }],
     })
 }
 
 #[tauri::command]
 pub fn execute_replay(session_id: String) -> Result<String, String> {
-    Ok(format!("Replay executed successfully for session {}.", session_id))
+    Ok(format!(
+        "Replay executed successfully for session {}.",
+        session_id
+    ))
 }

@@ -6,11 +6,11 @@
 //! Crucial for verifying the parallel execution engine and React UI.
 //! occasionally injects delays and errors if the prompt asks for it.
 
-use super::{ModelAdapter, AdapterEvent};
+use super::{AdapterEvent, ModelAdapter};
 use async_trait::async_trait;
 use rand::Rng;
-use tokio::time::{sleep, Duration};
 use tokio::sync::mpsc::Sender;
+use tokio::time::{sleep, Duration};
 
 pub struct TestAdapter;
 
@@ -32,10 +32,14 @@ impl ModelAdapter for TestAdapter {
         cancel_token: tokio_util::sync::CancellationToken,
         tx: Sender<AdapterEvent>,
     ) -> Result<(), String> {
-        let is_error_test = prompt.to_lowercase().contains("trigger error") || model_name.to_lowercase().contains("error");
-        let is_delay_test = prompt.to_lowercase().contains("trigger delay") || model_name.to_lowercase().contains("delay");
+        let is_error_test = prompt.to_lowercase().contains("trigger error")
+            || model_name.to_lowercase().contains("error");
+        let is_delay_test = prompt.to_lowercase().contains("trigger delay")
+            || model_name.to_lowercase().contains("delay");
 
-        let sys_info = _system_prompt.map(|s| format!("Governance Active ({} bytes)", s.len())).unwrap_or_else(|| "No Governance".to_string());
+        let sys_info = _system_prompt
+            .map(|s| format!("Governance Active ({} bytes)", s.len()))
+            .unwrap_or_else(|| "No Governance".to_string());
 
         let response_text = format!(
             "Hello! I am a simulated response from {model_name} (TestAdapter).\n\

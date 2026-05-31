@@ -69,22 +69,25 @@ pub async fn get_prompt_cache_stats(
          WHERE et.created_at >= datetime('now', ? || ' days')
            AND et.cache_hit = 1
          ORDER BY et.created_at DESC
-         LIMIT 200"
+         LIMIT 200",
     )
     .bind(format!("-{window}"))
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(rows.iter().map(|r| CacheSessionStat {
-        session_id: r.try_get("session_id").unwrap_or_default(),
-        model_id: r.try_get("model_id").unwrap_or_default(),
-        cache_hit: r.try_get::<i64, _>("cache_hit").unwrap_or(0) == 1,
-        tokens_in: r.try_get::<i64, _>("tokens_in").unwrap_or(0),
-        tokens_saved: r.try_get::<i64, _>("tokens_saved").unwrap_or(0),
-        latency_ms: r.try_get::<i64, _>("latency_ms").unwrap_or(0),
-        created_at: r.try_get("created_at").unwrap_or_default(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| CacheSessionStat {
+            session_id: r.try_get("session_id").unwrap_or_default(),
+            model_id: r.try_get("model_id").unwrap_or_default(),
+            cache_hit: r.try_get::<i64, _>("cache_hit").unwrap_or(0) == 1,
+            tokens_in: r.try_get::<i64, _>("tokens_in").unwrap_or(0),
+            tokens_saved: r.try_get::<i64, _>("tokens_saved").unwrap_or(0),
+            latency_ms: r.try_get::<i64, _>("latency_ms").unwrap_or(0),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// Aggregate cache efficiency report for the last N days (default 30).
@@ -99,7 +102,7 @@ pub async fn get_cache_efficiency_summary(
     let window_str = format!("-{window}");
 
     let total_runs: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM execution_traces WHERE created_at >= datetime('now', ?)"
+        "SELECT COUNT(*) FROM execution_traces WHERE created_at >= datetime('now', ?)",
     )
     .bind(&window_str)
     .fetch_one(pool)
@@ -116,7 +119,7 @@ pub async fn get_cache_efficiency_summary(
 
     let total_tokens_saved: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(context_tokens_saved), 0) FROM execution_traces
-         WHERE created_at >= datetime('now', ?) AND cache_hit = 1"
+         WHERE created_at >= datetime('now', ?) AND cache_hit = 1",
     )
     .bind(&window_str)
     .fetch_one(pool)
@@ -125,7 +128,7 @@ pub async fn get_cache_efficiency_summary(
 
     let avg_latency_cache: f64 = sqlx::query_scalar::<_, f64>(
         "SELECT COALESCE(AVG(latency_ms), 0.0) FROM execution_traces
-         WHERE created_at >= datetime('now', ?) AND cache_hit = 1"
+         WHERE created_at >= datetime('now', ?) AND cache_hit = 1",
     )
     .bind(&window_str)
     .fetch_one(pool)
@@ -134,7 +137,7 @@ pub async fn get_cache_efficiency_summary(
 
     let avg_latency_cold: f64 = sqlx::query_scalar::<_, f64>(
         "SELECT COALESCE(AVG(latency_ms), 0.0) FROM execution_traces
-         WHERE created_at >= datetime('now', ?) AND cache_hit = 0"
+         WHERE created_at >= datetime('now', ?) AND cache_hit = 0",
     )
     .bind(&window_str)
     .fetch_one(pool)
@@ -143,7 +146,7 @@ pub async fn get_cache_efficiency_summary(
 
     let active_model_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(DISTINCT model_id) FROM execution_traces
-         WHERE created_at >= datetime('now', ?) AND cache_hit = 1"
+         WHERE created_at >= datetime('now', ?) AND cache_hit = 1",
     )
     .bind(&window_str)
     .fetch_one(pool)
@@ -179,13 +182,11 @@ pub async fn get_cache_efficiency_summary(
 /// Reset cache stats tracking (clears cache_hit = 1 rows from execution_traces).
 /// Used by the user if they want a fresh baseline measurement.
 #[tauri::command]
-pub async fn reset_prompt_cache_stats(
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn reset_prompt_cache_stats(state: State<'_, AppState>) -> Result<(), String> {
     let pool = &*state.pool;
     sqlx::query(
         "UPDATE execution_traces SET cache_hit = 0, context_tokens_saved = 0
-         WHERE cache_hit = 1"
+         WHERE cache_hit = 1",
     )
     .execute(pool)
     .await

@@ -4,16 +4,16 @@
 //! ==================================
 //! Commands to read past sessions, responses, and errors from SQLite.
 
-use tauri::State;
-use sqlx::Row;
 use crate::AppState;
+use sqlx::Row;
+use tauri::State;
 
 #[derive(serde::Serialize)]
 pub struct SessionRecord {
     pub id: String,
     pub prompt: String,
     pub selected_models: String, // JSON array string
-    pub context_files: String, // JSON array string
+    pub context_files: String,   // JSON array string
     pub status: String,
     pub created_at: String,
     pub governance_hash: Option<String>,
@@ -48,23 +48,27 @@ pub async fn list_sessions(
          FROM sessions
          ORDER BY created_at DESC
          LIMIT ? OFFSET ?",
-        limit, offset
+        limit,
+        offset
     )
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("Failed to fetch sessions: {}", e))?;
 
-    let sessions = rows.into_iter().map(|r| SessionRecord {
-        id: r.id,
-        prompt: r.prompt,
-        selected_models: r.selected_models,
-        context_files: r.context_files,
-        status: r.status,
-        created_at: r.created_at,
-        governance_hash: r.governance_hash,
-        governance_files: r.governance_files,
-        boundary_decision: r.boundary_decision,
-    }).collect();
+    let sessions = rows
+        .into_iter()
+        .map(|r| SessionRecord {
+            id: r.id,
+            prompt: r.prompt,
+            selected_models: r.selected_models,
+            context_files: r.context_files,
+            status: r.status,
+            created_at: r.created_at,
+            governance_hash: r.governance_hash,
+            governance_files: r.governance_files,
+            boundary_decision: r.boundary_decision,
+        })
+        .collect();
 
     Ok(sessions)
 }
@@ -72,7 +76,7 @@ pub async fn list_sessions(
 #[tauri::command]
 pub async fn get_session_responses(
     session_id: String,
-    state: State<'_, AppState>
+    state: State<'_, AppState>,
 ) -> Result<Vec<SessionResponseRecord>, String> {
     // CAT-12-003: Load only the most recent 200 messages to bound RAM usage on long sessions
     let rows = sqlx::query!(
@@ -86,17 +90,20 @@ pub async fn get_session_responses(
     .await
     .map_err(|e| format!("Failed to fetch responses: {}", e))?;
 
-    let responses = rows.into_iter().map(|r| SessionResponseRecord {
-        id: r.id,
-        session_id: r.session_id,
-        model_id: r.model_id,
-        content: r.content,
-        chunks_received: r.chunks_received,
-        status: r.status,
-        error_message: r.error_message,
-        started_at: r.started_at,
-        completed_at: r.completed_at,
-    }).collect();
+    let responses = rows
+        .into_iter()
+        .map(|r| SessionResponseRecord {
+            id: r.id,
+            session_id: r.session_id,
+            model_id: r.model_id,
+            content: r.content,
+            chunks_received: r.chunks_received,
+            status: r.status,
+            error_message: r.error_message,
+            started_at: r.started_at,
+            completed_at: r.completed_at,
+        })
+        .collect();
 
     Ok(responses)
 }
@@ -105,7 +112,7 @@ pub async fn get_session_responses(
 pub async fn delete_session(
     session_id: String,
     state: State<'_, AppState>,
-    engine_state: State<'_, crate::commands::engine::EngineState>
+    engine_state: State<'_, crate::commands::engine::EngineState>,
 ) -> Result<(), String> {
     // Attempt to cancel any active background tokio tasks for this session before deleting
     let mut tokens = engine_state.cancel_tokens.lock().await;
@@ -123,7 +130,7 @@ pub async fn delete_session(
 #[tauri::command]
 pub async fn clear_all_sessions(
     state: State<'_, AppState>,
-    engine_state: State<'_, crate::commands::engine::EngineState>
+    engine_state: State<'_, crate::commands::engine::EngineState>,
 ) -> Result<(), String> {
     // Cancel ALL active tokens
     let mut tokens = engine_state.cancel_tokens.lock().await;
@@ -176,7 +183,7 @@ pub async fn list_conversations(
          FROM sessions s
          GROUP BY COALESCE(s.conversation_id, s.id)
          ORDER BY last_updated DESC
-         LIMIT ? OFFSET ?"
+         LIMIT ? OFFSET ?",
     )
     .bind(limit)
     .bind(offset)
@@ -184,15 +191,20 @@ pub async fn list_conversations(
     .await
     .map_err(|e| format!("Failed to fetch conversations: {}", e))?;
 
-    let conversations = rows.iter().map(|row| ConversationRecord {
-        conversation_id: row.get("conv_id"),
-        first_prompt: row.get::<Option<String>, _>("first_prompt").unwrap_or_default(),
-        last_updated: row.get("last_updated"),
-        session_count: row.get("session_count"),
-        total_cost_usd: row.get::<Option<f64>, _>("total_cost_usd").unwrap_or(0.0),
-        total_corrections: row.get::<Option<i64>, _>("total_corrections").unwrap_or(0),
-        all_first_pass: row.get::<Option<i64>, _>("all_first_pass").unwrap_or(1) != 0,
-    }).collect();
+    let conversations = rows
+        .iter()
+        .map(|row| ConversationRecord {
+            conversation_id: row.get("conv_id"),
+            first_prompt: row
+                .get::<Option<String>, _>("first_prompt")
+                .unwrap_or_default(),
+            last_updated: row.get("last_updated"),
+            session_count: row.get("session_count"),
+            total_cost_usd: row.get::<Option<f64>, _>("total_cost_usd").unwrap_or(0.0),
+            total_corrections: row.get::<Option<i64>, _>("total_corrections").unwrap_or(0),
+            all_first_pass: row.get::<Option<i64>, _>("all_first_pass").unwrap_or(1) != 0,
+        })
+        .collect();
 
     Ok(conversations)
 }
@@ -209,24 +221,27 @@ pub async fn get_conversation_sessions(
          s.created_at, s.governance_hash, s.governance_files, s.boundary_decision
          FROM sessions s
          WHERE COALESCE(s.conversation_id, s.id) = ?
-         ORDER BY s.created_at ASC"
+         ORDER BY s.created_at ASC",
     )
     .bind(&conversation_id)
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("Failed to fetch conversation sessions: {}", e))?;
 
-    let sessions = rows.iter().map(|row| SessionRecord {
-        id: row.get("id"),
-        prompt: row.get("prompt"),
-        selected_models: row.get("selected_models"),
-        context_files: row.get("context_files"),
-        status: row.get("status"),
-        created_at: row.get("created_at"),
-        governance_hash: row.get("governance_hash"),
-        governance_files: row.get("governance_files"),
-        boundary_decision: row.get("boundary_decision"),
-    }).collect();
+    let sessions = rows
+        .iter()
+        .map(|row| SessionRecord {
+            id: row.get("id"),
+            prompt: row.get("prompt"),
+            selected_models: row.get("selected_models"),
+            context_files: row.get("context_files"),
+            status: row.get("status"),
+            created_at: row.get("created_at"),
+            governance_hash: row.get("governance_hash"),
+            governance_files: row.get("governance_files"),
+            boundary_decision: row.get("boundary_decision"),
+        })
+        .collect();
 
     Ok(sessions)
 }
@@ -276,7 +291,7 @@ pub async fn get_model_instance_count(
     state: State<'_, AppState>,
 ) -> Result<u8, String> {
     let row = sqlx::query(
-        "SELECT instance_count FROM model_instance_counts WHERE feature = ? AND model_id = ?"
+        "SELECT instance_count FROM model_instance_counts WHERE feature = ? AND model_id = ?",
     )
     .bind(&feature)
     .bind(&model_id)
@@ -284,10 +299,12 @@ pub async fn get_model_instance_count(
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    Ok(row.map(|r| {
-        let n: i64 = r.get("instance_count");
-        n.clamp(1, 8) as u8
-    }).unwrap_or(1))
+    Ok(row
+        .map(|r| {
+            let n: i64 = r.get("instance_count");
+            n.clamp(1, 8) as u8
+        })
+        .unwrap_or(1))
 }
 
 #[tauri::command]
@@ -301,7 +318,7 @@ pub async fn set_model_instance_count(
     sqlx::query(
         "INSERT INTO model_instance_counts (feature, model_id, instance_count)
          VALUES (?, ?, ?)
-         ON CONFLICT(feature, model_id) DO UPDATE SET instance_count = excluded.instance_count"
+         ON CONFLICT(feature, model_id) DO UPDATE SET instance_count = excluded.instance_count",
     )
     .bind(&feature)
     .bind(&model_id)
@@ -322,14 +339,16 @@ pub async fn export_conversation_md(
     let rows = sqlx::query(
         "SELECT turn, role, model_label, content FROM swarm_messages
          WHERE conversation_id = ?
-         ORDER BY turn ASC, id ASC"
+         ORDER BY turn ASC, id ASC",
     )
     .bind(&conversation_id)
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    let date = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    let date = chrono::Utc::now()
+        .format("%Y-%m-%d %H:%M:%S UTC")
+        .to_string();
     let mut lines: Vec<String> = vec![format!("# Conversation\n\n_Exported: {}_\n", date)];
 
     let mut current_turn: i64 = -1;
@@ -392,19 +411,24 @@ pub async fn list_conversations_with_preview(
          FROM swarm_messages
          GROUP BY conversation_id
          ORDER BY last_updated DESC
-         LIMIT ?"
+         LIMIT ?",
     )
     .bind(limit)
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("DB error: {}", e))?;
 
-    Ok(rows.iter().map(|r| ConversationPreview {
-        conversation_id: r.get("conversation_id"),
-        first_prompt: r.get::<Option<String>, _>("first_prompt").unwrap_or_default(),
-        last_updated: r.get::<i64, _>("last_updated").to_string(),
-        message_count: r.get("message_count"),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| ConversationPreview {
+            conversation_id: r.get("conversation_id"),
+            first_prompt: r
+                .get::<Option<String>, _>("first_prompt")
+                .unwrap_or_default(),
+            last_updated: r.get::<i64, _>("last_updated").to_string(),
+            message_count: r.get("message_count"),
+        })
+        .collect())
 }
 #[derive(serde::Serialize, sqlx::FromRow)]
 pub struct SessionStateRow {
@@ -432,13 +456,13 @@ pub async fn get_sessions_by_state(
          FROM sessions
          WHERE (?1 IS NULL OR session_state = ?1)
          ORDER BY last_activity_at DESC
-         LIMIT COALESCE(?2, 100)"
+         LIMIT COALESCE(?2, 100)",
     )
     .bind(session_state)
     .bind(limit)
     .fetch_all(&*state.pool)
     .await
     .map_err(|e| format!("Failed to fetch sessions by state: {}", e))?;
-    
+
     Ok(rows)
 }

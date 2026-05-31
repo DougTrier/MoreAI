@@ -130,9 +130,13 @@ except Exception:
 
 @app.get("/")
 def health():
+    # AUD-HIGH-011: report real inference backend availability.
+    # RVC inference is not yet wired — the stream only multiplies amplitude by 0.8.
     return {
         "status": "ok",
         "active": _stream_active,
+        "inference_backend": "unavailable",
+        "inference_note": "Voice profile is not applied. Stream passes audio at reduced amplitude only. RVC inference will be wired in Phase 6.",
     }
 
 @app.get("/devices")
@@ -152,13 +156,24 @@ def start_stream(req: StartRequest):
     if _stream_active:
         return {"status": "already running"}
 
+    # AUD-HIGH-011: if a voice profile is requested but RVC is not wired,
+    # reject production start rather than silently ignoring the profile.
+    if req.voice_profile_path or req.preset_voice:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=503, content={
+            "status": "unavailable",
+            "error": "Voice profile requested but RVC inference is not yet implemented. "
+                     "The stream would only reduce amplitude without applying the selected voice. "
+                     "Real inference will be wired in Phase 6."
+        })
+
     _stream_active = True
     _stream_thread = threading.Thread(target=_run_audio_stream, args=(
         req.input_device_id, req.output_device_id, req.voice_profile_path
     ), daemon=True)
     _stream_thread.start()
 
-    return {"status": "started"}
+    return {"status": "started", "inference_backend": "unavailable", "note": "amplitude-only passthrough"}
 
 @app.post("/stop")
 def stop_stream():

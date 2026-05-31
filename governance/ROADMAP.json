@@ -1,0 +1,34 @@
+{
+  "version": "1.0",
+  "project": "More AI by Trier OS",
+  "tasks": [
+    {
+      "id": "ARCH-01",
+      "agent": "architecture",
+      "description": "Verify architectural layer separation (core, plugins, UI) and dependency inversion compliance.",
+      "priority": "high"
+    },
+    {
+      "id": "DEP-01",
+      "agent": "dependency",
+      "description": "Audit all npm and Cargo dependencies for CVEs, license compatibility, and unused packages.",
+      "priority": "high"
+    },
+    {
+      "id": "DOC-01",
+      "agent": "docs",
+      "description": "Check documentation coverage for all public APIs and critical modules listed in CODE_BRAIN_MANUAL.md.",
+      "priority": "medium"
+    },
+    {
+      "id": "QUAL-01",
+      "agent": "quality",
+      "description": "Run static analysis (ESLint, Clippy) and verify test coverage thresholds (>=80%).",
+      "priority": "high"
+    }
+  ],
+  "output": {
+    "format": "markdown",
+    "path": "audit-report.md"
+  }
+}

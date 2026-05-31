@@ -181,7 +181,10 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
                 return CatalogRefreshReport {
                     provider,
                     success: true,
-                    skipped_reason: Some(format!("cooldown ({}m remaining)", COOLDOWN_MINUTES - age.num_minutes())),
+                    skipped_reason: Some(format!(
+                        "cooldown ({}m remaining)",
+                        COOLDOWN_MINUTES - age.num_minutes()
+                    )),
                     added: vec![],
                     deprecated: vec![],
                     unchanged_count: 0,
@@ -227,7 +230,8 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
     };
 
     // Fetch model list with timeout
-    let models_result = tokio::time::timeout(PER_PROVIDER_TIMEOUT, adapter.list_models(&api_key)).await;
+    let models_result =
+        tokio::time::timeout(PER_PROVIDER_TIMEOUT, adapter.list_models(&api_key)).await;
 
     let models = match models_result {
         Ok(Ok(m)) => m,
@@ -263,20 +267,20 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
 
     // Diff against existing catalog for this provider
     use sqlx::Row;
-    let existing_rows = sqlx::query(
-        "SELECT id, deprecation_status FROM model_catalogue WHERE source = ?",
-    )
-    .bind(&provider)
-    .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    let existing_rows =
+        sqlx::query("SELECT id, deprecation_status FROM model_catalogue WHERE source = ?")
+            .bind(&provider)
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default();
 
     let existing: Vec<(String, String)> = existing_rows
         .into_iter()
         .map(|r| {
             (
                 r.try_get::<String, _>("id").unwrap_or_default(),
-                r.try_get::<String, _>("deprecation_status").unwrap_or_else(|_| "active".to_string()),
+                r.try_get::<String, _>("deprecation_status")
+                    .unwrap_or_else(|_| "active".to_string()),
             )
         })
         .collect();
@@ -333,7 +337,10 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
             .bind(id)
             .bind(&provider)
             .execute(&pool)
-            .await { eprintln!("[catalog] Failed to deprecate model {id}: {e}"); }
+            .await
+            {
+                eprintln!("[catalog] Failed to deprecate model {id}: {e}");
+            }
 
             deprecated.push(CatalogChange {
                 model_id: id.clone(),
@@ -346,14 +353,16 @@ async fn refresh_one(app: tauri::AppHandle, provider: String) -> CatalogRefreshR
 
     // Update last_seen_at for present models
     for m in &models {
-        if let Err(e) = sqlx::query(
-            "UPDATE model_catalogue SET last_seen_at = ? WHERE id = ? AND source = ?",
-        )
-        .bind(&now)
-        .bind(&m.id)
-        .bind(&provider)
-        .execute(&pool)
-        .await { eprintln!("[catalog] Failed to update last_seen_at for {}: {e}", m.id); }
+        if let Err(e) =
+            sqlx::query("UPDATE model_catalogue SET last_seen_at = ? WHERE id = ? AND source = ?")
+                .bind(&now)
+                .bind(&m.id)
+                .bind(&provider)
+                .execute(&pool)
+                .await
+        {
+            eprintln!("[catalog] Failed to update last_seen_at for {}: {e}", m.id);
+        }
     }
 
     // Persist refresh state
@@ -411,7 +420,10 @@ async fn persist_failure(pool: &sqlx::SqlitePool, provider: &str, now: &str, err
     .bind(now)
     .bind(err)
     .execute(pool)
-    .await { eprintln!("[catalog] Failed to persist failure state for {provider}: {e}"); }
+    .await
+    {
+        eprintln!("[catalog] Failed to persist failure state for {provider}: {e}");
+    }
 }
 
 // ── Tauri commands ─────────────────────────────────────────────────────────
@@ -430,13 +442,19 @@ pub async fn refresh_model_catalog(
             if let Err(e) = sqlx::query("DELETE FROM catalog_refresh_state WHERE provider = ?")
                 .bind(&p)
                 .execute(pool)
-                .await { eprintln!("[catalog] Failed to clear refresh state for {p}: {e}"); }
+                .await
+            {
+                eprintln!("[catalog] Failed to clear refresh state for {p}: {e}");
+            }
         }
         Ok(vec![refresh_one(app, p).await])
     } else {
         if force {
             let pool = &*app.state::<AppState>().pool;
-            if let Err(e) = sqlx::query("DELETE FROM catalog_refresh_state").execute(pool).await {
+            if let Err(e) = sqlx::query("DELETE FROM catalog_refresh_state")
+                .execute(pool)
+                .await
+            {
                 eprintln!("[catalog] Failed to clear all refresh state: {e}");
             }
         }
@@ -482,7 +500,9 @@ pub async fn list_catalog_for_bucket(
             provider: r.try_get("provider").unwrap_or_default(),
             vertical_bucket: r.try_get("vertical_bucket").ok(),
             capability_category: r.try_get("capability_category").unwrap_or_default(),
-            deprecation_status: r.try_get("deprecation_status").unwrap_or_else(|_| "active".into()),
+            deprecation_status: r
+                .try_get("deprecation_status")
+                .unwrap_or_else(|_| "active".into()),
             deprecated_at: r.try_get("deprecated_at").ok(),
             replacement_model_id: r.try_get("replacement_model_id").ok(),
             auto_discovered: r.try_get::<i64, _>("auto_discovered").unwrap_or(0) == 1,
@@ -525,13 +545,11 @@ pub async fn list_deprecation_impact(
     let pool = &*state.pool;
 
     // models table — user-configured endpoints referencing this model_name
-    let models_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM models WHERE model_name = ?",
-    )
-    .bind(&model_id)
-    .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    let models_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM models WHERE model_name = ?")
+        .bind(&model_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
 
     // routing_decisions — recent uses (Agent Builder)
     let routing_count: i64 = sqlx::query_scalar(
@@ -543,23 +561,21 @@ pub async fn list_deprecation_impact(
     .unwrap_or(0);
 
     // saved_agents — config_json mentions the model id
-    let agents_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM saved_agents WHERE config_json LIKE ?",
-    )
-    .bind(format!("%{model_id}%"))
-    .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    let agents_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM saved_agents WHERE config_json LIKE ?")
+            .bind(format!("%{model_id}%"))
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
     // Suggested replacement from catalogue
-    let suggested: Option<String> = sqlx::query_scalar(
-        "SELECT replacement_model_id FROM model_catalogue WHERE id = ?",
-    )
-    .bind(&model_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap_or(None)
-    .flatten();
+    let suggested: Option<String> =
+        sqlx::query_scalar("SELECT replacement_model_id FROM model_catalogue WHERE id = ?")
+            .bind(&model_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None)
+            .flatten();
 
     Ok(DeprecationImpact {
         model_id,

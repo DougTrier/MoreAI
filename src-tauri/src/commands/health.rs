@@ -7,9 +7,9 @@
 //! traffic on unreachable endpoints.
 
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Emitter};
-use std::time::Duration;
 use std::collections::HashMap;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
 use tokio::time::sleep;
 
 const BASE_INTERVAL_SECS: u64 = 30;
@@ -72,9 +72,11 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                     if let Some(pinned) = cert_fingerprint.clone() {
                         let config = rustls::ClientConfig::builder()
                             .dangerous()
-                            .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::PinnedCertVerifier {
-                                expected_fingerprint: pinned,
-                            }))
+                            .with_custom_certificate_verifier(std::sync::Arc::new(
+                                crate::tls::PinnedCertVerifier {
+                                    expected_fingerprint: pinned,
+                                },
+                            ))
                             .with_no_client_auth();
                         client_builder = client_builder.use_preconfigured_tls(config);
                     } else {
@@ -83,9 +85,9 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                         let fp = std::sync::Arc::new(std::sync::Mutex::new(None));
                         let config = rustls::ClientConfig::builder()
                             .dangerous()
-                            .with_custom_certificate_verifier(std::sync::Arc::new(crate::tls::ExtractCertVerifier {
-                                fingerprint: fp,
-                            }))
+                            .with_custom_certificate_verifier(std::sync::Arc::new(
+                                crate::tls::ExtractCertVerifier { fingerprint: fp },
+                            ))
                             .with_no_client_auth();
                         client_builder = client_builder.use_preconfigured_tls(config);
                     }
@@ -104,7 +106,9 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                     endpoint_url.replace("/v1/chat/completions", "/health")
                 } else {
                     let mut base = endpoint_url.clone();
-                    if base.ends_with('/') { base.pop(); }
+                    if base.ends_with('/') {
+                        base.pop();
+                    }
                     format!("{base}/health")
                 };
 
@@ -119,19 +123,30 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                             latency = Some(start.elapsed().as_millis() as i64);
                             seen = Some(chrono::Utc::now().to_rfc3339());
 
-                            let api_key = crate::key_store::retrieve_key(&id).await.unwrap_or_default();
+                            let api_key = crate::key_store::retrieve_key(&id)
+                                .await
+                                .unwrap_or_default();
                             let chat_url = if endpoint_url.ends_with("/v1/chat/completions") {
                                 endpoint_url.clone()
                             } else {
                                 let mut base = endpoint_url.clone();
-                                if base.ends_with('/') { base.pop(); }
+                                if base.ends_with('/') {
+                                    base.pop();
+                                }
                                 format!("{base}/v1/chat/completions")
                             };
 
-                            match client.post(&chat_url).bearer_auth(&api_key).json(&serde_json::json!({})).send().await {
+                            match client
+                                .post(&chat_url)
+                                .bearer_auth(&api_key)
+                                .json(&serde_json::json!({}))
+                                .send()
+                                .await
+                            {
                                 Ok(auth_res) => {
                                     if auth_res.status() == reqwest::StatusCode::UNAUTHORIZED
-                                        || auth_res.status() == reqwest::StatusCode::FORBIDDEN {
+                                        || auth_res.status() == reqwest::StatusCode::FORBIDDEN
+                                    {
                                         status = "auth_failed".to_string();
                                     } else {
                                         status = "online".to_string();
@@ -176,12 +191,15 @@ pub fn start_health_poller(app_handle: AppHandle, pool: SqlitePool) {
                     status, seen, latency, id
                 ).execute(&pool).await;
 
-                let _ = app_handle.emit("bridge:health_updated", BridgeHealthUpdate {
-                    model_id: id,
-                    health_status: status,
-                    last_seen_at: seen,
-                    last_latency_ms: latency,
-                });
+                let _ = app_handle.emit(
+                    "bridge:health_updated",
+                    BridgeHealthUpdate {
+                        model_id: id,
+                        health_status: status,
+                        last_seen_at: seen,
+                        last_latency_ms: latency,
+                    },
+                );
             }
         }
     });

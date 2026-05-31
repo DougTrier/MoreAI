@@ -30,24 +30,49 @@ impl RollingSummary {
             }
             let original = sentence.trim().to_string();
 
-            if s.contains("we decided") || s.contains("agreed") || s.contains("the decision is") || s.contains("we will use") {
+            if s.contains("we decided")
+                || s.contains("agreed")
+                || s.contains("the decision is")
+                || s.contains("we will use")
+            {
                 self.decisions.push(original.clone());
             }
-            if s.contains("the goal is") || s.contains("we want to") || s.contains("we need to") || s.contains("the objective") {
+            if s.contains("the goal is")
+                || s.contains("we want to")
+                || s.contains("we need to")
+                || s.contains("the objective")
+            {
                 self.goals.push(original.clone());
             }
-            if s.contains("must") || s.contains("cannot") || s.contains("required") || s.contains("constraint") || s.contains("limitation") {
+            if s.contains("must")
+                || s.contains("cannot")
+                || s.contains("required")
+                || s.contains("constraint")
+                || s.contains("limitation")
+            {
                 self.constraints.push(original.clone());
             }
-            if s.contains("not using") || s.contains("rejected") || s.contains("we won't") || s.contains("decided against") {
+            if s.contains("not using")
+                || s.contains("rejected")
+                || s.contains("we won't")
+                || s.contains("decided against")
+            {
                 self.rejected_options.push(original.clone());
             }
             // Add named systems proxy via capitalization heuristic
-            if original.contains(".rs") || original.contains(".ts") || original.contains(".tsx") || original.contains(".py") {
+            if original.contains(".rs")
+                || original.contains(".ts")
+                || original.contains(".tsx")
+                || original.contains(".py")
+            {
                 let words: Vec<&str> = original.split_whitespace().collect();
                 for w in words {
                     if w.contains('.') && w.len() > 3 {
-                        let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '-').to_string();
+                        let clean = w
+                            .trim_matches(|c: char| {
+                                !c.is_alphanumeric() && c != '.' && c != '_' && c != '-'
+                            })
+                            .to_string();
                         if !clean.is_empty() && !self.named_systems.contains(&clean) {
                             self.named_systems.push(clean);
                         }
@@ -55,37 +80,51 @@ impl RollingSummary {
                 }
             }
         }
-        
-        let cap = |vec: &mut Vec<String>| if vec.len() > 20 { vec.drain(0..vec.len()-20); };
+
+        let cap = |vec: &mut Vec<String>| {
+            if vec.len() > 20 {
+                vec.drain(0..vec.len() - 20);
+            }
+        };
         cap(&mut self.decisions);
         cap(&mut self.goals);
         cap(&mut self.constraints);
         cap(&mut self.rejected_options);
         cap(&mut self.named_systems);
     }
-    
+
     pub fn to_context_string(&self) -> String {
         let mut out = String::new();
         out.push_str("=== ROLLING SUMMARY ===\n");
         if !self.goals.is_empty() {
             out.push_str("Goals:\n");
-            for g in &self.goals { out.push_str(&format!("- {}\n", g)); }
+            for g in &self.goals {
+                out.push_str(&format!("- {}\n", g));
+            }
         }
         if !self.decisions.is_empty() {
             out.push_str("Decisions:\n");
-            for d in &self.decisions { out.push_str(&format!("- {}\n", d)); }
+            for d in &self.decisions {
+                out.push_str(&format!("- {}\n", d));
+            }
         }
         if !self.constraints.is_empty() {
             out.push_str("Constraints:\n");
-            for c in &self.constraints { out.push_str(&format!("- {}\n", c)); }
+            for c in &self.constraints {
+                out.push_str(&format!("- {}\n", c));
+            }
         }
         if !self.rejected_options.is_empty() {
             out.push_str("Rejected Options:\n");
-            for r in &self.rejected_options { out.push_str(&format!("- {}\n", r)); }
+            for r in &self.rejected_options {
+                out.push_str(&format!("- {}\n", r));
+            }
         }
         if !self.named_systems.is_empty() {
             out.push_str("Named Systems:\n");
-            for n in &self.named_systems { out.push_str(&format!("- {}\n", n)); }
+            for n in &self.named_systems {
+                out.push_str(&format!("- {}\n", n));
+            }
         }
         out.push_str("=======================\n");
         out

@@ -1,4 +1,4 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! commands/autonomous_optimizer.rs — Autonomous Workflow Optimizer
 //! ================================================================
@@ -50,7 +50,9 @@ pub async fn run_optimization_cycle(
     state: State<'_, AppState>,
 ) -> Result<OptimizationCycleResult, String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     let mut proposals_generated = 0usize;
     let mut patterns_analyzed = 0usize;
 
@@ -79,7 +81,10 @@ pub async fn run_optimization_cycle(
         let id = uuid::Uuid::new_v4().to_string();
         let title1 = format!("Slow model detected for {task_type}");
         let desc1 = format!("Model '{model_id}' averages {avg_ms:.0}ms for {task_type} tasks over {} runs. Consider switching to a faster local model.", row.n);
-        let improve1 = format!("Estimated latency reduction: ~{:.0}ms per run", avg_ms * 0.4);
+        let improve1 = format!(
+            "Estimated latency reduction: ~{:.0}ms per run",
+            avg_ms * 0.4
+        );
         sqlx::query!(
             r#"INSERT INTO optimization_proposals
                (id, proposal_type, title, description, current_value, proposed_value,
@@ -121,7 +126,10 @@ pub async fn run_optimization_cycle(
         let id = uuid::Uuid::new_v4().to_string();
         let title2 = format!("High retry rate on model '{}'", model_id);
         let desc2 = format!("Model '{}' is retrying {avg_r:.1}x per request on average over {} runs. This wastes tokens and increases cost.", model_id, row.n);
-        let improve2 = format!("Estimated retry elimination saves ~{:.0}% extra token cost", (avg_r / (avg_r + 1.0)) * 100.0);
+        let improve2 = format!(
+            "Estimated retry elimination saves ~{:.0}% extra token cost",
+            (avg_r / (avg_r + 1.0)) * 100.0
+        );
         sqlx::query!(
             r#"INSERT INTO optimization_proposals
                (id, proposal_type, title, description, current_value, proposed_value,
@@ -213,19 +221,28 @@ pub async fn get_optimization_proposals(
         q = q.bind(s);
     }
     let rows = q.fetch_all(pool).await.map_err(|e| e.to_string())?;
-    Ok(rows.iter().map(|r| OptimizationProposal {
-        id: r.try_get::<Option<String>, _>("id").ok().flatten().unwrap_or_default(),
-        proposal_type: r.try_get::<String, _>("proposal_type").unwrap_or_default(),
-        title: r.try_get::<String, _>("title").unwrap_or_default(),
-        description: r.try_get::<String, _>("description").unwrap_or_default(),
-        current_value: r.try_get::<String, _>("current_value").unwrap_or_default(),
-        proposed_value: r.try_get::<String, _>("proposed_value").unwrap_or_default(),
-        expected_improvement: r.try_get::<String, _>("expected_improvement").unwrap_or_default(),
-        confidence: r.try_get::<f64, _>("confidence").unwrap_or(0.5),
-        status: r.try_get::<String, _>("status").unwrap_or_default(),
-        created_at: r.try_get::<String, _>("created_at").unwrap_or_default(),
-        resolved_at: r.try_get::<Option<String>, _>("resolved_at").ok().flatten(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| OptimizationProposal {
+            id: r
+                .try_get::<Option<String>, _>("id")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            proposal_type: r.try_get::<String, _>("proposal_type").unwrap_or_default(),
+            title: r.try_get::<String, _>("title").unwrap_or_default(),
+            description: r.try_get::<String, _>("description").unwrap_or_default(),
+            current_value: r.try_get::<String, _>("current_value").unwrap_or_default(),
+            proposed_value: r.try_get::<String, _>("proposed_value").unwrap_or_default(),
+            expected_improvement: r
+                .try_get::<String, _>("expected_improvement")
+                .unwrap_or_default(),
+            confidence: r.try_get::<f64, _>("confidence").unwrap_or(0.5),
+            status: r.try_get::<String, _>("status").unwrap_or_default(),
+            created_at: r.try_get::<String, _>("created_at").unwrap_or_default(),
+            resolved_at: r.try_get::<Option<String>, _>("resolved_at").ok().flatten(),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -234,7 +251,9 @@ pub async fn accept_optimization_proposal(
     proposal_id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
 
     let row = sqlx::query!(
         "SELECT proposal_type, proposed_value, param_name FROM optimization_proposals
@@ -249,9 +268,12 @@ pub async fn accept_optimization_proposal(
     // Mark proposal accepted
     sqlx::query!(
         "UPDATE optimization_proposals SET status = 'accepted', resolved_at = ? WHERE id = ?",
-        now, proposal_id
+        now,
+        proposal_id
     )
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // If there's a matching config param, apply the proposed_value
     if let Some(r) = row {
@@ -273,12 +295,17 @@ pub async fn decline_optimization_proposal(
     proposal_id: String,
 ) -> Result<(), String> {
     let pool = &*state.pool;
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     sqlx::query!(
         "UPDATE optimization_proposals SET status = 'declined', resolved_at = ? WHERE id = ?",
-        now, proposal_id
+        now,
+        proposal_id
     )
-    .execute(pool).await.map_err(|e| e.to_string())?;
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -291,12 +318,15 @@ pub async fn get_optimization_configs(
         "SELECT id, param_name, current_value, description, auto_tune, last_tuned_at FROM auto_optimization_config ORDER BY param_name"
     )
     .fetch_all(pool).await.map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().map(|r| OptimizationConfig {
-        id: r.id.unwrap_or_default(),
-        param_name: r.param_name,
-        current_value: r.current_value,
-        description: r.description,
-        auto_tune: r.auto_tune != 0,
-        last_tuned_at: r.last_tuned_at,
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| OptimizationConfig {
+            id: r.id.unwrap_or_default(),
+            param_name: r.param_name,
+            current_value: r.current_value,
+            description: r.description,
+            auto_tune: r.auto_tune != 0,
+            last_tuned_at: r.last_tuned_at,
+        })
+        .collect())
 }

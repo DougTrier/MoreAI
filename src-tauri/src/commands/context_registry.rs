@@ -28,33 +28,40 @@ use crate::AppState;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ContextObject {
-    pub context_id:   String,
+    pub context_id: String,
     pub context_type: String,
-    pub name:         String,
-    pub data_json:    String,
-    pub session_id:   Option<String>,
-    pub created_at:   String,
-    pub updated_at:   Option<String>,
+    pub name: String,
+    pub data_json: String,
+    pub session_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct SaveContextInput {
     /// Existing context_id for updates; omit or pass "" to create new.
-    pub context_id:   Option<String>,
-    pub context_type: String,   // brand_profile | session_summary | audience_profile
-    pub name:         String,
-    pub data_json:    String,   // validated as JSON but stored as TEXT
-    pub session_id:   Option<String>,
+    pub context_id: Option<String>,
+    pub context_type: String, // brand_profile | session_summary | audience_profile
+    pub name: String,
+    pub data_json: String, // validated as JSON but stored as TEXT
+    pub session_id: Option<String>,
 }
 
-const VALID_TYPES: &[&str] = &["brand_profile", "session_summary", "audience_profile", "performance_signal"];
+const VALID_TYPES: &[&str] = &[
+    "brand_profile",
+    "session_summary",
+    "audience_profile",
+    "performance_signal",
+];
 
 fn validate_type(t: &str) -> Result<(), String> {
-    if VALID_TYPES.contains(&t) { Ok(()) }
-    else {
+    if VALID_TYPES.contains(&t) {
+        Ok(())
+    } else {
         Err(format!(
             "CTX-E-001: unknown context_type '{}'. Valid types: {}",
-            t, VALID_TYPES.join(", ")
+            t,
+            VALID_TYPES.join(", ")
         ))
     }
 }
@@ -85,8 +92,11 @@ pub async fn save_context_object(
     let id_to_use = match &input.context_id {
         Some(id) if !id.is_empty() => {
             let exists = sqlx::query("SELECT 1 FROM context_registry WHERE context_id=?")
-                .bind(id).fetch_optional(pool).await
-                .map_err(|e| format!("DB error: {e}"))?.is_some();
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| format!("DB error: {e}"))?
+                .is_some();
             if exists {
                 // Update existing row
                 sqlx::query(
@@ -127,30 +137,40 @@ pub async fn list_context_objects(
 ) -> Result<Vec<ContextObject>, String> {
     let pool = &*state.pool;
 
-    if let Some(ref t) = context_type { validate_type(t)?; }
+    if let Some(ref t) = context_type {
+        validate_type(t)?;
+    }
 
     let rows = match &context_type {
         Some(t) => sqlx::query(
             "SELECT context_id, context_type, name, data_json, session_id, created_at, updated_at
-             FROM context_registry WHERE context_type=? ORDER BY created_at DESC"
-        ).bind(t).fetch_all(pool).await,
+             FROM context_registry WHERE context_type=? ORDER BY created_at DESC",
+        )
+        .bind(t)
+        .fetch_all(pool)
+        .await,
         None => sqlx::query(
             "SELECT context_id, context_type, name, data_json, session_id, created_at, updated_at
-             FROM context_registry ORDER BY created_at DESC"
-        ).fetch_all(pool).await,
+             FROM context_registry ORDER BY created_at DESC",
+        )
+        .fetch_all(pool)
+        .await,
     }
     .map_err(|e| format!("DB error listing context: {e}"))?;
 
     use sqlx::Row;
-    Ok(rows.iter().map(|r| ContextObject {
-        context_id:   r.try_get("context_id").unwrap_or_default(),
-        context_type: r.try_get("context_type").unwrap_or_default(),
-        name:         r.try_get("name").unwrap_or_default(),
-        data_json:    r.try_get("data_json").unwrap_or_default(),
-        session_id:   r.try_get("session_id").ok().flatten(),
-        created_at:   r.try_get("created_at").unwrap_or_default(),
-        updated_at:   r.try_get("updated_at").ok().flatten(),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|r| ContextObject {
+            context_id: r.try_get("context_id").unwrap_or_default(),
+            context_type: r.try_get("context_type").unwrap_or_default(),
+            name: r.try_get("name").unwrap_or_default(),
+            data_json: r.try_get("data_json").unwrap_or_default(),
+            session_id: r.try_get("session_id").ok().flatten(),
+            created_at: r.try_get("created_at").unwrap_or_default(),
+            updated_at: r.try_get("updated_at").ok().flatten(),
+        })
+        .collect())
 }
 
 /// Get a single context object by ID.
@@ -163,21 +183,22 @@ pub async fn get_context_object(
     use sqlx::Row;
     let row = sqlx::query(
         "SELECT context_id, context_type, name, data_json, session_id, created_at, updated_at
-         FROM context_registry WHERE context_id=?"
+         FROM context_registry WHERE context_id=?",
     )
     .bind(&context_id)
-    .fetch_optional(pool).await
+    .fetch_optional(pool)
+    .await
     .map_err(|e| format!("DB error: {e}"))?
     .ok_or_else(|| format!("context '{}' not found", context_id))?;
 
     Ok(ContextObject {
-        context_id:   row.try_get("context_id").unwrap_or_default(),
+        context_id: row.try_get("context_id").unwrap_or_default(),
         context_type: row.try_get("context_type").unwrap_or_default(),
-        name:         row.try_get("name").unwrap_or_default(),
-        data_json:    row.try_get("data_json").unwrap_or_default(),
-        session_id:   row.try_get("session_id").ok().flatten(),
-        created_at:   row.try_get("created_at").unwrap_or_default(),
-        updated_at:   row.try_get("updated_at").ok().flatten(),
+        name: row.try_get("name").unwrap_or_default(),
+        data_json: row.try_get("data_json").unwrap_or_default(),
+        session_id: row.try_get("session_id").ok().flatten(),
+        created_at: row.try_get("created_at").unwrap_or_default(),
+        updated_at: row.try_get("updated_at").ok().flatten(),
     })
 }
 
@@ -190,7 +211,8 @@ pub async fn delete_context_object(
     let pool = &*state.pool;
     let result = sqlx::query("DELETE FROM context_registry WHERE context_id=?")
         .bind(&context_id)
-        .execute(pool).await
+        .execute(pool)
+        .await
         .map_err(|e| format!("DB error: {e}"))?;
 
     if result.rows_affected() == 0 {
@@ -214,7 +236,7 @@ pub async fn save_session_summary(
         .map_err(|e| format!("CTX-E-002: summary_json is not valid JSON: {e}"))?;
 
     let input = SaveContextInput {
-        context_id:   Some(format!("summary_{}", run_id)),
+        context_id: Some(format!("summary_{}", run_id)),
         context_type: "session_summary".to_string(),
         name,
         data_json: summary_json,

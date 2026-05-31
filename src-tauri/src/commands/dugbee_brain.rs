@@ -20,12 +20,12 @@
 //   Navigation/OS commands bypass brain but do NOT kill the session
 //   Topic shift detection: simple keyword overlap (no embedding needed)
 
+use crate::commands::app_bridge;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use serde::{Deserialize, Serialize};
 use tauri::command;
-use crate::commands::app_bridge;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -64,26 +64,30 @@ pub enum BrainType {
 impl BrainType {
     pub fn display_name(&self) -> &'static str {
         match self {
-            BrainType::None                 => "Off",
-            BrainType::BitNet { .. }        => "BitNet",
-            BrainType::Anthropic { .. }     => "Claude",
-            BrainType::OpenAI { .. }        => "ChatGPT",
-            BrainType::Ollama { .. }        => "Local Model",
+            BrainType::None => "Off",
+            BrainType::BitNet { .. } => "BitNet",
+            BrainType::Anthropic { .. } => "Claude",
+            BrainType::OpenAI { .. } => "ChatGPT",
+            BrainType::Ollama { .. } => "Local Model",
             BrainType::DesktopBridge { .. } => "Desktop Bridge",
-            BrainType::Google { .. }        => "Gemini",
-            BrainType::DeepSeek { .. }      => "DeepSeek",
-            BrainType::Groq { .. }          => "Groq",
-            BrainType::Mistral { .. }       => "Mistral",
-            BrainType::XAI { .. }           => "Grok",
-            BrainType::OpenRouter { .. }    => "OpenRouter",
+            BrainType::Google { .. } => "Gemini",
+            BrainType::DeepSeek { .. } => "DeepSeek",
+            BrainType::Groq { .. } => "Groq",
+            BrainType::Mistral { .. } => "Mistral",
+            BrainType::XAI { .. } => "Grok",
+            BrainType::OpenRouter { .. } => "OpenRouter",
         }
     }
 
-    pub fn is_none(&self) -> bool { matches!(self, BrainType::None) }
+    pub fn is_none(&self) -> bool {
+        matches!(self, BrainType::None)
+    }
 }
 
 impl Default for BrainType {
-    fn default() -> Self { BrainType::None }
+    fn default() -> Self {
+        BrainType::None
+    }
 }
 
 /// Brain specialization: maps intent keyword groups to a preferred brain
@@ -190,7 +194,7 @@ pub enum Reliability {
 #[serde(rename_all = "snake_case")]
 pub enum Privacy {
     Local,
-    Managed,   // user's own subscription — not shared with third parties for training
+    Managed, // user's own subscription — not shared with third parties for training
     Public,
 }
 
@@ -198,10 +202,10 @@ pub enum Privacy {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum LatencyClass {
-    VeryFast,  // <200ms
-    Fast,      // 200–800ms
-    Medium,    // 800–3000ms
-    Slow,      // >3000ms
+    VeryFast, // <200ms
+    Fast,     // 200–800ms
+    Medium,   // 800–3000ms
+    Slow,     // >3000ms
 }
 
 /// A discovered brain with all status metadata — returned to the UI
@@ -298,11 +302,11 @@ pub enum HandoffReason {
 impl HandoffReason {
     pub fn spoken_label(&self) -> &'static str {
         match self {
-            HandoffReason::LowConfidence         => "I'm not confident enough in my answer",
-            HandoffReason::UserRequested         => "you asked for a stronger model",
-            HandoffReason::RepeatedCorrections   => "I've gotten this wrong a few times",
-            HandoffReason::ComplexityExceeded    => "this question needs deeper reasoning",
-            HandoffReason::RepeatedFailures      => "I've struggled to answer this",
+            HandoffReason::LowConfidence => "I'm not confident enough in my answer",
+            HandoffReason::UserRequested => "you asked for a stronger model",
+            HandoffReason::RepeatedCorrections => "I've gotten this wrong a few times",
+            HandoffReason::ComplexityExceeded => "this question needs deeper reasoning",
+            HandoffReason::RepeatedFailures => "I've struggled to answer this",
             HandoffReason::HighRiskActionRequired => "this action needs premium verification",
         }
     }
@@ -321,15 +325,15 @@ pub struct TurnSummary {
 pub struct HandoffProposal {
     pub handoff_id: String,
     pub from_brain: BrainType,
-    pub suggested_to: BrainType,    // Claude default, or ChatGPT if user prefers
+    pub suggested_to: BrainType, // Claude default, or ChatGPT if user prefers
     pub reason: HandoffReason,
     pub user_question: String,
-    pub session_summary: String,    // ≤3 sentences of what's been discussed
+    pub session_summary: String, // ≤3 sentences of what's been discussed
     pub prior_turns: Vec<TurnSummary>,
     pub context_refs: Vec<String>,
-    pub estimated_cost_usd: f64,    // rough estimate for one premium call
+    pub estimated_cost_usd: f64, // rough estimate for one premium call
     pub created_at: String,
-    pub expires_in_secs: u64,       // 30s to approve or it auto-declines
+    pub expires_in_secs: u64, // 30s to approve or it auto-declines
 }
 
 /// Return packet — what goes back to the local brain when premium ends
@@ -337,7 +341,7 @@ pub struct HandoffProposal {
 pub struct ReturnPacket {
     pub handoff_id: String,
     pub premium_brain_label: String,
-    pub premium_summary: String,    // ≤3 sentences of what Claude resolved
+    pub premium_summary: String, // ≤3 sentences of what Claude resolved
     pub resolved: bool,
     pub action_taken: Option<String>,
     pub premium_turns: u32,
@@ -350,7 +354,7 @@ pub struct ReturnPacket {
 
 struct BrainInner {
     config: BrainConfig,
-    session: Option<(BrainSession, Instant)>,        // session + wall-clock start
+    session: Option<(BrainSession, Instant)>, // session + wall-clock start
     // Handoff state machine
     handoff_state: HandoffSessionState,
     handoff_proposal: Option<(HandoffProposal, Instant)>, // proposal + time created
@@ -395,15 +399,15 @@ fn brain_state() -> &'static RwLock<BrainInner> {
 fn estimate_cost_per_call(brain: &BrainType) -> f64 {
     match brain {
         BrainType::Anthropic { model } if model.contains("opus") => 0.015,
-        BrainType::Anthropic { .. }    => 0.003,
-        BrainType::OpenAI { model }    if model.contains("gpt-4o") => 0.005,
-        BrainType::OpenAI { .. }       => 0.002,
-        BrainType::Google { .. }       => 0.004,
-        BrainType::DeepSeek { .. }     => 0.001,
-        BrainType::Groq { .. }         => 0.001,
-        BrainType::Mistral { .. }      => 0.003,
-        BrainType::XAI { .. }          => 0.005,
-        BrainType::OpenRouter { .. }   => 0.003,
+        BrainType::Anthropic { .. } => 0.003,
+        BrainType::OpenAI { model } if model.contains("gpt-4o") => 0.005,
+        BrainType::OpenAI { .. } => 0.002,
+        BrainType::Google { .. } => 0.004,
+        BrainType::DeepSeek { .. } => 0.001,
+        BrainType::Groq { .. } => 0.001,
+        BrainType::Mistral { .. } => 0.003,
+        BrainType::XAI { .. } => 0.005,
+        BrainType::OpenRouter { .. } => 0.003,
         _ => 0.0,
     }
 }
@@ -419,7 +423,10 @@ fn premium_session_elapsed_secs(ps: &PremiumSession) -> u64 {
 
 fn generate_session_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
     format!("hb_{ms}")
 }
 
@@ -428,8 +435,17 @@ fn build_session_summary(turns: &[TurnSummary]) -> String {
         return "No prior conversation context.".to_string();
     }
     // Simple concatenation of last 3 turns as context
-    let recent: Vec<String> = turns.iter().rev().take(3).rev()
-        .map(|t| format!("User asked: {}. {} answered: {}.", t.question, t.brain_label, t.answer))
+    let recent: Vec<String> = turns
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .map(|t| {
+            format!(
+                "User asked: {}. {} answered: {}.",
+                t.question, t.brain_label, t.answer
+            )
+        })
         .collect();
     recent.join(" ")
 }
@@ -463,7 +479,11 @@ pub fn check_handoff_triggers(
         Some(HandoffReason::LowConfidence)
     } else if is_failure_response(answer) {
         state.failed_answer_count += 1;
-        if state.failed_answer_count >= 2 { Some(HandoffReason::RepeatedFailures) } else { None }
+        if state.failed_answer_count >= 2 {
+            Some(HandoffReason::RepeatedFailures)
+        } else {
+            None
+        }
     } else if state.correction_count >= 2 {
         Some(HandoffReason::RepeatedCorrections)
     } else if input.split_whitespace().count() > 25 {
@@ -482,26 +502,38 @@ pub fn check_handoff_triggers(
     // fallback to config specializations, fallback to Anthropic API
     let suggested_to = {
         let inventory = brain_inventory().read().unwrap();
-        inventory.iter()
+        inventory
+            .iter()
             .filter(|b| b.available && b.escalation_class != "local" && b.requires_approval)
             .max_by_key(|b| b.score)
             .map(|b| {
                 if b.escalation_class == "bridge" {
                     BrainType::DesktopBridge { app: b.id.clone() }
                 } else if b.id.contains("claude") {
-                    BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() }
+                    BrainType::Anthropic {
+                        model: "claude-sonnet-4-6".to_string(),
+                    }
                 } else if b.id.contains("chatgpt") || b.id.contains("openai") {
-                    BrainType::OpenAI { model: "gpt-4o".to_string() }
+                    BrainType::OpenAI {
+                        model: "gpt-4o".to_string(),
+                    }
                 } else {
-                    BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() }
+                    BrainType::Anthropic {
+                        model: "claude-sonnet-4-6".to_string(),
+                    }
                 }
             })
             .unwrap_or_else(|| {
                 // Fallback: check config specializations
-                state.config.specializations.iter()
+                state
+                    .config
+                    .specializations
+                    .iter()
                     .find(|s| matches!(&s.brain, BrainType::Anthropic { .. }))
                     .map(|s| s.brain.clone())
-                    .unwrap_or_else(|| BrainType::Anthropic { model: "claude-sonnet-4-6".to_string() })
+                    .unwrap_or_else(|| BrainType::Anthropic {
+                        model: "claude-sonnet-4-6".to_string(),
+                    })
             })
     };
 
@@ -554,26 +586,52 @@ pub fn record_correction() {
 fn is_explicit_handoff_request(input: &str) -> bool {
     let lower = input.to_lowercase();
     [
-        "get claude", "bring in claude", "bring claude",
-        "ask chatgpt", "get chatgpt", "bring in chatgpt", "bring chatgpt",
-        "need a stronger model", "you don't know", "you dont know",
-        "this is above you", "escalate", "get help", "get a second opinion",
-        "need more help", "stronger model",
-    ].iter().any(|kw| lower.contains(kw))
+        "get claude",
+        "bring in claude",
+        "bring claude",
+        "ask chatgpt",
+        "get chatgpt",
+        "bring in chatgpt",
+        "bring chatgpt",
+        "need a stronger model",
+        "you don't know",
+        "you dont know",
+        "this is above you",
+        "escalate",
+        "get help",
+        "get a second opinion",
+        "need more help",
+        "stronger model",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 fn is_failure_response(answer: &str) -> bool {
     let lower = answer.to_lowercase();
     [
-        "i don't know", "i dont know", "i'm not sure", "i am not sure",
-        "i cannot answer", "i can't answer", "i'm unable", "i am unable",
-        "i'm not certain", "beyond my", "not confident",
-    ].iter().any(|kw| lower.contains(kw))
+        "i don't know",
+        "i dont know",
+        "i'm not sure",
+        "i am not sure",
+        "i cannot answer",
+        "i can't answer",
+        "i'm unable",
+        "i am unable",
+        "i'm not certain",
+        "beyond my",
+        "not confident",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 fn chrono_now() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     format!("{secs}")
 }
 
@@ -586,10 +644,16 @@ fn default_specializations() -> Vec<BrainSpecialization> {
         BrainSpecialization {
             label: "Deep Reasoning → Claude".to_string(),
             keywords: vec![
-                "why".to_string(), "explain".to_string(), "reason".to_string(),
-                "analyze".to_string(), "analysis".to_string(), "compare".to_string(),
-                "difference between".to_string(), "is it better".to_string(),
-                "should i".to_string(), "recommend".to_string(),
+                "why".to_string(),
+                "explain".to_string(),
+                "reason".to_string(),
+                "analyze".to_string(),
+                "analysis".to_string(),
+                "compare".to_string(),
+                "difference between".to_string(),
+                "is it better".to_string(),
+                "should i".to_string(),
+                "recommend".to_string(),
             ],
             brain: BrainType::Anthropic {
                 model: "claude-sonnet-4-6".to_string(),
@@ -598,9 +662,14 @@ fn default_specializations() -> Vec<BrainSpecialization> {
         BrainSpecialization {
             label: "Planning/Orchestration → ChatGPT".to_string(),
             keywords: vec![
-                "plan".to_string(), "strategy".to_string(), "organize".to_string(),
-                "roadmap".to_string(), "orchestrate".to_string(), "schedule".to_string(),
-                "steps to".to_string(), "how to set up".to_string(),
+                "plan".to_string(),
+                "strategy".to_string(),
+                "organize".to_string(),
+                "roadmap".to_string(),
+                "orchestrate".to_string(),
+                "schedule".to_string(),
+                "steps to".to_string(),
+                "how to set up".to_string(),
             ],
             brain: BrainType::OpenAI {
                 model: "gpt-4o".to_string(),
@@ -609,10 +678,17 @@ fn default_specializations() -> Vec<BrainSpecialization> {
         BrainSpecialization {
             label: "Code/Scripts → Local Ollama".to_string(),
             keywords: vec![
-                "code".to_string(), "script".to_string(), "function".to_string(),
-                "debug".to_string(), "error".to_string(), "powershell".to_string(),
-                "python".to_string(), "rust".to_string(), "javascript".to_string(),
-                "write a".to_string(), "fix this".to_string(),
+                "code".to_string(),
+                "script".to_string(),
+                "function".to_string(),
+                "debug".to_string(),
+                "error".to_string(),
+                "powershell".to_string(),
+                "python".to_string(),
+                "rust".to_string(),
+                "javascript".to_string(),
+                "write a".to_string(),
+                "fix this".to_string(),
             ],
             brain: BrainType::Ollama {
                 model: "llama3".to_string(),
@@ -627,18 +703,41 @@ fn default_specializations() -> Vec<BrainSpecialization> {
 
 /// Input patterns that always trigger brain escalation, even with a template match
 const ESCALATION_KEYWORDS: &[&str] = &[
-    "why ", "why is", "why does", "why do",
-    "how do i", "how does", "how can i", "how would",
-    "what should", "what would", "what's the difference",
-    "what's wrong", "what is wrong", "whats wrong",
-    "help me", "help with",
-    "explain", "can you explain", "please explain",
-    "is it safe", "is it ok", "is it okay", "is this right",
-    "should i", "should we",
-    "recommend", "suggestion", "suggest",
-    "analyze", "diagnose", "diagnosis",
-    "what's causing", "whats causing",
-    "how to fix", "how do i fix",
+    "why ",
+    "why is",
+    "why does",
+    "why do",
+    "how do i",
+    "how does",
+    "how can i",
+    "how would",
+    "what should",
+    "what would",
+    "what's the difference",
+    "what's wrong",
+    "what is wrong",
+    "whats wrong",
+    "help me",
+    "help with",
+    "explain",
+    "can you explain",
+    "please explain",
+    "is it safe",
+    "is it ok",
+    "is it okay",
+    "is this right",
+    "should i",
+    "should we",
+    "recommend",
+    "suggestion",
+    "suggest",
+    "analyze",
+    "diagnose",
+    "diagnosis",
+    "what's causing",
+    "whats causing",
+    "how to fix",
+    "how do i fix",
 ];
 
 // ---------------------------------------------------------------------------
@@ -733,39 +832,61 @@ pub async fn query_brain_long_form(input: &str, brain: &BrainType) -> Result<Str
         BrainType::Anthropic { model } => query_anthropic_long(input, model).await,
         BrainType::OpenAI { model } => query_openai_long(input, model).await,
         BrainType::Ollama { model } => query_ollama_long(input, model).await,
-        BrainType::DesktopBridge { app } => {
-            app_bridge::query_bridge(app, "", input).await
+        BrainType::DesktopBridge { app } => app_bridge::query_bridge(app, "", input).await,
+        BrainType::Google { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                "direct_key_google",
+            )
+            .await
         }
-        BrainType::Google { model } => query_openai_compat_long(
-            input, model,
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "direct_key_google",
-        ).await,
-        BrainType::DeepSeek { model } => query_openai_compat_long(
-            input, model,
-            "https://api.deepseek.com/v1/chat/completions",
-            "direct_key_deepseek",
-        ).await,
-        BrainType::Groq { model } => query_openai_compat_long(
-            input, model,
-            "https://api.groq.com/openai/v1/chat/completions",
-            "direct_key_groq",
-        ).await,
-        BrainType::Mistral { model } => query_openai_compat_long(
-            input, model,
-            "https://api.mistral.ai/v1/chat/completions",
-            "direct_key_mistral",
-        ).await,
-        BrainType::XAI { model } => query_openai_compat_long(
-            input, model,
-            "https://api.x.ai/v1/chat/completions",
-            "direct_key_xai",
-        ).await,
-        BrainType::OpenRouter { model } => query_openai_compat_long(
-            input, model,
-            "https://openrouter.ai/api/v1/chat/completions",
-            "openrouter_api_key",
-        ).await,
+        BrainType::DeepSeek { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://api.deepseek.com/v1/chat/completions",
+                "direct_key_deepseek",
+            )
+            .await
+        }
+        BrainType::Groq { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://api.groq.com/openai/v1/chat/completions",
+                "direct_key_groq",
+            )
+            .await
+        }
+        BrainType::Mistral { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://api.mistral.ai/v1/chat/completions",
+                "direct_key_mistral",
+            )
+            .await
+        }
+        BrainType::XAI { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://api.x.ai/v1/chat/completions",
+                "direct_key_xai",
+            )
+            .await
+        }
+        BrainType::OpenRouter { model } => {
+            query_openai_compat_long(
+                input,
+                model,
+                "https://openrouter.ai/api/v1/chat/completions",
+                "openrouter_api_key",
+            )
+            .await
+        }
     }
 }
 
@@ -787,13 +908,16 @@ Produce the document content only — no preamble, no meta-commentary.";
 /// This mirrors the pattern used by engine.rs / consensus.rs so DugBee always
 /// finds the key the user configured in the Model Registry — regardless of
 /// whether the key_ref is `direct_key_deepseek` or a UUID-based ref.
-async fn get_api_key_for_provider(provider_type: &str, fallback_ref: &str) -> Result<String, String> {
+async fn get_api_key_for_provider(
+    provider_type: &str,
+    fallback_ref: &str,
+) -> Result<String, String> {
     use crate::key_store;
 
     // 1. Look up the actual api_key_ref from the models table (more_ai.db).
     let key_ref: String = if let Some(pool) = PREF_POOL.get() {
         let row = sqlx::query(
-            "SELECT api_key_ref FROM models WHERE provider_type = ? AND enabled = 1 LIMIT 1"
+            "SELECT api_key_ref FROM models WHERE provider_type = ? AND enabled = 1 LIMIT 1",
         )
         .bind(provider_type)
         .fetch_optional(pool)
@@ -858,7 +982,7 @@ async fn resolve_provider_endpoint(
         // multiple entries (e.g. different model tiers); try each one.
         let rows = sqlx::query(
             "SELECT id, endpoint_url, api_key_ref FROM models \
-             WHERE provider_type = ? AND enabled = 1"
+             WHERE provider_type = ? AND enabled = 1",
         )
         .bind(provider_type)
         .fetch_all(pool)
@@ -866,7 +990,8 @@ async fn resolve_provider_endpoint(
         .unwrap_or_default();
 
         for r in &rows {
-            let raw_url = r.try_get::<String, _>("endpoint_url")
+            let raw_url = r
+                .try_get::<String, _>("endpoint_url")
                 .ok()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| fallback_url.to_string());
@@ -881,12 +1006,12 @@ async fn resolve_provider_endpoint(
                 format!("{}/v1/chat/completions", raw_url.trim_end_matches('/'))
             };
 
-            let kref = r.try_get::<String, _>("api_key_ref")
+            let kref = r
+                .try_get::<String, _>("api_key_ref")
                 .ok()
                 .filter(|s| !s.is_empty());
 
-            let model_id = r.try_get::<String, _>("id")
-                .unwrap_or_default();
+            let model_id = r.try_get::<String, _>("id").unwrap_or_default();
 
             // Same logic as engine.rs line 2644:
             //   if api_key_ref is set → use it; else fall back to model UUID.
@@ -900,9 +1025,7 @@ async fn resolve_provider_endpoint(
                 }
                 // kref was set but returned empty — also try UUID
                 if kref.is_some() && !model_id.is_empty() && model_id != key_lookup {
-                    let uuid_key = key_store::retrieve_key(&model_id)
-                        .await
-                        .unwrap_or_default();
+                    let uuid_key = key_store::retrieve_key(&model_id).await.unwrap_or_default();
                     if !uuid_key.is_empty() {
                         return Ok((url, uuid_key));
                     }
@@ -924,7 +1047,8 @@ async fn resolve_provider_endpoint(
 
 async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
-    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
+    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic")
+        .await
         .map_err(|e| format!("Anthropic key not found: {e}"))?;
     let client = reqwest::Client::new();
     let body = json!({
@@ -943,7 +1067,9 @@ async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String
         .send()
         .await
         .map_err(|e| format!("Anthropic request failed: {e}"))?;
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Anthropic parse failed: {e}"))?;
     Ok(json["content"][0]["text"]
         .as_str()
@@ -953,7 +1079,8 @@ async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String
 
 async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
-    let api_key = get_api_key_for_provider("openai", "direct_key_openai").await
+    let api_key = get_api_key_for_provider("openai", "direct_key_openai")
+        .await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
     let client = reqwest::Client::new();
     let body = json!({
@@ -973,7 +1100,9 @@ async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
         .send()
         .await
         .map_err(|e| format!("OpenAI request failed: {e}"))?;
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("OpenAI parse failed: {e}"))?;
     Ok(json["choices"][0]["message"]["content"]
         .as_str()
@@ -997,7 +1126,9 @@ async fn query_ollama_long(input: &str, model: &str) -> Result<String, String> {
         .send()
         .await
         .map_err(|e| format!("Ollama request failed: {e}"))?;
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Ollama parse failed: {e}"))?;
     Ok(json["response"]
         .as_str()
@@ -1026,7 +1157,9 @@ async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> 
         .send()
         .await
         .map_err(|e| format!("BitNet request failed: {e}"))?;
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("BitNet parse failed: {e}"))?;
     Ok(json["choices"][0]["message"]["content"]
         .as_str()
@@ -1052,10 +1185,17 @@ async fn query_openai_compat_brain(
     use serde_json::json;
     // Resolve endpoint URL + API key from the models table so that OpenRouter
     // models use openrouter.ai and direct-key models use the provider's own URL.
-    let provider_type = if fallback_key_ref == "openrouter_api_key" { "openrouter" }
-        else { fallback_key_ref.strip_prefix("direct_key_").unwrap_or(fallback_key_ref) };
-    let (endpoint_url, api_key) = resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref).await
-        .map_err(|e| format!("API key retrieval failed: {e}"))?;
+    let provider_type = if fallback_key_ref == "openrouter_api_key" {
+        "openrouter"
+    } else {
+        fallback_key_ref
+            .strip_prefix("direct_key_")
+            .unwrap_or(fallback_key_ref)
+    };
+    let (endpoint_url, api_key) =
+        resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref)
+            .await
+            .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
     let client = reqwest::Client::new();
     // 400 tokens gives models room to complete 2-3 sentences before the
@@ -1085,7 +1225,9 @@ async fn query_openai_compat_brain(
         return Err(format!("API error {status}: {body}"));
     }
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Parse failed: {e}"))?;
     let text = json["choices"][0]["message"]["content"]
         .as_str()
@@ -1104,10 +1246,17 @@ async fn query_openai_compat_long(
     use serde_json::json;
     // Resolve endpoint URL + API key from the models table so that OpenRouter
     // models use openrouter.ai and direct-key models use the provider's own URL.
-    let provider_type = if fallback_key_ref == "openrouter_api_key" { "openrouter" }
-        else { fallback_key_ref.strip_prefix("direct_key_").unwrap_or(fallback_key_ref) };
-    let (endpoint_url, api_key) = resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref).await
-        .map_err(|e| format!("API key retrieval failed: {e}"))?;
+    let provider_type = if fallback_key_ref == "openrouter_api_key" {
+        "openrouter"
+    } else {
+        fallback_key_ref
+            .strip_prefix("direct_key_")
+            .unwrap_or(fallback_key_ref)
+    };
+    let (endpoint_url, api_key) =
+        resolve_provider_endpoint(provider_type, fallback_url, fallback_key_ref)
+            .await
+            .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
     let client = reqwest::Client::new();
     let body = json!({
@@ -1135,7 +1284,9 @@ async fn query_openai_compat_long(
         return Err(format!("API error {status}: {body}"));
     }
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Parse failed: {e}"))?;
     Ok(json["choices"][0]["message"]["content"]
         .as_str()
@@ -1156,42 +1307,66 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
             let result = app_bridge::query_bridge(app, VOICE_SYSTEM_PROMPT_GENERIC, input).await?;
             Ok(truncate_to_spoken_limit(result, 100))
         }
-        BrainType::Google { model } => query_openai_compat_brain(
-            input, model,
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "direct_key_google",
-            VOICE_SYSTEM_PROMPT_GEMINI,
-        ).await,
-        BrainType::DeepSeek { model } => query_openai_compat_brain(
-            input, model,
-            "https://api.deepseek.com/v1/chat/completions",
-            "direct_key_deepseek",
-            VOICE_SYSTEM_PROMPT_DEEPSEEK,
-        ).await,
-        BrainType::Groq { model } => query_openai_compat_brain(
-            input, model,
-            "https://api.groq.com/openai/v1/chat/completions",
-            "direct_key_groq",
-            VOICE_SYSTEM_PROMPT_GROQ,
-        ).await,
-        BrainType::Mistral { model } => query_openai_compat_brain(
-            input, model,
-            "https://api.mistral.ai/v1/chat/completions",
-            "direct_key_mistral",
-            VOICE_SYSTEM_PROMPT_MISTRAL,
-        ).await,
-        BrainType::XAI { model } => query_openai_compat_brain(
-            input, model,
-            "https://api.x.ai/v1/chat/completions",
-            "direct_key_xai",
-            VOICE_SYSTEM_PROMPT_XAI,
-        ).await,
-        BrainType::OpenRouter { model } => query_openai_compat_brain(
-            input, model,
-            "https://openrouter.ai/api/v1/chat/completions",
-            "openrouter_api_key",
-            VOICE_SYSTEM_PROMPT_OPENROUTER,
-        ).await,
+        BrainType::Google { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                "direct_key_google",
+                VOICE_SYSTEM_PROMPT_GEMINI,
+            )
+            .await
+        }
+        BrainType::DeepSeek { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://api.deepseek.com/v1/chat/completions",
+                "direct_key_deepseek",
+                VOICE_SYSTEM_PROMPT_DEEPSEEK,
+            )
+            .await
+        }
+        BrainType::Groq { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://api.groq.com/openai/v1/chat/completions",
+                "direct_key_groq",
+                VOICE_SYSTEM_PROMPT_GROQ,
+            )
+            .await
+        }
+        BrainType::Mistral { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://api.mistral.ai/v1/chat/completions",
+                "direct_key_mistral",
+                VOICE_SYSTEM_PROMPT_MISTRAL,
+            )
+            .await
+        }
+        BrainType::XAI { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://api.x.ai/v1/chat/completions",
+                "direct_key_xai",
+                VOICE_SYSTEM_PROMPT_XAI,
+            )
+            .await
+        }
+        BrainType::OpenRouter { model } => {
+            query_openai_compat_brain(
+                input,
+                model,
+                "https://openrouter.ai/api/v1/chat/completions",
+                "openrouter_api_key",
+                VOICE_SYSTEM_PROMPT_OPENROUTER,
+            )
+            .await
+        }
     }
 }
 
@@ -1251,13 +1426,13 @@ pub fn advance_or_start_session(brain: &BrainType, input: &str, hard: bool) -> b
 /// Check if topic has shifted enough to consider ending the soft session.
 /// Simple heuristic: count key word overlap.
 pub fn detect_topic_shift(prev: &str, next: &str) -> bool {
-    if prev.is_empty() { return false; }
-    let prev_words: std::collections::HashSet<&str> = prev.split_whitespace()
-        .filter(|w| w.len() > 4)
-        .collect();
-    let next_words: std::collections::HashSet<&str> = next.split_whitespace()
-        .filter(|w| w.len() > 4)
-        .collect();
+    if prev.is_empty() {
+        return false;
+    }
+    let prev_words: std::collections::HashSet<&str> =
+        prev.split_whitespace().filter(|w| w.len() > 4).collect();
+    let next_words: std::collections::HashSet<&str> =
+        next.split_whitespace().filter(|w| w.len() > 4).collect();
     let overlap = prev_words.intersection(&next_words).count();
     // Shift detected if no words in common and both inputs are substantial
     overlap == 0 && prev_words.len() >= 2 && next_words.len() >= 2
@@ -1273,7 +1448,9 @@ pub fn release_session() {
 pub fn session_is_active() -> bool {
     let state = brain_state().read().unwrap();
     if let Some((ref session, started)) = state.session {
-        if session.hard { return true; }
+        if session.hard {
+            return true;
+        }
         let elapsed = Instant::now().duration_since(started);
         let config = &state.config;
         elapsed < Duration::from_secs(config.soft_session_secs)
@@ -1288,8 +1465,7 @@ pub fn session_is_active() -> bool {
 // ---------------------------------------------------------------------------
 
 /// Voice prompt used when no specific brain identity is known (fallback).
-const VOICE_SYSTEM_PROMPT_GENERIC: &str =
-    "You are a friendly conversational assistant. \
+const VOICE_SYSTEM_PROMPT_GENERIC: &str = "You are a friendly conversational assistant. \
      Respond in 2-3 sentences maximum. No markdown, no bullet points, no lists. \
      Use natural spoken language. Be direct and helpful. \
      When asked who you are, identify yourself honestly by name.";
@@ -1373,7 +1549,8 @@ fn truncate_to_spoken_limit(text: String, max_words: usize) -> String {
 
 async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
-    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
+    let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic")
+        .await
         .map_err(|e| format!("Anthropic key not found: {e}"))?;
 
     let client = reqwest::Client::new();
@@ -1395,7 +1572,9 @@ async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, Strin
         .await
         .map_err(|e| format!("Anthropic request failed: {e}"))?;
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Anthropic parse failed: {e}"))?;
 
     let text = json["content"][0]["text"]
@@ -1408,7 +1587,8 @@ async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, Strin
 
 async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
-    let api_key = get_api_key_for_provider("openai", "direct_key_openai").await
+    let api_key = get_api_key_for_provider("openai", "direct_key_openai")
+        .await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
 
     let client = reqwest::Client::new();
@@ -1431,7 +1611,9 @@ async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> 
         .await
         .map_err(|e| format!("OpenAI request failed: {e}"))?;
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("OpenAI parse failed: {e}"))?;
 
     let text = json["choices"][0]["message"]["content"]
@@ -1471,7 +1653,9 @@ async fn query_ollama_brain(input: &str, model: &str) -> Result<String, String> 
         .await
         .map_err(|e| format!("Ollama request failed: {e}"))?;
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("Ollama parse failed: {e}"))?;
 
     let text = json["message"]["content"]
@@ -1511,7 +1695,9 @@ async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
         .await
         .map_err(|e| format!("BitNet request failed: {e}"))?;
 
-    let json: serde_json::Value = resp.json().await
+    let json: serde_json::Value = resp
+        .json()
+        .await
         .map_err(|e| format!("BitNet parse failed: {e}"))?;
 
     let text = json["choices"][0]["message"]["content"]
@@ -1555,7 +1741,7 @@ pub fn dugbee_brain_set_default(brain: BrainType) {
         let brain_changed = state.config.default_brain != brain;
         state.config.default_brain = brain.clone();
         if brain_changed {
-            state.session       = None;
+            state.session = None;
             state.handoff_state = HandoffSessionState::LocalActive;
         }
     }
@@ -1568,50 +1754,92 @@ pub fn dugbee_brain_set_default(brain: BrainType) {
 /// Serialise a BrainType to the JSON string stored in dugbee_preferences.
 fn brain_to_pref_json(brain: &BrainType) -> String {
     match brain {
-        BrainType::None                             => "None".to_string(),
-        BrainType::BitNet { .. }                    => "BitNet".to_string(),
-        BrainType::Anthropic { model }              => format!("{{\"Anthropic\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::OpenAI { model }                 => format!("{{\"OpenAI\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::Ollama { model }                 => format!("{{\"Ollama\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::DesktopBridge { app }            => format!("{{\"DesktopBridge\":{{\"app\":\"{app}\"}}}}"),
-        BrainType::Google { model }                 => format!("{{\"Google\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::DeepSeek { model }               => format!("{{\"DeepSeek\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::Groq { model }                   => format!("{{\"Groq\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::Mistral { model }                => format!("{{\"Mistral\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::XAI { model }                    => format!("{{\"XAI\":{{\"model\":\"{model}\"}}}}"),
-        BrainType::OpenRouter { model }             => format!("{{\"OpenRouter\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::None => "None".to_string(),
+        BrainType::BitNet { .. } => "BitNet".to_string(),
+        BrainType::Anthropic { model } => format!("{{\"Anthropic\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::OpenAI { model } => format!("{{\"OpenAI\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Ollama { model } => format!("{{\"Ollama\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::DesktopBridge { app } => format!("{{\"DesktopBridge\":{{\"app\":\"{app}\"}}}}"),
+        BrainType::Google { model } => format!("{{\"Google\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::DeepSeek { model } => format!("{{\"DeepSeek\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Groq { model } => format!("{{\"Groq\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::Mistral { model } => format!("{{\"Mistral\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::XAI { model } => format!("{{\"XAI\":{{\"model\":\"{model}\"}}}}"),
+        BrainType::OpenRouter { model } => format!("{{\"OpenRouter\":{{\"model\":\"{model}\"}}}}"),
     }
 }
 
 /// Deserialise the stored JSON string back to a BrainType.
 fn brain_from_pref_json(s: &str) -> BrainType {
     let s = s.trim();
-    if s == "None"   { return BrainType::None; }
-    if s == "BitNet" { return BrainType::BitNet { model: "bitnet".to_string() }; }
+    if s == "None" {
+        return BrainType::None;
+    }
+    if s == "BitNet" {
+        return BrainType::BitNet {
+            model: "bitnet".to_string(),
+        };
+    }
     // Simple manual parse for all provider cases.
     let model_from = |default: &str| -> String {
         extract_json_str_field(s, "model").unwrap_or_else(|| default.to_string())
     };
-    if s.contains("Anthropic")  { return BrainType::Anthropic  { model: model_from("claude-sonnet-4-6") }; }
-    if s.contains("OpenRouter") { return BrainType::OpenRouter  { model: model_from("auto") }; }
-    if s.contains("OpenAI")     { return BrainType::OpenAI      { model: model_from("gpt-4o") }; }
-    if s.contains("Google")     { return BrainType::Google      { model: model_from("gemini-2.5-pro") }; }
-    if s.contains("DeepSeek")   { return BrainType::DeepSeek    { model: model_from("deepseek-chat") }; }
-    if s.contains("Groq")       { return BrainType::Groq        { model: model_from("llama-3.3-70b-versatile") }; }
-    if s.contains("Mistral")    { return BrainType::Mistral     { model: model_from("mistral-large-latest") }; }
-    if s.contains("XAI")        { return BrainType::XAI         { model: model_from("grok-3") }; }
+    if s.contains("Anthropic") {
+        return BrainType::Anthropic {
+            model: model_from("claude-sonnet-4-6"),
+        };
+    }
+    if s.contains("OpenRouter") {
+        return BrainType::OpenRouter {
+            model: model_from("auto"),
+        };
+    }
+    if s.contains("OpenAI") {
+        return BrainType::OpenAI {
+            model: model_from("gpt-4o"),
+        };
+    }
+    if s.contains("Google") {
+        return BrainType::Google {
+            model: model_from("gemini-2.5-pro"),
+        };
+    }
+    if s.contains("DeepSeek") {
+        return BrainType::DeepSeek {
+            model: model_from("deepseek-chat"),
+        };
+    }
+    if s.contains("Groq") {
+        return BrainType::Groq {
+            model: model_from("llama-3.3-70b-versatile"),
+        };
+    }
+    if s.contains("Mistral") {
+        return BrainType::Mistral {
+            model: model_from("mistral-large-latest"),
+        };
+    }
+    if s.contains("XAI") {
+        return BrainType::XAI {
+            model: model_from("grok-3"),
+        };
+    }
     if s.contains("DesktopBridge") {
         let app = extract_json_str_field(s, "app").unwrap_or_default();
         return BrainType::DesktopBridge { app };
     }
-    if s.contains("Ollama") { return BrainType::Ollama { model: model_from("llama3") }; }
+    if s.contains("Ollama") {
+        return BrainType::Ollama {
+            model: model_from("llama3"),
+        };
+    }
     BrainType::None
 }
 
 fn extract_json_str_field(json: &str, field: &str) -> Option<String> {
     let needle = format!("\"{}\":\"", field);
-    let start  = json.find(&needle)? + needle.len();
-    let end    = json[start..].find('"')? + start;
+    let start = json.find(&needle)? + needle.len();
+    let end = json[start..].find('"')? + start;
     Some(json[start..end].to_string())
 }
 
@@ -1622,7 +1850,7 @@ async fn persist_default_brain(brain: &BrainType) {
     let _ = sqlx::query(
         "INSERT INTO dugbee_preferences (key, value, updated_at)
          VALUES ('dugbee_default_brain', ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
     )
     .bind(&val)
     .execute(pool)
@@ -1637,7 +1865,7 @@ pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
 
     // 1. Check if the user has a saved preference
     let saved: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM dugbee_preferences WHERE key = 'dugbee_default_brain'"
+        "SELECT value FROM dugbee_preferences WHERE key = 'dugbee_default_brain'",
     )
     .fetch_optional(pool)
     .await
@@ -1674,7 +1902,9 @@ pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
 /// ChatGPT by setting their key in Settings.
 async fn auto_detect_best_brain() -> BrainType {
     // Local model — always available, no API key required
-    BrainType::BitNet { model: "bitnet".to_string() }
+    BrainType::BitNet {
+        model: "bitnet".to_string(),
+    }
 }
 
 /// Toggle auto-escalate
@@ -1770,14 +2000,20 @@ pub fn dugbee_brain_get_full_state_internal() -> BrainState {
     let state = brain_state().read().unwrap();
     let session = state.session.as_ref().map(|(s, _)| s.clone());
     let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
-        if s.hard { return None; }
+        if s.hard {
+            return None;
+        }
         let elapsed = Instant::now().duration_since(*started).as_secs();
         state.config.soft_session_secs.checked_sub(elapsed)
     });
-    let premium_cost = state.premium_session.as_ref()
+    let premium_cost = state
+        .premium_session
+        .as_ref()
         .map(|ps| estimate_session_cost(ps))
         .unwrap_or(0.0);
-    let premium_elapsed = state.premium_session.as_ref()
+    let premium_elapsed = state
+        .premium_session
+        .as_ref()
         .map(|ps| premium_session_elapsed_secs(ps))
         .unwrap_or(0);
     BrainState {
@@ -1796,7 +2032,9 @@ pub fn dugbee_brain_get_full_state_internal() -> BrainState {
 pub async fn query_premium_internal(input: &str) -> Result<String, String> {
     let brain = {
         let state = brain_state().read().unwrap();
-        state.premium_session.as_ref()
+        state
+            .premium_session
+            .as_ref()
             .map(|ps| ps.brain.clone())
             .ok_or_else(|| "No premium session".to_string())?
     };
@@ -1837,7 +2075,9 @@ pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
 pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result<String, String> {
     let (proposal, brain_to_use) = {
         let state = brain_state().read().unwrap();
-        let proposal = state.handoff_proposal.as_ref()
+        let proposal = state
+            .handoff_proposal
+            .as_ref()
             .map(|(p, _)| p.clone())
             .ok_or_else(|| "No handoff proposal pending".to_string())?;
         let brain = to_brain.unwrap_or_else(|| proposal.suggested_to.clone());
@@ -1864,11 +2104,11 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
     // Query the premium brain with handoff context included
     let context_prompt = format!(
         "Session handoff context (read, do not repeat):\n{}\n\nUser's question: {}",
-        proposal.session_summary,
-        proposal.user_question
+        proposal.session_summary, proposal.user_question
     );
 
-    let answer = query_brain(&context_prompt, &brain_to_use).await
+    let answer = query_brain(&context_prompt, &brain_to_use)
+        .await
         .unwrap_or_else(|_| "I've joined the conversation. How can I help?".to_string());
 
     // Record the premium turn
@@ -1917,7 +2157,12 @@ pub async fn dugbee_brain_end_premium_session() -> String {
     // Generate a premium summary from recent turns and store as handoff return context
     let summary = {
         let state = brain_state().read().unwrap();
-        let premium_turns: Vec<String> = state.turn_history.iter().rev().take(3).rev()
+        let premium_turns: Vec<String> = state
+            .turn_history
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
             .filter(|t| t.brain_label == premium_label)
             .map(|t| format!("{}: {}", t.question, t.answer))
             .collect();
@@ -1934,7 +2179,10 @@ pub async fn dugbee_brain_end_premium_session() -> String {
         state.premium_session = None;
         // Store the return summary as a special turn so local brain has context
         state.turn_history.push(TurnSummary {
-            question: format!("[{} session ended — handoff: {}]", premium_label, handoff_id),
+            question: format!(
+                "[{} session ended — handoff: {}]",
+                premium_label, handoff_id
+            ),
             answer: summary.clone(),
             brain_label: "handoff_return".to_string(),
         });
@@ -1951,7 +2199,11 @@ pub async fn dugbee_brain_end_premium_session() -> String {
         turns,
         if turns == 1 { "" } else { "s" },
         cost,
-        if summary.len() > 60 { &summary[..60] } else { &summary }
+        if summary.len() > 60 {
+            &summary[..60]
+        } else {
+            &summary
+        }
     )
 }
 
@@ -1964,7 +2216,9 @@ pub async fn dugbee_brain_query_premium(input: String) -> Result<String, String>
         if state.handoff_state != HandoffSessionState::PremiumActive {
             return Err("No premium session active".to_string());
         }
-        state.premium_session.as_ref()
+        state
+            .premium_session
+            .as_ref()
             .map(|ps| ps.brain.clone())
             .ok_or_else(|| "Premium session state inconsistent".to_string())?
     };
@@ -2023,7 +2277,8 @@ pub async fn dugbee_brain_synthesize(
          The following AI models replied:\n\n"
     );
     for r in &responses {
-        let capped: String = r.text
+        let capped: String = r
+            .text
             .split_whitespace()
             .take(200)
             .collect::<Vec<_>>()
@@ -2032,7 +2287,7 @@ pub async fn dugbee_brain_synthesize(
     }
     input.push_str(
         "Give a clear, 2-3 sentence spoken summary of the most important points \
-         from these responses. No markdown. No bullet points. Natural speech only."
+         from these responses. No markdown. No bullet points. Natural speech only.",
     );
 
     // Use the long-form query so we aren't capped at 100 spoken words.
@@ -2043,7 +2298,9 @@ pub async fn dugbee_brain_synthesize(
 #[command]
 pub fn dugbee_brain_get_session_cost() -> f64 {
     let state = brain_state().read().unwrap();
-    state.premium_session.as_ref()
+    state
+        .premium_session
+        .as_ref()
         .map(|ps| estimate_session_cost(ps))
         .unwrap_or(0.0)
 }
@@ -2055,16 +2312,22 @@ pub fn dugbee_brain_get_full_state() -> BrainState {
 
     let session = state.session.as_ref().map(|(s, _)| s.clone());
     let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
-        if s.hard { return None; }
+        if s.hard {
+            return None;
+        }
         let elapsed = Instant::now().duration_since(*started).as_secs();
         state.config.soft_session_secs.checked_sub(elapsed)
     });
 
-    let premium_cost = state.premium_session.as_ref()
+    let premium_cost = state
+        .premium_session
+        .as_ref()
         .map(|ps| estimate_session_cost(ps))
         .unwrap_or(0.0);
 
-    let premium_elapsed = state.premium_session.as_ref()
+    let premium_elapsed = state
+        .premium_session
+        .as_ref()
         .map(|ps| premium_session_elapsed_secs(ps))
         .unwrap_or(0);
     BrainState {
@@ -2088,25 +2351,31 @@ pub fn dugbee_brain_get_full_state() -> BrainState {
 /// formula: capability + availability + local + privacy - cost - latency - reliability_penalty
 fn score_brain_entry(b: &BrainAvailability) -> i32 {
     let mut score = b.capability_score as i32;
-    if b.available { score += 10; }
-    if b.escalation_class == "local" { score += 5 + 3; } // local + privacy bonus combined
+    if b.available {
+        score += 10;
+    }
+    if b.escalation_class == "local" {
+        score += 5 + 3;
+    } // local + privacy bonus combined
     score -= match b.cost_class {
-        CostClass::Free         => 0,
+        CostClass::Free => 0,
         CostClass::Subscription => 1,
-        CostClass::Metered      => 5,
+        CostClass::Metered => 5,
     };
     score -= match b.latency {
         LatencyClass::VeryFast | LatencyClass::Fast => 0,
         LatencyClass::Medium => 2,
-        LatencyClass::Slow   => 5,
+        LatencyClass::Slow => 5,
     };
     score -= match b.reliability {
-        Reliability::High       => 0,
+        Reliability::High => 0,
         Reliability::MediumHigh => 1,
-        Reliability::Medium     => 3,
-        Reliability::Low        => 7,
+        Reliability::Medium => 3,
+        Reliability::Low => 7,
     };
-    if b.requires_approval { score -= 2; } // approval adds friction
+    if b.requires_approval {
+        score -= 2;
+    } // approval adds friction
     score
 }
 
@@ -2127,17 +2396,23 @@ fn ollama_model_capability(name: &str) -> u8 {
         p
     };
     // Family bonus: newer families tend to be more capable per parameter
-    let family_bonus: u8 = if lower.contains("llama3.1") || lower.contains("qwen2.5")
-        || lower.contains("gemma3") || lower.contains("mistral-large") { 1 }
-    else { 0 };
+    let family_bonus: u8 = if lower.contains("llama3.1")
+        || lower.contains("qwen2.5")
+        || lower.contains("gemma3")
+        || lower.contains("mistral-large")
+    {
+        1
+    } else {
+        0
+    };
 
     let base: u8 = match params {
-        0..=3   => 3,
-        4..=7   => 5,
-        8..=13  => 6,
+        0..=3 => 3,
+        4..=7 => 5,
+        8..=13 => 6,
         14..=29 => 7,
         30..=69 => 8,
-        _       => 9,   // 70+
+        _ => 9, // 70+
     };
     (base + family_bonus).min(10)
 }
@@ -2157,7 +2432,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
     let bitnet_port = crate::commands::bitnet_server::actual_port();
     let bitnet_available = client
         .get(format!("http://127.0.0.1:{bitnet_port}/health"))
-        .send().await
+        .send()
+        .await
         .map(|r| r.status().is_success())
         .unwrap_or(false);
     brains.push(BrainAvailability {
@@ -2182,10 +2458,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
     });
 
     // --- 2. Ollama — discover running models ---
-    if let Ok(resp) = client
-        .get("http://127.0.0.1:11434/api/tags")
-        .send().await
-    {
+    if let Ok(resp) = client.get("http://127.0.0.1:11434/api/tags").send().await {
         if let Ok(json) = resp.json::<serde_json::Value>().await {
             if let Some(models) = json["models"].as_array() {
                 for model in models {
@@ -2201,7 +2474,11 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
                         cost_class: CostClass::Free,
                         reliability: Reliability::High,
                         privacy: Privacy::Local,
-                        latency: if cap >= 8 { LatencyClass::Slow } else { LatencyClass::Medium },
+                        latency: if cap >= 8 {
+                            LatencyClass::Slow
+                        } else {
+                            LatencyClass::Medium
+                        },
                         capability_score: cap,
                         requires_approval: false,
                         status_note: format!("Local Ollama model — capability {cap}/10"),
@@ -2242,7 +2519,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
 
     // --- 4. API keys — resolved via models table (same as engine.rs) ---
     // Anthropic
-    let anthropic_key = get_api_key_for_provider("anthropic", "direct_key_anthropic").await
+    let anthropic_key = get_api_key_for_provider("anthropic", "direct_key_anthropic")
+        .await
         .unwrap_or_default();
     if !anthropic_key.is_empty() {
         brains.push(BrainAvailability {
@@ -2263,7 +2541,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // OpenAI
-    let openai_key = get_api_key_for_provider("openai", "direct_key_openai").await
+    let openai_key = get_api_key_for_provider("openai", "direct_key_openai")
+        .await
         .unwrap_or_default();
     if !openai_key.is_empty() {
         brains.push(BrainAvailability {
@@ -2284,7 +2563,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // OpenRouter — try DB-resolved ref, then legacy "openrouter_api_key" fallback
-    let openrouter_key2 = get_api_key_for_provider("openrouter", "direct_key_openrouter").await
+    let openrouter_key2 = get_api_key_for_provider("openrouter", "direct_key_openrouter")
+        .await
         .or_else(|_| {
             // synchronous helper can't be called here — handled inside get_api_key_for_provider
             Err(())
@@ -2292,8 +2572,12 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         .unwrap_or_default();
     let openrouter_key2 = if openrouter_key2.is_empty() {
         use crate::key_store;
-        key_store::retrieve_key("openrouter_api_key").await.unwrap_or_default()
-    } else { openrouter_key2 };
+        key_store::retrieve_key("openrouter_api_key")
+            .await
+            .unwrap_or_default()
+    } else {
+        openrouter_key2
+    };
     if !openrouter_key2.is_empty() {
         brains.push(BrainAvailability {
             id: "openrouter_api".to_string(),
@@ -2313,7 +2597,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Google Gemini
-    let google_key = get_api_key_for_provider("google", "direct_key_google").await.unwrap_or_default();
+    let google_key = get_api_key_for_provider("google", "direct_key_google")
+        .await
+        .unwrap_or_default();
     if !google_key.is_empty() {
         brains.push(BrainAvailability {
             id: "google_api".to_string(),
@@ -2333,7 +2619,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // DeepSeek
-    let deepseek_key = get_api_key_for_provider("deepseek", "direct_key_deepseek").await.unwrap_or_default();
+    let deepseek_key = get_api_key_for_provider("deepseek", "direct_key_deepseek")
+        .await
+        .unwrap_or_default();
     if !deepseek_key.is_empty() {
         brains.push(BrainAvailability {
             id: "deepseek_api".to_string(),
@@ -2353,7 +2641,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Groq
-    let groq_key = get_api_key_for_provider("groq", "direct_key_groq").await.unwrap_or_default();
+    let groq_key = get_api_key_for_provider("groq", "direct_key_groq")
+        .await
+        .unwrap_or_default();
     if !groq_key.is_empty() {
         brains.push(BrainAvailability {
             id: "groq_api".to_string(),
@@ -2373,7 +2663,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // Mistral
-    let mistral_key = get_api_key_for_provider("mistral", "direct_key_mistral").await.unwrap_or_default();
+    let mistral_key = get_api_key_for_provider("mistral", "direct_key_mistral")
+        .await
+        .unwrap_or_default();
     if !mistral_key.is_empty() {
         brains.push(BrainAvailability {
             id: "mistral_api".to_string(),
@@ -2393,7 +2685,9 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         });
     }
     // xAI Grok
-    let xai_key = get_api_key_for_provider("xai", "direct_key_xai").await.unwrap_or_default();
+    let xai_key = get_api_key_for_provider("xai", "direct_key_xai")
+        .await
+        .unwrap_or_default();
     if !xai_key.is_empty() {
         brains.push(BrainAvailability {
             id: "xai_api".to_string(),
@@ -2446,7 +2740,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         // Among Ollama entries, pick the best-fit: highest capability that fits in headroom.
         // Falls back to highest capability overall if nothing fits.
         let best_id: Option<String> = {
-            let ollama_ids: Vec<(String, u8)> = brains.iter()
+            let ollama_ids: Vec<(String, u8)> = brains
+                .iter()
                 .filter(|b| b.escalation_class == "local" && b.id.starts_with("ollama_"))
                 .map(|b| (b.id.clone(), b.capability_score))
                 .collect();
@@ -2454,7 +2749,8 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
             if ollama_ids.is_empty() {
                 None
             } else {
-                ollama_ids.iter()
+                ollama_ids
+                    .iter()
                     .filter(|(id, _)| {
                         let raw = id.trim_start_matches("ollama_").replace('_', ":");
                         let size = size_map.get(&raw).copied().unwrap_or(0);
@@ -2523,50 +2819,51 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     // Selecting this makes DugBee answer from its template/skill engine only.
     // No API call, no local model, fully offline, free forever.
     let dugbee_only = TalkToEntry {
-        id:          "dugbee_local".to_string(),
-        label:       "DugBee Local TTS".to_string(),
-        icon:        "🐝".to_string(),
-        group:       "dugbee".to_string(),
-        available:   true,
+        id: "dugbee_local".to_string(),
+        label: "DugBee Local TTS".to_string(),
+        icon: "🐝".to_string(),
+        group: "dugbee".to_string(),
+        available: true,
         recommended: false,
-        hint:        "DugBee answers from its own built-in skills — no AI model consulted. Fully offline.".to_string(),
-        cost_class:  "free".to_string(),
-        offline:     true,
+        hint: "DugBee answers from its own built-in skills — no AI model consulted. Fully offline."
+            .to_string(),
+        cost_class: "free".to_string(),
+        offline: true,
     };
 
     let mut local: Vec<TalkToEntry> = Vec::new();
-    let mut cli:   Vec<TalkToEntry> = Vec::new();
-    let mut api:   Vec<TalkToEntry> = Vec::new();
+    let mut cli: Vec<TalkToEntry> = Vec::new();
+    let mut api: Vec<TalkToEntry> = Vec::new();
 
     for b in &brains {
         let group = match b.escalation_class.as_str() {
-            "local"  => "local",
+            "local" => "local",
             "bridge" => "cli",
-            _        => "api",
+            _ => "api",
         };
         let cost_class = match b.cost_class {
-            CostClass::Free         => "free",
+            CostClass::Free => "free",
             CostClass::Subscription => "subscription",
-            CostClass::Metered      => "metered",
+            CostClass::Metered => "metered",
         };
         // offline=true means the server is NOT currently reachable (needs start).
         // For local models available=true means the server answered a health ping.
         let offline = b.escalation_class == "local" && !b.available;
         let entry = TalkToEntry {
-            id:          b.id.clone(),
-            label:       friendly_label(&b.id, &b.label),
-            icon:        b.icon.clone(),
-            group:       group.to_string(),
-            available:   b.available,
+            id: b.id.clone(),
+            label: friendly_label(&b.id, &b.label),
+            icon: b.icon.clone(),
+            group: group.to_string(),
+            available: b.available,
             recommended: b.recommended,
-            hint:        b.status_note.clone(),
-            cost_class:  cost_class.to_string(),
+            hint: b.status_note.clone(),
+            cost_class: cost_class.to_string(),
             offline,
         };
         match group {
             "local" => local.push(entry),
-            "cli"   => cli.push(entry),
-            _       => api.push(entry),
+            "cli" => cli.push(entry),
+            _ => api.push(entry),
         }
     }
 
@@ -2574,7 +2871,9 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     local.sort_by(|a, b| {
         let a_bit = if a.id == "bitnet" { 0 } else { 1 };
         let b_bit = if b.id == "bitnet" { 0 } else { 1 };
-        a_bit.cmp(&b_bit).then_with(|| b.recommended.cmp(&a.recommended))
+        a_bit
+            .cmp(&b_bit)
+            .then_with(|| b.recommended.cmp(&a.recommended))
     });
 
     // CLI: alphabetical by label
@@ -2605,17 +2904,17 @@ pub async fn dugbee_ping_brain(brain_id: String) -> bool {
             let port = crate::commands::bitnet_server::actual_port();
             client
                 .get(format!("http://127.0.0.1:{port}/health"))
-                .send().await
+                .send()
+                .await
                 .map(|r| r.status().is_success())
                 .unwrap_or(false)
         }
-        id if id.starts_with("ollama_") => {
-            client
-                .get("http://127.0.0.1:11434/api/tags")
-                .send().await
-                .map(|r| r.status().is_success())
-                .unwrap_or(false)
-        }
+        id if id.starts_with("ollama_") => client
+            .get("http://127.0.0.1:11434/api/tags")
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false),
         _ => true, // API / bridge brains — assume live
     }
 }
@@ -2625,7 +2924,7 @@ pub async fn dugbee_ping_brain(brain_id: String) -> bool {
 /// triggered successfully.  Returns Err if the engine binary is missing.
 #[command]
 pub async fn dugbee_start_local_brain(
-    app:    tauri::AppHandle,
+    app: tauri::AppHandle,
     brain_id: String,
 ) -> Result<(), String> {
     match brain_id.as_str() {
@@ -2660,15 +2959,15 @@ pub async fn dugbee_start_local_brain(
 /// Convert a raw brain id + label into a user-friendly short name for the dropdown.
 fn friendly_label(id: &str, label: &str) -> String {
     match id {
-        "bitnet"         => "BitNet (local)".to_string(),
-        "anthropic_api"  => "Claude (Anthropic)".to_string(),
-        "openai_api"     => "ChatGPT (OpenAI)".to_string(),
+        "bitnet" => "BitNet (local)".to_string(),
+        "anthropic_api" => "Claude (Anthropic)".to_string(),
+        "openai_api" => "ChatGPT (OpenAI)".to_string(),
         "openrouter_api" => "OpenRouter".to_string(),
-        "google_api"     => "Gemini (Google)".to_string(),
-        "deepseek_api"   => "DeepSeek".to_string(),
-        "groq_api"       => "Groq · Llama 3.3".to_string(),
-        "mistral_api"    => "Mistral Large".to_string(),
-        "xai_api"        => "Grok (xAI)".to_string(),
+        "google_api" => "Gemini (Google)".to_string(),
+        "deepseek_api" => "DeepSeek".to_string(),
+        "groq_api" => "Groq · Llama 3.3".to_string(),
+        "mistral_api" => "Mistral Large".to_string(),
+        "xai_api" => "Grok (xAI)".to_string(),
         id if id.starts_with("ollama_") => {
             let model = id.strip_prefix("ollama_").unwrap_or(id).replace('_', ":");
             format!("Ollama · {model}")

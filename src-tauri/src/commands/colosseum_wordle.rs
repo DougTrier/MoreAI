@@ -11,26 +11,26 @@ use crate::score_store::get_score_pool;
 // ─── Word list ────────────────────────────────────────────────────────────────
 
 const WORD_LIST: &[&str] = &[
-    "CRANE","SLATE","TRACE","AUDIO","RAISE","STORE","SMOKE","SHARE","FRAME","GRADE",
-    "PLANT","BEACH","CHAIR","DANCE","EARTH","FLAME","GHOST","HEART","INDEX","JUICE",
-    "KNIFE","LEMON","MOUSE","NIGHT","OCEAN","PILOT","QUEEN","RADIO","STONE","TIGER",
-    "WATER","BRAVE","CLOUD","DRIVE","EVERY","FRONT","GRACE","HOUSE","IMAGE","KNEEL",
-    "LABOR","MARCH","NOBLE","ORDER","PEACE","QUICK","ROUTE","SHELF","TOUCH","VALUE",
-    "WHEAT","YOUTH","ABOUT","ABOVE","ACUTE","ADMIT","ADOPT","ADULT","AFTER","AGAIN",
-    "AGENT","AGREE","AHEAD","ALARM","ALBUM","ALERT","ALIKE","ALLOW","ALONE","ALTER",
-    "ANGEL","ANGER","ANGLE","ANKLE","APART","APPLY","ARENA","ARGUE","ARISE","ARRAY",
-    "ASIDE","ASSET","ATLAS","BLADE","BLANK","BLAST","BLAZE","BLEND","BLESS","BLISS",
-    "BLOCK","BLOOD","BLOOM","BLOWN","BLUNT","BOARD","BOOST","BOUND","BRAND","BREAD",
-    "BREAK","BREED","BRICK","BRISK","BROAD","BROOD","BROOK","BROWN","BRUSH","BUILD",
-    "BUILT","BURST","BUYER","CABIN","CANDY","CARRY","CATCH","CAUSE","CHAIN","CHALK",
-    "CHAOS","CHARM","CHASE","CHECK","CHEEK","CHEER","CHEST","CHIEF","CHILD","CHILL",
-    "CIVIL","CLAIM","CLASS","CLEAN","CLEAR","CLERK","CLICK","CLIFF","CLIMB","CLING",
-    "CLOCK","CLOSE","COACH","COAST","COMET","COVER","CRACK","CRAFT","CREAM","CRISP",
-    "CROSS","CURVE","DEPTH","DRAMA","DRAWN","DREAM","DRESS","DRIFT","DRINK","DROWN",
-    "EMPTY","ENJOY","ENTER","EQUAL","ERROR","ESSAY","EVENT","EXACT","EXIST","EXTRA",
-    "FABLE","FAINT","FAIRY","FAITH","FEAST","FIELD","FINAL","FIRST","FIXED","FLAIR",
-    "FLANK","FLASH","FLEET","FLESH","FLOAT","FLOCK","FLOOR","FLUSH","FOCUS","FOLKS",
-    "FORGE","FORTH","FOUND","FRESH","FRISK","FROST","FROZE","FROWN","FUNNY",
+    "CRANE", "SLATE", "TRACE", "AUDIO", "RAISE", "STORE", "SMOKE", "SHARE", "FRAME", "GRADE",
+    "PLANT", "BEACH", "CHAIR", "DANCE", "EARTH", "FLAME", "GHOST", "HEART", "INDEX", "JUICE",
+    "KNIFE", "LEMON", "MOUSE", "NIGHT", "OCEAN", "PILOT", "QUEEN", "RADIO", "STONE", "TIGER",
+    "WATER", "BRAVE", "CLOUD", "DRIVE", "EVERY", "FRONT", "GRACE", "HOUSE", "IMAGE", "KNEEL",
+    "LABOR", "MARCH", "NOBLE", "ORDER", "PEACE", "QUICK", "ROUTE", "SHELF", "TOUCH", "VALUE",
+    "WHEAT", "YOUTH", "ABOUT", "ABOVE", "ACUTE", "ADMIT", "ADOPT", "ADULT", "AFTER", "AGAIN",
+    "AGENT", "AGREE", "AHEAD", "ALARM", "ALBUM", "ALERT", "ALIKE", "ALLOW", "ALONE", "ALTER",
+    "ANGEL", "ANGER", "ANGLE", "ANKLE", "APART", "APPLY", "ARENA", "ARGUE", "ARISE", "ARRAY",
+    "ASIDE", "ASSET", "ATLAS", "BLADE", "BLANK", "BLAST", "BLAZE", "BLEND", "BLESS", "BLISS",
+    "BLOCK", "BLOOD", "BLOOM", "BLOWN", "BLUNT", "BOARD", "BOOST", "BOUND", "BRAND", "BREAD",
+    "BREAK", "BREED", "BRICK", "BRISK", "BROAD", "BROOD", "BROOK", "BROWN", "BRUSH", "BUILD",
+    "BUILT", "BURST", "BUYER", "CABIN", "CANDY", "CARRY", "CATCH", "CAUSE", "CHAIN", "CHALK",
+    "CHAOS", "CHARM", "CHASE", "CHECK", "CHEEK", "CHEER", "CHEST", "CHIEF", "CHILD", "CHILL",
+    "CIVIL", "CLAIM", "CLASS", "CLEAN", "CLEAR", "CLERK", "CLICK", "CLIFF", "CLIMB", "CLING",
+    "CLOCK", "CLOSE", "COACH", "COAST", "COMET", "COVER", "CRACK", "CRAFT", "CREAM", "CRISP",
+    "CROSS", "CURVE", "DEPTH", "DRAMA", "DRAWN", "DREAM", "DRESS", "DRIFT", "DRINK", "DROWN",
+    "EMPTY", "ENJOY", "ENTER", "EQUAL", "ERROR", "ESSAY", "EVENT", "EXACT", "EXIST", "EXTRA",
+    "FABLE", "FAINT", "FAIRY", "FAITH", "FEAST", "FIELD", "FINAL", "FIRST", "FIXED", "FLAIR",
+    "FLANK", "FLASH", "FLEET", "FLESH", "FLOAT", "FLOCK", "FLOOR", "FLUSH", "FOCUS", "FOLKS",
+    "FORGE", "FORTH", "FOUND", "FRESH", "FRISK", "FROST", "FROZE", "FROWN", "FUNNY",
 ];
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -112,7 +112,10 @@ pub fn score_guess(target: &str, guess: &str) -> Vec<LetterFeedback> {
     guess_chars
         .iter()
         .zip(result.iter())
-        .map(|(c, r)| LetterFeedback { letter: c.to_string(), result: r.clone() })
+        .map(|(c, r)| LetterFeedback {
+            letter: c.to_string(),
+            result: r.clone(),
+        })
         .collect()
 }
 
@@ -140,16 +143,22 @@ pub fn format_prompt(state: &WordleState) -> String {
             guessed_words.join(", ")
         ));
 
-        p.push_str("=== GUESS HISTORY (🟩=correct position  🟨=wrong position  ⬛=not in word) ===\n");
+        p.push_str(
+            "=== GUESS HISTORY (🟩=correct position  🟨=wrong position  ⬛=not in word) ===\n",
+        );
         for g in &state.guesses {
-            let colored: Vec<String> = g.feedback.iter().map(|f| {
-                let icon = match f.result.as_str() {
-                    "green"  => "🟩",
-                    "yellow" => "🟨",
-                    _        => "⬛",
-                };
-                format!("{}{}", f.letter, icon)
-            }).collect();
+            let colored: Vec<String> = g
+                .feedback
+                .iter()
+                .map(|f| {
+                    let icon = match f.result.as_str() {
+                        "green" => "🟩",
+                        "yellow" => "🟨",
+                        _ => "⬛",
+                    };
+                    format!("{}{}", f.letter, icon)
+                })
+                .collect();
             p.push_str(&format!("  {}: {}\n", g.word, colored.join(" ")));
         }
         p.push('\n');
@@ -157,12 +166,20 @@ pub fn format_prompt(state: &WordleState) -> String {
         // Confirmed positions
         let has_confirmed = state.confirmed.iter().any(|c| c.is_some());
         if has_confirmed {
-            let pos_strs: Vec<String> = state.confirmed.iter().enumerate().map(|(i, c)| {
-                c.as_deref()
-                    .map(|l| format!("pos{}={}", i + 1, l))
-                    .unwrap_or_else(|| format!("pos{}=?", i + 1))
-            }).collect();
-            p.push_str(&format!("✅ Confirmed positions: {}\n", pos_strs.join("  ")));
+            let pos_strs: Vec<String> = state
+                .confirmed
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    c.as_deref()
+                        .map(|l| format!("pos{}={}", i + 1, l))
+                        .unwrap_or_else(|| format!("pos{}=?", i + 1))
+                })
+                .collect();
+            p.push_str(&format!(
+                "✅ Confirmed positions: {}\n",
+                pos_strs.join("  ")
+            ));
         }
 
         if !state.eliminated.is_empty() {
@@ -184,9 +201,7 @@ pub fn format_prompt(state: &WordleState) -> String {
         state.max_attempts - state.attempts_used,
         state.max_attempts
     ));
-    p.push_str(
-        "\nYour next guess (one 5-letter word ONLY — no explanation, no punctuation):\n",
-    );
+    p.push_str("\nYour next guess (one 5-letter word ONLY — no explanation, no punctuation):\n");
     p
 }
 
@@ -208,7 +223,11 @@ pub fn parse_action(response: &str, state: &WordleState) -> String {
     }
 
     // Pass 2: first 5 alpha chars stripped from the entire response
-    let clean: String = upper.chars().filter(|c| c.is_ascii_alphabetic()).take(5).collect();
+    let clean: String = upper
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .take(5)
+        .collect();
     if clean.len() == 5 && !already_guessed.contains(&clean.as_str()) {
         return clean;
     }
@@ -217,26 +236,38 @@ pub fn parse_action(response: &str, state: &WordleState) -> String {
     let mut rng = thread_rng();
 
     // Priority 1 — satisfies all known constraints
-    let constrained: Vec<&&str> = WORD_LIST.iter().filter(|&&w| {
-        if already_guessed.contains(&w) { return false; }
-        if w.chars().any(|c| state.eliminated.contains(&c.to_string())) { return false; }
-        for (i, ch) in w.chars().enumerate() {
-            if let Some(ref confirmed_letter) = state.confirmed[i] {
-                if ch.to_string() != *confirmed_letter { return false; }
+    let constrained: Vec<&&str> = WORD_LIST
+        .iter()
+        .filter(|&&w| {
+            if already_guessed.contains(&w) {
+                return false;
             }
-        }
-        for ml in &state.misplaced {
-            if !w.contains(ml.as_str()) { return false; }
-        }
-        true
-    }).collect();
+            if w.chars().any(|c| state.eliminated.contains(&c.to_string())) {
+                return false;
+            }
+            for (i, ch) in w.chars().enumerate() {
+                if let Some(ref confirmed_letter) = state.confirmed[i] {
+                    if ch.to_string() != *confirmed_letter {
+                        return false;
+                    }
+                }
+            }
+            for ml in &state.misplaced {
+                if !w.contains(ml.as_str()) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
 
     if !constrained.is_empty() {
         return constrained.choose(&mut rng).unwrap().to_string();
     }
 
     // Priority 2 — any unguessed word (constraints may be contradictory for tiny word lists)
-    let unguessed: Vec<&&str> = WORD_LIST.iter()
+    let unguessed: Vec<&&str> = WORD_LIST
+        .iter()
         .filter(|&&w| !already_guessed.contains(&w))
         .collect();
     if !unguessed.is_empty() {
@@ -262,7 +293,9 @@ pub fn apply_action(mut state: WordleState, word: &str) -> (WordleState, f64, bo
     }
 
     // Strategy score: penalise reuse of eliminated letters
-    let reused_eliminated = word.chars().any(|c| state.eliminated.contains(&c.to_string()));
+    let reused_eliminated = word
+        .chars()
+        .any(|c| state.eliminated.contains(&c.to_string()));
     let strategy_score = if reused_eliminated { 0.0 } else { 1.0 };
 
     let feedback = score_guess(&state.target, &word);
@@ -270,21 +303,31 @@ pub fn apply_action(mut state: WordleState, word: &str) -> (WordleState, f64, bo
     // Update constraint tracking
     for (i, fb) in feedback.iter().enumerate() {
         match fb.result.as_str() {
-            "green" => { state.confirmed[i] = Some(fb.letter.clone()); }
+            "green" => {
+                state.confirmed[i] = Some(fb.letter.clone());
+            }
             "yellow" => {
                 if !state.misplaced.contains(&fb.letter) {
                     state.misplaced.push(fb.letter.clone());
                 }
             }
             _ => {
-                if !state.eliminated.contains(&fb.letter) && !state.confirmed.iter().any(|c| c.as_deref() == Some(&fb.letter)) {
+                if !state.eliminated.contains(&fb.letter)
+                    && !state
+                        .confirmed
+                        .iter()
+                        .any(|c| c.as_deref() == Some(&fb.letter))
+                {
                     state.eliminated.push(fb.letter.clone());
                 }
             }
         }
     }
 
-    state.guesses.push(WordleGuess { word: word.clone(), feedback });
+    state.guesses.push(WordleGuess {
+        word: word.clone(),
+        feedback,
+    });
     state.attempts_used += 1;
     state.turn_number += 1;
 

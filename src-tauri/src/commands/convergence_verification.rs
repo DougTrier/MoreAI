@@ -45,7 +45,7 @@ fn now_utc() -> String {
 /// One agent's output submitted for convergence analysis.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AgentOutput {
-    pub agent:  String,
+    pub agent: String,
     pub output: String,
 }
 
@@ -53,62 +53,62 @@ pub struct AgentOutput {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DivergencePoint {
     /// Short category: "database_choice" | "file_path" | "function_name" | "approach"
-    pub category:    String,
+    pub category: String,
     /// Human-readable description of the conflict.
     pub description: String,
     /// Which agents said what — "agent: value" pairs.
-    pub positions:   Vec<String>,
+    pub positions: Vec<String>,
     /// Estimated severity: "critical" | "significant" | "minor"
-    pub severity:    String,
+    pub severity: String,
 }
 
 /// Full result of a convergence analysis pass.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ConvergenceAnalysis {
     /// Row ID stored in convergence_checks.
-    pub check_id:               String,
-    pub trace_id:               String,
-    pub task_intent:            String,
-    pub agent_count:            i64,
+    pub check_id: String,
+    pub trace_id: String,
+    pub task_intent: String,
+    pub agent_count: i64,
     /// 0–100 structural agreement score.
-    pub agreement_score:        f64,
+    pub agreement_score: f64,
     /// "converged" | "partial" | "diverged"
-    pub verdict:                String,
-    pub divergence_points:      Vec<DivergencePoint>,
+    pub verdict: String,
+    pub divergence_points: Vec<DivergencePoint>,
     /// True when verdict is "diverged" — frontend should offer Verifier Swarm.
     pub should_trigger_verifier: bool,
     /// One-sentence human-readable explanation of the verdict.
-    pub analysis_note:          String,
-    pub checked_at:             String,
+    pub analysis_note: String,
+    pub checked_at: String,
 }
 
 /// A single convergence_checks row — returned by get/list commands.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ConvergenceCheck {
-    pub id:                String,
-    pub trace_id:          String,
-    pub task_intent:       String,
-    pub agent_count:       i64,
-    pub agreement_score:   f64,
-    pub verdict:           String,
+    pub id: String,
+    pub trace_id: String,
+    pub task_intent: String,
+    pub agent_count: i64,
+    pub agreement_score: f64,
+    pub verdict: String,
     pub divergence_points: Vec<DivergencePoint>,
-    pub verifier_run_id:   Option<String>,
-    pub verifier_verdict:  Option<String>,
-    pub user_action:       Option<String>,
-    pub checked_at:        String,
+    pub verifier_run_id: Option<String>,
+    pub verifier_verdict: Option<String>,
+    pub user_action: Option<String>,
+    pub checked_at: String,
 }
 
 /// High-level stats for the Settings / Intelligence panel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ConvergenceSummary {
-    pub total_checks:       i64,
-    pub converged_count:    i64,
-    pub partial_count:      i64,
-    pub diverged_count:     i64,
-    pub override_count:     i64,
+    pub total_checks: i64,
+    pub converged_count: i64,
+    pub partial_count: i64,
+    pub diverged_count: i64,
+    pub override_count: i64,
     pub avg_agreement_score: f64,
-    pub verifier_triggered:  i64,
-    pub generated_at:       String,
+    pub verifier_triggered: i64,
+    pub generated_at: String,
 }
 
 // ─── Analysis engine ──────────────────────────────────────────────────────────
@@ -117,11 +117,10 @@ pub struct ConvergenceSummary {
 /// Stop-words are removed so common English words don't inflate similarity.
 fn tokenise(text: &str) -> std::collections::HashSet<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "this", "that", "with", "are", "was",
-        "has", "have", "will", "not", "but", "can", "from", "into",
-        "its", "all", "also", "any", "more", "use", "used", "one",
-        "each", "both", "which", "when", "then", "than", "out", "it",
-        "is", "be", "to", "of", "in", "a", "an",
+        "the", "and", "for", "this", "that", "with", "are", "was", "has", "have", "will", "not",
+        "but", "can", "from", "into", "its", "all", "also", "any", "more", "use", "used", "one",
+        "each", "both", "which", "when", "then", "than", "out", "it", "is", "be", "to", "of", "in",
+        "a", "an",
     ];
     text.split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase())
@@ -131,10 +130,16 @@ fn tokenise(text: &str) -> std::collections::HashSet<String> {
 
 /// Jaccard similarity between two token sets — returns 0.0–1.0.
 fn jaccard(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<String>) -> f64 {
-    if a.is_empty() && b.is_empty() { return 1.0; }
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
     let intersection = a.intersection(b).count() as f64;
-    let union        = a.union(b).count() as f64;
-    if union == 0.0 { 1.0 } else { intersection / union }
+    let union = a.union(b).count() as f64;
+    if union == 0.0 {
+        1.0
+    } else {
+        intersection / union
+    }
 }
 
 /// Extract "technical identifiers" that are concrete and architecture-relevant:
@@ -143,15 +148,24 @@ fn extract_technical_tokens(text: &str) -> std::collections::HashSet<String> {
     let mut tokens = std::collections::HashSet::new();
 
     for word in text.split(|c: char| c.is_whitespace() || "\"'(),;:[]{}".contains(c)) {
-        let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '/');
-        if w.is_empty() { continue; }
+        let w =
+            word.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '/');
+        if w.is_empty() {
+            continue;
+        }
 
         // .db file references (e.g. keys.db, more_ai.db)
-        if w.ends_with(".db") { tokens.insert(w.to_lowercase()); }
+        if w.ends_with(".db") {
+            tokens.insert(w.to_lowercase());
+        }
         // .rs file references
-        if w.ends_with(".rs") { tokens.insert(w.to_lowercase()); }
+        if w.ends_with(".rs") {
+            tokens.insert(w.to_lowercase());
+        }
         // .sql migration files
-        if w.ends_with(".sql") { tokens.insert(w.to_lowercase()); }
+        if w.ends_with(".sql") {
+            tokens.insert(w.to_lowercase());
+        }
         // snake_case identifiers ≥ 6 chars (function names, table names)
         if w.contains('_') && w.len() >= 6 && w.chars().all(|c| c.is_alphanumeric() || c == '_') {
             tokens.insert(w.to_lowercase());
@@ -163,7 +177,9 @@ fn extract_technical_tokens(text: &str) -> std::collections::HashSet<String> {
 /// Detect divergence points by finding technical tokens present in some but
 /// not all agent outputs — these are places agents made different concrete choices.
 fn detect_divergence_points(outputs: &[AgentOutput]) -> Vec<DivergencePoint> {
-    if outputs.len() < 2 { return vec![]; }
+    if outputs.len() < 2 {
+        return vec![];
+    }
 
     // Collect technical tokens per agent
     let agent_tokens: Vec<std::collections::HashSet<String>> = outputs
@@ -204,30 +220,43 @@ fn detect_divergence_points(outputs: &[AgentOutput]) -> Vec<DivergencePoint> {
                 "implementation_detail"
             };
 
-            let severity = if token.ends_with(".db") { "critical" }
-                           else if token.ends_with(".rs") || token.ends_with(".sql") { "significant" }
-                           else { "minor" };
+            let severity = if token.ends_with(".db") {
+                "critical"
+            } else if token.ends_with(".rs") || token.ends_with(".sql") {
+                "significant"
+            } else {
+                "minor"
+            };
 
-            let positions = mentioners.iter()
+            let positions = mentioners
+                .iter()
                 .map(|a| format!("{}: references `{}`", a, token))
-                .chain(absent.iter().map(|a| format!("{}: does not reference `{}`", a, token)))
+                .chain(
+                    absent
+                        .iter()
+                        .map(|a| format!("{}: does not reference `{}`", a, token)),
+                )
                 .collect();
 
             points.push(DivergencePoint {
-                category:    category.to_string(),
-                description: format!("Agents disagree on `{}`: mentioned by {} but not {}",
-                                     token, mentioners.join(", "), absent.join(", ")),
+                category: category.to_string(),
+                description: format!(
+                    "Agents disagree on `{}`: mentioned by {} but not {}",
+                    token,
+                    mentioners.join(", "),
+                    absent.join(", ")
+                ),
                 positions,
-                severity:    severity.to_string(),
+                severity: severity.to_string(),
             });
         }
     }
 
     // Sort critical first, then significant, then minor — cap at 10 points
     points.sort_by_key(|p| match p.severity.as_str() {
-        "critical"    => 0,
+        "critical" => 0,
         "significant" => 1,
-        _             => 2,
+        _ => 2,
     });
     points.truncate(10);
     points
@@ -245,9 +274,9 @@ fn detect_divergence_points(outputs: &[AgentOutput]) -> Vec<DivergencePoint> {
 /// The check is persisted to `convergence_checks`.
 #[tauri::command]
 pub async fn analyze_convergence(
-    state:        State<'_, AppState>,
-    trace_id:     String,
-    task_intent:  String,
+    state: State<'_, AppState>,
+    trace_id: String,
+    task_intent: String,
     outputs_json: String,
 ) -> Result<ConvergenceAnalysis, String> {
     let outputs: Vec<AgentOutput> = serde_json::from_str(&outputs_json)
@@ -258,10 +287,8 @@ pub async fn analyze_convergence(
     }
 
     // ── Compute pairwise Jaccard similarity ───────────────────────────────────
-    let token_sets: Vec<std::collections::HashSet<String>> = outputs
-        .iter()
-        .map(|o| tokenise(&o.output))
-        .collect();
+    let token_sets: Vec<std::collections::HashSet<String>> =
+        outputs.iter().map(|o| tokenise(&o.output)).collect();
 
     let mut pair_scores: Vec<f64> = Vec::new();
     for i in 0..token_sets.len() {
@@ -284,7 +311,8 @@ pub async fn analyze_convergence(
     let divergence_points = detect_divergence_points(&outputs);
 
     // Penalise score by critical divergence count (each critical = -8 pts)
-    let critical_count = divergence_points.iter()
+    let critical_count = divergence_points
+        .iter()
         .filter(|p| p.severity == "critical")
         .count() as f64;
     let adjusted_score = (agreement_score - critical_count * 8.0).max(0.0);
@@ -303,33 +331,39 @@ pub async fn analyze_convergence(
     let analysis_note = match verdict {
         "converged" => format!(
             "Strong convergence ({:.0}/100) across {} agents — safe to proceed.",
-            adjusted_score, outputs.len()
+            adjusted_score,
+            outputs.len()
         ),
         "partial" => format!(
             "Partial convergence ({:.0}/100) — {} divergence point(s) surfaced. \
              Review before committing.",
-            adjusted_score, divergence_points.len()
+            adjusted_score,
+            divergence_points.len()
         ),
         _ => format!(
             "Divergence detected ({:.0}/100) — {} critical conflict(s). \
              Verifier Swarm recommended before proceeding.",
             adjusted_score,
-            divergence_points.iter().filter(|p| p.severity == "critical").count()
+            divergence_points
+                .iter()
+                .filter(|p| p.severity == "critical")
+                .count()
         ),
-    }.to_string();
+    }
+    .to_string();
 
     // ── Persist ───────────────────────────────────────────────────────────────
-    let id                  = Uuid::new_v4().to_string();
-    let now                 = now_utc();
-    let divergence_json     = serde_json::to_string(&divergence_points)
-        .unwrap_or_else(|_| "[]".to_string());
-    let agent_count         = outputs.len() as i64;
+    let id = Uuid::new_v4().to_string();
+    let now = now_utc();
+    let divergence_json =
+        serde_json::to_string(&divergence_points).unwrap_or_else(|_| "[]".to_string());
+    let agent_count = outputs.len() as i64;
 
     sqlx::query(
         "INSERT INTO convergence_checks
              (id, trace_id, task_intent, agent_count, agreement_score,
               verdict, divergence_points, checked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&trace_id)
@@ -361,22 +395,23 @@ pub async fn analyze_convergence(
 /// user_action: "accepted" | "overridden" | "dismissed"
 #[tauri::command]
 pub async fn update_convergence_user_action(
-    state:       State<'_, AppState>,
-    id:          String,
+    state: State<'_, AppState>,
+    id: String,
     user_action: String,
 ) -> Result<(), String> {
-    if !matches!(user_action.as_str(), "accepted" | "overridden" | "dismissed") {
+    if !matches!(
+        user_action.as_str(),
+        "accepted" | "overridden" | "dismissed"
+    ) {
         return Err("user_action must be accepted, overridden, or dismissed".to_string());
     }
 
-    sqlx::query(
-        "UPDATE convergence_checks SET user_action = ? WHERE id = ?"
-    )
-    .bind(&user_action)
-    .bind(&id)
-    .execute(&*state.pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE convergence_checks SET user_action = ? WHERE id = ?")
+        .bind(&user_action)
+        .bind(&id)
+        .execute(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -384,15 +419,15 @@ pub async fn update_convergence_user_action(
 /// Attach verifier swarm results to a convergence check once the verifier run completes.
 #[tauri::command]
 pub async fn set_verifier_result(
-    state:           State<'_, AppState>,
-    id:              String,
+    state: State<'_, AppState>,
+    id: String,
     verifier_run_id: String,
     verifier_verdict: String,
 ) -> Result<(), String> {
     sqlx::query(
         "UPDATE convergence_checks
          SET verifier_run_id = ?, verifier_verdict = ?
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(&verifier_run_id)
     .bind(&verifier_verdict)
@@ -408,7 +443,7 @@ pub async fn set_verifier_result(
 #[tauri::command]
 pub async fn get_convergence_check(
     state: State<'_, AppState>,
-    id:    String,
+    id: String,
 ) -> Result<ConvergenceCheck, String> {
     let pool = &*state.pool;
 
@@ -416,7 +451,7 @@ pub async fn get_convergence_check(
         "SELECT id, trace_id, task_intent, agent_count, agreement_score,
                 verdict, divergence_points, verifier_run_id, verifier_verdict,
                 user_action, checked_at
-         FROM convergence_checks WHERE id = ?"
+         FROM convergence_checks WHERE id = ?",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -433,7 +468,7 @@ pub async fn list_convergence_checks(
     limit: i64,
 ) -> Result<Vec<ConvergenceCheck>, String> {
     let limit = limit.clamp(1, 200);
-    let pool  = &*state.pool;
+    let pool = &*state.pool;
 
     let rows = sqlx::query(
         "SELECT id, trace_id, task_intent, agent_count, agreement_score,
@@ -441,7 +476,7 @@ pub async fn list_convergence_checks(
                 user_action, checked_at
          FROM convergence_checks
          ORDER BY checked_at DESC
-         LIMIT ?"
+         LIMIT ?",
     )
     .bind(limit)
     .fetch_all(pool)
@@ -459,17 +494,17 @@ fn parse_convergence_row(row: &sqlx::sqlite::SqliteRow) -> Result<ConvergenceChe
         serde_json::from_str(&divergence_json).unwrap_or_default();
 
     Ok(ConvergenceCheck {
-        id:                row.try_get("id").unwrap_or_default(),
-        trace_id:          row.try_get("trace_id").unwrap_or_default(),
-        task_intent:       row.try_get("task_intent").unwrap_or_default(),
-        agent_count:       row.try_get("agent_count").unwrap_or(0),
-        agreement_score:   row.try_get("agreement_score").unwrap_or(0.0),
-        verdict:           row.try_get("verdict").unwrap_or_default(),
+        id: row.try_get("id").unwrap_or_default(),
+        trace_id: row.try_get("trace_id").unwrap_or_default(),
+        task_intent: row.try_get("task_intent").unwrap_or_default(),
+        agent_count: row.try_get("agent_count").unwrap_or(0),
+        agreement_score: row.try_get("agreement_score").unwrap_or(0.0),
+        verdict: row.try_get("verdict").unwrap_or_default(),
         divergence_points,
-        verifier_run_id:   row.try_get("verifier_run_id").ok().flatten(),
-        verifier_verdict:  row.try_get("verifier_verdict").ok().flatten(),
-        user_action:       row.try_get("user_action").ok().flatten(),
-        checked_at:        row.try_get("checked_at").unwrap_or_default(),
+        verifier_run_id: row.try_get("verifier_run_id").ok().flatten(),
+        verifier_verdict: row.try_get("verifier_verdict").ok().flatten(),
+        user_action: row.try_get("user_action").ok().flatten(),
+        checked_at: row.try_get("checked_at").unwrap_or_default(),
     })
 }
 
@@ -479,46 +514,60 @@ pub async fn get_convergence_summary(
     state: State<'_, AppState>,
 ) -> Result<ConvergenceSummary, String> {
     let pool = &*state.pool;
-    let now  = now_utc();
+    let now = now_utc();
 
     use sqlx::Row;
 
-    let total_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let total_row = sqlx::query("SELECT COUNT(*) AS cnt FROM convergence_checks")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let converged_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'converged'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let converged_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'converged'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let partial_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'partial'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let partial_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'partial'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    let diverged_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'diverged'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let diverged_row =
+        sqlx::query("SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verdict = 'diverged'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let override_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE user_action = 'overridden'"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE user_action = 'overridden'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    let avg_row = sqlx::query(
-        "SELECT AVG(agreement_score) AS avg FROM convergence_checks"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let avg_row = sqlx::query("SELECT AVG(agreement_score) AS avg FROM convergence_checks")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let verifier_row = sqlx::query(
-        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verifier_run_id IS NOT NULL"
-    ).fetch_one(pool).await.map_err(|e| e.to_string())?;
+        "SELECT COUNT(*) AS cnt FROM convergence_checks WHERE verifier_run_id IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(ConvergenceSummary {
-        total_checks:        total_row.try_get("cnt").unwrap_or(0),
-        converged_count:     converged_row.try_get("cnt").unwrap_or(0),
-        partial_count:       partial_row.try_get("cnt").unwrap_or(0),
-        diverged_count:      diverged_row.try_get("cnt").unwrap_or(0),
-        override_count:      override_row.try_get("cnt").unwrap_or(0),
+        total_checks: total_row.try_get("cnt").unwrap_or(0),
+        converged_count: converged_row.try_get("cnt").unwrap_or(0),
+        partial_count: partial_row.try_get("cnt").unwrap_or(0),
+        diverged_count: diverged_row.try_get("cnt").unwrap_or(0),
+        override_count: override_row.try_get("cnt").unwrap_or(0),
         avg_agreement_score: avg_row.try_get::<f64, _>("avg").unwrap_or(0.0),
-        verifier_triggered:  verifier_row.try_get("cnt").unwrap_or(0),
-        generated_at:        now,
+        verifier_triggered: verifier_row.try_get("cnt").unwrap_or(0),
+        generated_at: now,
     })
 }
