@@ -8,6 +8,8 @@
 //
 // The gateway resolves offering → route → adapter → credential in one place.
 
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -693,7 +695,7 @@ impl ModelExecutionGateway {
         let upstream_model_id = offering.upstream_model_id.clone();
 
         // Build endpoint URL (same logic as non-streaming dispatch)
-        let adapter_type = TransportAdapter::from_str(&route.transport_adapter)
+        let adapter_type = TransportAdapter::parse(&route.transport_adapter)
             .unwrap_or(TransportAdapter::OpenAiChatCompletions);
         let base = route.base_url.trim_end_matches('/');
         let endpoint_url = match &adapter_type {
@@ -785,7 +787,6 @@ impl ModelExecutionGateway {
                 }
 
                 // Stream SSE events from Anthropic
-                use futures::StreamExt;
                 let mut stream = resp.bytes_stream().eventsource();
                 loop {
                     let event_opt = tokio::select! {

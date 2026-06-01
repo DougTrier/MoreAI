@@ -104,12 +104,33 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "Build prerequisites install failed" -ForegroundColor Red; exit 1
 }
 
-# Install TTS (Coqui - voice cloning)
-# --prefer-binary avoids compiling C extensions (Python embeddable has no .h headers)
-Write-Host "      Installing TTS (voice cloning)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet --prefer-binary TTS
+# Install coqui-tts (maintained Coqui fork with XTTSv2 support)
+# Use coqui-tts not TTS — coqui-tts has pre-built wheels and supports PyTorch 2.9+
+Write-Host "      Installing coqui-tts (voice cloning)..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet --prefer-binary coqui-tts torchcodec
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: TTS install failed - voice cloning may not work" -ForegroundColor Yellow
+    Write-Host "WARNING: coqui-tts install failed - voice cloning may not work" -ForegroundColor Yellow
+}
+# Compatibility shim: coqui-tts expects isin_mps_friendly from transformers (removed in 5.x)
+$PytorchUtils = & $PyExe -c "import transformers, os; print(os.path.join(os.path.dirname(transformers.__file__), 'pytorch_utils.py'))"
+$Shim = "`n# Compatibility shim for coqui-tts`ndef isin_mps_friendly(elements, test_elements):`n    import torch`n    return torch.isin(elements, test_elements)`n"
+if (-not (Select-String -Path $PytorchUtils -Pattern "isin_mps_friendly" -Quiet)) {
+    Add-Content -Path $PytorchUtils -Value $Shim
+    Write-Host "      Applied isin_mps_friendly shim to transformers" -ForegroundColor Gray
+}
+
+# Install audio-separator (Extract tab — vocal isolation via MDX-Net / UVR5)
+Write-Host "      Installing audio-separator (vocal extraction)..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet --prefer-binary audio-separator
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WARNING: audio-separator install failed - Extract tab may not work" -ForegroundColor Yellow
+}
+
+# Install faiss-cpu (Train tab — HuBERT voice feature indexing) and torchcodec (coqui-tts dep)
+Write-Host "      Installing faiss-cpu (voice training)..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet --prefer-binary faiss-cpu
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WARNING: faiss-cpu install failed - Train tab may not work" -ForegroundColor Yellow
 }
 
 # Install all remaining packages

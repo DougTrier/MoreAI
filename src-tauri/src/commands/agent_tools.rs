@@ -3568,28 +3568,44 @@ async fn execute_tool(
                     .spawn()
             }.map_err(|e| format!("Cannot spawn command: {e}"))?;
 
-            // Race: either the child completes, the timeout fires, or cancel fires.
-            let cancel_clone = cancel_flag.clone();
+            // Take stdout/stderr handles before select! so child is not consumed by wait().
+            // child.wait() takes &mut self (not self), allowing child.kill() on cancel.
+            let cancel_clone: Arc<std::sync::atomic::AtomicBool> = {
+                let cancel_state = app.state::<AgentCancelState>();
+                let flags = cancel_state.flags.lock().await;
+                flags.get(session_id)
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+            };
+            let mut stdout_handle = child.stdout.take();
+            let mut stderr_handle = child.stderr.take();
             let result_str = tokio::select! {
-                // Child completed within timeout
-                out = tokio::time::timeout(
+                // Child completed (or timed out)
+                status_res = tokio::time::timeout(
                     std::time::Duration::from_secs(cmd_timeout),
-                    child.wait_with_output()
+                    child.wait()
                 ) => {
-                    match out {
+                    match status_res {
                         Err(_) => {
                             let _ = child.kill().await;
                             return Err(format!("run_command timed out after {cmd_timeout}s."));
                         }
                         Ok(Err(e)) => return Err(format!("run_command error: {e}")),
-                        Ok(Ok(output)) => {
-                            let stdout = String::from_utf8_lossy(&output.stdout);
-                            let stderr = String::from_utf8_lossy(&output.stderr);
-                            let mut result = stdout.to_string();
-                            if !stderr.is_empty() {
+                        Ok(Ok(_status)) => {
+                            use tokio::io::AsyncReadExt;
+                            let mut stdout_buf = String::new();
+                            let mut stderr_buf = String::new();
+                            if let Some(ref mut h) = stdout_handle {
+                                let _ = h.read_to_string(&mut stdout_buf).await;
+                            }
+                            if let Some(ref mut h) = stderr_handle {
+                                let _ = h.read_to_string(&mut stderr_buf).await;
+                            }
+                            let mut result = stdout_buf;
+                            if !stderr_buf.is_empty() {
                                 if !result.is_empty() { result.push('\n'); }
                                 result.push_str("[stderr]\n");
-                                result.push_str(&stderr);
+                                result.push_str(&stderr_buf);
                             }
                             if result.is_empty() { result = "(no output)".to_string(); }
                             if result.len() > MAX_CMD_OUTPUT {
@@ -3612,7 +3628,7 @@ async fn execute_tool(
                 }
             };
 
-            result_str
+            Ok(result_str)
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
