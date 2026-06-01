@@ -1976,7 +1976,7 @@ pub async fn execute_prompt(
                     operation_kind: crate::phase6_execution_gateway::OperationKind::ChatCompletion,
                     messages: msgs,
                     requested_capabilities: vec![],
-                    system_prompt: Some(sys_prompt_adapter.clone()),
+                    system_prompt: sys_prompt_adapter.clone().map(|s| s),
                     max_tokens: run_max_tokens,
                     temperature: None,
                     timeout_secs: 120,
@@ -3063,7 +3063,7 @@ pub async fn retry_prompt(
             "SELECT offering_id FROM model_aliases WHERE alias_value = ? LIMIT 1"
         )
         .bind(&m_id_adapter)
-        .fetch_optional(&*_pool_adapter)
+        .fetch_optional(&_pool_adapter)
         .await
         .ok()
         .flatten();
@@ -3078,7 +3078,7 @@ pub async fn retry_prompt(
                 operation_kind: crate::phase6_execution_gateway::OperationKind::ChatCompletion,
                 messages: msgs2,
                 requested_capabilities: vec![],
-                system_prompt: Some(sys_prompt_adapter.clone()),
+                system_prompt: sys_prompt_adapter.clone(),
                 max_tokens: None,
                 temperature: None,
                 timeout_secs: 120,
@@ -3088,7 +3088,7 @@ pub async fn retry_prompt(
                 response_format: None,
             };
             if let Err(e) = crate::phase6_execution_gateway::ModelExecutionGateway::execute_streaming(
-                &*_pool_adapter,
+                &_pool_adapter,
                 &gw_req2,
                 tx_adapter.clone(),
                 ct_adapter,

@@ -774,13 +774,7 @@ export default function VoiceWorkspace() {
             >
               {t('voice.train', 'Train')}
             </button>
-            <button
-              className={`vs-tool-btn ${rightView === 'voiceChanger' ? 'vs-tool-btn--active' : ''}`}
-              onClick={handleShowVoiceChanger}
-              title={t('voice.changerTitle', 'Real-time voice changer')}
-            >
-              {t('voice.changer', 'Changer')}
-            </button>
+            {/* Voice Changer tab removed — RVC inference not yet implemented */}
             <button
               className={`vs-tool-btn ${rightView === 'sfxGenerator' ? 'vs-tool-btn--active' : ''}`}
               onClick={() => setRightView('sfxGenerator')}
