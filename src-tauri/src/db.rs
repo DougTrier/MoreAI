@@ -318,3 +318,24 @@ pub async fn init_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String
 
     Ok(pool)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DS4P-Low-002: Verify all migrations replay cleanly from an empty in-memory DB.
+    /// Catches migration gaps, ordering errors, and SQL syntax regressions.
+    #[tokio::test]
+    async fn migration_replay_from_empty_db() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("failed to open in-memory SQLite DB");
+
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migration replay failed — check migrations/ for syntax errors or gaps");
+    }
+}

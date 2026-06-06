@@ -116,6 +116,21 @@ pub fn shutdown_token() -> &'static CancellationToken {
     SHUTDOWN_TOKEN.get_or_init(CancellationToken::new)
 }
 
+#[cfg(test)]
+mod shutdown_token_tests {
+    /// DS4P-Low-005: Verify shutdown_token initializes without Tauri context and
+    /// starts in the non-cancelled state. Catches breaking changes to the shutdown
+    /// lifecycle (e.g. accidental early cancel, wrong static initializer).
+    #[test]
+    fn shutdown_token_initializes_not_cancelled() {
+        let token = super::shutdown_token();
+        assert!(
+            !token.is_cancelled(),
+            "shutdown_token should be non-cancelled at initialization"
+        );
+    }
+}
+
 /// Lazily-initialized pool wrapper managed immediately on startup (before DB init
 /// completes). Derefs transparently to `SqlitePool`, so all existing command code
 /// is unchanged. Panics with a clear message if accessed before `init()` is called,
