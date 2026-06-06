@@ -93,7 +93,16 @@ export default function PortHealthToast() {
   const handleKill = async (port: number) => {
     setKilling(prev => new Set([...prev, port]));
     try {
-      await invoke<void>('kill_port', { port });
+      try {
+        await invoke<void>('kill_port', { port });
+      } catch (e) {
+        // If the process was started by a prior session, fall through to force kill
+        if (String(e).includes('not started by this More AI session')) {
+          await invoke<void>('force_kill_managed_port', { port });
+        } else {
+          throw e;
+        }
+      }
       // Port cleared — remove it from the toast list
       setZombiePorts(prev => prev.filter(z => z.port !== port));
     } catch (e) {
