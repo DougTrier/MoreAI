@@ -146,16 +146,49 @@ Prove the end-to-end loop with one backend before adding more.
   - Enforce max concurrent generations (1 at a time)
   - VRAM budget: if Music Engine or Voice is running, reduce max resolution
   - Log every generation to `model_scores.db` for quality tracking
-- [ ] **4-4** Generation history panel (collapsible, below canvas)
-  - Shows last 10 generations: thumbnail, prompt, model, seed, duration
-  - Click to re-insert image or re-run with same/different seed
-  - "Remix" button: uses same seed + lets user modify prompt
-
 ---
 
-## Phase 5 — Canvas Integration
+## Phase 5 — Canvas Integration + History
 
-**Goal:** Generated images land on the canvas as editable layers.
+**Goal:** Generated images land on the canvas as editable layers, with a complete history
+and seed management system. History belongs here — it's a Paint experience, not COE logic.
+
+### 5-0 — Image Cache (always runs first, before canvas insert)
+
+Every generation writes two files before the canvas is touched:
+
+```
+~/.more_ai/generated_images/
+    {timestamp}_{seed}.png
+    {timestamp}_{seed}.json
+```
+
+`metadata.json` content:
+```json
+{
+  "prompt": "red barn at sunset",
+  "negative_prompt": "...",
+  "seed": 12345,
+  "model": "flux-schnell-q4",
+  "steps": 25,
+  "cfg": 7.0,
+  "width": 512,
+  "height": 512,
+  "duration_ms": 18400,
+  "timestamp": "2026-06-06T17:45:00Z"
+}
+```
+
+This metadata becomes gold: regeneration, remixing, version comparison, model benchmarking,
+AI gallery, and export history all depend on it. Build it before the canvas insert so it's
+never missing.
+
+- [ ] **5-0-A** Write image + metadata JSON to `~/.more_ai/generated_images/` on every generation
+- [ ] **5-0-B** Add SQLite table `image_generations` (mirrors metadata.json — queryable)
+  - Migration file in `src-tauri/migrations/`
+- [ ] **5-0-C** Add `list_image_generations` and `delete_image_generation` Tauri commands
+
+### 5-1 through 5-5 — Canvas Insert & Controls
 
 - [ ] **5-1** Generated image auto-inserts as a new canvas layer
   - Centers on canvas at full canvas size by default
@@ -166,6 +199,17 @@ Prove the end-to-end loop with one backend before adding more.
 - [ ] **5-4** Seed pinning: lock icon beside seed number → same seed reproducible
 - [ ] **5-5** "Variations" button: re-run same prompt with 4 different seeds, show grid picker
 
+### 5-6 — Generation History Panel
+
+*Moved from Phase 4 — history is a Paint experience, not COE intelligence.*
+
+- [ ] **5-6-A** Collapsible history panel below canvas
+  - Shows last 20 generations: thumbnail, prompt excerpt, model name, seed, duration
+  - Loaded from `list_image_generations` command (reads 5-0-B table)
+- [ ] **5-6-B** Click to re-insert image onto current canvas
+- [ ] **5-6-C** "Remix" button: locks seed, lets user edit prompt → re-generates
+- [ ] **5-6-D** "Compare" button: place two generations side-by-side on canvas
+
 ---
 
 ## Phase 6 — Speech-to-Image Pipeline
@@ -174,13 +218,18 @@ Prove the end-to-end loop with one backend before adding more.
 
 - [ ] **6-1** Mic button in generation bar triggers browser SpeechRecognition
   - On final transcript → fills prompt field
-  - Auto-triggers generation after 1-second pause (configurable)
+  - Shows confirmation bar: **`Heard: "A castle on a hill"  [Generate ▶]  [Edit]`**
+  - 2-second countdown then auto-fires — user can cancel or edit before it triggers
+  - Setting: ☑ **Auto-generate after speech** (default ON, in Settings → Picture Editor)
+  - Why the countdown matters: recognition can finalize on "A castle on a hill uh…" — a 2-second
+    window lets the user cancel without waiting 20-60 seconds for an unwanted generation
 - [ ] **6-2** DugBee voice commands routed to Picture Editor when active tab
-  - "Generate a [description]" → fills prompt + generates
-  - "Make it [style]" → appends style modifier + re-runs
+  - "Generate a [description]" → fills prompt + shows confirmation bar
+  - "Make it [style]" → appends style modifier + confirmation bar
   - "Darker", "More colorful", "Add text [X]" → modifier prompts
 - [ ] **6-3** COE processes speech prompt (same as text path — cleaning, model selection)
-- [ ] **6-4** Visual feedback: "Heard: [transcript]" shown briefly above prompt bar before generating
+- [ ] **6-4** Visual feedback during recognition: animated mic pulse + live transcript preview
+  in the prompt field so the user can see what's being heard in real time
 
 ---
 
