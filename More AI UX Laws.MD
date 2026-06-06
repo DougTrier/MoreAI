@@ -1,4 +1,4 @@
-# More AI UX Laws
+# More AI — Intent Persistence & UX Governance
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-06-06*
 *Source: Distilled from image generation design session — these laws apply to the entire platform.*
@@ -110,24 +110,35 @@ If no → the paths have diverged. Merge them at the intent layer.
 
 ---
 
-## Law 5 — "The User Should Feel Like They Never Left"
+## Human Acceptance Tests
 
-**This is the acceptance criterion for every state transition.**
+These five questions are the acceptance criteria for every feature in More AI.
+Apply them during design, code review, and manual testing.
+A "yes" to any question means the flow needs to be redesigned — not adjusted.
 
-Ask this after every interruption in a user flow:
+**1. Did the user feel like they left?**
+Any state transition that breaks the user's sense of continuity fails this test.
+Downloads, key setup, model loading, crash recovery — none of them should feel like an exit.
 
-| Scenario | Test | Pass criteria |
-|----------|------|--------------|
-| Download required | Did the user feel like they left? | Prompt intact on return, auto-resumes |
-| Missing API key | Did the user feel like they left? | Prompt intact after Settings, auto-resumes |
-| Model loading | Did the user feel like they left? | Progress shown, no silent hang |
-| Crash recovery | Did the user feel like they left? | Session offered on restart, intent preserved |
-| Queue position | Did the user feel like they left? | Queue visible, position shown, cancellable |
+**2. Did the user have to repeat themselves?**
+If a user had to re-enter a prompt, re-select a model, or re-click Generate because
+the system needed additional setup, intent persistence was broken.
 
-If the answer is "yes, they felt like they left" → redesign the transition.
+**3. Did the system override an explicit choice?**
+If the system silently changed a parameter the user set — model, resolution, seed,
+routing mode, any parameter — the Sovereign Rule was violated.
 
-This test is more useful than a technical checklist because it tests the user's
-*experience* of continuity, not just whether data was technically preserved.
+**4. Was the current state obvious at all times?**
+Downloading, loading, queued, generating, failed — the user should always know
+what is happening without opening a log or a settings panel.
+
+**5. Could the workflow recover without losing intent?**
+Crash, missing dependency, provider outage, network drop — after recovery,
+is the user's original intent still intact and ready to resume?
+
+These questions apply to:
+DugBee voice · Swarms · Orchestrator · CLI Router · Model downloads · MCP setup ·
+Image generation · Video generation · Document generation · Audio generation · everything.
 
 ---
 
