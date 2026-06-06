@@ -57,21 +57,58 @@ Canvas layer insert
 **Goal:** The bar at the top of the canvas is fully interactive.
 
 - [ ] **1-1** Add generation bar container to `PictureEditorWorkspace.tsx` in the exact position of the red rectangle placeholder (full-width, top of canvas, above the drop zone)
-- [ ] **1-2** Left side: **Model selector dropdown**
-  - Shows all hardware-compatible models (name, VRAM requirement, quality tier)
-  - "Auto (recommended)" as default — lets COE pick
-  - Download icon next to uninstalled models
-  - Dimmed/unavailable styling for models that exceed detected VRAM
+
+- [ ] **1-2** **Generation Source + Model Selector** (left side of bar)
+
+  Full bar layout:
+  ```
+  [ Local | Online ]   Model: [ Auto / Recommended ▼ ]   [Prompt ...]   [Mic] [Generate]
+  ```
+
+  **Source toggle: `[ Local | Online ]`**
+  - Local = only local installed + downloadable models shown
+  - Online = only API-backed models shown (uses configured provider keys)
+  - Persists across sessions in localStorage
+
+  **Model dropdown contents:**
+  ```
+  Auto / Recommended
+  ──────────────────
+  Local Models  (shown when Local)
+    FLUX Schnell GGUF         Installed   ~18s  6GB
+    SD 1.5 GGUF               Installed   ~12s  4GB
+    SDXL Turbo GGUF           Download    Needs 8GB VRAM  ↓
+    SDXL Lightning            Incompatible (needs 10GB)   —
+
+  Online Models  (shown when Online)
+    OpenAI Image (DALL-E 3)   API key ✓
+    Gemini Imagen             API key ✓
+    Stability AI              No key — configure in Settings
+    OpenRouter image routes   (from configured OpenRouter key)
+  ```
+
+  **Auto behavior:**
+  - COE enabled → COE selects best model based on: prompt content, hardware, speed, quality, cost, availability
+  - COE disabled → deterministic fallback: fastest installed local model that fits VRAM; if none, fastest available API
+  - Estimated time + VRAM shown beside each model (e.g. `~18s  6GB`)
+
+  **Sovereign rule: Manual selection always overrides Auto. COE may recommend but never override the user's chosen model.**
+
 - [ ] **1-3** Center: **Prompt text input**
   - Placeholder: "Describe what to generate…"
   - Stores last 20 prompts in localStorage for quick re-use (↑↓ arrow history)
   - Seed display (small, beside prompt) — click to lock seed or randomize
+  - **Resolution preset** selector beside seed: `512×512 | 768×768 | 1024×1024 | Canvas Size`
+    - "Canvas Size" matches the current canvas dimensions — most common choice
+    - Incompatible resolutions for the selected model are dimmed
+
 - [ ] **1-4** Right side: **Mic button** (speech-to-prompt)
   - Uses browser SpeechRecognition (same as DugBee) → fills prompt input
-  - Visual pulse animation while listening
-  - On recognition end → auto-trigger generation
-- [ ] **1-5** **Generate button** — primary action, disabled while generating
-- [ ] **1-6** Progress bar under the generation bar showing step count during generation
+  - Visual pulse animation + live transcript preview while listening
+  - On recognition end → shows confirmation bar (see Phase 6-1), not immediate fire
+
+- [ ] **1-5** **Generate button** — primary action, disabled while generating or queued
+- [ ] **1-6** Progress bar under the generation bar: `Generating… Step 14/25` or `Queued (position 2)`
 - [ ] **1-7** CSS: `picture-gen-bar.css` — matches app dark theme, not a separate modal
 
 ---
@@ -148,6 +185,16 @@ Prove the end-to-end loop with one backend before adding more.
   - Enforce max concurrent generations (1 at a time)
   - VRAM budget: if Music Engine or Voice is running, reduce max resolution
   - Log every generation to `model_scores.db` for quality tracking
+- [ ] **4-3-B** Generation Queue (prevents edge cases when users click fast)
+  - Queue additional requests while a generation is active
+  - Show queue position in progress bar: `Queued (position 2 of 3)`
+  - Allow cancel of any queued job individually
+  - Queue survives UI refresh (persisted, not in-memory only)
+  - *My note: users doing Variations rapidly will hit this immediately. Build it with Phase 4, not later.*
+- [ ] **4-3-C** Pre-generation estimates (optional, shows before Generate fires)
+  - `Estimated: ~18 sec  ~2.4 GB VRAM`
+  - Derived from: model benchmarks in catalog + detected hardware
+  - Appears as small text beside Generate button when model is known
 ---
 
 ## Phase 5 — Canvas Integration + History
@@ -189,7 +236,14 @@ never missing.
 - [ ] **5-0-B** Add SQLite table `image_generations` (mirrors metadata.json — queryable)
   - Migration file in `src-tauri/migrations/`
 - [ ] **5-0-C** Add `list_image_generations` and `delete_image_generation` Tauri commands
-- [ ] **5-0-D** Generation fingerprint in metadata + SQLite
+- [ ] **5-0-D** `generation_type` field reserved in metadata now (zero cost, prevents future DB redesign)
+  ```json
+  { "generation_type": "txt2img" }
+  ```
+  Future values: `img2img`, `inpaint` — when Phase 7 arrives the database is already ready.
+  *My note: add this now. Adding a nullable column post-launch while users have thousands of rows is annoying.*
+
+- [ ] **5-0-E** Generation fingerprint in metadata + SQLite
   - Answers "why doesn't this regenerate the same image after a model update?"
   ```json
   {
@@ -200,9 +254,15 @@ never missing.
   }
   ```
   - `model_hash` + `seed` together uniquely identify a reproducible generation
-- [ ] **5-0-E** Reserve future fields in `image_generations` SQLite table (zero cost now, very useful later)
+- [ ] **5-0-F** Reserve future SQLite fields (zero cost now, very useful later)
   - `favorite BOOLEAN DEFAULT 0` — users will have hundreds of generations; favorites filter is essential
   - `rating INTEGER NULL` — 1-5 star rating for model benchmarking and personal curation
+- [ ] **5-0-G** Crash recovery on Picture Editor startup
+  - Scan `~/.more_ai/generated_images/` for PNG files
+  - Compare against `image_generations` SQLite table
+  - Any PNG with no matching row = orphaned generation from a crash
+  - Offer "Restore session" — re-register orphaned files, show in history panel
+  - *My note: you already cache everything in 5-0-A. This is 20 lines of code that saves a user's interrupted 60-second generation.*
 
 ### 5-1 through 5-5 — Canvas Insert & Controls
 
@@ -285,6 +345,20 @@ never missing.
 ### Key Principle
 This must be **first-class and flawless**. No half-built UI, no "coming soon" states in the
 generation bar. Every gate must be verified working before the next opens.
+
+### What NOT to Build (scope guardrail)
+These are Phase 20+ features. Do not add them to this document or this codebase pass:
+- LoRA management or fine-tuning UI
+- ControlNet / IP-Adapter integration
+- Multi-model blending or prompt fusion
+- Prompt marketplace or community sharing
+- Cloud image APIs (beyond standard provider keys already in More AI)
+- Agent image critique loops
+- Automatic upscaling pipelines
+- Style transfer from reference images
+
+**The sovereign rule:** Manual model selection overrides everything.
+COE may recommend. COE may not override. The user decides.
 
 ---
 
