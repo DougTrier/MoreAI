@@ -1669,11 +1669,28 @@ function ServicesPanel() {
     return () => { unl.then(f => f()); };
   }, [refresh]);
 
+  // Kill the process on a port. Tries session-owned kill first; if the process
+  // was started by a prior session (stale/zombie), automatically falls through
+  // to force_kill_managed_port which works on any known More AI port.
+  const killWithFallback = async (port: number): Promise<void> => {
+    try {
+      await invoke('kill_port', { port });
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes('not started by this More AI session')) {
+        // Stale process from a prior session — force-kill it
+        await invoke('force_kill_managed_port', { port });
+      } else {
+        throw e;
+      }
+    }
+  };
+
   const handleKill = async (port: number) => {
     setBusy(port);
     setKillError(prev => ({ ...prev, [port]: '' }));
     try {
-      await invoke('kill_port', { port });
+      await killWithFallback(port);
       setKillSuccess(prev => ({ ...prev, [port]: true }));
       setTimeout(refresh, 800);
     } catch (e) {
@@ -1690,7 +1707,7 @@ function ServicesPanel() {
     setKillError(prev => ({ ...prev, [port]: '' }));
     setRestartError(prev => ({ ...prev, [port]: '' }));
     try {
-      await invoke('kill_port', { port });
+      await killWithFallback(port);
       setRestarting(prev => ({ ...prev, [port]: true }));
       // Brief pause so the OS releases the port before we re-bind it
       await new Promise(r => setTimeout(r, 1200));

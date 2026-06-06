@@ -525,6 +525,56 @@ pub fn kill_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
     }
 }
 
+/// Force-kill any process on a known More AI managed port, regardless of which
+/// session started it.  This is the stale-process recovery path: when a prior
+/// session crashed without cleanup, `kill_port` correctly refuses (the PID is
+/// not registered by the current session), but the port is still blocked.
+///
+/// Safety gate: only succeeds if the port number is in `APP_PORTS`.  Arbitrary
+/// user ports are rejected — we cannot know what is running there.
+#[tauri::command]
+pub fn force_kill_managed_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
+    // Safety: only allow managed app ports — never kill arbitrary user processes
+    let is_managed = APP_PORTS.iter().any(|(p, _, _, _)| *p == port);
+    if !is_managed {
+        return Err(format!(
+            "Port {port} is not a More AI managed port — force kill refused."
+        ));
+    }
+
+    let pid = get_occupied_pids()
+        .remove(&port)
+        .ok_or_else(|| format!("Nothing is running on port {port}"))?;
+
+    // Never kill ourselves
+    if pid == std::process::id() {
+        return Err(format!("PID {pid} is the More AI process itself — refused."));
+    }
+
+    let _ = app.emit(
+        "services:log",
+        serde_json::json!({
+            "msg": format!("Force-killing stale PID {pid} on managed port {port}…")
+        }),
+    );
+
+    if kill_pid(pid) {
+        // Release from registry if it was somehow registered
+        release_owned_process(port, pid);
+        let _ = app.emit(
+            "services:log",
+            serde_json::json!({
+                "msg": format!("Port {port} cleared (stale process removed).")
+            }),
+        );
+        Ok(())
+    } else {
+        Err(format!(
+            "Failed to kill PID {pid} on port {port} — try running the app as administrator."
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

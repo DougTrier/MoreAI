@@ -6166,11 +6166,11 @@ Rules:
                     );
                   })()}
                   {/* B3-3: Tool calls — grouped when > 3 consecutive same-type calls */}
-                  {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item) => {
+                  {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item, tcIdx) => {
                     if (item.kind === 'single') {
                       const tc = item.tc;
                       return (
-                        <div key={tc.call_id} className="agent-tool-call">
+                        <div key={msg.id + '-' + tc.call_id + '-' + tcIdx} className="agent-tool-call">
                           <button
                             className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
                             onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
@@ -6248,8 +6248,8 @@ Rules:
                           {doneCount < grpCalls.length && <span className="agent-tool-call-status agent-tool-call-status--running">…</span>}
                           <span className="agent-tool-call-chevron">{isExpanded ? '▼' : '▶'}</span>
                         </button>
-                        {isExpanded && grpCalls.map(tc => (
-                          <div key={tc.call_id} className="agent-tool-call agent-tool-call--nested">
+                        {isExpanded && grpCalls.map((tc, gIdx) => (
+                          <div key={msg.id + '-' + tc.call_id + '-' + gIdx} className="agent-tool-call agent-tool-call--nested">
                             <button
                               className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
                               onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
