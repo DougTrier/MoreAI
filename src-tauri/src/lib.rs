@@ -517,6 +517,31 @@ pub fn run() {
                             // Python processes have time to die before the zombie alert fires.
                             tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
 
+                            // ── Pass 3: force-kill prior-session orphans silently ─────────────
+                            // Passes 1 and 2 only kill session-owned processes.  Orphans from a
+                            // previous crash reach here.  force_kill_stale_port clears them
+                            // without a toast — the user should never see a zombie alert for
+                            // their own app's ports just because a prior session didn't clean up.
+                            let statuses_pre3 = commands::port_manager::check_all_ports();
+                            let pass3_ports: Vec<u16> = statuses_pre3.iter()
+                                .filter(|s| {
+                                    s.in_use
+                                    && !USER_MANAGED_PORTS.contains(&s.port)
+                                    && !OWN_SERVICE_PORTS.contains(&s.port)
+                                    && s.pid.map_or(true, |pid| pid != our_pid)
+                                })
+                                .map(|s| s.port)
+                                .collect();
+
+                            if !pass3_ports.is_empty() {
+                                println!("[More AI] Startup cleanup pass 3: force-killing prior-session orphans on {pass3_ports:?}");
+                                for &port in &pass3_ports {
+                                    commands::port_manager::force_kill_stale_port(port);
+                                }
+                                // Brief wait for OS to release sockets
+                                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                            }
+
                             // ── Final check: alert only for genuinely stuck ports ─────────────
                             let statuses2 = commands::port_manager::check_all_ports();
                             let still_blocked: Vec<u16> = statuses2.iter()

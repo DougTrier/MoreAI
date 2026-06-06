@@ -343,6 +343,33 @@ pub fn kill_all_app_ports() -> usize {
     killed
 }
 
+/// Force-kill the process on a known managed port without session ownership check.
+/// Used by the startup Pass 3 cleanup to remove prior-session orphans silently.
+/// Gated to APP_PORTS — never kills arbitrary user processes.
+/// Returns true if the port is now free (either killed or was already free).
+pub fn force_kill_stale_port(port: u16) -> bool {
+    let our_pid = std::process::id();
+    let is_managed = APP_PORTS.iter().any(|(p, _, _, _)| *p == port);
+    if !is_managed {
+        return false;
+    }
+    let pids = get_occupied_pids();
+    match pids.get(&port) {
+        None => true, // already free
+        Some(&pid) => {
+            if pid == our_pid {
+                return false; // never kill ourselves
+            }
+            let ok = kill_pid(pid);
+            if ok {
+                println!("[More AI] startup pass 3: force-killed stale PID {pid} on managed port {port}");
+                release_owned_process(port, pid);
+            }
+            ok
+        }
+    }
+}
+
 /// Kill the app-owned process on a specific port without needing an AppHandle.
 /// Used by the startup cleanup pass 2 retry loop.
 /// Returns true if the kill succeeded or the port was already free.
