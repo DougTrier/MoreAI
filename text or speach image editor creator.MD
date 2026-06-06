@@ -167,6 +167,65 @@ Prove the end-to-end loop with one backend before adding more.
   - "Last used" shown in dropdown
   - Models not used in 90 days eligible for "Deprecated" marking
 
+- [ ] **3-6** Model Readiness Pipeline
+
+  Every model in the dropdown has a computed readiness state. The Generate button behavior
+  is driven entirely by that state — the user never has to diagnose setup themselves.
+
+  | State | What the user sees | What happens on Generate |
+  |-------|-------------------|--------------------------|
+  | **Ready** | Green dot, normal | Generate immediately |
+  | **Installed, not loaded** | Yellow dot, `Warming up…` | Load model (~5-30s), show progress, then auto-generate |
+  | **Download required** | Cloud icon + size | Ask once: "Download FLUX Schnell GGUF — 3.8 GB?" → confirm → download → hash verify → load → auto-generate |
+  | **API key required** | Lock icon | "OpenAI Image requires an API key." + "Open Settings" → preserve pending prompt → return to Paint → auto-generate |
+  | **Provider unavailable** | Red dot | "OpenAI is not responding. Try another model." — do not generate |
+  | **Incompatible hardware** | Dimmed + warning | Block generation, show recommended alternative — do not silently override |
+  | **Verification failed** | Error icon | "Model file is corrupted. Re-download?" — quarantine until resolved |
+  | **Update available** | Badge | Generate still works with current version; update is optional, not blocking |
+
+  **Pending generation is preserved through the entire readiness flow.**
+  If a download or key setup is required, the user's prompt + seed + settings are held.
+  When setup completes, generation fires automatically — no re-typing, no re-clicking.
+
+  *My addition: "Warming up" state for model load time. A 15-second model load should show
+  `Loading FLUX Schnell… 8s remaining` — not a silent hang. Transparent delay is not frustrating.*
+
+  *My addition: On model load, silently snap resolution to model's safe default (e.g. FLUX → 512×512,
+  SDXL → 1024×1024) unless the user has manually pinned a resolution. Prevents VRAM OOM silently.*
+
+---
+
+## Automation Rule — User Chooses, System Handles Setup
+
+> **"The dropdown is choice. The pipeline is automation."**
+
+The user should never have to manually install, activate, or configure a model
+from inside the Picture Editor generation flow.
+
+**Local model selected → Generate pressed:**
+```
+Check installed → Download if missing (ask once) → Verify hash
+→ Load/activate → Snap resolution to safe default (if not pinned)
+→ Generate → Cache (5-0-A) → Insert layer
+```
+
+**Online model selected → Generate pressed:**
+```
+Check API key → Check provider availability → Estimate cost (show once)
+→ Send prompt → Cache returned image + metadata → Insert layer
+```
+
+**Full pipeline rules:**
+- [ ] **AUTO-1** Model missing → ask once to download → user confirms → full pipeline runs automatically after
+- [ ] **AUTO-2** API key missing → prompt user to Settings → preserve pending generation → auto-fire on return
+- [ ] **AUTO-3** Model exceeds hardware → show recommended fallback → allow user to switch → do not silently override
+- [ ] **AUTO-4** Auto mode + auto-download enabled → COE may download the selected model without asking
+- [ ] **AUTO-5** Auto mode + auto-download disabled → COE selects from already-installed models only
+- [ ] **AUTO-6** Manual selection is sovereign — COE may warn, COE may recommend, COE may not override
+- [ ] **AUTO-7** Pending prompt + seed + settings survive any setup interruption (download, key setup, model load)
+- [ ] **AUTO-8** On model activate: silently snap resolution to model's safe default unless user has pinned it
+- [ ] **AUTO-9** "Warming up" state shown during model load with time estimate — never a silent hang
+
 ---
 
 ## Phase 4 — COE / Conductor Integration
