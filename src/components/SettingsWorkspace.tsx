@@ -1991,7 +1991,7 @@ function ServicesPanel() {
                         disabled={isBusy}
                         title={`Kill process on port ${p.port} (PID ${p.pid})`}
                       >
-                        {isBusy ? t('settings.killing', 'Killing…') : t('settings.killProcess', '✕ Kill Process')}
+                        {isBusy ? t('settings.killing', 'Stopping…') : t('settings.killProcess', '⏹ Stop')}
                       </button>
                     )}
                   </div>
