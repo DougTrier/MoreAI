@@ -357,7 +357,7 @@ export default function CatalogWorkspace() {
         {/* Filters change per tab */}
         {sourceTab === 'my_models' ? (
           <div className="catalog-filters">
-            <input className="catalog-search" placeholder="Search…" value={mySearch} onChange={e => setMySearch(e.target.value)} />
+            <input id="catalog-search" name="catalog-search" className="catalog-search" placeholder="Search…" value={mySearch} onChange={e => setMySearch(e.target.value)} />
             <select className="catalog-select" value={myFilterSource} onChange={e => setMyFilterSource(e.target.value as 'all' | 'online' | 'local')}>
               <option value="all">All Sources</option>
               <option value="online">Cloud API</option>
@@ -367,7 +367,7 @@ export default function CatalogWorkspace() {
               {allProviders.map(p => <option key={p} value={p}>{p === 'all' ? 'All Providers' : (PROVIDER_LABELS[p] ?? p)}</option>)}
             </select>
             <label className="catalog-toggle">
-              <input type="checkbox" checked={myShowDisabled} onChange={e => setMyShowDisabled(e.target.checked)} />
+              <input name="catalog-show-disabled" type="checkbox" checked={myShowDisabled} onChange={e => setMyShowDisabled(e.target.checked)} />
               Show disabled
             </label>
             <button

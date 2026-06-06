@@ -1,6 +1,6 @@
 {
   "files": {
-    "MoreAI Governance.md": "sha256:70e2e79996aa746ffc54b0e58f58fcafe6cd7f0db9a75e88293193febedabfa6",
+    "MoreAI Governance.md": "sha256:2e36025b3bbfa8a9a9c3922988f1b634cb15739351a249c8dc012b4bc3dfc646",
     "DETERMINISM.md": "sha256:7c121147aa6e84085a4f812de152c00ed0db6aecb68a26528429a4882f8e5470",
     "GATES.md": "sha256:5dfaccbea2ecb25eb7ee9a3083aae14cada5af2fbb23153b81baa0f3c0ed4454",
     "INCIDENT.md": "sha256:5377ddce918fbee0d5d900e6499070a232b1ac016501c47f9985eac0ba866413",
@@ -11,7 +11,7 @@
     "CALIBRATION.md": "sha256:8aac03a115cbe3e9dcb3c3a607c1b93878fc47a74f07b5d403f221f81b74c8f6",
     "calibration/pack_v1.json": "sha256:2d6587d698f60aebf30eecc5759d60e548c5a61b0e17dc2fc2c8776d5fd7053e"
   },
-  "issued_at": "2026-05-27T00:00:00Z",
+  "issued_at": "2026-06-06T00:00:00Z",
   "issued_by": "Trier OS Governance — Doug Trier",
-  "pack_version": "2026.05.27-1"
+  "pack_version": "2026.06.06-1"
 }

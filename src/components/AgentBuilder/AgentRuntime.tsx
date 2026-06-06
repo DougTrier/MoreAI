@@ -71,8 +71,10 @@ export const AgentRuntime: React.FC = () => {
     <div className="agent-runtime">
       <div className="ar-config-panel">
         <div className="ar-prompt-area">
-          <label className="ar-label">{t('agent_builder.prompt_label') || 'Test Prompt'}</label>
-          <textarea 
+          <label className="ar-label" htmlFor="ar-prompt">{t('agent_builder.prompt_label') || 'Test Prompt'}</label>
+          <textarea
+            id="ar-prompt"
+            name="ar-prompt"
             className="ar-textarea"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -82,8 +84,10 @@ export const AgentRuntime: React.FC = () => {
 
         <div className="ar-controls-row">
           <div className="ar-control-group">
-            <label className="ar-label">{t('agent_builder.privacy') || 'Privacy Level'}</label>
-            <select 
+            <label className="ar-label" htmlFor="ar-privacy">{t('agent_builder.privacy') || 'Privacy Level'}</label>
+            <select
+              id="ar-privacy"
+              name="ar-privacy"
               className="ar-select"
               value={privacy}
               onChange={(e) => setPrivacy(e.target.value as 'high' | 'medium' | 'low')}
@@ -99,11 +103,13 @@ export const AgentRuntime: React.FC = () => {
               <span>{t('agent_builder.budget') || 'Budget Cap'}</span>
               <span>${budget.toFixed(3)}</span>
             </label>
-            <input 
-              type="range" 
+            <input
+              id="ar-budget"
+              name="ar-budget"
+              type="range"
               className="ar-input-range"
-              min="0.001" 
-              max="1.0" 
+              min="0.001"
+              max="1.0"
               step="0.001"
               value={budget}
               onChange={(e) => setBudget(parseFloat(e.target.value))}
@@ -113,7 +119,8 @@ export const AgentRuntime: React.FC = () => {
           <div className="ar-control-group">
             <label className="ar-label">{t('agent_builder.options') || 'Advanced'}</label>
             <label className="ar-checkbox-wrapper">
-              <input 
+              <input
+                name="ar-fanout"
                 type="checkbox"
                 checked={fanout}
                 onChange={(e) => setFanout(e.target.checked)}

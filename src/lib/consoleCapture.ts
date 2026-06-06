@@ -32,6 +32,7 @@ const NOISE_PATTERNS = [
   /custom protocol.*fail/i,
   /\[tauri\]/i,
   /tauri:\/\//i,
+  /couldn.t find callback id/i,
 ];
 
 function isNoise(message: string): boolean {
@@ -68,8 +69,10 @@ export function installConsoleCapture() {
   const origLog   = console.log.bind(console);
   const origInfo  = console.info.bind(console);
 
-  console.error = (...a) => { origError(...a); push('error', a); };
-  console.warn  = (...a) => { origWarn(...a);  push('warn',  a); };
+  // Suppress known framework noise from the console entirely (not just the buffer).
+  // origWarn/origError are called only when the message is not noise.
+  console.error = (...a) => { if (!isNoise(a.map(String).join(' '))) origError(...a); push('error', a); };
+  console.warn  = (...a) => { if (!isNoise(a.map(String).join(' '))) origWarn(...a);  push('warn',  a); };
   console.log   = (...a) => { origLog(...a);   push('log',   a); };
   console.info  = (...a) => { origInfo(...a);  push('info',  a); };
 

@@ -1041,29 +1041,33 @@ function AppInner() {
         />
       )}
 
-      {/* ── Workflow Preferences (persists across all tabs) ── */}
-      <WorkflowPrefsPanel
-        isOpen={workflowPrefsOpen}
-        onClose={() => setWorkflowPrefsOpen(false)}
-        routingMode={routingMode}
-        onRoutingModeChange={setRoutingMode}
-        taskIntent={taskIntent}
-        onTaskIntentChange={setTaskIntent}
-        taskPriority={taskPriority}
-        onTaskPriorityChange={setTaskPriority}
-        activeModules={activeModules}
-        onModuleToggle={handleModuleToggle}
-      />
+      {/* ── Workflow Preferences — portalled to body to escape app-shell stacking context ── */}
+      {createPortal(
+        <WorkflowPrefsPanel
+          isOpen={workflowPrefsOpen}
+          onClose={() => setWorkflowPrefsOpen(false)}
+          routingMode={routingMode}
+          onRoutingModeChange={setRoutingMode}
+          taskIntent={taskIntent}
+          onTaskIntentChange={setTaskIntent}
+          taskPriority={taskPriority}
+          onTaskPriorityChange={setTaskPriority}
+          activeModules={activeModules}
+          onModuleToggle={handleModuleToggle}
+        />,
+        document.body
+      )}
 
-      {/* ── Central Brain (persists across all tabs) ── */}
-      {brainOpen && (
+      {/* ── Central Brain — portalled to body to escape app-shell stacking context ── */}
+      {brainOpen && createPortal(
         <Suspense fallback={null}>
           <BrainPanel
             isOpen={brainOpen}
             onClose={() => setBrainOpen(false)}
             onNavigate={tab => { setActiveTab(tab as TabId); setBrainOpen(false); }}
           />
-        </Suspense>
+        </Suspense>,
+        document.body
       )}
 
       <VramGuardToasts />
