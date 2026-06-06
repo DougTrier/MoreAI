@@ -1,5 +1,5 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright ï¿½ 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -64,16 +64,16 @@ export default function CompileLoopPanel() {
       
       <div style={{ background: 'var(--color-bg-elevated)', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
         <div style={{ marginBottom: '10px' }}>
-          <label style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.sessionId', 'Session ID')}:</label>
-          <input value={sessionId} onChange={e => setSessionId(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
+          <label htmlFor="cl-session-id" style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.sessionId', 'Session ID')}:</label>
+          <input id="cl-session-id" name="cl-session-id" value={sessionId} onChange={e => setSessionId(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
         </div>
         <div style={{ marginBottom: '10px' }}>
-          <label style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.changedFiles', 'Changed Files (comma separated)')}:</label>
-          <input value={changedFilesStr} onChange={e => setChangedFilesStr(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
+          <label htmlFor="cl-changed-files" style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.changedFiles', 'Changed Files (comma separated)')}:</label>
+          <input id="cl-changed-files" name="cl-changed-files" value={changedFilesStr} onChange={e => setChangedFilesStr(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
         </div>
         <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.maxRetries', 'Max Retries')}:</label>
-          <input type="number" value={maxRetries} onChange={e => setMaxRetries(Number(e.target.value))} style={{ width: '100px', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
+          <label htmlFor="cl-max-retries" style={{ display: 'block', marginBottom: '5px' }}>{t('compileLoop.maxRetries', 'Max Retries')}:</label>
+          <input id="cl-max-retries" name="cl-max-retries" type="number" value={maxRetries} onChange={e => setMaxRetries(Number(e.target.value))} style={{ width: '100px', padding: '8px', background: 'var(--color-bg-input)', color: 'white', border: '1px solid var(--color-border)' }} />
         </div>
         <button 
           onClick={runLoop} 

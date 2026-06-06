@@ -161,20 +161,20 @@ function AddAssetForm({ onAdded }: { onAdded: () => void }) {
       <div className="dt-form-title">{t('twin.addAssetManually', 'Add Asset Manually')}</div>
       {error && <div className="dt-form-error">{error}</div>}
       <div className="dt-form-grid">
-        <label>{t('twin.nameLabel', 'Name')} *<input value={form.display_name} onChange={f('display_name')} placeholder={t('twin.namePlaceholder', 'Siemens S7-1200 Line 3')} /></label>
-        <label>{t('twin.assetType', 'Asset Type')}<select value={form.asset_type} onChange={f('asset_type')}>
+        <label>{t('twin.nameLabel', 'Name')} *<input name="display_name" value={form.display_name} onChange={f('display_name')} placeholder={t('twin.namePlaceholder', 'Siemens S7-1200 Line 3')} /></label>
+        <label>{t('twin.assetType', 'Asset Type')}<select name="asset_type" value={form.asset_type} onChange={f('asset_type')}>
           {['PLC', 'Robot', 'Sensor', 'Conveyor', 'HMI', 'Drive', 'Controller', 'Unknown'].map(assetType =>
             <option key={assetType} value={assetType}>{assetType}</option>)}
         </select></label>
-        <label>{t('twin.aasId', 'AAS ID')}<input value={form.aas_id} onChange={f('aas_id')} placeholder={t('twin.aasIdPlaceholder', 'auto-generated if blank')} /></label>
-        <label>{t('twin.assetId', 'Asset ID')}<input value={form.asset_id} onChange={f('asset_id')} placeholder={t('twin.assetIdPlaceholder', 'physical asset identifier')} /></label>
-        <label>{t('twin.cpuArch', 'CPU Architecture')}<input value={form.cpu_arch} onChange={f('cpu_arch')} placeholder={t('twin.cpuArchPlaceholder', 'ARM Cortex-M4')} /></label>
-        <label>{t('twin.ramKb', 'RAM (KB)')}<input type="number" value={form.ram_kb} onChange={f('ram_kb')} placeholder="150" /></label>
-        <label>{t('twin.flashKb', 'Flash (KB)')}<input type="number" value={form.flash_kb} onChange={f('flash_kb')} placeholder="1024" /></label>
-        <label>{t('twin.cycleTimeMs', 'Cycle Time (ms)')}<input type="number" value={form.cycle_time_ms} onChange={f('cycle_time_ms')} placeholder="10" /></label>
-        <label>{t('twin.safetyCategory', 'Safety Category')}<input value={form.safety_category} onChange={f('safety_category')} placeholder={t('twin.safetyCategoryPlaceholder', 'SIL 2 / PLd / Cat 3')} /></label>
-        <label>{t('twin.protocols', 'Protocols (comma-sep)')}<input value={form.protocols} onChange={f('protocols')} placeholder={t('twin.protocolsPlaceholder', 'PROFINET, OPC-UA, MQTT')} /></label>
-        <label className="dt-form-full">{t('twin.capabilities', 'Capabilities (comma-sep)')}<input value={form.capability_set} onChange={f('capability_set')} placeholder={t('twin.capabilitiesPlaceholder', 'analog input, digital output, motion control')} /></label>
+        <label>{t('twin.aasId', 'AAS ID')}<input name="aas_id" value={form.aas_id} onChange={f('aas_id')} placeholder={t('twin.aasIdPlaceholder', 'auto-generated if blank')} /></label>
+        <label>{t('twin.assetId', 'Asset ID')}<input name="asset_id" value={form.asset_id} onChange={f('asset_id')} placeholder={t('twin.assetIdPlaceholder', 'physical asset identifier')} /></label>
+        <label>{t('twin.cpuArch', 'CPU Architecture')}<input name="cpu_arch" value={form.cpu_arch} onChange={f('cpu_arch')} placeholder={t('twin.cpuArchPlaceholder', 'ARM Cortex-M4')} /></label>
+        <label>{t('twin.ramKb', 'RAM (KB)')}<input name="ram_kb" type="number" value={form.ram_kb} onChange={f('ram_kb')} placeholder="150" /></label>
+        <label>{t('twin.flashKb', 'Flash (KB)')}<input name="flash_kb" type="number" value={form.flash_kb} onChange={f('flash_kb')} placeholder="1024" /></label>
+        <label>{t('twin.cycleTimeMs', 'Cycle Time (ms)')}<input name="cycle_time_ms" type="number" value={form.cycle_time_ms} onChange={f('cycle_time_ms')} placeholder="10" /></label>
+        <label>{t('twin.safetyCategory', 'Safety Category')}<input name="safety_category" value={form.safety_category} onChange={f('safety_category')} placeholder={t('twin.safetyCategoryPlaceholder', 'SIL 2 / PLd / Cat 3')} /></label>
+        <label>{t('twin.protocols', 'Protocols (comma-sep)')}<input name="protocols" value={form.protocols} onChange={f('protocols')} placeholder={t('twin.protocolsPlaceholder', 'PROFINET, OPC-UA, MQTT')} /></label>
+        <label className="dt-form-full">{t('twin.capabilities', 'Capabilities (comma-sep)')}<input name="capability_set" value={form.capability_set} onChange={f('capability_set')} placeholder={t('twin.capabilitiesPlaceholder', 'analog input, digital output, motion control')} /></label>
       </div>
       <button className="dt-btn-save" onClick={save} disabled={saving}>
         {saving ? t('twin.adding', 'Adding…') : t('twin.addAsset', 'Add Asset')}
@@ -239,15 +239,15 @@ function AddServerForm({ onAdded }: { onAdded: () => void }) {
         <div className={`dt-test-result ${testResult.ok ? 'ok' : 'fail'}`}>{testResult.message}</div>
       )}
       <div className="dt-form-grid">
-        <label>{t('twin.connectionName', 'Connection Name')} *<input value={name} onChange={e => setName(e.target.value)} placeholder={t('twin.connectionNamePlaceholder', 'Plant Floor AAS Server')} /></label>
-        <label>{t('twin.serverUrl', 'Server URL')} *<input value={url} onChange={e => setUrl(e.target.value)} placeholder="http://localhost:4001/api/v3" /></label>
+        <label>{t('twin.connectionName', 'Connection Name')} *<input name="connection_name" value={name} onChange={e => setName(e.target.value)} placeholder={t('twin.connectionNamePlaceholder', 'Plant Floor AAS Server')} /></label>
+        <label>{t('twin.serverUrl', 'Server URL')} *<input name="server_url" value={url} onChange={e => setUrl(e.target.value)} placeholder="http://localhost:4001/api/v3" /></label>
         <label>{t('twin.authType', 'Auth Type')}<select value={authType} onChange={e => setAuthType(e.target.value)}>
           <option value="none">{t('twin.authNone', 'None')}</option>
           <option value="basic">{t('twin.authBasic', 'Basic (base64 user:pass)')}</option>
           <option value="bearer">{t('twin.authBearer', 'Bearer token')}</option>
         </select></label>
         {authType !== 'none' && (
-          <label>{t('twin.authValue', 'Auth Value')}<input value={authValue} onChange={e => setAuthValue(e.target.value)}
+          <label>{t('twin.authValue', 'Auth Value')}<input name="auth_value" value={authValue} onChange={e => setAuthValue(e.target.value)}
             placeholder={authType === 'basic' ? t('twin.base64Credentials', 'base64 credentials') : t('twin.bearerToken', 'Bearer token')} /></label>
         )}
       </div>

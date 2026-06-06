@@ -111,8 +111,10 @@ export const SkillCompiler: React.FC = () => {
         <div className="sc-header">{t('agent_builder.compile_skill') || 'Compile New Skill'}</div>
         
         <div className="sc-form-group">
-          <label className="sc-label">{t('agent_builder.skill_name') || 'Skill Name'}</label>
-          <input 
+          <label className="sc-label" htmlFor="sc-skill-name">{t('agent_builder.skill_name') || 'Skill Name'}</label>
+          <input
+            id="sc-skill-name"
+            name="sc-skill-name"
             className="sc-input"
             value={skillName}
             onChange={e => setSkillName(e.target.value)}
@@ -157,10 +159,12 @@ export const SkillCompiler: React.FC = () => {
         </div>
 
         <div className="sc-form-group">
-          <label className="sc-label">{t('agent_builder.samples_target') || 'Training Samples Target'}</label>
+          <label className="sc-label" htmlFor="sc-samples-target">{t('agent_builder.samples_target') || 'Training Samples Target'}</label>
           <div className="sc-range-container">
-            <input 
-              type="range" 
+            <input
+              id="sc-samples-target"
+              name="sc-samples-target"
+              type="range"
               className="sc-range"
               min="100" max="10000" step="100"
               value={samplesTarget}

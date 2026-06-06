@@ -149,18 +149,20 @@ function LocalBridgePanel() {
         {!isRunning && (
           <>
             <div className="bridge-field">
-              <label>{t('bridge.port', 'Port')}</label>
-              <input value={port} onChange={e => setPort(e.target.value)} disabled={isStarting} />
+              <label htmlFor="bridge-port">{t('bridge.port', 'Port')}</label>
+              <input id="bridge-port" name="bridge-port" value={port} onChange={e => setPort(e.target.value)} disabled={isStarting} />
             </div>
 
             <div className="bridge-field">
-              <label>{t('bridge.upstreamLlm', 'Upstream LLM (Ollama / LM Studio)')}</label>
-              <input value={upstreamUrl} onChange={e => setUpstreamUrl(e.target.value)} disabled={isStarting} />
+              <label htmlFor="bridge-upstream-url">{t('bridge.upstreamLlm', 'Upstream LLM (Ollama / LM Studio)')}</label>
+              <input id="bridge-upstream-url" name="bridge-upstream-url" value={upstreamUrl} onChange={e => setUpstreamUrl(e.target.value)} disabled={isStarting} />
             </div>
 
             <div className="bridge-field">
-              <label>{t('bridge.allowedModels', 'Allowed models (comma-separated, blank = all)')}</label>
+              <label htmlFor="bridge-allowed-models">{t('bridge.allowedModels', 'Allowed models (comma-separated, blank = all)')}</label>
               <input
+                id="bridge-allowed-models"
+                name="bridge-allowed-models"
                 value={allowedModels}
                 onChange={e => setAllowedModels(e.target.value)}
                 placeholder={t('bridge.allowedModelsPlaceholder', 'llama3, mistral')}
@@ -169,9 +171,9 @@ function LocalBridgePanel() {
             </div>
 
             <div className="bridge-field">
-              <label>{t('bridge.apiKey', 'API Key')}</label>
+              <label htmlFor="bridge-api-key">{t('bridge.apiKey', 'API Key')}</label>
               <div className="bridge-copy-row">
-                <input value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={isStarting} />
+                <input id="bridge-api-key" name="bridge-api-key" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={isStarting} />
                 <button className="bridge-btn bridge-btn--sm" onClick={() => setApiKey(generateKey())} disabled={isStarting}>
                   {t('bridge.regenerate', 'Regenerate')}
                 </button>
@@ -192,6 +194,7 @@ function LocalBridgePanel() {
               <span className="bridge-info-box-label">{t('bridge.shareWithRemote', 'Share with remote machines')}</span>
               <div className="bridge-copy-row">
                 <input
+                  name="bridge-status-url"
                   value={status.url ?? `https://localhost:${status.port}`}
                   readOnly
                   title="Replace 'localhost' with your LAN IP for remote access"
@@ -203,7 +206,7 @@ function LocalBridgePanel() {
               </div>
 
               <div className="bridge-copy-row">
-                <input value={status.api_key} readOnly />
+                <input name="bridge-status-apikey" value={status.api_key} readOnly />
                 <button className="bridge-btn bridge-btn--sm"
                   onClick={() => copy(status.api_key, 'key')}>
                   {copied === 'key' ? '✓' : t('bridge.copy', 'Copy')}
@@ -212,8 +215,8 @@ function LocalBridgePanel() {
             </div>
 
             <div className="bridge-field">
-              <label>{t('bridge.upstreamUrlReadOnly', 'Upstream URL (read-only while running)')}</label>
-              <input value={upstreamUrl} readOnly />
+              <label htmlFor="bridge-upstream-url-ro">{t('bridge.upstreamUrlReadOnly', 'Upstream URL (read-only while running)')}</label>
+              <input id="bridge-upstream-url-ro" name="bridge-upstream-url-ro" value={upstreamUrl} readOnly />
             </div>
 
             <div className="bridge-actions">
@@ -340,17 +343,17 @@ function RemoteNodesPanel() {
         {showForm && (
           <div className="bridge-add-form">
             <div className="bridge-field">
-              <label>{t('bridge.name', 'Name')}</label>
-              <input value={addName} onChange={e => setAddName(e.target.value)} placeholder={t('bridge.namePlaceholder', 'Gaming PC')} />
+              <label htmlFor="bridge-add-name">{t('bridge.name', 'Name')}</label>
+              <input id="bridge-add-name" name="bridge-add-name" value={addName} onChange={e => setAddName(e.target.value)} placeholder={t('bridge.namePlaceholder', 'Gaming PC')} />
             </div>
             <div className="bridge-field">
-              <label>{t('bridge.bridgeUrl', 'Bridge URL')}</label>
-              <input value={addUrl} onChange={e => { setAddUrl(e.target.value); setTestResult(null); }}
+              <label htmlFor="bridge-add-url">{t('bridge.bridgeUrl', 'Bridge URL')}</label>
+              <input id="bridge-add-url" name="bridge-add-url" value={addUrl} onChange={e => { setAddUrl(e.target.value); setTestResult(null); }}
                 placeholder={t('bridge.bridgeUrlPlaceholder', 'https://192.168.1.100:7871')} />
             </div>
             <div className="bridge-field">
-              <label>{t('bridge.apiKey', 'API Key')}</label>
-              <input value={addApiKey} onChange={e => setAddApiKey(e.target.value)}
+              <label htmlFor="bridge-add-apikey">{t('bridge.apiKey', 'API Key')}</label>
+              <input id="bridge-add-apikey" name="bridge-add-apikey" value={addApiKey} onChange={e => setAddApiKey(e.target.value)}
                 placeholder={t('bridge.apiKeyPlaceholder', 'sk-bridge-…')} />
             </div>
 
