@@ -31,7 +31,9 @@ COE / Conductor
   - log generation metadata
         ↓
 image_server.py (port 7871)
-  - Stable Diffusion (safetensors / GGUF / CKPT)
+  Image Generation Backend
+    MVP:    GGUF / stable-diffusion.cpp
+    Future: safetensors (diffusers), ckpt
   - GPU auto-detect → CUDA / MPS / CPU
   - streaming progress events
         ↓
@@ -187,6 +189,20 @@ never missing.
 - [ ] **5-0-B** Add SQLite table `image_generations` (mirrors metadata.json — queryable)
   - Migration file in `src-tauri/migrations/`
 - [ ] **5-0-C** Add `list_image_generations` and `delete_image_generation` Tauri commands
+- [ ] **5-0-D** Generation fingerprint in metadata + SQLite
+  - Answers "why doesn't this regenerate the same image after a model update?"
+  ```json
+  {
+    "model_hash": "sha256 of model file",
+    "model_version": "flux-schnell-q4_k_m",
+    "prompt_hash": "sha256 of exact prompt string",
+    "seed": 12345
+  }
+  ```
+  - `model_hash` + `seed` together uniquely identify a reproducible generation
+- [ ] **5-0-E** Reserve future fields in `image_generations` SQLite table (zero cost now, very useful later)
+  - `favorite BOOLEAN DEFAULT 0` — users will have hundreds of generations; favorites filter is essential
+  - `rating INTEGER NULL` — 1-5 star rating for model benchmarking and personal curation
 
 ### 5-1 through 5-5 — Canvas Insert & Controls
 
