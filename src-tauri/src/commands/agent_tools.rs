@@ -3854,7 +3854,7 @@ async fn execute_tool(
             };
             let _ = heartbeat_app.emit("agent:tool_call", serde_json::json!({
                 "session_id": heartbeat_sid,
-                "call_id": "diag-start",
+                "call_id": format!("diag-start-{heartbeat_sid}"),
                 "tool_name": "get_diagnostics",
                 "tool_input_json": format!("{{\"running\":\"{diag_kind_label}\",\"note\":\"This may take 30-90 seconds — compiler is running…\"}}")
             }));

@@ -485,7 +485,7 @@ impl ModelAdapter for OpenAIAdapter {
                                             if let Some(text) = delta.text {
                                                 // AUDIT-MED-022: Backpressure telemetry.
                                                 if tx.capacity() <= tx.max_capacity() / 4 {
-                                                    eprintln!(
+                                                    tracing::error!(
                                                         "[BACKPRESSURE] mpsc channel 'adapter_stream' is {}% full ({} slots remaining)",
                                                         (tx.max_capacity() - tx.capacity()) * 100 / tx.max_capacity(),
                                                         tx.capacity()
@@ -634,7 +634,7 @@ impl ModelAdapter for OpenAIAdapter {
 
             let response = req.send().await.map_err(|e| {
                 // Log the full error chain so we can diagnose connection failures
-                eprintln!("[OAI_ADAPTER] send error: {:#?}", e);
+                tracing::error!("[OAI_ADAPTER] send error: {:#?}", e);
                 format!("HTTP request failed: {}", e)
             })?;
 
@@ -688,7 +688,7 @@ impl ModelAdapter for OpenAIAdapter {
                                         content_chunks += 1;
                                         // AUDIT-MED-022: Backpressure telemetry — warn when channel ≥75% full.
                                         if tx.capacity() <= tx.max_capacity() / 4 {
-                                            eprintln!(
+                                            tracing::error!(
                                                 "[BACKPRESSURE] mpsc channel 'adapter_stream' is {}% full ({} slots remaining)",
                                                 (tx.max_capacity() - tx.capacity()) * 100 / tx.max_capacity(),
                                                 tx.capacity()

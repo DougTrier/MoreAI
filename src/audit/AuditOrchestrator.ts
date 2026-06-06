@@ -71,7 +71,7 @@ export class AuditOrchestrator {
     rootFiles: { path: string; content: string; lastModified: number }[],
   ): Promise<AuditSynthesisResult> {
     const runId = `audit-${Date.now()}`;
-    console.log(`[AuditOrchestrator] Starting audit run: ${runId}`);
+    console.debug(`[AuditOrchestrator] Starting audit run: ${runId}`);
 
     // Create audit run record
     await this.db.createAuditRun({
@@ -85,7 +85,7 @@ export class AuditOrchestrator {
 
     try {
       // Step 1: Recursive scan
-      console.log('[AuditOrchestrator] Phase 1: Recursive scanning...');
+      console.debug('[AuditOrchestrator] Phase 1: Recursive scanning...');
       const scanResult = await this.pipeline.audit(rootFiles);
 
       // Flatten all discovered files
@@ -100,10 +100,10 @@ export class AuditOrchestrator {
         }
       }
 
-      console.log(`[AuditOrchestrator] Scanned ${allFiles.length} files across ${scanResult.results.size} depth levels`);
+      console.debug(`[AuditOrchestrator] Scanned ${allFiles.length} files across ${scanResult.results.size} depth levels`);
 
       // Step 2: Dispatch to specialized agents (TASK-1002)
-      console.log('[AuditOrchestrator] Phase 2: Agent analysis...');
+      console.debug('[AuditOrchestrator] Phase 2: Agent analysis...');
 
       const [archReport, depReport, qualityReport, docsReport] = await Promise.all([
         this.runArchitectureAgent(allFiles),
@@ -113,11 +113,11 @@ export class AuditOrchestrator {
       ]);
 
       // Step 3: Persist results (TASK-1004)
-      console.log('[AuditOrchestrator] Phase 3: Persisting results...');
+      console.debug('[AuditOrchestrator] Phase 3: Persisting results...');
       await this.persistResults(runId, archReport, depReport, qualityReport, docsReport);
 
       // Step 4: Synthesize final report
-      console.log('[AuditOrchestrator] Phase 4: Synthesizing report...');
+      console.debug('[AuditOrchestrator] Phase 4: Synthesizing report...');
       const synthesis = this.synthesizeResults(
         runId,
         allFiles.length,
@@ -135,7 +135,7 @@ export class AuditOrchestrator {
         findingCount: synthesis.totalFindings,
       });
 
-      console.log(`[AuditOrchestrator] Audit complete: ${synthesis.totalFindings} findings`);
+      console.debug(`[AuditOrchestrator] Audit complete: ${synthesis.totalFindings} findings`);
       return synthesis;
     } catch (error) {
       console.error('[AuditOrchestrator] Audit failed:', error);
