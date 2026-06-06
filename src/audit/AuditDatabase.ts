@@ -107,7 +107,7 @@ export class AuditDatabase {
 
       request.onsuccess = (event) => {
         this.db = (event.target as IDBOpenDBRequest).result;
-        console.log('[AuditDatabase] Initialized successfully');
+        console.debug('[AuditDatabase] Initialized successfully');
         resolve();
       };
 
@@ -273,7 +273,7 @@ export class AuditDatabase {
       }
     }
 
-    console.log(`[AuditDatabase] Cleaned ${cleaned} old records`);
+    console.debug(`[AuditDatabase] Cleaned ${cleaned} old records`);
     return cleaned;
   }
 

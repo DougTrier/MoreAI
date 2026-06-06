@@ -72,7 +72,7 @@ export default function EasySwarmLocalButton({ workspaceContext, onActivated }: 
         );
         setHasLocalModels(hasOllama || hasLlamaCpp);
       } catch {
-        setHasLocalModels(true); // assume available on error so we never falsely block
+        setHasLocalModels(null); // unknown — show retry state rather than false-positive active
       }
     };
     check();
